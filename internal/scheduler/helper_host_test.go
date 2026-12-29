@@ -24,9 +24,9 @@ import (
 
 // withHelper starts a session and a subsession beside it, whose first turn
 // has ended.
-func withHelper(t *testing.T) (e *testEnv, rt *acpRuntime, vms *fakeHelperVMs, parent, child *domain.Run) {
+func withHelper(t *testing.T, opts ...func(*Config)) (e *testEnv, rt *acpRuntime, vms *fakeHelperVMs, parent, child *domain.Run) {
 	t.Helper()
-	e, rt, vms = newHelperEnv(t)
+	e, rt, vms = newHelperEnv(t, opts...)
 	parent = e.launchACP(t, "lead the work")
 	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
 	if err != nil {

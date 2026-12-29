@@ -438,6 +438,7 @@ func TestAServerRestartTakesUpASubsessionBesideItsSession(t *testing.T) {
 	}
 	next := e.startNextACP(t)
 	waitFor(t, "the subsession's agent to be reached again", func() bool { return next.acp.session(child.ID) != nil })
+	checkHelperAwakeRuns(t, next, parent.ID, child.ID)
 	if got, getErr := e.db.GetRun(t.Context(), child.ID); getErr != nil || got.Status.Terminal() {
 		t.Fatalf("subsession after the restart = %+v, %v; want it open", got, getErr)
 	}

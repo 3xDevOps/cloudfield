@@ -473,7 +473,7 @@ func TestAnOperatorsHoldOfASessionLeavesASubsessionPausedOnItsOwnPaused(t *testi
 // still, where it thaws any other, and a resume then reaches its agent.
 func TestAServerRestartKeepsAPausedSubsessionPaused(t *testing.T) {
 	t.Parallel()
-	e, _, vms, _, child := withHelper(t)
+	e, _, vms, parent, child := withHelper(t)
 	if err := e.sched.Pause(t.Context(), child.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -489,6 +489,7 @@ func TestAServerRestartKeepsAPausedSubsessionPaused(t *testing.T) {
 		t.Fatalf("the restart made the guest calls %v, want no thaw of a paused subsession", got)
 	}
 	waitFor(t, "the subsession to read paused after the restart", func() bool { return next.Paused(child.ID) })
+	checkHelperAwakeRuns(t, next, parent.ID)
 	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
 		t.Fatalf("subsession after the restart = %+v, %v; want it open", got, err)
 	}

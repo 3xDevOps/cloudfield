@@ -316,3 +316,58 @@ func TestASubsessionsStartAtTheAwakeLimitTakesAVMOfItsOwnOnceItsSessionSleeps(t 
 		t.Fatalf("awake sessions = %v; want only %s", got, child.ID)
 	}
 }
+
+func TestSharedHelperAwakeChanges(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	changes := make(map[domain.RunID][]string)
+	e, _, vms, parent, child := withHelper(t, func(cfg *Config) {
+		cfg.AwakeChanged = func(c AwakeChange) {
+			mu.Lock()
+			defer mu.Unlock()
+			changes[c.Run] = append(changes[c.Run], c.From+"->"+c.To)
+		}
+	})
+	ctx := t.Context()
+	sibling := e.worksBeside(t, parent.ID, domain.LaunchOptions{})
+	recovered(e.sched)
+	parksCommit(vms)
+	if err := e.sched.Pause(ctx, child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkHelperAwakeRuns(t, e.sched, parent.ID, sibling.ID)
+	if err := e.sched.Resume(ctx, child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.MoveHelperOut(ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkHelperAwakeRuns(t, e.sched, parent.ID, sibling.ID)
+	if err := e.sched.Kill(ctx, sibling.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for run, want := range map[domain.RunID][]string{
+		parent.ID:  {"none->awake"},
+		child.ID:   {"none->awake", "awake->asleep", "asleep->awake", "awake->none"},
+		sibling.ID: {"none->awake", "awake->none"},
+	} {
+		if got := changes[run]; !slices.Equal(got, want) {
+			t.Errorf("awake changes for %s = %v, want %v", run, got, want)
+		}
+	}
+}
+
+func checkHelperAwakeRuns(t *testing.T, s *Scheduler, want ...domain.RunID) {
+	t.Helper()
+	var got []domain.RunID
+	for _, session := range s.AwakeSessions() {
+		got = append(got, session.Run)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("awake runs = %v, want %v", got, want)
+	}
+}

@@ -192,6 +192,7 @@ func TestASubsessionsTreeIsRemovedOnceItsReportWasRead(t *testing.T) {
 	if !e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
 		t.Fatalf("slot after the time = %+v, want removed", e.slot(t, child.ID))
 	}
+	checkHelperAwakeRuns(t, e.sched, parent.ID)
 	tree := string(child.ID)
 	want := []string{"quiesce", "park " + tree, "thaw", "quiesce", "park " + tree, "copy", "remove"}
 	if got := vms.guest.made()[before:]; !slices.Equal(got, want) {
