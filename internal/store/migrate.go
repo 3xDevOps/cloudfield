@@ -5236,6 +5236,16 @@ CREATE TABLE member_allow_for_now (
 	revision TEXT NOT NULL
 );
 `,
+	// v229: a member can exclude a login at its plan limit, even when
+	// their default login has no row in agent_logins.
+	`
+CREATE TABLE agent_login_limit_opt_outs (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	agent     TEXT NOT NULL,
+	login_id  TEXT NOT NULL,
+	PRIMARY KEY (member_id, agent, login_id)
+) WITHOUT ROWID;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

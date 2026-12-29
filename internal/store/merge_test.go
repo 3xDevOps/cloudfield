@@ -57,6 +57,7 @@ var memberRefs = map[string]bool{
 	"run_children.account_member_id":           true,
 	"child_settings.member_id":                 false,
 	"agent_logins.member_id":                   true,
+	"agent_login_limit_opt_outs.member_id":     true,
 	"schedules.member_id":                      true,
 	"slack_links.member_id":                    true,
 	"audit.member_id":                          false,
