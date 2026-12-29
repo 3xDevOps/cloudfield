@@ -24,9 +24,11 @@ import (
 // never held across network I/O: a dial through an edge can take most of a
 // minute, and every request, Relink and Close would queue behind it.
 type sshBackend struct {
-	mu   sync.Mutex
-	cfg  cli.Config
-	conn *cli.Conn
+	binding        *dictationBinding
+	infoGeneration uint64
+	mu             sync.Mutex
+	cfg            cli.Config
+	conn           *cli.Conn
 	// idle holds conn's control channels whose last call got its answer.
 	// Opening one costs two round trips to the server before the call's own.
 	idle []*protocol.Client
@@ -100,6 +102,7 @@ func (b *sshBackend) Close() error {
 // blocked on it ends.
 func (b *sshBackend) Relink(cfg cli.Config, conn *cli.Conn) {
 	b.mu.Lock()
+	b.infoGeneration++
 	b.cfg = cfg
 	old := b.swap(conn)
 	b.mu.Unlock()
@@ -117,6 +120,7 @@ func (b *sshBackend) swap(conn *cli.Conn) *cli.Conn {
 	}
 	old := b.conn
 	b.conn = conn
+	b.binding = nil
 	b.idle = nil
 	if conn != nil {
 		go b.keepalive(conn)
@@ -225,6 +229,7 @@ func (b *sshBackend) invalidate(conn *cli.Conn) {
 	cached := b.conn == conn
 	if cached {
 		b.conn = nil
+		b.binding = nil
 		b.idle = nil
 	}
 	b.mu.Unlock()
@@ -350,7 +355,7 @@ func (b *sshBackend) keepControl(conn *cli.Conn, client *protocol.Client) {
 // coded so Call does not repeat a call the server may still be running.
 // answered reports that the server's response was read, which leaves the
 // channel open and ready for another call; otherwise it is closed.
-func roundTrip(ctx context.Context, client *protocol.Client, method string, params json.RawMessage) (result json.RawMessage, answered bool, err error) {
+func roundTrip(ctx context.Context, client *protocol.Client, method string, params json.RawMessage, current func() bool) (result json.RawMessage, answered bool, err error) {
 	var callParams any
 	if len(params) > 0 {
 		callParams = params
@@ -361,6 +366,10 @@ func roundTrip(ctx context.Context, client *protocol.Client, method string, para
 	}
 	done := make(chan outcome, 1)
 	go func() {
+		if current != nil && !current() {
+			done <- outcome{err: dictationUnavailable()}
+			return
+		}
 		var result json.RawMessage
 		err := client.Call(method, callParams, &result)
 		done <- outcome{result: result, err: err}
@@ -392,7 +401,7 @@ func roundTrip(ctx context.Context, client *protocol.Client, method string, para
 // failure on one is sent again on a new channel before it counts against
 // the connection. That second send is the call's one replay: when it fails
 // too, the error is final and Call does not send a third.
-func (b *sshBackend) callOnce(ctx context.Context, method string, params json.RawMessage, reuse bool) (json.RawMessage, error) {
+func (b *sshBackend) callOnce(ctx context.Context, method string, params json.RawMessage, reuse bool, generation uint64, binding *dictationBinding) (out json.RawMessage, callErr error) {
 	conn, cfg, err := b.live(ctx)
 	if err != nil {
 		return nil, err
@@ -400,12 +409,25 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 	if perr := checkBinding(method, params, cfg); perr != nil {
 		return nil, perr
 	}
+	if method == protocol.MethodServerInfo {
+		defer func() {
+			if callErr != nil {
+				return
+			}
+			pair := infoSelection(out)
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.conn == conn && generation == b.infoGeneration && pair.server != "" {
+				b.binding = &dictationBinding{conn, pair}
+			}
+		}()
+	}
 	var perr *protocol.Error
 	resent := false
 	if reuse {
 		if client := b.idleControl(conn); client != nil {
 			resent = true
-			result, answered, cerr := roundTrip(ctx, client, method, params)
+			result, answered, cerr := roundTrip(ctx, client, method, params, nil)
 			if answered {
 				b.keepControl(conn, client)
 			}
@@ -425,9 +447,16 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 		b.invalidate(conn)
 		return nil, endToEnd(cfg, err)
 	}
-	result, answered, err := roundTrip(ctx, client, method, params)
+	var current func() bool
+	if binding != nil {
+		current = func() bool { return b.currentBinding(conn, binding) }
+	}
+	result, answered, err := roundTrip(ctx, client, method, params, current)
 	if answered {
 		b.keepControl(conn, client)
+		if current != nil && !current() {
+			return nil, dictationUnavailable()
+		}
 	}
 	if err == nil {
 		return result, nil
@@ -687,21 +716,29 @@ var noReplay = map[string]bool{
 	protocol.MethodKnowledgeRestore:    true,
 }
 
-func localDictationStream(params json.RawMessage) bool {
-	var p struct {
-		Provider string `json:"provider"`
-	}
-	return json.Unmarshal(params, &p) == nil && (p.Provider == "" || p.Provider == protocol.DictationLocal)
-}
-
 // Call redials and retries once on a transport failure, except for methods
 // that may have committed a mutation before the response was lost.
 func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	replaySafe := !strings.HasPrefix(method, "connection.") && !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
-	if method == protocol.MethodDictationStream {
-		replaySafe = replaySafe && localDictationStream(params)
+	var generation uint64
+	var binding *dictationBinding
+	switch method {
+	case protocol.MethodServerInfo:
+		// Invalidate at refresh start, including across transport retries.
+		b.mu.Lock()
+		b.binding = nil
+		b.infoGeneration++
+		generation = b.infoGeneration
+		b.mu.Unlock()
+	case protocol.MethodDictationStream, protocol.MethodDictationTranscribe:
+		var refusal *protocol.Error
+		binding, refusal = b.selectedDictation(params)
+		if refusal != nil {
+			return nil, refusal
+		}
+		replaySafe = replaySafe && binding == nil
 	}
-	result, err := b.callOnce(ctx, method, params, replaySafe && keptReads[method])
+	result, err := b.callOnce(ctx, method, params, replaySafe && keptReads[method], generation, binding)
 	if err == nil {
 		return result, nil
 	}
@@ -713,7 +750,7 @@ func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMes
 		return nil, unreachableError(err)
 	}
 	// The replay is the second send, so it takes no kept channel that could ask for a third.
-	result, err = b.callOnce(ctx, method, params, false)
+	result, err = b.callOnce(ctx, method, params, false, generation, binding)
 	if err == nil {
 		return result, nil
 	}

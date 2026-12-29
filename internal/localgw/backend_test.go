@@ -38,7 +38,7 @@ func TestRoundTripCancelUnblocks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan *protocol.Error, 1)
 	go func() {
-		_, _, err := roundTrip(ctx, client, "server.status", nil)
+		_, _, err := roundTrip(ctx, client, "server.status", nil, nil)
 		var perr *protocol.Error
 		if !errors.As(err, &perr) {
 			t.Errorf("roundTrip error = %v, want *protocol.Error", err)
@@ -217,10 +217,11 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		wantCalls int32
 		wantError bool
 	}{
-		{name: "dictation_stream", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":1,"audio_base64":"AAA="}`, wantCalls: 1, wantError: true},
-		{name: "dictation_final", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":2,"final":true}`, wantCalls: 1, wantError: true},
-		{name: "dictation_cancel", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":2,"cancel":true}`, wantCalls: 1, wantError: true},
-		{name: "dictation_other", method: protocol.MethodDictationStream, params: `{"provider":"other"}`, wantCalls: 1, wantError: true},
+		{name: "dictation_clip", method: protocol.MethodDictationTranscribe, params: `{"provider":"deepgram","expected_server_id":"one","expected_member_id":"sam","terms_version":2,"session":"sample01","audio_base64":"AAA="}`, wantCalls: 1, wantError: true},
+		{name: "dictation_stream", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","expected_server_id":"one","expected_member_id":"sam","terms_version":2,"session":"sample01","seq":1,"audio_base64":"AAA="}`, wantCalls: 1, wantError: true},
+		{name: "dictation_final", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","expected_server_id":"one","expected_member_id":"sam","terms_version":2,"session":"sample01","seq":2,"final":true}`, wantCalls: 1, wantError: true},
+		{name: "dictation_cancel", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","expected_server_id":"one","expected_member_id":"sam","terms_version":2,"session":"sample01","seq":2,"cancel":true}`, wantCalls: 1, wantError: true},
+		{name: "dictation_other", method: protocol.MethodDictationStream, params: `{"provider":"other","expected_server_id":"one","expected_member_id":"sam","terms_version":2}`, wantCalls: 1, wantError: true},
 		{name: "dictation_local", method: protocol.MethodDictationStream, params: `{"provider":"local","session":"sample01","seq":1}`, wantCalls: 2},
 		{name: "dictation_default", method: protocol.MethodDictationStream, params: `{"session":"sample01","seq":1}`, wantCalls: 2},
 		{name: "knowledge_write_no_replay", method: protocol.MethodKnowledgeWrite, wantCalls: 1, wantError: true},
@@ -269,7 +270,8 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "run_list_reconnects", method: protocol.MethodRunList, wantCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b, calls, connections := backendWithLostFirstResponse(t)
+			hosted := tc.wantError && (tc.method == protocol.MethodDictationStream || tc.method == protocol.MethodDictationTranscribe)
+			b, calls, connections := controlWithInfo(t, func(n int32, _ protocol.Request) bool { return n != 1 }, hosted)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 
@@ -279,6 +281,9 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 			}
 			if tc.method == protocol.MethodGitHubOAuthStart || tc.method == protocol.MethodGitHubOAuthCancel {
 				params = json.RawMessage(`{"gateway_link":` + strconv.Quote(linkKey(b.(*sshBackend).cfg)) + `}`)
+			}
+			if hosted {
+				refreshDictation(t, b)
 			}
 			result, perr := b.Call(ctx, tc.method, params)
 			if tc.wantError {
@@ -297,6 +302,9 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 
 			// A new explicit call can recover, even for an import. Ordinary
 			// calls already recovered and should reuse the healthy connection.
+			if hosted {
+				refreshDictation(t, b)
+			}
 			if _, perr := b.Call(ctx, tc.method, params); perr != nil {
 				t.Fatalf("next explicit request did not recover: %v", perr)
 			}
@@ -318,10 +326,10 @@ func backendWithLostFirstResponse(t *testing.T) (Backend, *atomic.Int32, *atomic
 }
 
 func TestHostedStreamCancel(t *testing.T) {
-	const chunk = `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":1,"audio_base64":"AAA=","more":true}`
-	const cancel = `{"provider":"deepgram","terms_version":2,"session":"sample01","seq":2,"cancel":true}`
+	const chunk = `{"provider":"deepgram","expected_server_id":"one","expected_member_id":"sam","terms_version":2,"session":"sample01","seq":1,"audio_base64":"AAA=","more":true}`
+	const cancel = `{"provider":"deepgram","expected_server_id":"one","expected_member_id":"sam","terms_version":2,"session":"sample01","seq":2,"cancel":true}`
 	held, release := make(chan struct{}), make(chan struct{})
-	b, calls, connections := backendWithControl(t, func(n int32, r protocol.Request) bool {
+	b, calls, connections := controlWithInfo(t, func(n int32, r protocol.Request) bool {
 		if r.Method != protocol.MethodDictationStream {
 			return false
 		}
@@ -341,7 +349,8 @@ func TestHostedStreamCancel(t *testing.T) {
 			return string(r.Params) == cancel
 		}
 		return false
-	})
+	}, true)
+	refreshDictation(t, b)
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
@@ -385,6 +394,29 @@ func TestHostedStreamCancel(t *testing.T) {
 }
 
 func backendWithControl(t *testing.T, reply func(int32, protocol.Request) bool) (Backend, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	return controlWithInfo(t, reply, false)
+}
+
+const sampleInfo = `{"dictation_server_id":"one","member":{"id":"sam"},"dictation_terms_version":2}`
+
+func refreshDictation(t *testing.T, b Backend) {
+	t.Helper()
+	if _, err := b.Call(t.Context(), protocol.MethodServerInfo, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func controlWithInfo(t *testing.T, reply func(int32, protocol.Request) bool, info bool) (Backend, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	var refresh func() string
+	if info {
+		refresh = func() string { return sampleInfo }
+	}
+	return controlWithRefresh(t, reply, refresh)
+}
+
+func controlWithRefresh(t *testing.T, reply func(int32, protocol.Request) bool, refresh func() string) (Backend, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	home := testhome.Isolate(t)
 	signer, err := ssh.NewSignerFromKey(testhome.Ed25519Key(t))
@@ -439,11 +471,14 @@ func backendWithControl(t *testing.T, reply func(int32, protocol.Request) bool) 
 							if err := json.NewDecoder(channel).Decode(&rpc); err != nil {
 								return
 							}
-							if !reply(calls.Add(1), rpc) {
+							result := json.RawMessage(`{}`)
+							if refresh != nil && rpc.Method == protocol.MethodServerInfo {
+								result = json.RawMessage(refresh())
+							} else if !reply(calls.Add(1), rpc) {
 								return
 							}
 							_ = json.NewEncoder(channel).Encode(protocol.Response{
-								JSONRPC: "2.0", ID: rpc.ID, Result: json.RawMessage(`{}`),
+								JSONRPC: "2.0", ID: rpc.ID, Result: result,
 							})
 							return
 						}
@@ -565,5 +600,115 @@ func TestEdgeRefusalCarriesItsKind(t *testing.T) {
 	writeWSJSON(t, conn, protocol.SubscribeRequest{})
 	if ack := readWSJSON[protocol.SubscribeResponse](t, conn); ack.Code != protocol.CodeUnavailable || string(ack.Data) != want {
 		t.Fatalf("ack = %+v, want code %d and data %s", ack, protocol.CodeUnavailable, want)
+	}
+}
+
+const sampleClip = `{"provider":"deepgram","terms_version":2,"expected_server_id":"one","expected_member_id":"sam","session":"sample01","audio_base64":"AAA="}`
+
+func TestDictationSelection(t *testing.T) {
+	b, calls, _ := controlWithInfo(t, func(int32, protocol.Request) bool { return true }, true)
+	reject := func(raw string) {
+		t.Helper()
+		if out, err := b.Call(t.Context(), protocol.MethodDictationTranscribe, json.RawMessage(raw)); err == nil || out != nil {
+			t.Fatal("unexpected clip result")
+		}
+	}
+	reject(sampleClip)
+	refreshDictation(t, b)
+	for _, change := range [][2]string{
+		{"one", "two"}, {"sam", "Sam"}, {"sam", ""}, {"one", ""},
+		{"expected_member_id", "Expected_member_id"}, {"expected_server_id", "expected_ſerver_id"},
+		{"expected_member_id", "member"}, {"expected_server_id", "server"},
+		{"terms_version", "version"}, {":2", ":1"},
+		{`"provider"`, `"provider":"local","provider"`},
+		{`"provider"`, `"Provider":"deepgram","provider"`},
+		{`"sam"`, `"sam","expected_member_id":"sam"`},
+	} {
+		reject(strings.Replace(sampleClip, change[0], change[1], 1))
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unexpected clip delivery")
+	}
+	ssh := b.(*sshBackend)
+	ssh.Relink(ssh.cfg, nil)
+	reject(sampleClip)
+	if calls.Load() != 0 {
+		t.Fatal("clip delivered before refresh")
+	}
+	refreshDictation(t, b)
+	if _, err := b.Call(t.Context(), protocol.MethodDictationTranscribe, json.RawMessage(sampleClip)); err != nil || calls.Load() != 1 {
+		t.Fatal("expected one clip")
+	}
+}
+
+func TestDictationRefreshOrder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	held, release := make(chan struct{}), make(chan struct{})
+	var refreshes atomic.Int32
+	b, calls, _ := controlWithRefresh(t, func(int32, protocol.Request) bool { return true }, func() string {
+		switch refreshes.Add(1) {
+		case 2:
+			close(held)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		case 3:
+			return `{}`
+		}
+		return sampleInfo
+	})
+	refreshDictation(t, b)
+	done := make(chan *protocol.Error, 1)
+	go func() { _, err := b.Call(ctx, protocol.MethodServerInfo, nil); done <- err }()
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal("refresh did not arrive")
+	}
+	reject := func() {
+		t.Helper()
+		if _, err := b.Call(ctx, protocol.MethodDictationTranscribe, json.RawMessage(sampleClip)); err == nil || calls.Load() != 0 {
+			t.Fatal("unexpected delivery during refresh")
+		}
+	}
+	reject()
+	refreshDictation(t, b)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	reject()
+}
+
+func TestDictationPendingReply(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	held, release := make(chan struct{}), make(chan struct{})
+	b, _, _ := controlWithInfo(t, func(int32, protocol.Request) bool {
+		close(held)
+		select {
+		case <-release:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}, true)
+	refreshDictation(t, b)
+	done := make(chan bool, 1)
+	go func() {
+		out, err := b.Call(ctx, protocol.MethodDictationTranscribe, json.RawMessage(sampleClip))
+		done <- out == nil && err != nil
+	}()
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal("clip did not arrive")
+	}
+	refreshDictation(t, b)
+	close(release)
+	if !<-done || ctx.Err() != nil {
+		t.Fatal("expected pending reply to be withheld")
 	}
 }

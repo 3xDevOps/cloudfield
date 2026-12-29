@@ -131,10 +131,11 @@ func New(cfg Config) (*Gateway, error) {
 	core, err := webgate.New(webgate.Config{
 		Authorize: g.authorize,
 		Capabilities: protocol.GatewayCapabilities{
-			Gateway:   "local",
-			WS:        ws,
-			Local:     g.verbs,
-			FreshPort: cfg.Port == 0,
+			DictationBinding: true,
+			Gateway:          "local",
+			WS:               ws,
+			Local:            g.verbs,
+			FreshPort:        cfg.Port == 0,
 		},
 		Static: cfg.Static,
 	})
