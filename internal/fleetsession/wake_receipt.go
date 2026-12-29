@@ -34,13 +34,14 @@ func (r WakeReceipt) Abandoned() wakepool.Abandoned {
 }
 
 // AbandonWake commits the receipt and the end of the wait together.
-// Only the call that ends a wait returns true. A retry after an answer
-// was lost can read the same observation with WakeReceipts.
-func (a *Accounts) AbandonWake(h wakepool.Hold, reason WakeEnd, now time.Time) (WakeReceipt, bool, error) {
+// The key must match the original Ask. Only the call that ends a wait
+// returns true. After a lost answer, WakeReceipts returns the same
+// observation until it is acknowledged.
+func (a *Accounts) AbandonWake(h wakepool.Hold, key string, reason WakeEnd, now time.Time) (WakeReceipt, bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	e := a.open(h)
-	if e == nil || e.Kind != wakepool.Wake || e.State != stateWaiting {
+	if e == nil || e.Key != key || e.Kind != wakepool.Wake || e.State != stateWaiting {
 		return WakeReceipt{}, false, nil
 	}
 	if reason != WakeCancelled && reason != WakeDropped || e.Requested.IsZero() || now.IsZero() {

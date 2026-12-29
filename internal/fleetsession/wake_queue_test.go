@@ -122,7 +122,7 @@ func TestAbandonWakeAcrossRestart(t *testing.T) {
 		t.Fatal(got)
 	}
 	a.parts.Path = t.TempDir()
-	if _, ok, err := a.AbandonWake(holds[2], WakeCancelled, queued.Add(30*time.Second)); err == nil || ok {
+	if _, ok, err := a.AbandonWake(holds[2], "wake", WakeCancelled, queued.Add(30*time.Second)); err == nil || ok {
 		t.Fatal("failed save reported abandonment", ok, err)
 	}
 	if len(a.pool.Waiting()) != 3 || len(a.WakeReceipts(accountTeamA)) != 0 {
@@ -141,7 +141,7 @@ func TestAbandonWakeAcrossRestart(t *testing.T) {
 		{2, WakeCancelled, 30 * time.Second},
 	} {
 		h, now := holds[tc.i], queued.Add(tc.wait)
-		got, ok, err := a.AbandonWake(h, tc.reason, now)
+		got, ok, err := a.AbandonWake(h, "wake", tc.reason, now)
 		if err != nil || ok != (tc.i >= 2) {
 			t.Fatal(got, ok, err)
 		}
@@ -152,7 +152,7 @@ func TestAbandonWakeAcrossRestart(t *testing.T) {
 			want = append(want, got)
 		}
 		a = b.open()
-		if _, ok, err := a.AbandonWake(h, WakeCancelled, now.Add(time.Hour)); err != nil || ok {
+		if _, ok, err := a.AbandonWake(h, "wake", WakeCancelled, now.Add(time.Hour)); err != nil || ok {
 			t.Fatal(ok, err)
 		}
 		if pending := a.WakeReceipts(accountTeamA); !slices.Equal(pending, want) || len(a.WakeReceipts(accountTeamB)) != 0 {
@@ -238,7 +238,7 @@ func TestWakeQueueConcurrentLastFloor(t *testing.T) {
 		got, err := a.Begin(ask)
 		results <- result{got, err}
 	}()
-	_, cancelled, err := a.AbandonWake(waiting, WakeCancelled, now)
+	_, cancelled, err := a.AbandonWake(waiting, "wake", WakeCancelled, now)
 	r := <-results
 	if err != nil || cancelled != errors.Is(r.err, wakepool.ErrStale) || cancelled == r.answer.Measured || !cancelled && r.err != nil {
 		t.Fatal(cancelled, err, r)
@@ -247,7 +247,7 @@ func TestWakeQueueConcurrentLastFloor(t *testing.T) {
 	if pending := a.WakeReceipts(accountTeamA); (len(pending) == 1) != cancelled || len(pending) > 1 {
 		t.Fatal(pending, cancelled)
 	}
-	if _, ok, err := a.AbandonWake(waiting, WakeDropped, now); err != nil || ok {
+	if _, ok, err := a.AbandonWake(waiting, ask.Key, WakeDropped, now); err != nil || ok {
 		t.Fatal(ok, err)
 	}
 }
@@ -274,7 +274,7 @@ func TestWakeQueueOlderSleeperAcrossRestart(t *testing.T) {
 	}
 	older := pending.Hold
 	older.Generation = 1
-	if _, ok, err := a.AbandonWake(older, WakeCancelled, ask.Now.Add(time.Second)); err != nil || ok {
+	if _, ok, err := a.AbandonWake(older, ask.Key, WakeCancelled, ask.Now.Add(time.Second)); err != nil || ok {
 		t.Fatal(ok, err)
 	}
 	if err := a.Failed(lead.Hold); err != nil {
@@ -311,10 +311,10 @@ func TestWakeQueueReceiptsSurviveReplacement(t *testing.T) {
 		if err != nil || got.Admitted {
 			t.Fatal(got, err)
 		}
-		if _, ok, err := a.AbandonWake(got.Hold, "", ask.Now); err == nil || ok {
+		if _, ok, err := a.AbandonWake(got.Hold, ask.Key, "", ask.Now); err == nil || ok {
 			t.Fatal("missing decision", ok, err)
 		}
-		r, ok, err := a.AbandonWake(got.Hold, WakeCancelled, ask.Now.Add(time.Second))
+		r, ok, err := a.AbandonWake(got.Hold, ask.Key, WakeCancelled, ask.Now.Add(time.Second))
 		if err != nil || !ok || r.Key != key {
 			t.Fatal(r, ok, err)
 		}
@@ -328,7 +328,7 @@ func TestWakeQueueReceiptsSurviveReplacement(t *testing.T) {
 	if err != nil || got.Admitted {
 		t.Fatal(got, err)
 	}
-	if _, ok, err := a.AbandonWake(got.Hold, WakeDropped, ask.Now); err == nil || ok {
+	if _, ok, err := a.AbandonWake(got.Hold, ask.Key, WakeDropped, ask.Now); err == nil || ok {
 		t.Fatal("missing queue time", ok, err)
 	}
 	b.has(busy)

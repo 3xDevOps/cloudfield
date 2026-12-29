@@ -1,0 +1,19 @@
+{
+  "call": {
+    "op_id": "resume-1",
+    "run_id": "shared",
+    "generation": 1,
+    "op": "resume"
+  },
+  "queue": {
+    "version": 1,
+    "asked_at": "2026-01-01T12:00:00Z",
+    "unattended": true
+  },
+  "end": {
+    "version": 1,
+    "attempt": 1,
+    "reason": "cancelled",
+    "ended_at": "2026-01-01T12:00:30Z"
+  }
+}
