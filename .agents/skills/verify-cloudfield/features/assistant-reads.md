@@ -27,7 +27,7 @@ Preconditions:
 - **Session options.** `options` replies `options: <JSON>`, the `_meta` of the `session/new`, `session/resume` or `session/load` that opened the session: the options the server sent the agent.
 - **A prompt the server writes.** A prompt with no line of its own runs the lines of the first entry of `acp-mock-script.json` beside the `acp-mock` binary whose `match` it contains: `[{"match":"<text>","lines":["call ...","wait"]}]`. The file is read when the adapter starts, so a change applies when another adapter starts. With no file, or no entry that matches, the prompt gets the mock's usual replies (README.md, "The mock agent").
 - **A card.** A call whose method needs the member's approval waits until its card is approved or declined in the dashboard, then replies with the result or refusal. Cancellation or expiry can also end the wait.
-- **Proof.** The reply text is in the Assistant panel and in `assistant.history`. Check the bridge call title `mcp__cloudfield__<tool>`, replacing `<tool>` with the name from the prompt.
+- **Proof.** Compare the reply in the Assistant panel with `assistant.history`. For `call`, look in history for the title `mcp__cloudfield__<tool>`. Replace `<tool>` with the tool name from the prompt.
 
 ## Gotchas
 
@@ -35,4 +35,4 @@ Preconditions:
 - Every turn ends by stopping the adapter, and the next one resumes the conversation in a new process. The scripted Assistant starts the bridge again on `session/new`, `session/resume` and `session/load`, so a tool call works in every turn.
 - `raw` dials the socket named after `--socket` in the bridge's arguments, or `assistant.sock` in `coordtransport.AssistantMountDir` when the argument is absent.
 - Side questions (`claude-agent-acp --cli`) are not served by this setup: only `acp-mock` is copied into the install.
-- No instance proof supplied: the bridge, socket and reply format are covered by `go test ./internal/acphost/acpmock/` (`TestScriptedAssistant*`), and the switch by `TestFakeAssistantNeedsTheTestVariable` in `internal/scheduler`.
+- Run `go test ./internal/acphost/acpmock/` to check the bridge, socket and reply format. In `internal/scheduler`, `TestFakeAssistantNeedsTheTestVariable` checks when the scripted Assistant runs.
