@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -17,6 +19,8 @@ import (
 var errManifest = errors.New("invalid frozen session manifest")
 
 type Scope struct {
+	CodexHome                               string `json:",omitempty"`
+	CodexVM                                 bool   `json:",omitempty"`
 	Run                                     domain.RunID
 	Team, Worker                            string
 	ControllerRevision, Attempt, Generation int64
@@ -52,8 +56,27 @@ func (s Scope) supported() bool {
 			return false
 		}
 	}
+	switch s.Adapter {
+	case "pi":
+		if s.Schema != 3 {
+			return false
+		}
+	case "claude":
+		if s.Schema != 1 {
+			return false
+		}
+	case "codex":
+		if s.Schema != 5 || !path.IsAbs(s.CodexHome) || path.Clean(s.CodexHome) != s.CodexHome || !utf8.ValidString(s.CodexHome) || strings.ContainsRune(s.CodexHome, 0) {
+			return false
+		}
+	default:
+		return false
+	}
+	if s.Adapter != "codex" && (s.CodexHome != "" || s.CodexVM) {
+		return false
+	}
 	return s.ControllerRevision > 0 && s.Attempt > 0 && s.Generation > 0 &&
-		s.Image != (artifact.Digest{}) && s.Adapter == "pi" && s.Schema == 3 &&
+		s.Image != (artifact.Digest{}) &&
 		(s.Mode == "tui" || s.Mode == "acp" && s.ACPHistory != (artifact.Digest{}))
 }
 
@@ -63,20 +86,44 @@ func Capture(home *os.Root, s Scope) (Frozen, artifact.Digest, error) {
 	if !s.supported() {
 		return Frozen{}, artifact.Digest{}, errManifest
 	}
-	h, err := CapturePi(home, s.NativeID, s.CWD)
+	files := map[string][]byte{}
+	switch s.Adapter {
+	case "claude":
+		h, err := CaptureClaude(home, s.NativeID, s.CWD)
+		if err != nil {
+			return Frozen{}, artifact.Digest{}, err
+		}
+		files = h
+	case "codex":
+		data, err := (Codex{s.NativeID, s.CWD, s.CodexHome, s.CodexVM}).Capture(home)
+		if err != nil {
+			return Frozen{}, artifact.Digest{}, err
+		}
+		files["threads.json"] = data
+	case "pi":
+		h, err := CapturePi(home, s.NativeID, s.CWD)
+		if err != nil {
+			return Frozen{}, artifact.Digest{}, err
+		}
+		dir, err := piDir(s.NativeID, s.CWD)
+		if err != nil {
+			return Frozen{}, artifact.Digest{}, err
+		}
+		files[path.Join(dir, h.Name)] = h.Data
+	}
+	m := Manifest{Version: 1, Scope: s}
+	objects := make(map[artifact.Digest][]byte)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		data := files[name]
+		d := artifact.Digest(sha256.Sum256(data))
+		objects[d] = data
+		m.Files = append(m.Files, File{name, int64(len(data)), d})
+	}
+	record, err := json.Marshal(m)
 	if err != nil {
 		return Frozen{}, artifact.Digest{}, err
 	}
-	dir, err := piDir(s.NativeID, s.CWD)
-	if err != nil {
-		return Frozen{}, artifact.Digest{}, err
-	}
-	d := artifact.Digest(sha256.Sum256(h.Data))
-	record, err := json.Marshal(Manifest{Version: 1, Scope: s, Files: []File{{Path: path.Join(dir, h.Name), Size: int64(len(h.Data)), Digest: d}}})
-	if err != nil {
-		return Frozen{}, artifact.Digest{}, err
-	}
-	return Frozen{record, map[artifact.Digest][]byte{d: h.Data}}, sha256.Sum256(record), nil
+	return Frozen{record, objects}, sha256.Sum256(record), nil
 }
 
 // Restore requires the scope and digest from trusted controller state and a fresh private home.
@@ -86,22 +133,43 @@ func (f Frozen) Restore(home *os.Root, want Scope, pin artifact.Digest) error {
 		return errManifest
 	}
 	var m Manifest
-	if json.Unmarshal(f.Record, &m) != nil || m.Version != 1 || m.Scope != want || len(m.Files) != 1 || len(f.Objects) != 1 {
+	if json.Unmarshal(f.Record, &m) != nil || m.Version != 1 || m.Scope != want || len(m.Files) == 0 || len(m.Files) > 1024 || want.Adapter != "claude" && len(m.Files) != 1 {
 		return errManifest
 	}
 	canonical, err := json.Marshal(m)
 	if err != nil || !bytes.Equal(canonical, f.Record) {
 		return errManifest
 	}
+	files := ClaudeHistory{}
+	used := map[artifact.Digest]bool{}
+	prev := ""
+	for _, file := range m.Files {
+		data, ok := f.Objects[file.Digest]
+		if !ok || file.Path <= prev || int64(len(data)) != file.Size || sha256.Sum256(data) != file.Digest {
+			return errManifest
+		}
+		files[file.Path] = data
+		used[file.Digest] = true
+		prev = file.Path
+	}
+	if len(used) != len(f.Objects) {
+		return errManifest
+	}
 	file := m.Files[0]
-	dir, err := piDir(want.NativeID, want.CWD)
-	if err != nil || file.Path != path.Join(dir, path.Base(file.Path)) {
-		return errManifest
+	switch want.Adapter {
+	case "claude":
+		return files.RestoreClaude(home, want.NativeID, want.CWD, files.Digest())
+	case "codex":
+		if file.Path != "threads.json" {
+			return errManifest
+		}
+		return (Codex{want.NativeID, want.CWD, want.CodexHome, want.CodexVM}).Restore(home, files[file.Path], file.Digest)
+	case "pi":
+		dir, err := piDir(want.NativeID, want.CWD)
+		if err != nil || file.Path != path.Join(dir, path.Base(file.Path)) {
+			return errManifest
+		}
+		return (PiHistory{Name: path.Base(file.Path), Data: files[file.Path]}).RestorePi(home, want.NativeID, want.CWD, file.Digest)
 	}
-	data, ok := f.Objects[file.Digest]
-	if !ok || int64(len(data)) != file.Size || file.Size > maxHistory {
-		return errManifest
-	}
-	h := PiHistory{Name: path.Base(file.Path), Data: data}
-	return h.RestorePi(home, want.NativeID, want.CWD, file.Digest)
+	return errManifest
 }

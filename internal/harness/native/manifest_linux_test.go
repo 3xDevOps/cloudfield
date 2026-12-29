@@ -89,3 +89,54 @@ func TestFrozenPi(t *testing.T) {
 		t.Fatal("wrote before validation")
 	}
 }
+
+func checkFrozen(t *testing.T, src *os.Root, s Scope) (Frozen, artifact.Digest) {
+	t.Helper()
+	frozen, pin, err := Capture(src, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Scope){
+		func(x *Scope) { x.Schema++ }, func(x *Scope) { x.Mode = "unknown" }, func(x *Scope) { x.ACPHistory = artifact.Digest{} },
+	} {
+		bad := s
+		change(&bad)
+		if _, _, err := Capture(src, bad); err == nil {
+			t.Fatal("accepted unsupported scope")
+		}
+	}
+	dst := home(t)
+	for d, data := range frozen.Objects {
+		delete(frozen.Objects, d)
+		if frozen.Restore(dst, s, pin) == nil {
+			t.Fatal("accepted missing object")
+		}
+		bad := append([]byte(nil), data...)
+		if len(bad) > 0 {
+			bad[0] ^= 1
+		} else {
+			bad = []byte{1}
+		}
+		frozen.Objects[d] = bad
+		if frozen.Restore(dst, s, pin) == nil {
+			t.Fatal("accepted altered object")
+		}
+		frozen.Objects[d] = data
+	}
+	var m Manifest
+	if err := json.Unmarshal(frozen.Record, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Files) > 1 {
+		m.Files[0], m.Files[1] = m.Files[1], m.Files[0]
+		bad := frozen
+		bad.Record, err = json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad.Restore(dst, s, sha256.Sum256(bad.Record)) == nil {
+			t.Fatal("accepted unsorted manifest")
+		}
+	}
+	return frozen, pin
+}
