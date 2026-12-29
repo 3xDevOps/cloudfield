@@ -113,8 +113,8 @@ type Config struct {
 	// DenyReason completes "<tool> is refused: ", the notice a refusal of
 	// a DenyTools tool writes into the conversation.
 	DenyReason string
-	// SystemPrompt is sent as _meta.systemPrompt.append when the session is
-	// created or restored, for an agent that reads it.
+	// SystemPrompt appends instructions on creation and restore, using
+	// _meta.systemPrompt.append if the agent lacks ACP systemPrompt support.
 	SystemPrompt string
 	// ClaudeCode marks Claude's adapter: the session asks it for Claude
 	// Code's background task frames, and takes agent output that arrives
@@ -567,7 +567,6 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.conn.childUpdates = cfg.ChildUpdates
 	s.conn.questionRefusal = cfg.QuestionRefusal
 	s.conn.w.written = cfg.OnPromptWritten
-	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
 		open = func(context.Context) error {
@@ -617,14 +616,17 @@ func (s *Session) open(ctx context.Context) error {
 	return s.openConversation(ctx)
 }
 
-// setSessionMeta sets the _meta the conversation is created or restored with.
-func (s *Session) setSessionMeta() {
-	s.conn.sessionMeta = nil
-	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode || s.cfg.ClaudeOptions != nil {
-		s.conn.sessionMeta = map[string]any{}
+func (s *Session) sessionRequest() sessionRequest {
+	req := sessionRequest{NewSessionRequest: acp.NewSessionRequest{Cwd: s.cfg.Cwd, McpServers: nonNil(s.cfg.MCPServers)}}
+	if prompt := s.cfg.SystemPrompt; prompt != "" {
+		if s.conn.info.SystemPrompt {
+			req.SystemPrompt = map[string]any{"mode": "append", "content": []acp.ContentBlock{acp.TextBlock(prompt)}}
+		} else {
+			req.Meta = map[string]any{"systemPrompt": map[string]any{"append": prompt}}
+		}
 	}
-	if s.cfg.SystemPrompt != "" {
-		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
+	if !s.cfg.ClaudeCode && s.cfg.ClaudeOptions == nil {
+		return req
 	}
 	claude := map[string]any{}
 	options := maps.Clone(s.cfg.ClaudeOptions)
@@ -640,9 +642,11 @@ func (s *Session) setSessionMeta() {
 	if options != nil {
 		claude["options"] = options
 	}
-	if len(claude) > 0 {
-		s.conn.sessionMeta["claudeCode"] = claude
+	if req.Meta == nil {
+		req.Meta = map[string]any{}
 	}
+	req.Meta["claudeCode"] = claude
+	return req
 }
 
 // Open opens the conversation of a session Start held back with Config.Hold,
@@ -651,7 +655,6 @@ func (s *Session) setSessionMeta() {
 // session meanwhile.
 func (s *Session) Open(ctx context.Context, systemPrompt string, mcp []acp.McpServer, onPart func(name string)) error {
 	s.cfg.SystemPrompt, s.cfg.MCPServers, s.cfg.OnPart = systemPrompt, mcp, onPart
-	s.setSessionMeta()
 	s.mu.Lock()
 	s.openedAt = time.Now()
 	s.mu.Unlock()
@@ -661,16 +664,18 @@ func (s *Session) Open(ctx context.Context, systemPrompt string, mcp []acp.McpSe
 func (s *Session) openConversation(ctx context.Context) error {
 	var err error
 	info := s.conn.Info()
+	req := s.sessionRequest()
 	var res sessionResult
 	var restoreErr error
 	if id := s.cfg.SessionID; id != "" {
+		req.SessionID = id
 		restoreErr = errors.New("acphost: the agent supports neither session/resume nor session/load")
 		if info.Resume {
-			res, restoreErr = s.conn.resumeSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			res, restoreErr = s.conn.resumeSession(ctx, req)
 			s.part("session_resume")
 		}
 		if restoreErr != nil && info.LoadSession {
-			res, restoreErr = s.conn.loadSession(ctx, id, s.cfg.Cwd, s.cfg.MCPServers)
+			res, restoreErr = s.conn.loadSession(ctx, req)
 			s.part("session_load")
 		}
 		if restoreErr != nil && (info.Resume || info.LoadSession) && !s.cfg.ReplaceLost {
@@ -678,7 +683,8 @@ func (s *Session) openConversation(ctx context.Context) error {
 		}
 	}
 	if s.cfg.SessionID == "" || restoreErr != nil {
-		res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers)
+		req.SessionID = ""
+		res, err = s.conn.newSession(ctx, req)
 		s.part("session_new")
 		if err != nil {
 			return errors.Join(restoreErr, err)

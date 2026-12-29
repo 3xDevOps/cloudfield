@@ -3,14 +3,79 @@ package acphost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	acp "github.com/coder/acp-go-sdk"
 )
+
+func TestSessionSystemPromptNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		name, capability, prompt string
+		supported, held          bool
+	}{
+		{"new", `{}`, "rules", true, false},
+		{"held restore", `{"mode":{"override":{}}}`, "rules", true, true},
+		{"no instructions", `{}`, "", true, false},
+		{"null", `null`, "rules", false, false},
+		{"false", `false`, "rules", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fix := loadFixture(t, "claude")
+			fix.Initialize = json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{},"systemPrompt":` + tc.capability + `}}}`)
+			m := newMockAgent(t, fix)
+			cfg := Config{SystemPrompt: tc.prompt}
+			methods := []string{acp.AgentMethodSessionNew}
+			if tc.held {
+				cfg.Hold, cfg.Initialized, cfg.SystemPrompt = true, fix.Initialize, "stale"
+				cfg.SessionID, cfg.ReplaceLost, cfg.ClaudeCode = "recorded", true, true
+				m.resume = func() *acp.RequestError { return &acp.RequestError{Code: -32603, Message: "lost"} }
+				m.load = m.resume
+				methods = append(methods, acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad)
+			}
+			s, _ := startMock(t, m, cfg)
+			if s.Info().SystemPrompt != tc.supported {
+				t.Fatalf("systemPrompt %s: support = %v", tc.capability, s.Info().SystemPrompt)
+			}
+			if tc.held {
+				if err := s.Open(t.Context(), tc.prompt, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, method := range methods {
+				m.mu.Lock()
+				raw := m.received[method]
+				m.mu.Unlock()
+				var params map[string]any
+				if err := json.Unmarshal(raw, &params); err != nil {
+					t.Fatalf("%s params %q: %v", method, raw, err)
+				}
+				meta, _ := params["_meta"].(map[string]any)
+				if tc.held && (meta["claudeCode"] == nil || (method != acp.AgentMethodSessionNew) != (params["sessionId"] == "recorded")) {
+					t.Fatalf("%s lost metadata or sent the wrong sessionId: %s", method, raw)
+				}
+				prompt, sent := params["systemPrompt"]
+				legacy, appended := meta["systemPrompt"]
+				if sent != (tc.supported && tc.prompt != "") || appended != (!tc.supported && tc.prompt != "") {
+					t.Fatalf("%s sent instructions in the wrong place: %s", method, raw)
+				}
+				if sent && !reflect.DeepEqual(prompt, map[string]any{
+					"mode": "append", "content": []any{map[string]any{"type": "text", "text": tc.prompt}},
+				}) {
+					t.Fatalf("%s systemPrompt = %v", method, prompt)
+				}
+				if appended && !reflect.DeepEqual(legacy, map[string]any{"append": tc.prompt}) {
+					t.Fatalf("%s _meta.systemPrompt = %v", method, legacy)
+				}
+			}
+		})
+	}
+}
 
 func TestAnOpenWithARecordedConversationNeverStartsANewOne(t *testing.T) {
 	for _, tc := range []struct {

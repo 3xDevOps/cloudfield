@@ -30,7 +30,10 @@ func openedPrompts(t *testing.T, rt *acpRuntime) []string {
 			var request struct {
 				Method string `json:"method"`
 				Params struct {
-					Meta map[string]any `json:"_meta"`
+					Meta         map[string]any `json:"_meta"`
+					SystemPrompt struct {
+						Content []acp.ContentBlock `json:"content"`
+					} `json:"systemPrompt"`
 				} `json:"params"`
 			}
 			if err := json.Unmarshal(line, &request); err != nil {
@@ -40,11 +43,46 @@ func openedPrompts(t *testing.T, rt *acpRuntime) []string {
 			case acp.AgentMethodSessionNew, acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
 				system, _ := request.Params.Meta["systemPrompt"].(map[string]any)
 				text, _ := system["append"].(string)
-				got = append(got, text)
+				got = append(got, text+strings.Join(textOf(request.Params.SystemPrompt.Content), ""))
 			}
 		}
 	}
 	return got
+}
+
+func TestEnhancedNegotiatedInstructions(t *testing.T) {
+	for _, task := range []string{"", "say pong"} {
+		t.Run("task="+task, func(t *testing.T) {
+			h := &hookedMemory{}
+			e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
+			withCoordination(t, e)
+			seed := seedKnowledge(t, e, h.Service, true)
+			rt.fixture.Initialize = json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"systemPrompt":{},"resume":{}}}}`)
+			run := e.launchACP(t, task)
+			if task == "" {
+				if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitItems(t, e.sched, run.ID, "the first turn", turnEnded("end_turn", 1))
+			wire := &rt.all()[0].wire
+			if got := wire.prompts(t); len(got) != 1 || !slices.Equal(textOf(got[0]), []string{"say pong"}) {
+				t.Fatalf("the user prompt carried extra instructions: %+v", got)
+			}
+			d := latestDelivery(t, e, run.ID)
+			if d.Channel != channelSystemPrompt || d.File != store.KnowledgeFileWritten || d.FirstMessage == store.KnowledgeFirstMessageWaiting {
+				t.Fatalf("negotiated delivery: %+v", d)
+			}
+			addRule(t, e, h.Service)
+			if err := e.sched.acp.openRestored(t.Context(), e.entry(run.ID), openSwitch); err != nil {
+				t.Fatal(err)
+			}
+			got := openedPrompts(t, rt)
+			if len(got) != 2 || !strings.Contains(got[0], seed.ruleText) || !strings.Contains(got[1], "Never push to main.") {
+				t.Fatalf("want current instructions on both opens, got %q", got)
+			}
+		})
+	}
 }
 
 // recover closes the scheduler and recovers the session in a new one,

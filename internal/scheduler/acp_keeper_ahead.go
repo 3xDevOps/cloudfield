@@ -82,6 +82,7 @@ type keeperAhead struct {
 	// err is what an open returns for; startErr is startKept's, after which
 	// an open runs the adapter without a keeper.
 	err, startErr error
+	command, env  []string
 	exec, bridge  runtime.ManagedExec
 	keeper        *acpkeeper.Client
 }
@@ -113,7 +114,15 @@ func (d *acpDriver) startKeeperAhead(ctx context.Context, entry *supervised, cid
 			k.err = err
 			return
 		}
-		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, nil)
+		env, err := d.adapterLaunch(ctx, entry, a, false)
+		if err != nil {
+			k.err = err
+			return
+		}
+		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, env)
+		if k.startErr != nil {
+			k.command, k.env = a.command, env
+		}
 	}()
 }
 

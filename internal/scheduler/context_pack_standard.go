@@ -255,7 +255,10 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 	if err = s.removeContextLocked(run.ID); err != nil {
 		return err
 	}
-	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+	if s.entryDriver(entry) == AgentDriver(s.acp) {
+		return s.withdrawInstructionsFile(ctx, entry, run, packed)
+	}
+	if latest.Channel != channelFile {
 		return nil
 	}
 	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
@@ -291,7 +294,7 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 	entry := s.runs[run]
 	provisioned := entry != nil && entry.coordDir != ""
 	s.mu.Unlock()
-	if !provisioned || latest != nil && latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
+	if !provisioned || latest != nil && latest.Channel != channelFile && s.entryDriver(entry) != AgentDriver(s.acp) {
 		return nil
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
@@ -309,6 +312,9 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 // cannot be removed either returns errContextStayed. The caller holds the
 // session's pack files.
 func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervised, r *domain.Run, packed bool) error {
+	if s.entryDriver(entry) == AgentDriver(s.acp) {
+		return s.withdrawACPInstructions(ctx, entry, r, packed)
+	}
 	profile, _, err := s.launchProfile(ctx, r.HomeMember(), r.AccountMember(), r.Harness)
 	if err != nil {
 		return err
@@ -378,9 +384,6 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 		}
 	}
 	err = s.removeContextLocked(run.ID)
-	if s.entryDriver(entry) == AgentDriver(s.acp) {
-		return err
-	}
 	return errors.Join(err, s.withdrawInstructionsFile(ctx, entry, run, packed))
 }
 

@@ -52,6 +52,7 @@ func (r *realAgents) restoreCases(ctx context.Context, t *testing.T) {
 			a.waitFor(ctx, t, "a request of the restarted agent that carries the command's output", func() bool {
 				return r.model.saw(tagged(ask), realAgentOutput)
 			})
+			a.checkInstructions(t, r.model.bodies(tagged(ask))[0])
 		})
 	}
 

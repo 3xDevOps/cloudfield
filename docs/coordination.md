@@ -834,8 +834,8 @@ and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
 native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
 to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
 Cursor CLI), and a status without `protected: true`.
-`CLOUDFIELD_ROLE_CARD=1` marks a launch that already carries the card in its
-system prompt, so hooks and the bridge do not repeat it;
+`CLOUDFIELD_ROLE_CARD=1` tells hooks and the bridge not to repeat the
+card. Enhanced sessions set it on the bridge even on the first-message route;
 `CLOUDFIELD_ROLE_CARD` is empty in the container's own environment.
 
 Where the instructions go:
@@ -858,9 +858,9 @@ Where the instructions go:
 
 Each launch attempt records where its instructions went as a `note` entry in
 `cloudfield timeline --workspace <workspace>`: `session instructions: system prompt`,
-`developer instructions` (Codex), `instructions file` (OpenCode, Copilot
-CLI), `first message` (an agent with no other route, given a task), or
-`SessionStart hook and MCP server instructions` (no route and no task).
+`developer instructions` (Standard Codex), `instructions file`, `first message`,
+or `SessionStart hook and MCP server instructions` (Standard with no route
+and no task).
 
 ### Inspect the assignment and peers
 

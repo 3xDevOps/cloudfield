@@ -539,24 +539,28 @@ func (d *DB) changeLatestDelivery(ctx context.Context, id int64, issued bool, ch
 // to context.md: written, or failed with writeErr. It refuses with
 // ErrConflict once a newer delivery of the session exists.
 func (d *DB) RecordKnowledgeWrite(ctx context.Context, id int64, writeErr error) error {
-	return d.recordKnowledgeWrite(ctx, id, false, writeErr)
+	return d.recordKnowledgeWrite(ctx, id, "", writeErr)
 }
 
 // RecordKnowledgeStart records the outcome of starting the command that
 // carries delivery id's pack: written, or failed with startErr. A purge
 // since the command was issued does not refuse it; a newer delivery does.
-func (d *DB) RecordKnowledgeStart(ctx context.Context, id int64, startErr error) error {
-	return d.recordKnowledgeWrite(ctx, id, true, startErr)
+func (d *DB) RecordKnowledgeStart(ctx context.Context, id int64, channel string, startErr error) error {
+	return d.recordKnowledgeWrite(ctx, id, channel, startErr)
 }
 
-func (d *DB) recordKnowledgeWrite(ctx context.Context, id int64, issued bool, writeErr error) error {
-	return d.changeLatestDelivery(ctx, id, issued, func(tx *sql.Tx, _ *KnowledgeDelivery, now int64) error {
+func (d *DB) recordKnowledgeWrite(ctx context.Context, id int64, channel string, writeErr error) error {
+	return d.changeLatestDelivery(ctx, id, channel != "", func(tx *sql.Tx, got *KnowledgeDelivery, now int64) error {
+		// ACP can negotiate a different route after the pack was built.
+		if channel == "" {
+			channel = got.Channel
+		}
 		state, msg, at := KnowledgeFileWritten, "", &now
 		if writeErr != nil {
 			state, msg, at = KnowledgeFileFailed, writeErr.Error(), nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET file_state = ?, file_error = ?, written_at = COALESCE(?, written_at)
-			WHERE id = ?`, state, msg, at, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET channel = ?, file_state = ?, file_error = ?, written_at = COALESCE(?, written_at)
+			WHERE id = ?`, channel, state, msg, at, id); err != nil {
 			return fmt.Errorf("store: record the write of context delivery %d: %w", id, err)
 		}
 		return nil

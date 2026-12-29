@@ -160,7 +160,7 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 			".claude.json":          string(claudeState),
 			".claude/settings.json": `{"skipDangerousModePermissionPrompt": true}`,
 			".codex/auth.json":      `{"auth_mode": "apikey", "OPENAI_API_KEY": "` + realAgentKey + `"}`,
-			".codex/config.toml": fmt.Sprintf("openai_base_url = %q\nmodel = \"mock-model\"\ncheck_for_update_on_startup = false\nmodel_auto_compact_token_limit = %d\n\n[projects.%q]\ntrust_level = \"trusted\"\n",
+			".codex/config.toml": fmt.Sprintf("openai_base_url = %q\nmodel = \"mock-model\"\ndeveloper_instructions = \"Keep the member's coding rules.\"\ncheck_for_update_on_startup = false\nmodel_auto_compact_token_limit = %d\n\n[projects.%q]\ntrust_level = \"trusted\"\n",
 				modelServer.URL+"/v1", codexCompactLimit, domain.PrimaryRepoPath),
 			".config/opencode/opencode.json": openCodeConfig(t, modelServer.URL, nil),
 		},
@@ -739,6 +739,19 @@ func (a *realAgentRun) instructed(t *testing.T) {
 	bodies := a.model.bodies(a.marker)
 	if len(bodies) == 0 || !strings.Contains(bodies[0], contract) {
 		t.Errorf("instruction missing: the first request does not carry %q", contract)
+	} else if a.mode == domain.LaunchACP {
+		a.checkInstructions(t, bodies[0])
+	}
+}
+
+func (a *realAgentRun) checkInstructions(t *testing.T, body string) {
+	t.Helper()
+	const card = "You are Cloudfield session "
+	if n := strings.Count(body, card); n != 1 {
+		t.Errorf("model request carries %d role cards, want one", n)
+	}
+	if a.agent == "codex" && !strings.Contains(body, "Keep the member's coding rules.") {
+		t.Error("model request lost the member's developer_instructions")
 	}
 }
 
@@ -793,6 +806,8 @@ func (a *realAgentRun) check(ctx context.Context, t *testing.T, turn string, aft
 			problems = append(problems, "the agent never compacted")
 		case !strings.Contains(compactedBodies[0], realAgentContract):
 			problems = append(problems, "instruction missing: the first request after compaction does not carry the reporting rules")
+		case a.mode == domain.LaunchACP:
+			a.checkInstructions(t, compactedBodies[0])
 		}
 	}
 	if want.subagent != "" {
