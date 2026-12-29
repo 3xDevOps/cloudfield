@@ -143,17 +143,20 @@ func TestReleaseConfirmationAfterEpochChange(t *testing.T) {
 	}
 	r.bind()
 	ctx, _ := r.raised(firstOfA)
+	if got, err := r.service.Release(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+		t.Fatalf("Release: %+v, %v", got, err)
+	}
 	changed := r.op
 	changed.Wake++
 	future := r.op
 	future.Epoch = 5
 	for _, op := range []workerrelease.Operation{changed, future} {
-		if got, err := r.service.Release(ctx, op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+		if got, err := r.service.LookupRelease(ctx, op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
 			t.Fatalf("changed operation: %+v, %v", got, err)
 		}
 	}
 	for range 2 {
-		if got, err := r.service.Release(ctx, r.op); err != nil || got != want {
+		if got, err := r.service.LookupRelease(ctx, r.op); err != nil || got != want {
 			t.Fatalf("confirmation: %+v, %v, want %+v", got, err, want)
 		}
 	}
@@ -174,7 +177,7 @@ func TestReleaseConfirmationBeforeRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, _ := r.raised(firstOfA)
-	if got, err := r.service.Release(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+	if got, err := r.service.LookupRelease(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
 		t.Fatalf("confirmation: %+v, %v", got, err)
 	}
 	if !r.records(teamA, 2) || len(r.machine.called()) != 0 {
@@ -200,7 +203,18 @@ func TestReleaseConfirmationAfterAnotherGeneration(t *testing.T) {
 	r.open()
 	r.bind()
 	ctx, _ := r.raised(firstOfA)
-	if got, err := r.service.Release(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+	if got, err := r.service.LookupRelease(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+		t.Fatalf("confirmation: %+v, %v", got, err)
+	}
+}
+
+func TestReleaseLookupOnAnotherController(t *testing.T) {
+	r := newReleasing(t)
+	if _, err := r.service.Release(r.ctx, r.op); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ := r.raised(testKey(14))
+	if got, err := r.service.LookupRelease(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
 		t.Fatalf("confirmation: %+v, %v", got, err)
 	}
 }
