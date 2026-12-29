@@ -243,12 +243,14 @@ printf '%s\n' '{"hook_event_name":"Stop"}' | /opt/cloudfield/cloudfield-server r
 /opt/cloudfield/cloudfield-server report opencode --json '{"state":"working","input_updates":[{"operation":"replace","requests":[]}]}'
 ```
 
-These callbacks invoke wire method `run.report`. They update execution
-(`working` or the `waiting` wire value, which parks the session at
-`needs-attention`) and/or
-correlated pending input requests. A request-only update leaves execution
-unchanged. They are not an agent outcome, are not an MCP tool, and do not
-create a coordination report or evidence receipt. See
+These callbacks use `run.report` to update execution, pending input requests,
+or both. The wire states are `working` and `waiting` (idle). An interactive
+session normally parks at `needs-attention` when idle. A background session
+that has already reported success or failure can finish at turn end if no
+input is pending. A request-only update leaves execution unchanged.
+
+The callbacks run outside MCP. They do not report a task outcome or create
+a coordination report or evidence receipt. See
 [status reporting](harnesses.md#status-reporting) for request lifetimes.
 Agent callbacks are hidden lifecycle plumbing, not commands for an operator to run. The callback exits promptly even when status reporting is
 unavailable so it cannot block the agent.
