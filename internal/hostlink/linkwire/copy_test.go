@@ -28,7 +28,7 @@ func TestBlockCopy(t *testing.T) {
 			calls++
 			var b bytes.Buffer
 			if err := SendBlock(&b, bytes.NewReader(source), r, r, i); err != nil {
-				t.Fatal(err)
+				return nil, err
 			}
 			sent += b.Len()
 			return b.Bytes(), nil
