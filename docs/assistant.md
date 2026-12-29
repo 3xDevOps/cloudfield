@@ -72,6 +72,7 @@ restores the whole list. Check for
 | Where | Control |
 | --- | --- |
 | Dashboard | **Assistant** in the sidebar, top bar or phone tab. A peach mark means a card waits. Viewers cannot send prompts. |
+| Onboarding | Select **Ask the Assistant** in the header or the **Assistant** tab on a phone. Closing it keeps your step and task draft. |
 | Keyboard | Ctrl+Shift+Space (⌘Shift+Space on macOS), even in terminals, or **Ask Cloudfield** in the command palette. Esc closes the floating panel. Closing keeps your draft. |
 | Failed session, check or pull request | Use **Fix this** or the Assistant button. Check the attached target and edit the draft before sending. |
 

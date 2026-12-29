@@ -277,7 +277,11 @@ func TestConnectorToolList(t *testing.T) {
 		}
 		return res.Tools
 	}
-	all := list(ScopeWrite, ScopeControl)
+	legacy := list(ScopeWrite, ScopeControl)
+	if len(legacy) != 35 || slices.ContainsFunc(legacy, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_publish_session" }) {
+		t.Fatal("unexpected tools for an earlier control grant")
+	}
+	all := list(ScopeWrite, ScopeControl, protocol.ConnectorControlV2)
 	sum, largest := 0, ""
 	sizes := map[string]int{}
 	for _, tool := range all {
@@ -344,7 +348,7 @@ func TestConnectorToolList(t *testing.T) {
 		"cloudfield_mark_reviewed": {false, true, false}, "cloudfield_decide_approval": {false, true, true},
 		"cloudfield_stop_session":      {false, true, false},
 		"cloudfield_session_lifecycle": {false, false, true}, "cloudfield_switch_session_mode": {false, true, true}, "cloudfield_handoff_session": {false, true, false},
-		"cloudfield_pr_create": {false, false, true}, "cloudfield_pr_merge": {false, true, true},
+		"cloudfield_publish_session": {false, true, true}, "cloudfield_pr_create": {false, false, true}, "cloudfield_pr_merge": {false, true, true},
 		"cloudfield_memory_add": {false, false, false}, "cloudfield_memory_pin": {false, false, false},
 		"cloudfield_watch": {false, false, false}, "cloudfield_unwatch": {false, true, false},
 		"cloudfield_ask_assistant": {false, true, true}, "cloudfield_decide_assistant_card": {false, true, true},
@@ -376,7 +380,7 @@ func TestConnectorToolList(t *testing.T) {
 		}
 	}
 	if want := []string{"cloudfield_decide_approval", "cloudfield_handoff_session",
-		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_stop_session", "cloudfield_switch_session_mode"}; !slices.Equal(names[ScopeControl], want) {
+		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_publish_session", "cloudfield_stop_session", "cloudfield_switch_session_mode"}; !slices.Equal(names[ScopeControl], want) {
 		t.Errorf("control tools = %v, want %v", names[ScopeControl], want)
 	}
 	if got := list(); len(got) != len(names[ScopeRead]) {
