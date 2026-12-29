@@ -272,10 +272,10 @@ before requesting a browser card. Sharing a preview stops pending steps.
 
 | Browser step | What runs |
 | --- | --- |
-| `navigate` | Explicit `url` or `direction: reload`. Use a URL instead of back or forward. Check normalized host, punycode, short IP forms and omitted default ports. Split a request with too many hosts. |
+| `navigate` | Explicit `url` or `direction: reload`. Navigation times out after 30 seconds. Use a URL instead of back or forward. Check normalized host, punycode, short IP forms and omitted default ports. Split a request with too many hosts. |
 | `scroll` | `delta_x` and `delta_y` scroll the panel under the center or the page. |
 | `viewport` | Sets `width` and `height`. |
-| `wait` | `condition` is `text` or `url` with `match`, or `load`. Navigation and waits time out after ten seconds. |
+| `wait` | `condition` is `text` or `url` with `match`, or `load`. Waits time out after ten seconds. |
 | `reset` | Last step only. **Reset browser** closes every page and loses all unsaved input. Recheck the selected page first. |
 
 ### Stop or recover steps

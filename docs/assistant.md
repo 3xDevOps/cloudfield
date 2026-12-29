@@ -196,6 +196,10 @@ cfd grant pause
 cfd grant show --workspace app
 ```
 
+The server option `assistant-carry-answers` is off by default. The commands
+below with `ceiling --level`, `pause --workspace` or `pause --server`
+require it. Your personal Pause and `ceiling --set` work with the option off.
+
 | Command on your computer | Consequence and check |
 | --- | --- |
 | `cfd grant set --workspace app --allow observe,answer.questions --expires 72h` | Allows eligible answers without approval. `observe` alone authorizes no action. Only you write your grants. Omit expiry for indefinite access or give an RFC3339 time. Verify the next version with `cfd grant show --workspace app` after each change. |
@@ -213,8 +217,7 @@ cfd grant show --workspace app
 
 ### What your Assistant does on a session
 
-With the server option `assistant-carry-answers` active, a carried session lets your
-Assistant handle eligible decisions for the whole tree, including
+With `assistant-carry-answers` on, carrying applies to a session and its
 subsessions. Read the line below the session header after each change.
 Only you see it. Check **Settings → Assistant → How I work** for exceptions
 and history.
@@ -224,13 +227,13 @@ and history.
 | Setup | Requires `assistant-memory` on or a server that previously stored memory or rules. **Use defaults for now** can authorize **Carry it end to end**, subject to caps. Closing sets no level. Both can bring setup back. Pending cards and notifications defer it. Existing members can **Review how I work** or **Keep current settings**. Only you save setup from the app on a signed-in device. |
 | **Review all answers** | Check ask-first topics in **Settings → Rules**. Edited or retained restrictions stay there. Reload if another change intervenes. With memory off only the level changes. Check **Ordinary sessions** for agent and login limits. Repository limits can appear at launch. |
 | **Change** | Levels are `ask_everything`, `answer_routine`, `keep_moving` and `carry`. The choice spans accessible workspaces, including new ones at your next session there. Explicit capability grants and revocations survive. Saving the same level preserves grants. Workspace limits can lower what runs. |
-| Automatic answers | Check whether your Assistant may answer routine questions and one-time permissions or use only the session’s own default. Level-based grants add carried-session checks, including control. Explicit capability grants skip those extra checks. **Ask me first on this one** and **Take over** stop both across the tree. Check **Let it answer** or **Carry it again** before returning control. |
+| Automatic answers | Choosing a level alone still leaves questions for you. An explicit `answer.questions` grant can let the Assistant answer eligible questions. It cannot approve permission requests. **Ask me first on this one** and **Take over** stop automatic answers across the tree. Check **Let it answer** or **Carry it again** before returning control. |
 | **Carry this one** | An ordinary running session can keep your GitHub login and merge access until restart. During that time the Assistant can use only the session's own default. Check the line again after restart for restrictions on merges and answers. A continued branch or pull request needs a fresh branch to carry. |
 | **Let this one merge** | Permits merges for the tree. **Stop merging** restores requests. Check for **may merge** or **cannot merge**. If carrying is disabled, existing carried sandboxes stay restricted and merge requests go to **Needs you**. |
 | Pause | Check your Pause, all affected workspaces (including extra repositories) and the server. Clear each Pause separately. Follow each resume command shown. Answers return to you. |
 | `Not known until this session is read again` | Choose **Read again** before retrying. Another device or controller can invalidate the change. Mark changes and allowing merges need a signed-in device. You can still stop merging. |
 | `set up your Assistant first` | Complete setup. Raising your level or an admin limit and lifting a scoped Pause need a signed-in device. The tailnet dashboard only offers your level and lower ones. |
-| `carrying is not switched on on this server (assistant-carry-answers)` | Level grants stop passing calls. Use capability grants and ceilings. Existing scoped Pauses can still be lifted. |
+| `carrying is not switched on on this server (assistant-carry-answers)` | Use capability grants and ceilings. You can still lift existing scoped Pauses. |
 
 ## While you are away
 
