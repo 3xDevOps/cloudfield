@@ -7,6 +7,7 @@ import { Composer } from './composer'
 import { beginDraftRequest, composerDraft, saveComposerDraft } from './composer-state'
 import { TypingSignal, useSharingDrafts } from './typing-signal'
 import { useStore } from '@/store'
+import { state } from '@/test/acp-stream'
 import { alice, bob, run, runRecords, serverInfo, workspace } from '@/test/fixtures'
 
 vi.mock('@/components/dictation/capture', () => ({
@@ -17,11 +18,11 @@ vi.mock('@/components/dictation/live', () => ({ startLive: vi.fn() }))
 const id = 'run_1'
 const scope = destination('alice@one', 'one', alice.id)!
 
-function Field() {
+function Field({ localControl }: { localControl?: boolean }) {
   const current = useStore((s) => s.runs[id]!)
   const textarea = useRef<HTMLTextAreaElement>(null)
   useSharingDrafts(id)
-  return <Composer run={current} agent={{} as never} room={{} as never} textarea={textarea} onFocusChange={() => {}} onEscape={() => {}} />
+  return <Composer run={current} agent={{ localControl } as never} room={{} as never} textarea={textarea} onFocusChange={() => {}} onEscape={() => {}} />
 }
 
 afterEach(() => {
@@ -32,7 +33,7 @@ afterEach(() => {
 })
 
 describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const)('$mode composer preview', (kind) => {
-  async function record() {
+  async function record(localControl?: boolean) {
     const caps = { gateway: 'local', dictation_binding: true, methods: ['*'], ws: [] }
     const typing = vi.spyOn(api, 'presenceTyping').mockResolvedValue(undefined)
     const live = vi.mocked(startLive).mockReset()
@@ -46,10 +47,10 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
       capabilities: caps, dictationReady: { identity: 'alice@one', server: 'one', member: alice.id, caps },
       info: { ...serverInfo, member: alice, dictation_server_id: 'one', dictation_terms_version: 2, features: ['dictation.deepgram.versioned', 'draft-previews'] },
       workspaces: { [workspace.id]: workspace }, activeWorkspace: workspace.id,
-      members: { [alice.id]: alice }, runs: runRecords(run({ ...kind, controller_member_id: alice.id })),
+      members: { [alice.id]: alice }, runs: runRecords(run({ ...kind, controller_member_id: alice.id })), acpSessions: {},
     })
     if (kind.acp) useStore.getState().acpStream(id, 'live')
-    const view = render(<><TypingSignal runID={id} /><Field /><Field /></>)
+    const view = render(<><TypingSignal runID={id} /><Field localControl={localControl} /><Field /></>)
     const [box, sibling] = screen.getAllByLabelText('Message the agent') as HTMLTextAreaElement[]
     fireEvent.click(screen.getAllByRole('button', { name: 'Dictate', pressed: false })[0]!)
     await waitFor(() => expect(live).toHaveBeenCalledOnce())
@@ -174,6 +175,22 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     fireEvent.change(sibling, { target: { value: 'edited' } })
     await act(async () => finish('late'))
     expect(composerDraft(id).body).toBe('edited')
+  })
+
+  if (kind.acp) it('discards the preview when a request replaces the message box', async () => {
+    const { box, callbacks, typing } = await record(true)
+    const request = {
+      id: 'req_1', kind: 'permission' as const, title: 'Read file', tool_call_id: 'tool_1', status: 'pending' as const,
+      options: [{ id: 'reject', name: 'Reject', kind: 'reject_once' }],
+    }
+    act(() => useStore.getState().acpAck(id, {
+      ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: true, control_generation: 4,
+      state: state({ turn_in_flight: true, pending: [request] }),
+    }))
+    await waitFor(() => expect(box.isConnected).toBe(false))
+    act(() => callbacks.onText('late'))
+    expect(composerDraft(id).body).toBe('')
+    expect(typing).not.toHaveBeenCalled()
   })
 
   it('keeps only confirmed words on interruption', async () => {

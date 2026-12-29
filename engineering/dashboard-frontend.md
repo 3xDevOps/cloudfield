@@ -5775,7 +5775,10 @@ canceling the recording restores the original selection and task.
 
 The button and the composer around it share state through `state.ts`, keyed by
 the box's ref: `useDictationState(textarea)` returns `active` (starting,
-recording, finishing or transcribing) and the current `notice`. While `active`, the
+recording, finishing or transcribing), `hostedActive` and the current
+`notice`. While `hostedActive`, the session composer pauses template
+insertion, suggestions, history recall and Compact, including before the
+first preview and while a clip finishes. While `active`, the
 composer's text-sending actions (Send, Steer, Queue) are disabled and Enter
 does nothing, so a missed press cannot send the old draft mid-recording;
 Interrupt, Stop waiting and Resume stay available. The mic will not start in

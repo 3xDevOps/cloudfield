@@ -71,7 +71,11 @@ function notify(key: string) {
 
 const withdrawalKey = (identity: string) => 'cloudfield.dictation-withdrawal.' + identity
 const localHintKey = (identity: string) => 'cloudfield.dictation-local.' + identity
-const pending = new Map<string, { version: string; previous?: string }>()
+const pending = new Map<string, {
+  version: string
+  previous: string | null | undefined
+  retry?: { scope: string; record: string | null }
+}>()
 
 function freshVersion(local: boolean) {
   const random = crypto.getRandomValues(new Uint8Array(16))
@@ -194,9 +198,9 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
   if (!scope) {
     if (choice?.provider === 'deepgram') return
     const version = freshVersion(!!choice)
-    let previous
+    let previous: string | null | undefined = null
     try {
-      previous = storedVersion(identity)
+      previous = localStorage.getItem(withdrawalKey(identity)) ?? undefined
       localStorage.setItem(withdrawalKey(identity), version)
       if (storedVersion(identity) !== version) throw new Error()
       pending.delete(identity)
@@ -228,15 +232,21 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
     const before = localStorage.getItem(key)
     let version = storedVersion(identity)
     if (withdrawal) {
-      if (version !== withdrawal.previous && version !== withdrawal.version) return false
-      version = freshVersion(withdrawal.version.startsWith('local:'))
+      // Keep masking old grants until a separate confirmation sees the same state.
+      const retry = withdrawal.retry
+      if (version !== withdrawal.previous || (retry && (retry.scope !== scope || retry.record !== before))) {
+        withdrawal.previous = version
+        withdrawal.retry = { scope, record: before }
+        return false
+      }
+      const fallback = retry && version ? version : withdrawal.version
+      version = freshVersion(fallback.startsWith('local:'))
       localStorage.setItem(withdrawalKey(identity), version)
-      withdrawal.version = version
+      withdrawal.previous = version
       if (storedVersion(identity) !== version || pending.get(identity) !== withdrawal) return false
       pending.delete(identity)
       notify(withdrawalKey(identity))
     }
-    rememberLocal(identity, null)
     writeChoice(identity, askAgain, false, version)
     if (storedVersion(identity) !== version || localStorage.getItem(key) !== before) return false
     const record = JSON.stringify({ ...choice, version: version ?? 'initial' })
@@ -246,7 +256,9 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
     page.delete(scope)
     notify(key)
     const saved = selectedChoice(identity, scope)
-    return saved?.provider === 'deepgram' && saved.terms === hostedTerms
+    if (saved?.provider !== 'deepgram' || saved.terms !== hostedTerms) return false
+    rememberLocal(identity, null)
+    return true
   } catch {
     if (written && !page.has(scope)) {
       page.set(scope, askAgain)

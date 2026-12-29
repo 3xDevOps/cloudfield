@@ -40,7 +40,8 @@ stay out.
 
 If the message box closes before hosted dictation finishes, you lose
 the preview, including confirmed words. This happens when you leave
-a session or close the Assistant. Clicking outside the box keeps the
+a session, close the Assistant or a request replaces the message box
+while it waits for your answer. Clicking outside the box keeps the
 preview. If you leave the session during local dictation, the composer
 restores the original text and selection.
 
@@ -196,6 +197,7 @@ failure or sends audio to Deepgram without an explicit request.
 
 | Error or prefix | Recovery |
 | --- | --- |
+| `Your browser couldn't save your dictation choice.` | Allow site storage and check that it has space. If another tab changed your choice, check the server and account, then confirm your choice again. |
 | `Check the selected server and account before dictating.` | Reload the dashboard and check the server and account. Choose hosted dictation again if asked. |
 | `Microphone: NotAllowedError` | Allow microphone access on HTTPS or localhost. |
 | `dictation is not installed` | Install it in the service's data directory. |
