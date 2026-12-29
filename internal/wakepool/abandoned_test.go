@@ -22,7 +22,7 @@ func TestWakeQueueAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore(residents, nil, waiting); err != nil {
+	if err = p.Restore(residents, nil, waiting); err != nil {
 		t.Fatal(err)
 	}
 	if h, ok := p.Drop(drop.ID, 1); !ok || h.Abandoned(t0, t0.Add(12*time.Second)) != (Abandoned{drop.Hold, 12 * time.Second}) {
@@ -46,7 +46,6 @@ func TestWakeQueueAfterRestart(t *testing.T) {
 			if d.Wait != 26*time.Second {
 				t.Fatal(d)
 			}
-			var err error
 			week, err = week.Add(d.Wait)
 			if err != nil {
 				t.Fatal(err)
@@ -57,7 +56,7 @@ func TestWakeQueueAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore([]Resident{residents[1], {Hold: resume.Hold, State: Awake}}, []Hold{cancel.Hold, drop.Hold}, nil); err != nil {
+	if err = p.Restore([]Resident{residents[1], {Hold: resume.Hold, State: Awake}}, []Hold{cancel.Hold, drop.Hold}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := p.CancelWake(cancel.Hold); ok {
