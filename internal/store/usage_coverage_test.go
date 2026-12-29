@@ -67,7 +67,11 @@ func TestUsageCoverageMonth(t *testing.T) {
 }
 
 func TestUsageCoverageHolds(t *testing.T) {
-	for _, kind := range []string{"missing", "partial", "early", "tail", "unobserved", "late start", "duplicate", "recovery", "projection", "lost record", "reversed", "short checkpoint"} {
+	for _, kind := range []string{
+		"missing", "partial", "early", "at end", "missing controller", "missing sessions",
+		"tail", "unobserved", "late start", "duplicate", "recovery", "projection", "lost record",
+		"reversed", "short checkpoint", "false idle", "unprojected session", "digest",
+	} {
 		t.Run(kind, func(t *testing.T) {
 			d := usageTeam(t, 1)
 			ctx := t.Context()
@@ -83,6 +87,8 @@ func TestUsageCoverageHolds(t *testing.T) {
 			disk := UsageDisk{At: start, Partial: kind == "partial"}
 			if kind == "early" {
 				disk.At = start.Add(-1)
+			} else if kind == "at end" {
+				disk.At = end
 			}
 			if kind != "missing" {
 				check(d.RecordUsageDisk(ctx, disk))
@@ -93,7 +99,10 @@ func TestUsageCoverageHolds(t *testing.T) {
 			if kind == "recovery" {
 				check(d.RecordAwake(ctx, AwakeChange{Run: "one", From: "awake", Cause: "recovery", At: end}))
 			}
-			if kind != "short checkpoint" {
+			if kind == "unprojected session" {
+				check(d.RecordAwake(ctx, AwakeChange{Run: "one", From: "awake", Cause: "stop", At: start.Add(1)}))
+			}
+			if kind != "short checkpoint" && kind != "false idle" {
 				check(d.CheckpointUsage(ctx, end))
 			}
 			obs := fixtureObservation(t, d, start, end)
@@ -104,6 +113,20 @@ func TestUsageCoverageHolds(t *testing.T) {
 				obs = UsageObservation{}
 			case "late start":
 				obs.Start = start.Add(1)
+			case "digest":
+				obs.Digest[0] ^= 1
+			case "false idle":
+				_, err := d.db.Exec("UPDATE usage_daily SET awake=0")
+				check(err)
+			case "unprojected session":
+				_, err := d.db.Exec("UPDATE usage_daily SET through=?,session_ns=?", start.UnixNano(), int64(time.Second))
+				check(err)
+			case "missing controller":
+				_, err := d.db.Exec("UPDATE usage_daily SET controller_bytes=NULL")
+				check(err)
+			case "missing sessions":
+				_, err := d.db.Exec("UPDATE usage_daily SET session_bytes=NULL")
+				check(err)
 			case "projection":
 				_, err := d.db.Exec("UPDATE usage_daily SET session_ns=session_ns+1")
 				check(err)
@@ -150,5 +173,80 @@ func TestUsageCoveragePartialDay(t *testing.T) {
 	check(err)
 	if got.SessionNS != 749999999 {
 		t.Fatal(got.SessionNS)
+	}
+}
+
+func TestUsageCoverageIdleTail(t *testing.T) {
+	d := usageTeam(t, 1)
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	end := start.Add(usageDay)
+	disk := UsageDisk{At: start.Add(time.Hour)}
+	check(d.RecordUsageDisk(ctx, disk))
+	check(d.CheckpointUsage(ctx, end))
+	idle := fixtureObservation(t, d, start, end)
+	want := ClosedUsage{Start: start, End: end, Disk: disk}
+	if got, err := d.ReadClosedUsage(ctx, start, end, idle); err != nil || got != want {
+		t.Fatalf("observed zero: %+v, %v", got, err)
+	}
+
+	check(d.RecordAwake(ctx, AwakeChange{Run: "one", Member: "owner", To: "awake", Cause: "launch", At: end.Add(-2)}))
+	check(d.RecordAwake(ctx, AwakeChange{Run: "one", From: "awake", Cause: "stop", At: end.Add(-1)}))
+	check(d.CheckpointUsage(ctx, end))
+	if got, err := d.ReadClosedUsage(ctx, start, end, idle); err != ErrUsageIncomplete || got != (ClosedUsage{}) {
+		t.Fatalf("unobserved change: %+v, %v", got, err)
+	}
+	obs := fixtureObservation(t, d, start, end)
+	want.SessionNS = 1
+	for range 2 {
+		if got, err := d.ReadClosedUsage(ctx, start, end, obs); err != nil || got != want {
+			t.Fatalf("idle after stop: %+v, %v", got, err)
+		}
+		check(d.RecordUsageDisk(ctx, UsageDisk{At: end, Controller: 1, Sessions: 2}))
+	}
+}
+
+func TestUsageCoverageReplayAcrossMidnight(t *testing.T) {
+	d := usageTeam(t, 1)
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := time.Date(2026, 12, 1, 5, 30, 0, 0, time.FixedZone("east", 5*3600+1800))
+	start := end.Add(-time.Second)
+	check(d.RecordAwake(ctx, AwakeChange{Run: "one", Member: "owner", To: "awake", Cause: "launch", At: start.Add(-1)}))
+	check(d.RecordUsageDisk(ctx, UsageDisk{At: start, Controller: 123, Sessions: 456}))
+	check(d.RecordAwake(ctx, AwakeChange{Run: "two", Member: "owner", To: "awake", Cause: "launch", At: end.Add(-1)}))
+	check(d.CheckpointUsage(ctx, end))
+	obs := fixtureObservation(t, d, start, end)
+	want := ClosedUsage{Start: start.UTC(), End: end.UTC(), SessionNS: 1_000_000_001,
+		Disk: UsageDisk{At: start.UTC(), Controller: 123, Sessions: 456}}
+	if got, err := d.ReadClosedUsage(ctx, start, end, obs); err != nil || got != want {
+		t.Fatalf("before next day: %+v, %v", got, err)
+	}
+
+	// The next day's disk write can win the lock ahead of an earlier transition.
+	check(d.RecordUsageDisk(ctx, UsageDisk{At: end.Add(2)}))
+	check(d.RecordAwake(ctx, AwakeChange{Run: "one", From: "awake", Cause: "stop", At: end.Add(1)}))
+	check(d.CheckpointUsage(ctx, end.Add(usageDay)))
+	if got, err := d.ReadClosedUsage(ctx, start, end, obs); err != nil || got != want {
+		t.Fatalf("replay: %+v, %v", got, err)
+	}
+	next := fixtureObservation(t, d, end, end.Add(usageDay))
+	if got, err := d.ReadClosedUsage(ctx, next.Start, next.Through, next); err != ErrUsageIncomplete || got != (ClosedUsage{}) {
+		t.Fatalf("out of order: %+v, %v", got, err)
+	}
+	check(d.RecordAwake(ctx, AwakeChange{Run: "two", From: "awake", Cause: "stop", At: end.Add(-1)}))
+	if got, err := d.ReadClosedUsage(ctx, start, end, obs); err != ErrUsageIncomplete || got != (ClosedUsage{}) {
+		t.Fatalf("late event in observed day: %+v, %v", got, err)
 	}
 }
