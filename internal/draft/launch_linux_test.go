@@ -31,9 +31,9 @@ func (f *programFixture) Program(_ context.Context, _ *sql.Tx, r Request, p Resu
 func TestProgramLaunch(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
-	db, err := sql.Open("sqlite", filepath.Join(root, "draft.db")+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
+	db, setupErr := sql.Open("sqlite", filepath.Join(root, "draft.db")+"?_pragma=busy_timeout(5000)")
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	t.Cleanup(func() {
 		if closeErr := db.Close(); closeErr != nil {
@@ -41,9 +41,9 @@ func TestProgramLaunch(t *testing.T) {
 		}
 	})
 	f := &programFixture{root: root, publications: map[int64]Publication{}}
-	s, err := New(ctx, db, f)
-	if err != nil {
-		t.Fatal(err)
+	s, setupErr := New(ctx, db, f)
+	if setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	r := Request{Owner: Owner{"cluster", "team", "member"}, Draft: "draft", Session: "first", Operation: "one", Action: "pin", Scope: "launch", Version: 1, Expected: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1, ArgumentDigest: strings.Repeat("c", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	publish := func(g int64, data string) {
