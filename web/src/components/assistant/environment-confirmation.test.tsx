@@ -1,0 +1,72 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { EnvironmentConfirmationCard } from '@/components/assistant/environment-confirmation'
+
+const install = {
+  id: 'sample-card',
+  created_at: '2026-01-01T10:00:00Z',
+  expires_at: '2026-01-01T10:10:00Z',
+  state: 'pending',
+  draftName: 'Tools',
+  revision: 7,
+  packageName: 'sample-tool',
+  version: '1.2.3',
+} as const
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(install.created_at))
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+describe('Environment draft install', () => {
+  it('shows the exact operation, draft, deadline and only the two one-time choices', () => {
+    render(<EnvironmentConfirmationCard confirmation={install} onDecide={vi.fn()} />)
+    const group = screen.getByRole('group', { name: 'Install sample-tool version 1.2.3 in your Environment draft Tools, revision 7' })
+    expect(group.textContent).toContain('Install sample-tool version 1.2.3')
+    expect(group.textContent).toContain('Environment draft Tools · revision 7')
+    expect(group.textContent).toContain('Only this draft changes.')
+    expect(group.querySelector('time')?.dateTime).toBe(install.expires_at)
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Decline', 'Approve once'])
+  })
+
+  it.each([['Approve once', true], ['Decline', false]] as const)('sends %s once and waits for the server', (label, approve) => {
+    const onDecide = vi.fn()
+    const { rerender } = render(<EnvironmentConfirmationCard confirmation={install} onDecide={onDecide} />)
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(onDecide.mock.calls).toEqual([[install.id, approve]])
+    rerender(<EnvironmentConfirmationCard confirmation={{ ...install }} onDecide={onDecide} />)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Waiting for the server…')
+  })
+
+  it('stops taking decisions at the deadline even between ticks and defers to a server result', () => {
+    const onDecide = vi.fn()
+    const { rerender } = render(<EnvironmentConfirmationCard confirmation={install} onDecide={onDecide} />)
+    vi.setSystemTime(new Date(install.expires_at))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve once' }))
+    expect(onDecide).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('Approval window closed.')
+    rerender(<EnvironmentConfirmationCard confirmation={{ ...install, state: 'done' }} onDecide={onDecide} />)
+    expect(screen.getByRole('status').textContent).toBe('Installed in the draft only.')
+  })
+
+  it.each([
+    ['running', 'Approved. Installing in the draft…'],
+    ['failed', 'Installation failed. Check the draft before trying again.'],
+    ['declined', 'Declined. Nothing ran.'],
+    ['expired', 'Expired. Nothing ran.'],
+    ['withdrawn', 'Withdrawn. Nothing ran.'],
+  ] as const)('shows the %s outcome without accepting decisions or repeating free text', (state, text) => {
+    const confirmation = { ...install, state, summary: 'Untrusted summary', error: 'Untrusted error' }
+    render(<EnvironmentConfirmationCard confirmation={confirmation} onDecide={vi.fn()} />)
+    expect(screen.getByRole('status').textContent).toBe(text)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('group').textContent).not.toContain('Untrusted')
+  })
+})
