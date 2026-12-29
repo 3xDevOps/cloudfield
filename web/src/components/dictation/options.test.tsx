@@ -13,9 +13,13 @@ function openOptions(local: boolean, initial: Choice | null, starting = false) {
   function Settings() {
     const [saved, setSaved] = useState(initial)
     return (
-      <DictationOptions local={local} hosted saved={saved} starting={starting}
+      <DictationOptions local={local} hosted saved={saved} unsaved={null} starting={starting}
         onClose={onClose} onConfirm={onConfirm} restore={vi.fn()}
-        onReset={() => { onReset(); setSaved(null) }} />
+        onReset={() => {
+          onReset()
+          setSaved(null)
+          return 'saved'
+        }} />
     )
   }
   render(<Settings />)
@@ -90,4 +94,13 @@ it('returns to the options title after resetting from start', () => {
   fireEvent.click(button('Reset now'))
   expect(screen.getByRole('dialog', { name: 'Dictation options' })).toBeTruthy()
   expect(screen.getAllByRole('button')).toEqual([button('Close')])
+})
+
+it('closes without announcing a reset when the destination changed', () => {
+  const onClose = vi.fn()
+  render(<DictationOptions local hosted saved={hosted} unsaved={null} starting={false}
+    onClose={onClose} onConfirm={vi.fn()} restore={vi.fn()} onReset={() => 'not-applied'} />)
+  fireEvent.click(button('Reset now'))
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(screen.getByRole('status').textContent).toBe('')
 })

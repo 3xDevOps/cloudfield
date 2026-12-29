@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { destination, selectChoice, selectedChoice, choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice, watchChoice } from './choice'
+import { destination, unsavedChoice, selectChoice, selectedChoice, choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice, watchChoice } from './choice'
 
 const hosted = { provider: 'deepgram', terms: hostedTerms } as const
 const local = { provider: 'local' } as const
@@ -298,6 +298,7 @@ describe('dictation choices', () => {
     } finally {
       get.mockRestore()
     }
+    expect(unsavedChoice(identity, scope)).toBeNull()
     expect(providerFor(selectedChoice(identity, scope), true, true)).toBeNull()
     expect(selectChoice(identity, scope, hosted)).toBe(true)
   })
@@ -371,15 +372,16 @@ describe('dictation choices', () => {
     expect(tab.selectChoice(identity, scope, hosted)).toBe(true)
   })
 
-  it.each(['read', 'write'])('confirms a stable destination after storage recovery (%s)', async (mode) => {
+  it.each(['read', 'write', 'opposite'])('confirms a stable destination after storage recovery (%s)', async (mode) => {
     const identity = 'stable-' + mode
     const scope = destination(identity, 'one', 'alice')!
     const sibling = destination(identity, 'two', 'alice')!
+    if (mode === 'opposite') selectChoice(identity, null, null)
     selectChoice(identity, scope, hosted)
     selectChoice(identity, sibling, hosted)
     const deny = () => { throw new Error() }
     const get = vi.spyOn(Storage.prototype, 'getItem')
-    if (mode === 'read') get.mockImplementation(deny)
+    if (mode !== 'write') get.mockImplementation(deny)
     const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
     const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(deny)
     try {
@@ -435,3 +437,81 @@ describe('dictation choices', () => {
     expect(providerFor(tab.selectedChoice(identity, null), true, true)).toBeNull()
   })
 })
+
+for (const choice of [local, null]) {
+  const label = choice ? 'local' : 'reset'
+  for (const known of [true, false]) {
+    it.each(['write', 'blocked', 'unreadable', 'readback', 'ignored', 'concurrent', 'hint'])(
+      `checks ${label} with a ${known ? 'known' : 'pending'} destination (%s)`, async (mode) => {
+        const identity = [label, known, mode].join('-')
+        const scope = destination(identity, 'one', 'alice')!
+        const target = known ? scope : null
+        const key = known ? choiceKey(scope) : 'cloudfield.dictation-withdrawal.' + identity
+        const other = known ? JSON.stringify({ ...hosted, version: 'initial', source: 'other' }) : 'reset:' + 'a'.repeat(32)
+        expect(selectChoice(identity, scope, hosted)).toBe(true)
+        const { getItem, setItem, removeItem } = Storage.prototype
+        const deny = () => { throw new Error() }
+        let attempted = false
+        const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(k => {
+          if (mode === 'unreadable' || (mode === 'readback' && attempted && k === key)) return deny()
+          return getItem.call(localStorage, k)
+        })
+        const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((k, value) => {
+          if (mode === 'hint' && k.startsWith('cloudfield.dictation-local.')) return deny()
+          if (k === key) {
+            attempted = true
+            if (['write', 'blocked', 'unreadable'].includes(mode)) return deny()
+            if (mode === 'ignored') return
+            if (mode === 'concurrent') value = other
+          }
+          setItem.call(localStorage, k, value)
+        })
+        const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(k => {
+          if (mode === 'blocked' || (mode === 'hint' && k.startsWith('cloudfield.dictation-local.'))) return deny()
+          removeItem.call(localStorage, k)
+        })
+        try {
+          expect(selectChoice(identity, target, choice)).toBe(mode === 'hint')
+        } finally {
+          get.mockRestore()
+          put.mockRestore()
+          remove.mockRestore()
+        }
+        expect(selectedChoice(identity, target)).toEqual(choice)
+        expect(unsavedChoice(identity, scope)).toBe(mode === 'hint' ? null : label)
+        vi.resetModules()
+        const tab = await import('./choice')
+        const reopened = tab.selectedChoice(identity, scope)
+        if (mode === 'concurrent') {
+          expect(localStorage.getItem(key)).toBe(other)
+          expect(reopened).toEqual(known ? hosted : null)
+        } else if (mode === 'blocked' || (known && mode === 'ignored')) expect(reopened).toEqual(hosted)
+        else if (mode === 'hint') expect(reopened).toEqual(choice)
+        else expect(reopened).not.toEqual(hosted)
+        if (!known && mode === 'write') {
+          expect(selectChoice(identity, scope, choice)).toBe(false)
+          expect(unsavedChoice(identity, destination(identity, 'two', 'alice'))).toBe(label)
+        }
+        expect(selectChoice(identity, target, choice)).toBe(true)
+        expect(unsavedChoice(identity, scope)).toBeNull()
+      })
+  }
+
+  it(`keeps scoped ${label} on the page for an unknown version`, async () => {
+    const identity = 'unknown-' + label
+    const scope = destination(identity, 'one', 'alice')!
+    const sibling = destination(identity, 'two', 'alice')!
+    const key = 'cloudfield.dictation-withdrawal.' + identity
+    selectChoice(identity, sibling, hosted)
+    const before = localStorage.getItem(choiceKey(sibling))
+    localStorage.setItem(key, 'unknown')
+    expect(selectChoice(identity, scope, choice)).toBe(false)
+    expect(unsavedChoice(identity, scope)).toBe(label)
+    expect(selectedChoice(identity, scope)).toEqual(choice)
+    expect(localStorage.getItem(key)).toBe('unknown')
+    expect(localStorage.getItem(choiceKey(sibling))).toBe(before)
+    vi.resetModules()
+    const tab = await import('./choice')
+    expect(tab.selectedChoice(identity, scope)).toEqual({ ...hosted, terms: null })
+  })
+}

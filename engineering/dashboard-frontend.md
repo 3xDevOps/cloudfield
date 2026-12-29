@@ -5759,9 +5759,12 @@ the features in `server.info` and the methods the gateway forwards.
 With no saved choice, the button uses local dictation when available.
 Hosted dictation requires an explicit choice. The dashboard compares the
 saved disclosure version with `hostedTerms` and asks again on a mismatch.
-**Reset now** clears the preference immediately. **Cancel** leaves it
-cleared. Saving a preference from **Dictation options** leaves the mic off.
-On a hosted-only server, **Close** leaves the choice cleared after a reset.
+**Reset now** takes effect in the current tab. **Cancel** and **Close**
+leave it in effect. If storage cannot confirm a reset, the dialog keeps
+the warning and the reset action available, including on a hosted-only
+server. A previous preference can return after reload. A failed Local or
+hosted confirmation leaves the mic off and returns focus to the opener.
+Saving a preference from **Dictation options** also leaves the mic off.
 
 Choosing Local or resetting while the server is unidentified requires
 fresh hosted consent for the same signed-in identity at that address.

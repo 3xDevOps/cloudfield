@@ -13,12 +13,18 @@ The text replaces your selection. Clear the selection to keep it.
   GitHub account and membership and tracks audio usage. Review
   [where the data goes](privacy.md#dictation) before recording.
 
-Your browser remembers your choice for this member and server. You can
-review or reset it in dictation options. The dashboard asks again before
+Your browser saves your choice for this member and server when site storage
+is available. You can review or reset it in dictation options. The dashboard asks again before
 using a different hosted provider or accepting changed terms. If you
 choose **Local** or reset your choice while the dashboard can’t identify
 the server, you’ll need to approve hosted dictation again for the same
 signed-in account at that address.
+
+If you see a warning that the choice applies only in this tab, an earlier
+choice may return after you reload. Check **Dictation options** before
+recording. If the server was unidentified when you saw the warning, check
+each server at that address. Saving a choice for one server applies only
+to that server.
 
 1. On your computer, open **New session** over HTTPS or localhost.
    Look for **Dictate** in the task box. If it's missing, update the
@@ -197,7 +203,8 @@ failure or sends audio to Deepgram without an explicit request.
 
 | Error or prefix | Recovery |
 | --- | --- |
-| `Your browser couldn't save your dictation choice.` | Allow site storage and check that it has space. If another tab changed your choice, check the server and account, then confirm your choice again. |
+| `Your browser couldn't confirm your dictation choice.` | Allow site storage and check that it has space. Check the account, server and current choice before confirming again. |
+| `This choice applies only in this tab until you reload.` | Allow site storage, free space if needed and choose again. For a reset, select **Reset now** again. If the warning persists, save your work, update the dashboard and reload. Check your choice before recording. |
 | `Check the selected server and account before dictating.` | Reload the dashboard and check the server and account. Choose hosted dictation again if asked. |
 | `Microphone: NotAllowedError` | Allow microphone access on HTTPS or localhost. |
 | `dictation is not installed` | Install it in the service's data directory. |
