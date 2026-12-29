@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/scheduler/loginhomes"
@@ -11,7 +13,7 @@ import (
 )
 
 func TestLoginHomes(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	path := store.LoginTestDBPath(t)
 	db, err := store.Open(path)
 	if err != nil {
@@ -140,6 +142,62 @@ func TestLoginHomes(t *testing.T) {
 	if predecessor == "" || staged == "" || predecessor == staged || siblingPath == staged || siblingPath == predecessor {
 		t.Fatal("revision paths")
 	}
+	teammateScope := other.Scope
+	teammateScope.Member = teammate.ID
+	attempts := []struct {
+		controller loginhomes.Controller
+		scope      lr.Scope
+	}{
+		{c, other.Scope},
+		{peer, other.Scope},
+		{peer, teammateScope},
+	}
+	type result struct {
+		err    error
+		stages int
+		path   string
+	}
+	results := make([]result, len(attempts))
+	raceCtx, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	start := make(chan struct{})
+	var ready, done sync.WaitGroup
+	ready.Add(len(attempts))
+	for i, attempt := range attempts {
+		done.Go(func() {
+			ready.Done()
+			<-start
+			r := &results[i]
+			r.err = attempt.controller.Refresh(raceCtx, attempt.scope, other, func(_ context.Context, p string) (memberhome.LoginIdentity, error) {
+				r.stages++
+				r.path = p
+				return identity, nil
+			})
+		})
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+	if err := raceCtx.Err(); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	var winner string
+	for i, r := range results {
+		if r.err != nil {
+			if r.stages != 0 {
+				t.Fatalf("attempt %d staged before returning %v", i, r.err)
+			}
+			continue
+		}
+		if attempts[i].scope != other.Scope || winner != "" || r.stages != 1 || r.path == "" || r.path == siblingPath {
+			t.Fatalf("unexpected refresh result for attempt %d", i)
+		}
+		winner = r.path
+	}
+	if winner == "" {
+		t.Fatalf("no refresh succeeded: %v, %v", results[0].err, results[1].err)
+	}
 	if err := peerDB.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +220,14 @@ func TestLoginHomes(t *testing.T) {
 	g.Revision++
 	checkWake(c, g, staged)
 	checkWake(c, sibling, siblingPath)
+	if c.Refresh(ctx, other.Scope, other, never) == nil {
+		t.Fatal("second login replay")
+	}
+	other.Revision++
+	checkWake(c, other, winner)
+	if got, err := c.Wake(ctx, teammateScope, noPrepare); err == nil || got != (lr.Grant{}) {
+		t.Fatal("member selection after reopen")
+	}
 	if got, err := second.Wake(ctx, twin.Scope, prepare); err != nil || got != twin {
 		t.Fatal("same name", err)
 	}
