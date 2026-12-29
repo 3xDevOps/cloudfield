@@ -27,6 +27,9 @@ func ownPrompts(r protocol.Run) string {
 // promptsLine is how a session's permission requests are answered, for a
 // running Enhanced session on a server with Always allow; empty otherwise.
 func promptsLine(r protocol.Run) string {
+	if a := r.AllowForNow; a != nil {
+		return fmt.Sprintf(named("temporary Always allow until %s, set by %s at %s. The member can stop it with cloudfield allow-for-now off"), a.ExpiresAt, a.SetBy, a.SetAt)
+	}
 	switch a := r.AutoAllow; {
 	case a != nil && a.Source == domain.AutoAllowSourceDefault:
 		return fmt.Sprintf(named("always allow by default since %s, following the launcher's setting. Use cloudfield session set %s --permission-prompts ask to review future tool requests"), a.SetAt, r.ID)

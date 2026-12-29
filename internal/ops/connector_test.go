@@ -277,7 +277,24 @@ func TestConnectorToolList(t *testing.T) {
 		}
 		return res.Tools
 	}
-	all := list(ScopeWrite, ScopeControl)
+	for _, tc := range []struct {
+		markers    []Scope
+		pub, timer bool
+	}{
+		{nil, false, false},
+		{[]Scope{protocol.ConnectorControlV2}, true, false},
+		{[]Scope{protocol.ConnectorControlV3}, false, true},
+		{[]Scope{protocol.ConnectorControlV2, protocol.ConnectorControlV3}, true, true},
+	} {
+		got := list(append([]Scope{ScopeWrite, ScopeControl}, tc.markers...)...)
+		has := func(name string) bool {
+			return slices.ContainsFunc(got, func(tool *mcp.Tool) bool { return tool.Name == name })
+		}
+		if len(got) != 35+len(tc.markers) || has("cloudfield_publish_session") != tc.pub || has("cloudfield_allow_for_now") != tc.timer {
+			t.Fatalf("unexpected tools for control grant %v: %d tools", tc.markers, len(got))
+		}
+	}
+	all := list(ScopeWrite, ScopeControl, protocol.ConnectorControlV2, protocol.ConnectorControlV3)
 	sum, largest := 0, ""
 	sizes := map[string]int{}
 	for _, tool := range all {
@@ -322,7 +339,7 @@ func TestConnectorToolList(t *testing.T) {
 	}
 	// An optional value may be sent empty for its default.
 	if want := map[string]string{"cloudfield_launch_session.mode": ",tui,headless,acp", "cloudfield_launch_session.children": ",on,off", "cloudfield_launch_session.permission": ",root,default,isolated", "cloudfield_launch_session.saved_defaults": ",apply,ignore", "cloudfield_launch_session.permission_prompts": ",ask,allow", "cloudfield_activity_summary.period": ",today,yesterday,week",
-		"cloudfield_decide_approval.decision": "allow,deny", "cloudfield_stop_session.outcome": ",merged,abandoned",
+		"cloudfield_allow_for_now.state": ",on,off", "cloudfield_decide_approval.decision": "allow,deny", "cloudfield_stop_session.outcome": ",merged,abandoned",
 		"cloudfield_mark_reviewed.action": "complete,later,not-yet", "cloudfield_memory_search.kind": ",decision,convention,gotcha,preference,outcome",
 		"cloudfield_memory_add.kind": "decision,convention,gotcha,preference", "cloudfield_pr_merge.method": ",squash,merge,rebase",
 		"cloudfield_session_lifecycle.action": "relaunch,protect,unprotect,archive,restore", "cloudfield_session_history.view": ",reports,messages",
@@ -342,9 +359,10 @@ func TestConnectorToolList(t *testing.T) {
 		"cloudfield_message_session": {false, true, true}, "cloudfield_answer": {false, true, true},
 		"cloudfield_pause_session": {false, false, false}, "cloudfield_resume_session": {false, false, true},
 		"cloudfield_mark_reviewed": {false, true, false}, "cloudfield_decide_approval": {false, true, true},
+		"cloudfield_allow_for_now":     {false, true, true},
 		"cloudfield_stop_session":      {false, true, false},
 		"cloudfield_session_lifecycle": {false, false, true}, "cloudfield_switch_session_mode": {false, true, true}, "cloudfield_handoff_session": {false, true, false},
-		"cloudfield_pr_create": {false, false, true}, "cloudfield_pr_merge": {false, true, true},
+		"cloudfield_publish_session": {false, true, true}, "cloudfield_pr_create": {false, false, true}, "cloudfield_pr_merge": {false, true, true},
 		"cloudfield_memory_add": {false, false, false}, "cloudfield_memory_pin": {false, false, false},
 		"cloudfield_watch": {false, false, false}, "cloudfield_unwatch": {false, true, false},
 		"cloudfield_ask_assistant": {false, true, true}, "cloudfield_decide_assistant_card": {false, true, true},
@@ -375,8 +393,8 @@ func TestConnectorToolList(t *testing.T) {
 			t.Errorf("%s, served before, is missing", name)
 		}
 	}
-	if want := []string{"cloudfield_decide_approval", "cloudfield_handoff_session",
-		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_stop_session", "cloudfield_switch_session_mode"}; !slices.Equal(names[ScopeControl], want) {
+	if want := []string{"cloudfield_allow_for_now", "cloudfield_decide_approval", "cloudfield_handoff_session",
+		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_publish_session", "cloudfield_stop_session", "cloudfield_switch_session_mode"}; !slices.Equal(names[ScopeControl], want) {
 		t.Errorf("control tools = %v, want %v", names[ScopeControl], want)
 	}
 	if got := list(); len(got) != len(names[ScopeRead]) {
@@ -1650,5 +1668,24 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 		if row := it.(map[string]any); row["cut"] != nil {
 			t.Fatalf("%v is marked %v when the reports cannot be read", row["kind"], row["cut"])
 		}
+	}
+}
+
+func TestAllowForNowConnectorControl(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodMemberAllowForNow] = returns(protocol.AllowForNowResult{Revision: "r2", Active: true, Hours: 1, AllowForNow: &protocol.AllowForNow{ExpiresAt: "2026-12-01T10:00:00Z"}})
+	args := map[string]any{"state": "on", "was": "r1", "confirm": true, "hours": 1}
+	for _, scopes := range [][]Scope{{ScopeControl}, {ScopeControl, protocol.ConnectorControlV2}, {ScopeWrite, protocol.ConnectorControlV3}} {
+		client := connectorSession(t, f, scopes...)
+		res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "cloudfield_allow_for_now", Arguments: args})
+		if err == nil && !res.IsError {
+			t.Fatalf("timer enabled by name with scopes %v", scopes)
+		}
+	}
+	cs := connectorSession(t, f, ScopeControl, protocol.ConnectorControlV3)
+	text, out := run(t, cs, "cloudfield_allow_for_now", args)
+	act := f.acted()
+	if act.scope != ScopeControl || act.method != protocol.MethodMemberAllowForNow || act.params != `{"state":"on","was":"r1","hours":1,"confirm":true}` || out["active"] != true || out["write"] != writeDone || !strings.Contains(text, "2026-12-01T10:00:00Z") {
+		t.Fatalf("connector sent %+v, returned %q %v", act, text, out)
 	}
 }

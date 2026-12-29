@@ -24,6 +24,7 @@ var memberRefs = map[string]bool{
 	"connection_tools.member_id":               false,
 	"connection_review_requests.member_id":     false,
 	"connection_reviews.reviewed_by":           false,
+	"connector_signouts.member_id":             false,
 	"connectors.member_id":                     true,
 	"first_owner_claim.member_id":              false,
 	"member_devices.member_id":                 true,
@@ -50,6 +51,7 @@ var memberRefs = map[string]bool{
 	"questions.pictures_requested_by":          true,
 	"side_questions.asker_member_id":           false,
 	"launch_intents.member_id":                 true,
+	"member_allow_for_now.member_id":           false,
 	"member_auto_allow.member_id":              false,
 	"run_auto_allow.set_by":                    false,
 	"run_children.account_member_id":           true,
@@ -331,6 +333,18 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, key := range []string{"first", "second"} {
+		start := now.Add(-time.Hour)
+		if err := db.CreateConnector(ctx, &Connector{Member: b.ID, CreatedAt: start}, ConnectorTokens{
+			Access: "a" + key, AccessExpiresAt: start.Add(time.Minute), Refresh: "r" + key, RefreshExpiresAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		if key == "first" {
+			if _, err := db.PendingConnectorNotices(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	if err := db.PutPushSubscription(ctx, &PushSubscription{Endpoint: "https://push.example/b", MemberID: b.ID, P256DH: "k", Auth: "a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -410,6 +424,12 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	merge, err := db.AcceptMerge(ctx, accept)
 	if err != nil {
 		t.Fatalf("AcceptMerge: %v", err)
+	}
+	if lost, listErr := db.ListConnectorSignOuts(ctx, a.ID, now); listErr != nil || len(lost) != 0 {
+		t.Fatalf("survivor inherited sign-outs: %+v, %v", lost, listErr)
+	}
+	if pending, noticeErr := db.PendingConnectorNotices(ctx, now); noticeErr != nil || len(pending) != 0 {
+		t.Fatalf("pending connector notices after merge = %+v, %v", pending, noticeErr)
 	}
 	digest, err := db.ListDigestItems(ctx, a.ID)
 	if err != nil || len(digest) != 2 || digest[0].Key != string(a.ID)+"|finished:x" || digest[1].Key != "notice-1" {

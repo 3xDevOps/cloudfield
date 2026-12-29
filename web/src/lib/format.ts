@@ -47,6 +47,8 @@ export function timeAgo(iso: string, now = Date.now()): string {
 
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
+export const calendarDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
 /** The local wall-clock time of `iso`, with the date when it is not today. */
 export function clockTime(iso: string, now = Date.now()): string {
   const when = new Date(iso)

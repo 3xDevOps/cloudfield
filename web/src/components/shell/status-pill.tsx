@@ -3,16 +3,19 @@ import { create } from 'zustand'
 import { ChevronDown } from '@/components/icons'
 import { arrivalBetween, countWords, standingsOf, statusCounts, type Arrival, type Standings, type StatusCounts } from '@/components/shell/status-counts'
 import { StatusPanel } from '@/components/shell/status-panel'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { usePops } from '@/components/ui/count-badge'
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { useIsMobile } from '@/lib/breakpoints'
+import { clockTime } from '@/lib/format'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 import { useWaitingCards } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
+import { useAllowForNowUntil, useAllowForNowWatch } from '@/store/allow-for-now'
 import { useSidebarGroups } from '@/store/hooks'
 
 /** How long the pill shows what just happened. */
@@ -44,6 +47,7 @@ export function StatusWatch() {
   const groups = useSidebarGroups()
   const cards = useWaitingCards()
   const live = useStore((s) => s.hydrated && s.staleSince === null && s.connection === 'live')
+  useAllowForNowWatch(live)
   const before = useRef<Standings | null>(null)
   useEffect(() => {
     const counts = statusCounts(groups, cards)
@@ -94,10 +98,13 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
   const open = useStatus((s) => s.open)
   const hydrated = useStore((s) => s.hydrated)
   const mobile = useIsMobile()
+  const expires = useAllowForNowUntil()
+  const until = expires && clockTime(expires)
   const pops = usePops(counts.needs)
   useKeybindings('global', { 'status-panel': () => setOpen(!useStatus.getState().open) })
   const words = countWords(counts)
   const said = words.length > 0 ? words.map(({ count, noun }) => `${count} ${noun}`) : [hydrated ? 'All quiet' : 'Loading sessions']
+  if (until) said.push(`Always allow until ${until}`)
   const shortcut = shortcutLabel('status-panel')
   const hidden = compact ? 'sr-only' : '@max-[880px]/toolbar:sr-only'
   const button = (
@@ -105,7 +112,7 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
       variant="ghost"
       size="sm"
       aria-label={`Status: ${said.join('. ')}`}
-      hint={compact ? `${said.join(' / ')} / ${shortcut}` : `Status / ${shortcut}`}
+      hint={compact || until ? `${said.join(' / ')} / ${shortcut}` : `Status / ${shortcut}`}
       className="relative gap-1 rounded-full pr-2 pl-1.25 font-normal ring-1 ring-seam ring-inset data-[state=open]:bg-soft data-[state=open]:text-text coarse:h-8 coarse:pr-2.5 coarse:pl-1.5 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2"
     >
       {!hydrated && words.length === 0 ? (
@@ -115,12 +122,13 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
           <StatusMark tone="neutral" mark="sleep" size={12} />
           <span className={hidden}>All quiet</span>
         </span>
-      ) : words.slice(0, urgent ? 1 : undefined).map(({ key, count, noun }) => (
+      ) : words.slice(0, urgent || (mobile && until) ? 1 : undefined).map(({ key, count, noun }) => (
         <StateBadge key={key === 'needs' ? `needs-${pops}` : key} tone={tones[key]} className={cn('tabular-nums', key === 'needs' && pops > 0 && 'animate-count-pop motion-reduce:animate-none')}>
           {count}
           <span className={hidden}> {noun}</span>
         </StateBadge>
       ))}
+      {until && <Badge tone="warning">Allow until {until}</Badge>}
       <ChevronDown aria-hidden className="size-3 text-icon-faint" />
     </Button>
   )
@@ -134,8 +142,10 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
       {mobile ? (
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>{button}</DialogTrigger>
-          <DialogContent variant="bottom" aria-describedby={undefined} className="gap-0 p-0 pt-2" onKeyDown={closeKey}>
-            <DialogTitle className="sr-only">Status</DialogTitle>
+          <DialogContent variant="bottom" aria-describedby={undefined} className="gap-0 p-0" onKeyDown={closeKey}>
+            <DialogHeader className="mx-4 min-h-11 justify-center pt-2">
+              <DialogTitle>Status</DialogTitle>
+            </DialogHeader>
             <StatusPanel />
           </DialogContent>
         </Dialog>

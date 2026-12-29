@@ -36,6 +36,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
   quiet?: boolean
 }) {
   const admin = useIsAdmin()
+  const onboarding = useStore((s) => s.route.name === 'onboarding')
   const allowed = useStore((s) => canConnectGitHub(s.info))
   const gatewayLink = useStore((s) => s.capabilities?.gateway === 'local' ? s.linkStatus?.link_key : undefined)
   const setup = useStore((s) => afterSignIn ? s.githubSetup : null)
@@ -134,7 +135,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
     <div className="flex flex-wrap gap-2">
       {waiting ? result?.state !== 'finishing' && <Button type="button" size="sm" className="max-sm:min-h-11" variant="secondary" disabled={busy || !result?.session_id} onClick={() => command.current('cancel')}>{setup ? 'Continue without GitHub' : 'Cancel connection'}</Button>
         : result?.state !== 'connected' && <Button type="button" size="sm" variant={quiet ? 'secondary' : 'primary'} disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
-      {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
+      {(error || result?.state === 'connected') && <Button type="button" size="sm" variant={onboarding ? 'secondary' : 'ghost'} disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
     </div>
   )
   return <section aria-label="GitHub connection" className="flex flex-col gap-2 text-ui">

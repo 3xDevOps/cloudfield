@@ -24,6 +24,7 @@ import type {
   ChildSettingsParams,
   LaunchDefaultsResult,
   LaunchDefaultsSetParams,
+  AllowForNowResult,
   PermissionPrompts,
   Connector,
   ConnectorCode,
@@ -194,6 +195,7 @@ import type {
   WorkspaceVariable,
   SystemStatsParams,
   SystemStatsResult,
+  ResourceMapResult,
   ShownCheckout,
 } from '@/lib/types'
 import type {
@@ -646,6 +648,8 @@ export interface RunLaunchParams {
   permission?: Permission
   /** Omitted to follow the server default or member setting. Older auto-allow servers accept it only in Enhanced mode. */
   permission_prompts?: 'ask' | 'allow'
+  remember_permission_prompts?: boolean
+  expected_permission_prompts?: 'ask' | 'allow' | 'auto'
   client?: 'dashboard'
   /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
   login?: string
@@ -709,6 +713,7 @@ export const api = {
     call<UsageResult>('account.usage', params),
   insightsGet: (params: InsightsParams) => call<InsightsResult>('insights.get', params),
   systemStats: (params: SystemStatsParams, signal?: AbortSignal) => call<SystemStatsResult>('system.stats', params, signal),
+  resourceMap: (signal?: AbortSignal) => call<ResourceMapResult>('system.resource_map', {}, signal),
   memorySearch: (params: MemorySearchParams) => call<MemorySearchResult>('memory.search', params),
   memoryShow: (workspaceID: string, id: string) =>
     call<MemoryShowResult>('memory.show', { workspace_id: workspaceID, id }),
@@ -905,6 +910,10 @@ export const api = {
   /** `was` is the setting as this client last read it, refused like `runAutoAllowSet`'s. */
   permissionPromptsSet: (state: PermissionPrompts['state'], was: PermissionPrompts['state']) =>
     call<PermissionPrompts>('member.permission_prompts.set', { state, was, client: 'dashboard' }),
+  allowForNow: (change?: { state: 'on'; was: string; hours: 1 | 8 | 24 } | { state: 'off'; was: string }) =>
+    call<AllowForNowResult>('member.allow_for_now', change ? { ...change, client: 'dashboard', ...(change.state === 'on' && { confirm: true }) } : {}),
+  serverAllowForNow: (denied: boolean, was: string) =>
+    call<AllowForNowResult>('server.allow_for_now', { denied, was, confirm: true, client: 'dashboard' }),
   runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>, always?: Always) =>
     call<RunInputRespondResult>('run.input.respond', {
       run_id: runID,
@@ -1397,6 +1406,7 @@ export const api = {
   connectorCode: () => call<ConnectorCode>('connector.code'),
   connectorList: () => call<ConnectorList>('connector.list'),
   connectorRevoke: (connectorID: string) => call<{ connector: Connector }>('connector.revoke', { connector_id: connectorID }),
+  connectorDismiss: (id: string) => call<Record<string, never>>('connector.revoke', { connector_id: id, dismiss: true }),
   slackStatus: () => call<SlackStatusResult>('slack.status'),
   slackLink: () => call<SlackLinkResult>('slack.link'),
   slackUnlink: () => call<SlackUnlinkResult>('slack.unlink'),

@@ -299,12 +299,10 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 				continue
 			}
 			vm := VM{VMID: session.ID, State: string(session.State)}
-			if readErr == nil {
-				vm.Helpers = use.Helpers
-				vm.Use.MemoryBytes, vm.Use.DiskBytes = use.MemoryBytes, use.DiskBytes
-				if use.CPUUsec != nil {
-					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation, use.UnitInode}, *use.CPUUsec, s.now())
-				}
+			vm.Helpers = use.Helpers
+			vm.Use.MemoryBytes, vm.Use.DiskBytes = use.MemoryBytes, use.DiskBytes
+			if use.CPUUsec != nil {
+				vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation, use.UnitInode}, *use.CPUUsec, s.now())
 			}
 			team.VMs = append(team.VMs, vm)
 		}

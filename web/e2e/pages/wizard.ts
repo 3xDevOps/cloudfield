@@ -69,7 +69,7 @@ class RepositoryStep extends Step {
   }
 
   change(): Locator {
-    return this.button('Choose another workspace')
+    return this.button('Change repository')
   }
 
   localClone(): Locator {

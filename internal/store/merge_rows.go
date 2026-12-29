@@ -28,6 +28,11 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 	if terr != nil {
 		return fmt.Errorf("store: merge: %w", terr)
 	}
+	// Waiting launches move, but cannot save the absorbed member's picks
+	// as the survivor's next launch choice.
+	if _, err := tx.ExecContext(ctx, `UPDATE members SET launch_prompts_at = MAX(launch_prompts_at, ?) WHERE id = ?`, at, sur); err != nil {
+		return fmt.Errorf("store: merge: keep the survivor's launch permission prompts: %w", err)
+	}
 	// Moving the absorbed member's member-scope rules to the survivor must
 	// not leave the survivor two equal active rules, one of which would
 	// stay active after the other is withdrawn.
@@ -65,6 +70,10 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		WHERE true
 		ON CONFLICT (run_id) DO NOTHING`, abs, at); ierr != nil {
 		return fmt.Errorf("store: merge: keep the absorbed member's sessions from following the survivor's Always allow setting: %w", ierr)
+	}
+	// An expired grant awaiting the next sweep is already sign-out history.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM connectors WHERE member_id = ? AND refresh_expires_at <= ?`, abs, at); err != nil {
+		return fmt.Errorf("store: merge: clear expired connectors: %w", err)
 	}
 	steps := []struct{ what, query string }{
 		{"connection sign-ins", `DELETE FROM connection_members WHERE member_id = ?1`},
@@ -144,6 +153,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		// serve the survivor's home stays the survivor's choice.
 		{"hosts serving the home", `DELETE FROM host_members WHERE member_id = ?1`},
 		{"workspace owners", `UPDATE workspaces SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
+		{"connector sign-outs", `DELETE FROM connector_signouts WHERE member_id = ?1`},
 		{"connectors", `UPDATE connectors SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `UPDATE OR IGNORE slack_links SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `DELETE FROM slack_links WHERE member_id = ?1`},

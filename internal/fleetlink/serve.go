@@ -227,6 +227,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	}
 	state := Status{State: fleet.StateTesting}
 	for ctx.Err() == nil {
+		started := time.Now()
 		drainStarted, err := w.report(ctx, &state)
 		if err != nil {
 			return err
@@ -235,16 +236,8 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		// A denied worker waits before it reports anything, a change of
 		// state included.
 		if w.denied || (!drainStarted && next.State == state.State && next.Reason == state.Reason && next.OrderID == state.OrderID) {
-			wait := reportInterval
-			// Over a host's link there is one server and one machine: no
-			// denied fleet to hold back.
-			if w.denied && w.opts.Dialer == nil {
-				wait = deniedInterval
-			}
-			select {
-			case <-ctx.Done():
+			if !w.waitForReport(ctx, started) {
 				return nil
-			case <-time.After(wait):
 			}
 			// A report says what is true when it is signed: a drain may
 			// have begun or ended, or a check failed, during the wait.
@@ -253,6 +246,24 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		state = next
 	}
 	return nil
+}
+
+func (w *worker) waitForReport(ctx context.Context, started time.Time) bool {
+	// Count the held snapshot and reply against this interval. A denial
+	// starts its own full wait, even on a single host's link.
+	wait := reportInterval - time.Since(started)
+	if w.denied {
+		wait = reportInterval
+		if w.opts.Dialer == nil {
+			wait = deniedInterval
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(wait):
+		return ctx.Err() == nil
+	}
 }
 
 // draining is the state of a machine that is marked as draining, and nil

@@ -459,6 +459,21 @@ export interface WaitCondition {
   ended_by_member_id?: string
 }
 
+export interface AllowForNow {
+  set_by: string
+  set_at: string
+  expires_at: string
+  client: 'dashboard' | 'cli' | 'connector'
+}
+
+export type AllowForNowResult = {
+  denied: boolean
+  revision: string
+  now: string
+  sessions: number
+  pending: number
+} & ({ active: false } | ({ active: true } & AllowForNow))
+
 /** Why a session's permission requests are answered without a person; `set_at` is RFC 3339. */
 export type AutoAllow = {
   from: 'member'
@@ -584,7 +599,10 @@ export interface Run {
   effort?: string
   /** Omitted by servers from before permission tiers, whose runs ran as root. */
   permission?: Permission
-  /** Set while Always allow answers the session's agent permission requests; absent while it asks and on older servers. */
+  /** The launch choice, independent of later changes to live approvals. */
+  prompt_policy?: 'ask' | 'allow'
+  /** Temporarily covers the session without changing its own choice below. */
+  allow_for_now?: AllowForNow
   auto_allow?: AutoAllow
   /** `session` or `parent` while that session's own "off" keeps this one asking whatever its owner's setting is. */
   auto_allow_off?: 'session' | 'parent'
@@ -3278,6 +3296,54 @@ export interface SystemOthers {
   memory_bytes: number
 }
 
+/** A reading, or why there is none; a missing reading is never zero. */
+export interface ResourceMapAmount {
+  value?: number
+  unavailable?: 'not_measured' | 'no_reading' | 'read_failed'
+}
+
+/** CPU in cores, memory and disk in bytes. Only a complete reading under a team limit includes free capacity. */
+export interface ResourceMapTotal {
+  limit?: number
+  used: number
+  free?: number
+  unavailable?: number
+}
+
+export interface ResourceMapPart {
+  kind: 'parent' | 'helper' | 'shared'
+  run_id?: string
+  title?: string
+  cpu: ResourceMapAmount
+  memory: ResourceMapAmount
+  disk: ResourceMapAmount
+}
+
+/** Only a `session` carries a run, title, workspace, state, marks and parts. */
+export interface ResourceMapSession {
+  kind: 'session' | 'hidden' | 'spare' | 'other'
+  run_id?: string
+  title?: string
+  workspace_id?: string
+  owner_id?: string
+  state?: 'awake' | 'paused' | 'stopped'
+  held?: boolean
+  frozen?: boolean
+  cpu: ResourceMapAmount
+  memory: ResourceMapAmount
+  disk: ResourceMapAmount
+  parts?: ResourceMapPart[]
+}
+
+export interface ResourceMapResult {
+  at_ms: number
+  interval_ms: number
+  cpu: ResourceMapTotal
+  memory: ResourceMapTotal
+  disk: ResourceMapTotal
+  sessions: ResourceMapSession[]
+}
+
 export interface SystemStatsResult {
   interval_ms: number
   retention_ms: number
@@ -3326,8 +3392,19 @@ export interface Connector {
   scopes: string[]
   created_at: string
   last_used_at?: string
+  /** Rolling refresh deadline. Older servers omit it. */
+  expires_at?: string
   /** Set when the server's edge says the address of `resource` is retiring or retired. */
   notice?: ConnectorNotice
+}
+
+/** A member's past sign-in. Its id dismisses the record, never a live connector. */
+export interface SignedOutConnector {
+  id: string
+  client_name: string
+  redirect_host: string
+  signed_out_at: string
+  reason?: 'expired' | 'reused'
 }
 
 /**
@@ -3354,7 +3431,9 @@ export interface ConnectorNotice {
  */
 export interface ConnectorList {
   connectors: Connector[]
+  signed_out?: SignedOutConnector[]
   url?: string
+  url_retired?: boolean
   universal_url?: string
   universal_urls?: string[]
   sign_in?: boolean

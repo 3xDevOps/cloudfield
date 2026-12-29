@@ -12,6 +12,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
 	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
@@ -467,18 +468,47 @@ func TestARetryOfACreateWrittenDownAndNeverMadeMakesNothing(t *testing.T) {
 	_, b := accounted(t, h, teamA)
 	b.basis.Machine.PhysicalCores = 4
 	a := reopened(t, h, b)
-	ctx, l := h.on(teamA, firstOfA)
+	_, l := h.on(teamA, firstOfA)
 	id := wakepool.ID{Team: teamA, Session: "run-1"}
 	statement := h.stated(teamA, firstOfA, nil)
 	if _, _, err := a.Admit(Ask{ID: id, Generation: 1, Kind: wakepool.Start, Key: orderCreate, Sandboxes: 1, Now: h.clock}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
-		Session: "run-1", Kind: "session", Class: "standard", Shape: workercheck.Shape{CPUMillis: 2000, MemoryBytes: 2 << 30}, EndsAt: h.now.Add(time.Hour),
-	}, h.clock); err != nil {
+	req := createCall("op-create", 2)
+	call, err := admitOf(req.Spec)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if created, err := h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
+		Session: "run-1", Kind: "session", Class: "standard", Shape: workercheck.Shape{CPUMillis: 2000, MemoryBytes: 2 << 30}, EndsAt: h.now.Add(time.Hour), Call: call,
+	}, h.clock); err != nil || created.Repeat {
+		t.Fatalf("record create = %+v, %v", created, err)
+	}
+	h.restart()
 	a = reopened(t, h, b)
+	ctx, _ := h.on(teamA, firstOfA)
+	unavailable := errors.New("inventory unavailable")
+	if err := h.service.SettleAccounts(t.Context(), func(context.Context) ([]vm.VM, error) {
+		return nil, unavailable
+	}); !errors.Is(err, unavailable) {
+		t.Fatalf("settle without inventory = %v", err)
+	}
+	changed := createCall("op-other", 6)
+	changed.Spec.Command = []string{"/bin/sh", "-c", "other"}
+	want := wakepool.Hold{ID: id, Generation: 1, Attempt: 1}
+	for _, retry := range []*hostpb.CallRequest{req, createCall("op-again", 4), changed, createCall("op-create", 2)} {
+		reply := h.create(ctx, statement, retry)
+		if reply.GetStatus() != hostcall.StatusRefused || reply.GetState() != nil || !strings.Contains(reply.GetError(), "took no create of this VM") {
+			t.Fatalf("retry %s = %v", retry.GetOpId(), reply)
+		}
+		if got := a.Unsettled(); len(got) != 1 || got[0] != want {
+			t.Fatalf("after %s, open attempts = %+v, want only %+v", retry.GetOpId(), got, want)
+		}
+		if got := h.yard.did(); len(got) != 0 || h.entered != 0 {
+			t.Fatalf("after %s, engine calls = %v, gate entries = %d", retry.GetOpId(), got, h.entered)
+		}
+	}
+
 	if err := h.service.SettleAccounts(t.Context(), h.yard.List); err != nil {
 		t.Fatal(err)
 	}
