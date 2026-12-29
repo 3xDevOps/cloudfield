@@ -394,7 +394,7 @@ func (s *Scheduler) clearWithdrawnPack(ctx context.Context, entry *supervised) e
 			s.mu.Lock()
 			dir := entry.coordDir
 			s.mu.Unlock()
-			if _, err := os.Stat(filepath.Join(dir, coordtransport.ContextName)); errors.Is(err, os.ErrNotExist) {
+			if _, statErr := os.Stat(filepath.Join(dir, coordtransport.ContextName)); errors.Is(statErr, os.ErrNotExist) {
 				return s.withdrawACPInstructions(ctx, entry, run, true)
 			}
 			return nil
