@@ -79,7 +79,17 @@ export function destination(identity: string | null, server?: string, member?: s
   return JSON.stringify([identity, server, member])
 }
 
+function matchesIdentity(identity: string, scope: string) {
+  try {
+    const pair = JSON.parse(scope)
+    return Array.isArray(pair) && destination(identity, pair[1], pair[2]) === scope
+  } catch {
+    return false
+  }
+}
+
 export function selectedChoice(identity: string | null, scope: string | null): Choice | null {
+  if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return null
   const selected = readChoice(scope)
   if (selected || (scope && page.has(scope))) return selected
   // A reset belongs to one destination, even if an older preference still exists.
@@ -93,6 +103,8 @@ export function selectedChoice(identity: string | null, scope: string | null): C
 }
 
 export function selectChoice(identity: string, scope: string | null, choice: Choice | null) {
+  if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return
+  if (!scope && choice?.provider === 'deepgram') return
   // An unbound reader must ask again even when local is also available.
   if (scope && choice?.provider === 'deepgram' && readChoice(identity)?.provider !== 'deepgram') {
     saveChoice(identity, { provider: 'deepgram', terms: null })

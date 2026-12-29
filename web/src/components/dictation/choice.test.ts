@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { destination, selectChoice, selectedChoice, choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice } from './choice'
+import { destination, selectChoice, selectedChoice, choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice, watchChoice } from './choice'
 
 const hosted = { provider: 'deepgram', terms: hostedTerms } as const
 const local = { provider: 'local' } as const
@@ -73,6 +73,48 @@ describe('dictation choices', () => {
     expect(selectedChoice(identity, second)).toBeNull()
     expect(selectedChoice(identity, first)).toEqual(hosted)
     expect(providerFor(selectedChoice(identity, null), true, false)).toBeNull()
+  })
+
+  it('keeps the original selection across logout and identity changes', () => {
+    const scope = destination('first', 'one', 'alice')
+    selectChoice('first', scope, hosted)
+    expect(selectedChoice(null, scope)).toBeNull()
+    expect(selectedChoice('second', scope)).toBeNull()
+    selectChoice('second', scope, local)
+    expect(selectedChoice('first', scope)).toEqual(hosted)
+  })
+
+  it('keeps local when an unbound hosted result arrives', () => {
+    selectChoice('offline', null, local)
+    selectChoice('offline', null, hosted)
+    expect(selectedChoice('offline', null)).toEqual(local)
+    expect(readChoice('offline')).toEqual(local)
+  })
+
+  it.each([local, null])('retains %j through a destination refresh', (choice) => {
+    const identity = 'refresh'
+    const scope = destination(identity, 'one', 'alice')
+    selectChoice(identity, scope, hosted)
+    expect(providerFor(selectedChoice(identity, null), true, false)).toBeNull()
+    selectChoice(identity, scope, choice)
+    expect(selectedChoice(identity, destination(identity, 'one', 'alice'))).toEqual(choice)
+  })
+
+  it('refreshes only the matching destination after another tab saves', () => {
+    const scope = destination('tabs', 'one', 'alice')!
+    const refresh = vi.fn()
+    const stop = watchChoice('tabs', scope, refresh)
+    try {
+      const other = destination('tabs', 'two', 'alice')!
+      window.dispatchEvent(new StorageEvent('storage', { key: choiceKey(other) }))
+      expect(refresh).not.toHaveBeenCalled()
+      localStorage.setItem(choiceKey(scope), JSON.stringify(local))
+      window.dispatchEvent(new StorageEvent('storage', { key: choiceKey(scope) }))
+      expect(refresh).toHaveBeenCalledWith(true)
+      expect(selectedChoice('tabs', scope)).toEqual(local)
+    } finally {
+      stop()
+    }
   })
 
   it('switches to local when storage is full', () => {
