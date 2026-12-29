@@ -66,7 +66,7 @@ func (s *Server) dictationRelayAccount(ctx context.Context, member domain.Member
 	// A member can have several sign-ins. Only the account that authenticated
 	// this device can be charged, and only while it still belongs to the
 	// caller. Read the owner and revision together, even on final and cancel.
-	denied := &protocol.Error{Code: protocol.CodeDenied, Message: "Deepgram dictation requires a current GitHub sign-in and approved membership"}
+	denied := dictationAccountDenied()
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if id.member != member || id.device == "" || id.connector != "" || fromAssistant(ctx) {
 		return nil, denied
@@ -152,6 +152,9 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if perr = s.checkDictationReply(ctx, member, account); perr != nil {
+		return nil, perr
+	}
 	return protocol.DictationTranscribeResult{Text: text}, nil
 }
 
@@ -186,5 +189,26 @@ func (s *Server) dictationStream(ctx context.Context, member domain.MemberID, ra
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if perr = s.checkDictationReply(ctx, member, account); perr != nil {
+		return nil, perr
+	}
 	return res, nil
+}
+
+func dictationAccountDenied() *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeDenied, Message: "Deepgram dictation requires a current GitHub sign-in and approved membership"}
+}
+
+func (s *Server) checkDictationReply(ctx context.Context, member domain.MemberID, initial *dictation.RelayAccount) *protocol.Error {
+	if initial == nil {
+		return nil
+	}
+	current, perr := s.dictationRelayAccount(ctx, member)
+	if perr != nil {
+		return perr
+	}
+	if current == nil || *current != *initial {
+		return dictationAccountDenied()
+	}
+	return nil
 }
