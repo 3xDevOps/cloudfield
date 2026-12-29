@@ -12,12 +12,12 @@ import (
 func TestConnectorRenewalAcrossUpgradeAndRestart(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "cloudfield.db")
-	raw := openLegacy(t, path, 225)
+	raw := openLegacy(t, path, 226)
 	const day = 24 * time.Hour
 	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	if _, err := raw.Exec(`
-		INSERT INTO members (id, display_name, public_key, color, role, created_at)
-			VALUES ('m1', 'Ada', '', '#e6194b', 'admin', 1);
+		INSERT INTO members (id, display_name, public_key, color, role, created_at, launch_prompts)
+			VALUES ('m1', 'Ada', '', '#e6194b', 'admin', 1, 'ask');
 		INSERT INTO connectors (id, member_id, client_id, client_name, redirect_host, resource, created_at,
 			access_hash, access_expires_at, refresh_hash, refresh_expires_at)
 			VALUES ('con-1', 'm1', 'client', 'Test client', 'example.test', 'https://example.test/mcp', ?1,
@@ -56,6 +56,9 @@ func TestConnectorRenewalAcrossUpgradeAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
+	if choice, readErr := db.LaunchPrompts(ctx, "m1"); readErr != nil || choice != domain.PermissionPromptsAsk {
+		t.Fatalf("saved launch choice after upgrade and restart = %q, %v", choice, readErr)
+	}
 	now := start.Add(29 * day)
 	pending(now, 0)
 	c, err := db.ConnectorByRefresh(ctx, "r", now)

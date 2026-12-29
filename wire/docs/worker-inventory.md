@@ -1,9 +1,8 @@
 # The worker inventory
 
 A worker tells the fleet service that enrolled it what it holds, so that
-the service can decide where a team's next VM goes without guessing. An
-inventory is evidence: the service frees a place, or takes a lease as
-seen, only on a complete inventory it has written to disk. Package
+the service can decide where a team's next VM goes. The service acts on
+inventory evidence only after committing a complete snapshot. Package
 `inventory/v1` holds the messages. It defines no address, no retry timing
 and no deadline: those belong to the connection that carries them.
 
@@ -37,8 +36,8 @@ new.
 
 ## What the service holds
 
-Two tuples describe what the service holds for a worker, and it gives
-both in every answer:
+Request replies and final part replies give two tuples. Ignore
+intermediate part replies.
 
 - `applied`: `seq`, `digest` and `cursor`. The number and digest of the
   last snapshot it settled, and the number of the last event that snapshot
@@ -57,13 +56,14 @@ A request is posted as
 {"worker_id":"<id>","request":"<worker-inventory-request>"}
 ```
 
-`worker_id` outside the signature tells the service which key to check
-the request with before it reads it. The payload, in order:
+The outer `worker_id` names the key for verifying the request. The
+[local fleet](fleet.md) uses the authenticated connection key to verify
+the request before decoding its payload. The fields, in order:
 
 | Field | Meaning |
 | --- | --- |
 | `v` | Format version, 1 |
-| `op` | `cursor` to read what the service holds, which changes nothing, or `challenge` to get a challenge |
+| `op` | `cursor` reads the tuples without settling anything. `challenge` requests a challenge |
 | `for` | On a challenge, `snapshot` or `stage`: what the worker will prove under it. Empty on a cursor read |
 | `operator`, `cell`, `worker`, `certificate` | The enrolment |
 | `nonce` | 32 bytes in unpadded base64url, fresh for each request |
@@ -77,13 +77,17 @@ The answer:
 
 - `nonce` is the request's. A worker refuses an answer with another.
 - `challenge` is 32 bytes in unpadded base64url on the answer to a
-  challenge, and empty on a cursor read. The service makes it for this
-  enrolment, this `for` and the `applied` beside it, and counts its
-  deadline from the moment it first issued it.
+  challenge, and empty on a cursor read. Bind it to the enrolment,
+  operation and `applied`. The local fleet tracks challenges by worker
+  and operation, with an issue time. It checks the current enrolment
+  and predecessor at settlement but stores neither with the challenge.
 
-A request sent again byte for byte is the same request. It gets the same
-answer, starts no new deadline and ends no later challenge. A worker that
-wants a new challenge signs a new request with a new nonce.
+A byte-for-byte retry should return the same answer without extending
+the deadline or replacing a later challenge. The local fleet caches only
+the last signed request and reply per worker in memory. A still-valid
+immediate retry returns that reply. Replaying an older request may
+replace a later challenge. For a new challenge, sign a new request with
+a fresh nonce.
 
 ## The snapshot
 
@@ -125,11 +129,13 @@ An event is `n`, `type`, the identity, and `at`:
 - `type` is `create` for a create the worker took, `end` for the confirmed
   end of one generation, which is gone from the worker and cannot come
   back, and `refuse` for a create the worker checked and did not take.
+  The reference worker journals no final refusals and sends no `refuse`
+  events.
 - `at` is the worker's clock at the event. On a `create` it is the
   holding's `created_at`.
 
-A worker records a `create` for every create under a statement, also one
-that has ended before any snapshot shows it. An event speaks only of its
+With inventory journaling enabled, the worker records each statement
+create, including one ended before capture. An event speaks only of its
 exact identity: a refusal or an end of one generation says nothing of a
 later one, nor of another team's session of the same id.
 
@@ -145,9 +151,11 @@ that is refused, incomplete or late proves nothing: it frees no place and
 clears no earlier holding.
 
 `DecodeSnapshot` sees only the events the snapshot carries. A `create`
-in the staged chain the snapshot follows is the service's to match in
-the same way, against the snapshot's holdings and the `end`s of the chain
-and of the snapshot together.
+in the staged chain must also match a holding or have a later `end` in
+the combined events. The local fleet compares identities for this check
+but does not compare a staged create time with the holding's time. It
+also does not reject a staged `end` solely because its generation still
+appears in the holdings.
 
 ## Parts and proofs
 
@@ -159,8 +167,9 @@ posted with its own proof:
 {"worker_id":"<id>","proof":"<worker-inventory>","part":"<bytes>"}
 ```
 
-`part` is the part's bytes in unpadded base64url. The largest body is
-51983 bytes: an id of 63, a proof of 8192, a part of 43691 and 37 of JSON.
+`part` is the part's bytes in unpadded base64url. The body bound is
+51983 bytes, allowing 63 for the ID, 8192 for the proof, 43691 for the
+encoded part and 37 for JSON.
 
 The proof's payload is a header, the same beside every part, then the
 part's own two fields. In order:
@@ -199,10 +208,11 @@ snapshot.
 
 ## Settlement
 
-A snapshot is settled when the service has written, in one step, all that
-it changes: the holdings, the events, the leases seen, and the new
-`applied`, which is the snapshot's `seq`, its digest and its `cursor`.
-Only then does the service answer the last part:
+The local fleet settles a snapshot in one commit. It replaces holdings,
+applies the events' effects on reservations, clears staging and stores
+`applied` with the snapshot's `seq`, digest and `cursor`. It does not
+retain the event list or track reported leases. Only after the commit
+does it answer the last part.
 
 ```json
 {"worker":"<id>","applied":{"seq":5,"digest":"<hex>","cursor":95},"staged":{"through":0,"digest":""}}
@@ -218,17 +228,18 @@ holds on disk:
 | The header | The service |
 | --- | --- |
 | Is signed under another enrolment, such as a certificate since renewed | Refuses it |
-| Has exactly the applied `seq`, digest and `cursor` | Answers as it did then. It applies nothing again and counts nothing as fresh |
+| Has exactly the applied `seq`, digest and `cursor` | Replay. The local fleet returns current tuples without applying the snapshot again |
 | Has a `seq` below the applied one | Refuses it as stale |
 | Has the applied `seq` and another digest or `cursor` | Refuses it as a conflict |
 | Names another `applied` than the one held | Refuses it: there is a gap or a fork |
 | Names a `staged` chain that is not the one held | Refuses it. A header with no chain is taken whatever chain the service holds |
 | Was captured under another challenge than the one in force, or none is in force | Refuses it |
 
-`Header.Against` makes these checks in this order. The deadline that runs
-from the challenge is the service's own: it is counted on the service's
-clock from the first time the challenge was issued, through the write to
-disk, and no retry or repeated part extends it.
+`Header.Against` makes these checks in order for a snapshot. Measure the
+deadline on the service's clock from first issue of the challenge through
+the write to disk. Repeated parts never extend it. The local fleet checks
+challenge age against two minutes before entering the commit and does
+not check again after writing.
 
 A worker writes the header to disk before it posts the first part, and
 keeps every event until the service names that header's own tuple. With
@@ -248,12 +259,13 @@ tuple belongs to the worker, not to its certificate: it holds across a
 renewal, while a snapshot signed under the old certificate is not taken
 again after it.
 
-The service matches an event to what it holds by the whole identity:
-team, session, generation, kind, class, epoch and source. An event that
-arrives twice has one effect. A refusal or an end of one generation frees
-nothing of another, and a lease a worker reports as seen counts only when
-the service finds that very lease, issued to that team at that epoch with
-this worker named in it.
+Compare event identities by team, session, generation, kind, class,
+epoch and source. The local fleet matches creates to holdings and later
+ends by identity but releases an ended reservation by `create_id`.
+It also drops a reservation on this machine that the snapshot does not
+hold if the create window plus clock tolerance ended before capture, or
+if the window never opened and the session moved. Refusal events and
+lease sightings do not release room here.
 
 ## Catching up on events
 
@@ -295,24 +307,23 @@ A staged chain is an upload that can go on, and nothing more:
 
 - It frees no place, clears no holding, counts no lease as seen and makes
   no worker fit for placement. A worker forgets no event because of it.
-- The snapshot that follows it names the chain in `staged` and carries
-  the events after it. The service settles the chain's events, the
-  snapshot's and the snapshot itself in one write, or none of them.
-- A chain belongs to the `applied` it followed and to the enrolment that
-  signed it. After a snapshot is applied, or the certificate is renewed,
-  the chain before it is not a chain: the worker stages again from the
-  first event after `applied`.
+- A snapshot following the chain names it in `staged` and carries the
+  remaining events. Settle the combined effects in one commit.
+- Follow a chain only under its original `applied` and enrolment. The
+  local fleet clears staging on settlement but does not bind the stored
+  chain to the certificate. The worker starts from `applied` after a
+  restart or certificate renewal, even if the service still reports a
+  chain.
 - The deadline of a snapshot runs from the snapshot's own challenge. Time
   spent staging earns none.
 
 With the answer to a batch, or to a cursor read after a lost one, a
-worker whose batch is what the chain ends with sends the next. One whose
-chain is still the one the batch followed sends the batch again. Any
-other worker starts again from the first event after `applied`.
+worker whose batch ends the chain continues with the next batch or a
+snapshot. If the chain still matches the predecessor, retry from there.
+Otherwise restart after `applied`.
 `Header.StageOutcome` is that reading.
 
-How much a worker's journal and a service's staging area must hold, and
-how fast a chain must drain against the events still arriving, are
-measured where they run. This package fixes no capacity. An event that no
-batch holds, and a snapshot whose holdings alone exceed 32 parts, are
-refused, never cut short.
+The wire package fixes no total staging or journal capacity. The local
+service caps staged batch contents at 4 MiB per worker. Reject an event
+too large for a batch or a snapshot that still exceeds 32 parts after
+removing all events. Never truncate either.

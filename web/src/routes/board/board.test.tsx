@@ -613,6 +613,8 @@ describe('Needs you actions', () => {
   })
 
   it('answers a question from Needs you without the Assistant, and more asks of the same family leave the board as it was', () => {
+    vi.setSystemTime(new Date('2026-12-14T10:00:00Z'))
+    onTestFinished(() => { vi.useRealTimers() })
     const asker = run({ id: 'run_asker', task: 'picks a port', status: 'running' })
     const child = run({ id: 'run_child', task: 'tries the ports', status: 'running', parent_run_id: asker.id })
     const question = (id: string, text: string) => ({ id, text, source: 'ask' as const, urgency: 'blocking' as const, state: 'open' as const, answers: true })
