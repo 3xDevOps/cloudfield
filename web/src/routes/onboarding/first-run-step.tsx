@@ -72,12 +72,12 @@ export function FirstRunStep({
 
   const skip = (
     <>
-      <p id="skip-first-session" className="w-full text-ui-sm text-muted">
-        Skipping clears your draft. Return through Settings &gt; Setup guide.
-      </p>
       <Button variant="secondary" className="mr-auto" aria-describedby="skip-first-session" onClick={goToBoard}>
         Skip and go to board
       </Button>
+      <p id="skip-first-session" className="-order-1 w-full text-ui-sm text-muted sm:order-none sm:w-auto sm:flex-1">
+        {draft.task.trim() && 'Skipping clears your draft. '}Return through Settings &gt; Setup guide.
+      </p>
     </>
   )
 

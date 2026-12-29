@@ -221,7 +221,7 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     const firstRun = await screen.findByRole('region', { name: 'First session' })
     expect(firstRun.textContent).toContain('choose a workspace first')
-    expect(within(firstRun).getByRole('button', { name: 'Skip and go to board', description: /clears your draft.*Settings > Setup guide/ })).toBeDefined()
+    expect(within(firstRun).getByRole('button', { name: 'Skip and go to board', description: 'Return through Settings > Setup guide.' })).toBeDefined()
     fireEvent.click(within(firstRun).getByRole('button', { name: 'Choose a repository' }))
     expect(currentStep()).toContain('Repository')
   })
@@ -1746,6 +1746,7 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{}} client={client} />)
     await toFirstRunStep()
 
+    expect(screen.getByRole('button', { name: 'Skip and go to board', description: 'Return through Settings > Setup guide.' })).toBeDefined()
     fireEvent.change(await screen.findByLabelText('Task'), { target: { value: 'Review the README' } })
     expect(useStore.getState().onboardingFirstRun.task).toBe('Review the README')
     fireEvent.click(screen.getByRole('button', { name: 'Skip and go to board', description: /clears your draft.*Settings > Setup guide/ }))

@@ -114,7 +114,7 @@ export function RepositoryStep({
               <Code className="min-w-0 truncate">{workspace.base_branch}</Code>
             </span>
             <Badge>In use</Badge>
-            <Button size="sm" variant="secondary" className="ml-auto" onClick={() => setChoosing(true)}>
+            <Button size="sm" variant="secondary" onClick={() => setChoosing(true)}>
               Change repository
             </Button>
           </InsetListItem>
