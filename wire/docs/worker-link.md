@@ -8,15 +8,19 @@ link. Package `link/v1` holds the link's messages and names, and package
 ## The connection
 
 The worker opens the control SSH connection as `host` with its join key.
-It checks the controller host key against the pinned server ID. Both
-channels below run gRPC over HTTP/2 on this same SSH connection. The
-reference worker opens a separate SSH connection for bulk traffic.
-It probes that connection but sends no bulk data yet.
+It checks the controller host key against the pinned server ID. The first
+two channels below run gRPC over HTTP/2 on the control connection.
 
 | SSH channel type | Opened by | Who answers calls on it |
 | --- | --- | --- |
 | `cloudfield-host-up@1` | Worker | Controller |
 | `cloudfield-host-down@1` | Worker with calls to serve, after `Hello` and once its mode is past `joined` | Worker |
+| `cloudfield-host-bulk@1` | Reference worker on a second SSH connection after `Hello` | No calls yet |
+
+The controller must accept the bulk channel on a separate connection
+authenticated with the same join key. If it refuses, the worker drops the
+link. The worker probes the connection with the SSH global request
+`keepalive@cloudfield`. Even a refusal counts as a reply to the probe.
 
 ## Calls the controller answers
 
@@ -24,7 +28,7 @@ The gRPC service is `cloudfield.host.v1.Primary`.
 
 | Method | When | Messages |
 | --- | --- | --- |
-| `Hello` | First, on every connection | `HelloRequest`, `HelloReply` |
+| `Hello` | First, on every control connection | `HelloRequest`, `HelloReply` |
 | `Heartbeat` | Every 2 s unless one is outstanding | `HeartbeatRequest`, `HeartbeatReply` |
 | `Report` | On connection, then every 5 s unless still reporting | `MachineReport`, `ReportReply` |
 
@@ -46,8 +50,7 @@ place bare VMs.
 
 The reference worker uses a local 30 s heartbeat timeout, matching
 `grace_seconds`. Loss of either the control or bulk SSH connection also
-ends the link. Link loss clears thaw permission. The reference systemd
-unit sets a 30 s watchdog and starts the freeze service on stop.
+ends the link. Link loss clears thaw permission.
 
 ## Pinning
 
@@ -112,7 +115,7 @@ A create carries:
   covers the spec and an `end_by` no earlier than the lifetime's end,
   counted from the call. A new create needs a `generation` above every
   previous generation for this `vm_id`. The reference bare worker
-  expects an empty `class`.
+  requires both `cell` and `class` to be empty.
 
 The answer's VM carries the grant's `generation`. Every later call on a
 process in the VM names it.
@@ -152,8 +155,10 @@ ends nothing: the repeat names the generation that is gone.
 
 ## Across a cut link
 
-Link loss alone does not delete a running VM or its output. A freeze can
-pause execution. The VM deadline still applies.
+Link loss alone does not delete a running VM or its output. If the link
+stays down while VMs run, the reference worker's 30 s watchdog expires.
+Systemd stops the agent and starts the service that freezes the VMs.
+The VM deadline still applies.
 
 After reconnect and thaw, reconcile an unanswered `Create` with `List`.
 An exact retry can return `repeat` while the VM's created entry survives.

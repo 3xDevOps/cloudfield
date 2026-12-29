@@ -105,7 +105,7 @@ For a new create, refuse a grant when:
 `placementv1.Open` checks the signature and key ID. `Grant.Check` checks
 scope, minimum epoch, request, minimum generation, shape, end and times.
 The worker checks the exact link epoch and its journal. The reference
-bare VM worker expects an empty `class`.
+bare VM worker requires both `cell` and `class` to be empty.
 
 The fleet worker also checks team policy. Refuse a `limits_seq` above
 the sequence held, settings or limits requiring a newer reader, a hold,

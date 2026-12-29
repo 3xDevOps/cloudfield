@@ -16,6 +16,8 @@ that loses the link reads on, after it returns, from the offset it had.
 | `Signal` | Sends a Linux signal |
 | `Status` | Says whether the process has exited, and how |
 
+Every method returns `FAILED_PRECONDITION` if the link's controller epoch
+is missing or below the highest the worker has seen.
 Every method answers `NOT_FOUND` for a VM that does not exist, has ended,
 is of another generation or belongs to another team or controller.
 For an unknown process, calls other than `Start` return `NOT_FOUND`.
@@ -30,7 +32,7 @@ give `INVALID_ARGUMENT`.
 | `argv` | The program and its arguments. Not run through a shell |
 | `env` | The entire environment as `KEY=value` entries. The reference helper fills missing `HOME` and `PATH` |
 | `dir` | An absolute path in the VM. Empty is `/` |
-| `user` | `uid:gid` in digits. Empty is root |
+| `user` | `uid:gid` in digits. Empty is root. The reference worker sets `NoNewPrivileges`, so a non-root process cannot gain privileges through `sudo` |
 
 `argv`, `env` and `dir` together take at most 131072 bytes, counting one
 extra byte per argument and environment entry.
@@ -70,7 +72,8 @@ start each read at the offset after the last byte you kept.
 input after them. `written` is how many bytes were taken; a write that took
 fewer than it was sent leaves the input open.
 
-`Signal` sends the signal with the given Linux number to the process.
+`Signal` accepts Linux signal numbers 1 through 64. Other numbers return
+`INVALID_ARGUMENT`.
 
 `Status` polls first. For a running process and positive `wait_millis`,
 it waits for exit for at most 20000 ms. The reference worker rounds

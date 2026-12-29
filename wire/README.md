@@ -1,9 +1,8 @@
 # Cloudfield wire protocols
 
-The [wire module](go.mod) holds the protocols a
-Cloudfield controller and its workers speak, so that either side can be
-written without the other's code. A controller is the Cloudfield server that
-people use. A worker is a machine that runs VMs for it.
+Use [`github.com/cloudfield-ai/cloudfield/wire`](go.mod) to implement either
+side of the Cloudfield protocols. A controller is the Cloudfield server
+that people use. A worker is a machine that runs VMs for it.
 
 The module is under the licence of the repository around it. It imports
 nothing from that repository, and `module_test.go` fails when it does, or
@@ -70,10 +69,13 @@ These vectors pin bytes for other implementations:
 Use an empty worker dedicated to this test. `conformance.Run` can interrupt
 the worker link and fails if the worker still lists any VMs at the end.
 
-Supply the callbacks below. A nil `Cut` skips the link cut. Use the worker's actual IDs, team,
-class, cell and highest controller epoch (at least 2). Set `imageByDigest`
-to `name@sha256:<64 lowercase hex digits>`. The image needs `/bin/sh`,
-`cat` and `sleep`.
+Supply the callbacks below. A nil `Cut` skips the link cut. Use the worker's
+actual IDs, team and highest controller epoch (at least 2). Leave `Cell`
+and `Class` empty for the reference bare worker. For other workers, match
+the values they expect in a placement grant.
+
+Set `imageByDigest` to `name@sha256:<64 lowercase hex digits>`. The image
+needs `/bin/sh`, `cat` and `sleep`.
 
 ```go
 conformance.Run(t, conformance.Peer{
@@ -82,7 +84,7 @@ conformance.Run(t, conformance.Peer{
 	Image: imageByDigest,
 	Team:  "tlocal",
 	Key:   placementKey, // the worker trusts its public half
-	Worker: "host1", Controller: "srv1", Epoch: 2, Cell: cell, Class: class,
+	Worker: "host1", Controller: "srv1", Epoch: 2,
 })
 ```
 

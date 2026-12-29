@@ -55,8 +55,9 @@ A `superseded` snapshot assigns nothing. It says that no view below
 
 ## Reading and watching
 
-The client's `Connect` callback must open a fresh TLS 1.3 connection
-to the service's pinned key and present the controller's certificate.
+For each request, open a fresh TLS 1.3 connection to the service's pinned
+key and present the controller's certificate. The reference client uses
+`ClientConfig.Connect` in `internal/workeradmission` for this step.
 POST compact JSON, at most 4096 bytes. Each end exports 32 bytes under the label
 `EXPORTER-Cloudfield-Placement-v2` with no context. A reply carries them in
 lowercase hex as `channel`. A request never does. A reply is at most 65536
