@@ -3,8 +3,9 @@ As a workspace admin, publish a rule and check which instructions an agent recei
 
 A **workspace** groups a repository and its tasks. A **session** is an
 agent working on a task. Knowledge applies rules to selected sessions.
-Other workspace members can still read shared rules. Keep credentials
-and personal information out.
+All workspace members, including viewers, can read every rule, even one
+that applies only to your sessions. Keep credentials and personal
+information out.
 
 ## Turn it on
 
@@ -91,5 +92,5 @@ can stay in conversations. See [privacy](privacy.md#team-memory).
 | `knowledge is not switched on in this workspace` | Check the workspace and ask its admin to enable Knowledge. |
 | `changed since you opened it` or `changed since you reviewed it` | Run `cloudfield knowledge show --workspace web <id>`. Review the new text and scope. |
 | `--version names the version` | Use the reviewed number before the ID in `cloudfield knowledge activate --workspace web --version <n> <id>`. For edits use `cloudfield knowledge edit --workspace web --version <n> <id> "<full text>"`. The API uses `expected_version` for edits. |
-| `permission denied` | Propose the rule for review. |
+| `permission denied` | Ask an admin to edit or withdraw an active rule. With write access, you can propose a new rule for review. |
 | `method not found` | Check `cloudfield knowledge help`. The view uses `knowledge.list`, `show`, `write`, `propose`, `activate`, `supersede` and `invalidate` under that prefix. Context uses `knowledge.delivery`. |
