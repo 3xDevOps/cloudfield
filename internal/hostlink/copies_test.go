@@ -88,6 +88,7 @@ func TestCopyTraffic(t *testing.T) {
 		t.Logf("%s input %v heartbeat %v", stage, elapsed, rtt)
 	}
 	probe("baseline")
+	checkCopyStreams(t, p, key.PublicKey(), dial, probe)
 	copies := &Copies{client: dial()}
 	defer func() { _ = copies.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
