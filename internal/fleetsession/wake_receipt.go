@@ -1,6 +1,7 @@
 package fleetsession
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"time"
@@ -61,7 +62,8 @@ func (a *Accounts) AbandonWake(h wakepool.Hold, key string, reason WakeEnd, now 
 	return r, true, nil
 }
 
-// WakeReceipts lists a team's observations until the team records them.
+// WakeReceipts lists pending observations in the order the team asked,
+// even when later waits ended first.
 func (a *Accounts) WakeReceipts(team teamkey.Key) []WakeReceipt {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -71,16 +73,19 @@ func (a *Accounts) WakeReceipts(team teamkey.Key) []WakeReceipt {
 			pending = append(pending, r)
 		}
 	}
+	slices.SortFunc(pending, func(x, y WakeReceipt) int {
+		return cmp.Compare(x.Order, y.Order)
+	})
 	return pending
 }
 
 // AcknowledgeWake forgets one recorded observation. The same session
 // can have another receipt even when the earlier one is still pending.
-func (a *Accounts) AcknowledgeWake(r WakeReceipt) error {
+func (a *Accounts) AcknowledgeWake(h wakepool.Hold, key string, order uint64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	i := slices.IndexFunc(a.receipts, func(p WakeReceipt) bool {
-		return p.Order == r.Order && p.Hold == r.Hold && p.Key == r.Key
+		return p.Order == order && p.Hold == h && p.Key == key
 	})
 	if i < 0 {
 		return nil

@@ -149,7 +149,8 @@ func TestAbandonWakeAcrossRestart(t *testing.T) {
 			if got.Order == 0 || got.Hold != h || got.Requested != queued || got.Ended != now || got.Reason != tc.reason || got.Abandoned().Wait != tc.wait {
 				t.Fatal(got)
 			}
-			want = append(want, got)
+			// Drop completes before cancel, but cancel asked first.
+			want = slices.Insert(want, 0, got)
 		}
 		a = b.open()
 		if _, ok, err := a.AbandonWake(h, "wake", WakeCancelled, now.Add(time.Hour)); err != nil || ok {
@@ -178,12 +179,12 @@ func TestAbandonWakeAcrossRestart(t *testing.T) {
 		t.Fatal(a.pool.Waiting())
 	}
 	a.parts.Path = t.TempDir()
-	if err := a.AcknowledgeWake(want[0]); err == nil || !slices.Equal(a.WakeReceipts(accountTeamA), want) {
+	if err := a.AcknowledgeWake(want[0].Hold, want[0].Key, want[0].Order); err == nil || !slices.Equal(a.WakeReceipts(accountTeamA), want) {
 		t.Fatal("failed acknowledgement lost receipts", err)
 	}
 	a = b.open()
 	for _, r := range []WakeReceipt{want[0], want[0], want[1]} {
-		if err := a.AcknowledgeWake(r); err != nil {
+		if err := a.AcknowledgeWake(r.Hold, r.Key, r.Order); err != nil {
 			t.Fatal(err)
 		}
 		a = b.open()
@@ -340,7 +341,7 @@ func TestWakeQueueReceiptsSurviveReplacement(t *testing.T) {
 	if pending := a.WakeReceipts(accountTeamA); !slices.Equal(pending, receipts) || receipts[0].Order == receipts[1].Order {
 		t.Fatal(pending)
 	}
-	if err := a.AcknowledgeWake(receipts[0]); err != nil {
+	if err := a.AcknowledgeWake(receipts[0].Hold, receipts[0].Key, receipts[0].Order); err != nil {
 		t.Fatal(err)
 	}
 	if pending := b.open().WakeReceipts(accountTeamA); !slices.Equal(pending, receipts[1:]) {

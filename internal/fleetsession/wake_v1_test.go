@@ -30,6 +30,12 @@ type wakeFixture struct {
 }
 
 func (f wakeFixture) ask(link *workercheck.Link, now time.Time) (Ask, bool) {
+	if f.Call.GetOpId() == "" || f.Call.GetRunId() == "" || f.Call.GetGeneration() <= 0 {
+		return Ask{}, false
+	}
+	if op := f.Call.GetOp(); op != "boot" && op != "resume" {
+		return Ask{}, false
+	}
 	ask := Ask{
 		ID:         wakepool.ID{Team: link.Team, Session: f.Call.GetRunId()},
 		Generation: uint64(f.Call.GetGeneration()), Kind: wakepool.Wake,
@@ -44,13 +50,28 @@ func (f wakeFixture) ask(link *workercheck.Link, now time.Time) (Ask, bool) {
 	return ask, true
 }
 
-func (f wakeFixture) end(a *Accounts, link *workercheck.Link) (WakeReceipt, bool, error) {
+func (f wakeFixture) identity(link *workercheck.Link) (wakepool.Hold, string, bool) {
 	ask, ok := f.ask(link, f.End.EndedAt)
-	if !ok || f.Queue == nil || f.End.Version != 1 {
+	if !ok || f.Queue == nil || f.End.Version != 1 || f.End.Attempt == 0 {
+		return wakepool.Hold{}, "", false
+	}
+	return wakepool.Hold{ID: ask.ID, Generation: ask.Generation, Attempt: f.End.Attempt}, ask.Key, true
+}
+
+func (f wakeFixture) end(a *Accounts, link *workercheck.Link) (WakeReceipt, bool, error) {
+	h, key, ok := f.identity(link)
+	if !ok {
 		return WakeReceipt{}, false, nil
 	}
-	h := wakepool.Hold{ID: ask.ID, Generation: ask.Generation, Attempt: f.End.Attempt}
-	return a.AbandonWake(h, ask.Key, f.End.Reason, f.End.EndedAt)
+	return a.AbandonWake(h, key, f.End.Reason, f.End.EndedAt)
+}
+
+func (f wakeFixture) ack(a *Accounts, link *workercheck.Link, order uint64) error {
+	h, key, ok := f.identity(link)
+	if !ok {
+		return nil
+	}
+	return a.AcknowledgeWake(h, key, order)
 }
 
 func TestWakeQueueV1(t *testing.T) {
@@ -91,6 +112,30 @@ func TestWakeQueueV1(t *testing.T) {
 			t.Fatal(ok, err)
 		}
 	}
+	for _, op := range []string{"", "pause", "stop", "destroy", "other"} {
+		f.Call.Op = op
+		unchanged(first, f)
+	}
+	f.Call.Op = "boot"
+	if _, ok := f.ask(first, now); !ok {
+		t.Fatal("missing boot wake")
+	}
+	f.Call.Op = "resume"
+	for _, gen := range []int64{-1, 0} {
+		f.Call.Generation = gen
+		if _, ok := f.ask(first, now); ok {
+			t.Fatal("unexpected generation", gen)
+		}
+		unchanged(first, f)
+	}
+	f.Call.Generation = 1
+	opID := f.Call.OpId
+	f.Call.OpId = ""
+	if _, ok := f.ask(first, now); ok {
+		t.Fatal("missing call identity")
+	}
+	unchanged(first, f)
+	f.Call.OpId = opID
 	older := f
 	older.Queue = nil
 	if ask, ok := older.ask(first, now); !ok || !ask.Requested.IsZero() || ask.Unattended {
@@ -128,21 +173,28 @@ func TestWakeQueueV1(t *testing.T) {
 	if w := a.pool.Waiting(); len(w) != 1 || w[0].ID.Team != second.Team {
 		t.Fatal(w)
 	}
-	for _, change := range []func(*WakeReceipt){
-		func(ack *WakeReceipt) { ack.Hold.ID.Team = second.Team },
-		func(ack *WakeReceipt) { ack.Order++ },
-		func(ack *WakeReceipt) { ack.Key = callID(second.Controller, f.Call) },
+	for _, link := range []*workercheck.Link{
+		second,
+		{Team: first.Team, Controller: second.Controller},
+		{Team: second.Team, Controller: first.Controller},
 	} {
-		wrong := r
-		change(&wrong)
-		if err := a.AcknowledgeWake(wrong); err != nil {
+		if err := f.ack(a, link, r.Order); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := f.ack(a, first, r.Order+1); err != nil {
+		t.Fatal(err)
+	}
+	f.End.Attempt++
+	if err := f.ack(a, first, r.Order); err != nil {
+		t.Fatal(err)
+	}
+	f.End.Attempt--
+	a = b.open()
 	if pending := a.WakeReceipts(first.Team); !slices.Equal(pending, []WakeReceipt{r}) {
 		t.Fatal(pending)
 	}
-	if err := a.AcknowledgeWake(r); err != nil {
+	if err := f.ack(a, first, r.Order); err != nil {
 		t.Fatal(err)
 	}
 	a = b.open()
