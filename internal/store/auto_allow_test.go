@@ -529,3 +529,45 @@ func TestMergeAutoAllowDefaultAndExplicitAsk(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoAllowChoicesSurviveReopen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	parent := liveACP(t, db, w.ID, m.ID)
+	child := liveACP(t, db, w.ID, m.ID)
+	attachChild(t, db, parent, child)
+	other := liveACP(t, db, w.ID, mustCreateMember(t, db).ID)
+	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: m.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: parent.ID, On: true, SetBy: m.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	member, err := db.MemberAutoAllow(ctx, m.ID)
+	if err != nil || member.On || member.SetBy != m.ID {
+		t.Fatalf("member choice = %+v, %v", member, err)
+	}
+	for run, from := range map[domain.RunID]string{parent.ID: domain.AutoAllowSession, child.ID: domain.AutoAllowParent, other.ID: ""} {
+		got, err := db.RunAutoAllow(ctx, run)
+		if err != nil || got.From != from || got.On != (from != "") {
+			t.Errorf("run %s after reopen = %+v, %v, want source %q", run, got, err, from)
+		}
+	}
+}
