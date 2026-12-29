@@ -762,8 +762,9 @@ func (e *env) consent(authURL, code string, scopes []string) (*auth.Authorizatio
 	m := requestField.FindStringSubmatch(page)
 	if resp.StatusCode != http.StatusOK || m == nil || !strings.Contains(page, "Connect <strong>Test client ("+e.clientHost+")</strong> to <strong>devbox</strong>") ||
 		!strings.Contains(page, `value="write">`) || !strings.Contains(page, `value="control">`) ||
-		!strings.Contains(page, "This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for up to 8 hours in your open and new sessions.") || !strings.Contains(page, "edge decrypts") {
-		return nil, fmt.Errorf("consent page = %d %s", resp.StatusCode, page)
+		strings.Contains(page, "autofocus") || !strings.Contains(page, "edge decrypts") ||
+		!strings.Contains(page, `<strong class="warn">This includes pushing session branches and creating and merging pull requests.</strong>`) {
+		return nil, fmt.Errorf("unexpected consent page or scope description (status %d)", resp.StatusCode)
 	}
 	if resp, err = browser.PostForm(authURL, url.Values{"request": {m[1]}, "code": {"zzzz-zzzz"}}); err != nil {
 		return nil, err
