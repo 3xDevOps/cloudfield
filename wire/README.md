@@ -67,8 +67,10 @@ These vectors pin bytes for other implementations:
 
 ## Testing a worker
 
-`conformance.Run` runs the suite against a worker. Supply the callbacks
-below. A nil `Cut` skips the link cut. Use the worker's actual IDs, team,
+Use an empty worker dedicated to this test. `conformance.Run` can interrupt
+the worker link and fails if the worker still lists any VMs at the end.
+
+Supply the callbacks below. A nil `Cut` skips the link cut. Use the worker's actual IDs, team,
 class, cell and highest controller epoch (at least 2). Set `imageByDigest`
 to `name@sha256:<64 lowercase hex digits>`. The image needs `/bin/sh`,
 `cat` and `sleep`.
@@ -83,8 +85,6 @@ conformance.Run(t, conformance.Peer{
 	Worker: "host1", Controller: "srv1", Epoch: 2, Cell: cell, Class: class,
 })
 ```
-
-The image needs `/bin/sh`, `cat` and `sleep`.
 
 ## Generated code
 
