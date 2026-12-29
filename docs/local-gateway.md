@@ -781,7 +781,21 @@ calls below; a server without it drops `always` and asks, and refuses a
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
 | `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. An unset member gets `allow` without `set_at`. Older servers deleted the row on Ask. After upgrade, those members get the new default until they choose Ask again. The server now stores Ask. The change affects future ACP cards of running sessions, not their native flags. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
-| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask leaves eligible ACP tool requests for a person; native launch settings are unchanged. Omitted, a new session uses the launcher's setting |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask leaves eligible ACP tool requests for a person. Native launch settings stay unchanged. Omitted, a new session uses the saved launch choice, then the launcher's setting. |
+| `run.launch` with `"remember_permission_prompts":true` and `"client":"dashboard"` | Saves the chosen `permission_prompts` for the caller's future launches after a successful start. Omitting `permission_prompts` here resets the launch choice and uses the member setting immediately. |
+| `run.launch` with `"expected_permission_prompts":"ask"\|"allow"\|"auto"` | Without `permission_prompts`, checks the displayed choice at admission, including after waiting for room. A reset checks the underlying member setting. `auto` means the implicit default. A mismatch refuses the launch with a conflict (`permission_prompts_changed`). |
+
+Send `remember_permission_prompts` or `expected_permission_prompts`
+only when `server.info` lists
+`remember-permission-prompts`. The dashboard requests a save only for a deliberate
+pick. A refusal, a replay or a launch still waiting for room saves nothing.
+The server orders choices by when it received each request, even for
+launches that waited. Each saved Ask
+or Always allow applies as a session choice on independent launches,
+including templates. The Assistant and connectors without `control`
+apply a saved Ask. For a saved Always allow they follow the member
+setting, so a saved choice grants them no new authority. Neither can
+save a launch choice.
 
 - `always` goes only with the `allow_once` option of a pending agent
   permission request to use a tool. With a sudo request, a question, a link
@@ -813,7 +827,7 @@ calls below; a server without it drops `always` and asks, and refuses a
   With `ask` eligible requests wait in **Needs you** for a person. Non-ACP
   Background has no Cloudfield tool approval layer.
 - A session's own tools cannot reach any of these methods, and `child.start`
-  refuses `permission_prompts`. A subsession inherits the parent's choice
+  refuses `permission_prompts` and `remember_permission_prompts`. A subsession inherits the parent's choice
   at launch
   ([Modes](harnesses.md#modes-and-what-the-session-container-does)).
 
@@ -875,15 +889,19 @@ Custom command definitions receive no new implicit automatic answers.
 `launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
-`launch.defaults.get` returns the caller's setting as `permission_prompts`;
-implicit `allow` has no `set_at`.
+`launch.defaults.get` returns the caller's live setting as `permission_prompts`.
+Implicit `allow` has no `set_at`. The optional `launch_permission_prompts`
+is the saved New session choice, `ask` or `allow`. Changing the live setting
+or choosing Always allow in all my sessions clears the launch choice.
+`launch.defaults.set` leaves both alone.
 Each change is a `note` on the session's timeline, written after the change
 is saved, so a call that returns a note error still took effect. So is each
 automatic answer, which is not given when its note cannot be written, with
 the request's title as the agent sent it, or `Permission requested` when it
 sent none. A handoff's own timeline entry stands for the `off` it sets, and
 a change on a session for the choices it removes below it. An answer with
-`always`, a launch with `permission_prompts` and the two set methods are in
+`always`, a launch with `permission_prompts` or `remember_permission_prompts`
+(including a reset), and the two set methods are in
 the audit history. The answered request item in the
 session's history carries `auto: {by, from}`.
 

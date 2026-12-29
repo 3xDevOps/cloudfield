@@ -22,6 +22,13 @@ func TestASubsessionFollowsItsParentAndCannotChooseAutoAllow(t *testing.T) {
 		!strings.Contains(err.Error(), "permission_prompts is a person's choice") {
 		t.Fatalf("a subsession started with permission_prompts = %v, want it refused", err)
 	}
+	raw = json.RawMessage(`{"harness":"codex","purpose":"review the change","task":"t","idempotency_key":"k1","remember_permission_prompts":true}`)
+	if _, err := h.svc.HandleAgent(h.ctx, root.ID, protocol.MethodChildStart, raw); code(err) != protocol.CodeInvalidParams {
+		t.Fatalf("a subsession started with remember_permission_prompts = %v, want it refused", err)
+	}
+	if err := h.db.SetLaunchPrompts(h.ctx, h.ada.ID, domain.PermissionPromptsAllow, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 
 	child := domain.RunID(h.mustStart(root.ID, protocol.ChildStartParams{Harness: "codex"}).RunID)
 	h.settle()

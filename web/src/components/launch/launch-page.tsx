@@ -100,7 +100,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const pickedExtras = extras.filter((id) => extraOptions.some((item) => item.id === id))
   const extraRepos = reposOffered && pickedExtras.length ? { extra_workspace_ids: pickedExtras } : {}
   const [savedAttempt, setSavedAttempt] = useState(0)
-  const savedRead = useLaunchDefaultsRead(api, savedAttempt)
+  const savedRead = useLaunchDefaultsRead(api, savedAttempt, open)
   const saved = savedRead.result
   const savesDefaults = cap.hasMethod('launch.defaults.set')
   // local: preset while the saved choices could not be read, so a later
@@ -132,7 +132,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const [permission, setPermission] = useState<Permission>(restored?.permission ?? 'default')
   // A saved choice read after the member picked a tier must not replace it.
   const permissionPicked = useRef(false)
-  const [prompts, setPrompts] = useState<PermissionPrompts['state'] | null>(null)
+  // Undefined leaves the server's choice alone. Null deliberately resets it.
+  const [prompts, setPrompts] = useState<PermissionPrompts['state'] | null>()
   const choice = useAgentChoice({ saved: savedRead, hold: preset === 'pending', pick, fallback: last?.harness, initial: restored ?? undefined, open })
   const { agents, agentError, harness, mode, model, effort, noAgents } = choice
   const [prefill] = useState(() => useStore.getState().paletteLaunchTask)
@@ -256,12 +257,20 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const promptSetting = saved?.permission_prompts
   const until = useAllowForNowUntil()
   const promptDefaults = features?.includes(permissionPromptDefaultsFeature) ?? false
+  const remembersPrompts = features?.includes('remember-permission-prompts')
+  const savedPrompts = remembersPrompts ? saved?.launch_permission_prompts : undefined
   const promptsOffered = promptDefaults || (promptSetting && mode === 'acp' && features?.includes(autoAllowFeature))
   const promptSelection = promptsOffered
-    ? permissionPromptSelection({ value: prompts, setting: promptSetting, mode, agent: choice.agent, defaults: promptDefaults })
+    ? permissionPromptSelection({ value: prompts === undefined ? savedPrompts ?? null : prompts, setting: promptSetting, mode, agent: choice.agent, defaults: promptDefaults })
     : undefined
   const promptsChoice = promptSelection && (
     <PermissionPromptsControl selection={promptSelection} onChange={setPrompts} disabled={launching} />
+  )
+  const promptsNote = remembersPrompts && promptSelection && (prompts !== undefined || savedPrompts) && (
+    prompts === null ? 'Launch clears your saved choice. Future sessions use the default.' : <>
+      {prompts === undefined ? 'Saved from an earlier launch.' : <>Launch saves <strong className="font-medium text-text">{promptSelection.label}</strong> for your future sessions on this server.</>}{' '}
+      {promptSelection.selected === 'ask' ? 'Eligible tool requests wait in Needs you.' : 'Cloudfield allows eligible tool requests without asking you.'}
+    </>
   )
   useWarmBase(open && cap.hasMethod('workspace.mirror.warm') ? workspaceID : '', task)
   const dictating = useDictating()
@@ -423,8 +432,9 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       ...(chosenModel ? { model: chosenModel } : {}),
       ...(effort ? { effort } : {}),
       ...(permissionOffered ? { permission } : {}),
-      // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
+      ...(promptsOffered && remembersPrompts && prompts !== undefined ? { remember_permission_prompts: true, client: 'dashboard' as const } : {}),
+      ...(saved && promptSelection && remembersPrompts && !prompts ? { expected_permission_prompts: promptSelection.selected ?? 'auto' } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
       ...(start && ('number' in start ? { pull_request: start.number, pull_request_repository: start.repository } : {
         from_branch: start.name,
@@ -506,6 +516,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       if (!shown.current || ended.current) toast.error(`Launch failed: ${message(err)}`)
       setLaunching(false)
       setError(message(err))
+      if (err instanceof ApiError && err.data?.reason === 'permission_prompts_changed') setSavedAttempt((n) => n + 1)
       setSetup(setupOutput(err))
       const refusedName = err instanceof ApiError && err.data?.reason === 'invalid_branch_name'
       setBranchRefused(refusedName)
@@ -776,7 +787,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                 }}
                 guardrails={{
                   sandbox: permissionChoice, sandboxTone: permissionTone(permission), prompts: promptsChoice, promptsTone: promptSelection ? promptTone(promptSelection) : 'plain',
-                  subsessions: childRunsChoice, limits: limitsChoice,
+                  promptsNote, subsessions: childRunsChoice, limits: limitsChoice,
                   agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
                 }}
                 choices={[JSON.stringify([workspaceID, selectedStart, extras, machine]), JSON.stringify([harness, model, effort, mode, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}

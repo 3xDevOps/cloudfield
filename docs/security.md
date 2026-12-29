@@ -514,7 +514,10 @@ requests in a new Enhanced session by default. The launcher's setting decides.
 keep their native permission bypass and can act without sending a request.
 Existing sessions keep their recorded behavior.
 
-Custom command definitions receive no implicit Enhanced answer. A tool
+Custom command definitions receive no implicit Enhanced answer. Picking
+**Always allow** in **New session** and launching authorizes eligible
+requests in future sessions too, including custom agents. Saving a launch
+choice leaves running sessions alone. A tool
 request can come from an agent following instructions in a file or message.
 With Always allow, Cloudfield can approve that request even when an agent’s
 own rule asked for confirmation. The [permission tier](#permission-tiers)
@@ -529,7 +532,7 @@ still applies. Use **Ask me** when you need to review such requests.
   socket, which serves none of these calls. `child.start` refuses
   `permission_prompts`, and the assistant is refused. A connector with
   `control` can enable it with an answer or a launch and can start or
-  stop a timer for its member. It cannot change the saved member setting
+  stop a timer for its member. It cannot change the member setting or the saved launch choice
   ([Always allow](local-gateway.md#always-allow)).
 - **Timed approval.** [Always allow for now](enhanced-sessions.md#allow-tools-for-a-limited-time)
   can override **Ask me** in open and new sessions. A member must be able

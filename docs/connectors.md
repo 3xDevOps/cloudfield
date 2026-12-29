@@ -678,7 +678,8 @@ seconds returns your earlier session, unless it
 failed, was interrupted or was abandoned, instead
 of starting another, except an Enhanced session that is not running yet on
 a server with Always allow, whose record does not yet show the choice it
-was launched with, and any launch that sets `permission_prompts`. On a server
+was launched with, and any launch with an explicit `permission_prompts`
+or a saved **New session** choice. On a server
 with `permission-prompt-defaults`, the earlier session must also have the
 same permission choice. Even with `saved_defaults: "ignore"`, the server
 applies your prompt setting, so the connector checks it for a possible match. A retry
@@ -939,8 +940,12 @@ that session and every subsession under it, replacing their own choices
 except one the server ended because its member could no longer steer it.
 The saved member-wide setting is unavailable to a connector.
 `cloudfield_launch_session` accepts `permission_prompts` in every
-mode. Omit it to follow the member’s setting. Use `ask` to leave eligible ACP
-tool requests for a person; native agent launch settings stay the same.
+mode. Omit it to use your saved **New session** choice, then your member
+setting. Without `control`, a saved **Always allow** leaves the session
+following your member setting. A saved **Ask me** applies with either
+scope. Explicit `ask` or `allow` overrides the choice for
+one launch only. Use `ask` to leave eligible ACP tool requests for a person.
+Native agent launch settings stay the same.
 Standard and non-ACP Background have no Cloudfield tool approval layer.
 Explicit `allow` needs the `control` scope. See [launch settings](harnesses.md#modes-and-what-the-session-container-does).
 
@@ -1199,7 +1204,7 @@ The server also keeps a durable audit history of:
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, `member.allow_for_now`, `server.allow_for_now`,
   an answer that turned it on and a launch with
-  `permission_prompts`, however they were made
+  `permission_prompts` or `remember_permission_prompts`, including a reset
 - changes to a [joined machine](security.md#who-may-change-a-joined-machine): `host.join_code`, never the
   code, `host.set`, `host.remove`, `host.workspace.set` and
   `host.member.set`, however they were made;

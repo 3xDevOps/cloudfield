@@ -52,6 +52,9 @@ func TestAllowForNowKeepsTheDeadlineAndEverySavedChoice(t *testing.T) {
 		add(i)
 	}
 	other := liveACP(t, db, w.ID, bob.ID)
+	if err = db.SetLaunchPrompts(ctx, ada.ID, domain.PermissionPromptsAsk, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	initial, err := db.MemberAllowForNow(ctx, ada.ID)
 	if err != nil || initial.Active() {
 		t.Fatalf("initial %+v, %v", initial, err)
@@ -92,6 +95,9 @@ func TestAllowForNowKeepsTheDeadlineAndEverySavedChoice(t *testing.T) {
 	}
 	if a, e := db.EffectiveAutoAllow(ctx, other.ID); e != nil || a.On {
 		t.Fatalf("other member %+v, %v", a, e)
+	}
+	if choice, readErr := db.LaunchPrompts(ctx, ada.ID); readErr != nil || choice != domain.PermissionPromptsAsk {
+		t.Fatalf("saved launch choice during timer = %q, %v", choice, readErr)
 	}
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
