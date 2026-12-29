@@ -623,3 +623,83 @@ func TestBeforeCapActsForATeamOnceAtATime(t *testing.T) {
 		t.Fatalf("two calls at once did %q; want one VM stopped", got)
 	}
 }
+
+func TestGuardInventoryV1(t *testing.T) {
+	ctx := context.Background()
+	for _, change := range []string{"question", "resume", "pressure", "unknown age", "duplicate"} {
+		t.Run(change, func(t *testing.T) {
+			f := &fakeTeam{extra: 800 * mib, vms: []teamslice.VM{
+				{Team: teamA, ID: "paused", State: teamslice.Paused, PausedSince: t0},
+				{Team: teamA, ID: "running", State: teamslice.AwakeWorking, MemoryBytes: mib},
+			}}
+			f.inList = func() {
+				if len(f.lists) != 2 {
+					return
+				}
+				switch change {
+				case "question":
+					f.vms[0].KeepPaused = true
+				case "resume":
+					f.vms[0].State = teamslice.AwakeWorking
+				case "pressure":
+					f.extra = 0
+				case "unknown age":
+					f.vms[0].PausedSince = time.Time{}
+				case "duplicate":
+					f.vms = append(f.vms, f.vms[0])
+				}
+			}
+			pending(t, newCapGuard(f).BeforeCap(ctx, teamA, 800*mib), change)
+			if len(f.acts) != 0 {
+				t.Fatal(f.acts)
+			}
+		})
+	}
+}
+
+func TestGuardGrowthWithinTeam(t *testing.T) {
+	f := &fakeTeam{extra: 800 * mib, vms: []teamslice.VM{
+		{Team: teamA, ID: "same", State: teamslice.AwakeWorking, MemoryBytes: 2 * mib},
+		{Team: teamB, ID: "same", State: teamslice.AwakeWorking, MemoryBytes: mib},
+	}}
+	g := newCapGuard(f)
+	for range 2 {
+		pending(t, g.BeforeCap(context.Background(), teamA, 800*mib), "steady")
+	}
+	if len(f.acts) != 0 {
+		t.Fatal(f.acts)
+	}
+}
+
+func TestGuardSkipsProtectedPauseAfterRestart(t *testing.T) {
+	f := &fakeTeam{extra: 800 * mib, vms: []teamslice.VM{
+		{Team: teamA, ID: "question", State: teamslice.Paused, PausedSince: t0, KeepPaused: true},
+		{Team: teamA, ID: "new", State: teamslice.Paused, PausedSince: t0.Add(2 * time.Hour)},
+		{Team: teamA, ID: "older", State: teamslice.Paused, PausedSince: t0.Add(time.Hour)},
+		{Team: teamA, ID: "active", State: teamslice.AwakeWorking, MemoryBytes: mib},
+	}}
+	for _, id := range []string{"older", "new"} {
+		f.acts = nil
+		pending(t, newCapGuard(f).BeforeCap(context.Background(), teamA, 800*mib), id)
+		if !slices.Equal(f.acts, []string{"stop " + string(teamA) + " " + id}) {
+			t.Fatal(f.acts)
+		}
+	}
+}
+
+func TestPressureFallsBetweenFreezes(t *testing.T) {
+	f := &fakeTeam{extra: 800 * mib, vms: []teamslice.VM{
+		{Team: teamA, ID: "first", State: teamslice.AwakeWorking, MemoryBytes: mib},
+		{Team: teamA, ID: "second", State: teamslice.AwakeWorking, MemoryBytes: mib},
+	}}
+	g := newCapGuard(f)
+	ctx := context.Background()
+	pending(t, g.BeforeCap(ctx, teamA, 800*mib), "initial")
+	f.grow("first", mib)
+	f.grow("second", mib)
+	f.inAct = func() { f.extra = 0 }
+	pending(t, g.BeforeCap(ctx, teamA, 800*mib), "growth")
+	if !slices.Equal(f.acts, []string{"freeze " + string(teamA) + " first"}) {
+		t.Fatal(f.acts)
+	}
+}
