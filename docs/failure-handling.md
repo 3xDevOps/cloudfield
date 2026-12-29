@@ -356,6 +356,8 @@ using **Mark all complete…** or `cloudfield close --all-finished`, run
 `cloudfield sessions --all` and check **Finished: review** across all
 your repositories. By default, the command skips sessions with close
 warnings and removes the sandboxes of the sessions it closes.
+**A session's own open PRs and unmerged commits don't trigger a bulk
+close warning.** Review them before closing.
 
 | On your computer | What it does |
 | --- | --- |
@@ -552,7 +554,7 @@ A runtime failure in `disk_error` can still block starts.
 | Path or action | Consequence |
 | --- | --- |
 | `checkouts/` | [Close](#before-a-close) saves work. **Discard…** permanently destroys work unique to a [kept checkout](#a-kept-checkout). |
-| `transcripts/` | **Delete session** removes the checkout, transcript and records. You can’t resume it. Published branches, timeline and cost totals remain. |
+| `transcripts/` | **Delete session** removes the checkout, transcript and session history, including its timeline. You can’t resume it. Published branches and cost totals remain. |
 | `cloudfield.db` | Deleting sessions frees internal pages. [Rebuild](#the-database-file) only with space for both temporary copies. |
 | `repos/` | Session cleanup keeps published branches. Don’t delete repository storage by hand. |
 | **Archive finished sessions…** | Archiving hides sessions and frees no storage. Bulk archiving can first close selected idle sessions. Check the selection. |
@@ -1099,8 +1101,9 @@ Cloudfield checks every five seconds. Beyond the greater of 4 GiB or
 25% over the allowance, another 64 MiB of growth can pause the VM.
 Check `scheduler: disk limit action` for `action=notice`, `action=full`
 or `action=pause`. For `disk limit: paused at <size>, ...` choose **Resume**
-and remove unnecessary files before the next growth. A container lacks
-this backstop.
+and remove unnecessary files before the next growth. Containers only
+receive notices. A container can fill the server's disk and interrupt
+other sessions. Keep untrusted work out of containers.
 
 ```text
 Paused this session: its sandbox holds <size>, past its <limit> disk limit by more than <margin>, and was still growing. Writes should have failed at the limit, so something in the sandbox ignores it. Nothing was removed. Resume the session and delete files to bring it under the limit.
@@ -1117,7 +1120,7 @@ lifetime](environment-home.md#what-persists). History can outlive files.
 | --- | --- |
 | **Close**, **Mark complete**, Background completion | Stops processes, tries to commit and publish each checkout, removes the sandbox and keeps checkouts that still hold work. You can resume. |
 | **Kill session**, `cloudfield kill "$session"` | Also ends the session. The CLI does not ask for confirmation. Check for a partial `wip:` commit. |
-| **Delete session**, `cloudfield delete "$session"` | Permanently removes the checkout, private recovery data, transcript and records. The CLI does not ask for confirmation. You can’t resume. Check for work absent from published branches first. |
+| **Delete session**, `cloudfield delete "$session"` | Permanently removes the checkout, private recovery data, transcript and timeline. The CLI does not ask for confirmation. You can’t resume. Save any history or unpublished work you need first. |
 
 All three remove the browser companion. Its journal lives under
 `<data-dir>/scheduler/browser/`. A new browser starts on next use after
