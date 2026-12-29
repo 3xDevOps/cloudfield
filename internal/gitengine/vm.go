@@ -20,6 +20,8 @@ import (
 // VM is where checkouts that live on their session VM's disks come from.
 type VM struct {
 	Disks VMDisks
+	// RunDiskBytes is the server's per-session limit, zero for the default.
+	RunDiskBytes int64
 	// Guest returns the git service of the VM named vm, the session's run
 	// ID; it fails with guest.ErrVMNotRunning when the VM is known not to
 	// run.
@@ -148,7 +150,7 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	}
 	cut := cmp.Or(meta.Cut, meta.Base)
 	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, cut, uid, gid)
-	meta.DiskBase, err = e.checkoutDuringRefresh(ctx, key, &meta, uid, gid, prepared, disk)
+	meta.DiskBase, err = e.checkoutDuringRefresh(ctx, key, &meta, uid, gid, repo, prepared, disk)
 	if err == nil && meta.DiskBase == "" {
 		meta.DiskBase, err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk)
 	}
@@ -171,7 +173,7 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 
 // During a fast-forward, prefer the exact disk, then a private overlay
 // over its predecessor. Never start a build of the older commit.
-func (e *Engine) checkoutDuringRefresh(ctx context.Context, key domain.RunID, meta *runMeta, uid, gid int, prepared, disk string) (string, error) {
+func (e *Engine) checkoutDuringRefresh(ctx context.Context, key domain.RunID, meta *runMeta, uid, gid int, repo, prepared, disk string) (string, error) {
 	e.mu.Lock()
 	pending := e.prepareNext[meta.Workspace]
 	e.mu.Unlock()
@@ -185,7 +187,7 @@ func (e *Engine) checkoutDuringRefresh(ctx context.Context, key domain.RunID, me
 	// A crash after the overlay becomes visible must not leave a boot
 	// that will just rename the old branch without installing the new tip.
 	for _, from := range []string{pending.from, pending.earlier} {
-		if from == "" {
+		if from == "" || !e.smallCheckoutAdvance(ctx, repo, from, meta.Base) {
 			break
 		}
 		previous := preparedKey(meta.Workspace, from, uid, gid)
@@ -197,8 +199,59 @@ func (e *Engine) checkoutDuringRefresh(ctx context.Context, key domain.RunID, me
 			return id, err
 		}
 	}
+	if !meta.Advance {
+		return "", nil
+	}
 	meta.Head, meta.Cut, meta.Advance = "", "", false
 	return "", e.writeRunMeta(key, *meta)
+}
+
+// The pack and checkout writes count against the session, unlike the
+// shared disk. Only take small steps within the launch's 1 GiB booking.
+// A changed attributes file can rewrite even the unchanged files.
+func (e *Engine) smallCheckoutAdvance(ctx context.Context, repo, from, to string) bool {
+	if limit := e.cfg.VM.RunDiskBytes; limit > 0 && limit < 1<<30 {
+		return false
+	}
+	const listing = 64 << 10
+	diff, over, err := e.gitBareBounded(ctx, repo, listing, "diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", from, to, "--")
+	if err != nil || over {
+		return false
+	}
+	objects, over, err := e.gitBareBounded(ctx, repo, listing, "rev-list", "--objects", "--no-object-names", to, "^"+from, "--")
+	if err != nil || over {
+		return false
+	}
+	// Count new objects once in the pack, then every changed file even
+	// where many paths share a blob or the clone already has that blob.
+	var ids strings.Builder
+	ids.WriteString(objects)
+	for diff != "" {
+		var header, name string
+		header, diff, _ = strings.Cut(diff, "\x00")
+		name, diff, _ = strings.Cut(diff, "\x00")
+		fields := strings.Fields(header)
+		if len(fields) != 5 || name == "" || filepath.Base(name) == ".gitattributes" {
+			return false
+		}
+		if fields[1] != modeNone {
+			ids.WriteString(fields[3])
+			ids.WriteByte('\n')
+		}
+	}
+	sizes, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check=%(objectsize)")
+	if err != nil {
+		return false
+	}
+	remaining := uint64(16 << 20)
+	for size := range strings.FieldsSeq(sizes) {
+		n, parseErr := strconv.ParseUint(size, 10, 64)
+		if parseErr != nil || n > remaining {
+			return false
+		}
+		remaining -= n
+	}
+	return true
 }
 
 // VMCheckout is who the checkout of key on a disk of its VM is now, its

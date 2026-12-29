@@ -236,6 +236,8 @@ type gitService struct {
 	// slots is where the helpers' records and trees are; its records are
 	// empty in a guest booted without helpers.
 	slots slotPaths
+	// A reconnect can retry Setup before the previous call returns.
+	settingUp sync.Mutex
 	// cutting serializes Cut and Park.
 	cutting sync.Mutex
 	// disks is where each checkout's disk is mounted, which holds its
@@ -308,6 +310,8 @@ func (s *gitService) Setup(ctx context.Context, req *guestpb.SetupRequest) (*gue
 }
 
 func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) ([]*guestpb.CheckoutReset, error) {
+	s.settingUp.Lock()
+	defer s.settingUp.Unlock()
 	var resets []*guestpb.CheckoutReset
 	for _, c := range checkouts {
 		id := guest.Checkout{
@@ -439,16 +443,23 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 		return strings.TrimSpace(out), gitErr
 	}
 	if id.Advance {
-		// Keep HEAD at the prepared commit until all files and the index
-		// are ready. Setup can retry even if reconvert emptied the index.
-		changed, diffErr := git("diff", "--name-only", "--no-renames", "-z", "HEAD", id.Base, "--")
-		if diffErr != nil {
-			return diffErr
+		// Only Setup writes this new checkout. A previous service may
+		// have died holding a lock before it could move HEAD.
+		root, openErr := os.OpenRoot(dir)
+		if openErr != nil {
+			return openErr
 		}
+		defer func() { _ = root.Close() }()
+		for _, name := range []string{
+			"index", "HEAD", "config", "packed-refs",
+			"refs/heads/" + id.Branch, "refs/heads/" + id.BaseBranch, "refs/remotes/origin/" + id.BaseBranch,
+		} {
+			if err = root.Remove(".git/" + name + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove stale %s lock: %w", name, err)
+			}
+		}
+		// Attribute changes always use a new prepared disk.
 		if _, err = git("read-tree", "--reset", "-u", id.Base); err != nil {
-			return err
-		}
-		if _, err = reconvert(git, changed, id.Base); err != nil {
 			return err
 		}
 		if _, err = git("update-ref", "refs/remotes/origin/"+id.BaseBranch, id.Base); err != nil {
@@ -485,7 +496,7 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	// again.
 	if id.Advance {
 		// A branch rename can leave HEAD dangling across a stop. Publish
-		// the destination first so a retry still has a commit to diff.
+		// the destination first so a retry still has a valid HEAD.
 		ref := "refs/heads/" + id.Branch
 		if _, err = git("update-ref", ref, id.Base); err != nil {
 			return err

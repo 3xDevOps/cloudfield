@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -89,11 +90,17 @@ type heldDisks struct {
 	keptDisks
 	asked   chan string
 	release chan struct{}
+	blocked atomic.Bool
 }
 
 func (d *heldDisks) KeepCheckoutDisk(_ context.Context, _, _, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error) error {
+	// Only the background build waits. A foreground build is a test
+	// failure, not a reason to wait for the launch to release itself.
+	first := d.blocked.CompareAndSwap(false, true)
 	d.asked <- key
-	<-d.release
+	if first {
+		<-d.release
+	}
 	return nil
 }
 
@@ -114,6 +121,37 @@ func TestABaseLeftWhileAnotherBuildsIsNotPrepared(t *testing.T) {
 	}
 	if first != "checkout-ws-a-1-1" || !slices.Equal(later, []string{"checkout-ws-c-1-1"}) {
 		t.Fatalf("built %s then %v, want a then only c", first, later)
+	}
+}
+
+func TestMirrorAdvanceLeavesLargeWritesOnTheSharedDisk(t *testing.T) {
+	e := newTestEngine(t, nil)
+	e.cfg.VM = &VM{}
+	dir := t.TempDir()
+	gitc(t, dir, "init", "-b", "main")
+	commit := func(file string, data []byte) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitc(t, dir, "add", "-A")
+		gitc(t, dir, "commit", "-qm", file)
+		return gitc(t, dir, "rev-parse", "HEAD")
+	}
+	first := commit("file", []byte("before"))
+	second := commit("file", []byte("after"))
+	e.cfg.VM.RunDiskBytes = 32 << 20
+	if e.smallCheckoutAdvance(t.Context(), dir, first, second) {
+		t.Fatal("a tight session disk would take the update")
+	}
+	e.cfg.VM.RunDiskBytes = 0
+	attrs := commit(".gitattributes", []byte("file text eol=crlf\n"))
+	if e.smallCheckoutAdvance(t.Context(), dir, second, attrs) {
+		t.Fatal("a conversion of unchanged files would run in each session")
+	}
+	big := commit("big", make([]byte, 9<<20))
+	if e.smallCheckoutAdvance(t.Context(), dir, attrs, big) {
+		t.Fatal("the combined pack and checkout exceed the private write bound")
 	}
 }
 

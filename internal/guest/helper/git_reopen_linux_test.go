@@ -172,7 +172,7 @@ func TestMirrorBootRetriesAfterPublishingTheDestinationBranch(t *testing.T) {
 	}
 }
 
-func TestMirrorBootRetriesAnInterruptedConversion(t *testing.T) {
+func TestMirrorBootRetriesAnInterruptedIndexWrite(t *testing.T) {
 	dir := t.TempDir()
 	runGit(t, dir, "init", "-q", "-b", "main")
 	// A tracked path named HEAD must not be mistaken for a revision.
@@ -182,15 +182,16 @@ func TestMirrorBootRetriesAnInterruptedConversion(t *testing.T) {
 	runGit(t, dir, "add", "--", "HEAD")
 	runGit(t, dir, "commit", "-qm", "base")
 	runGit(t, dir, "switch", "-c", "next")
-	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("HEAD text eol=crlf\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte("new text\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, dir, "add", ".gitattributes")
-	runGit(t, dir, "commit", "-qm", "convert")
+	runGit(t, dir, "add", "--", "HEAD")
+	runGit(t, dir, "commit", "-qm", "edit")
 	tip := runGit(t, dir, "rev-parse", "--verify", "HEAD")
 	runGit(t, dir, "switch", "-c", gitengine.PreparedBranch, "main")
-	runGit(t, dir, "read-tree", "--reset", "-u", tip)
-	runGit(t, dir, "read-tree", "--empty")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "index.lock"), []byte("interrupted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	id := guest.Checkout{Branch: "session", BaseBranch: "main", Head: tip, Base: tip, Advance: true}
 	if err := prepareBranch(t.Context(), dir, id); err != nil {
 		t.Fatal(err)
@@ -198,7 +199,7 @@ func TestMirrorBootRetriesAnInterruptedConversion(t *testing.T) {
 	if got := runGit(t, dir, "status", "--porcelain"); got != "" {
 		t.Fatalf("dirty after retry: %s", got)
 	}
-	if got, err := os.ReadFile(filepath.Join(dir, "HEAD")); err != nil || string(got) != "text\r\n" {
+	if got, err := os.ReadFile(filepath.Join(dir, "HEAD")); err != nil || string(got) != "new text\n" {
 		t.Fatalf("file after retry = %q, %v", got, err)
 	}
 }

@@ -1769,8 +1769,12 @@ server builds the new commit's prepared disk in the background for every owner
 kept there, for one commit at a time per workspace: a commit the base has left
 before its turn is skipped. During a fast-forward a fresh launch at the new
 base takes the new disk if ready, otherwise the previous disk for the same
-workspace and owner if ready. As on a reopen, `Install` brings the missing
-objects before `Setup` checks out the requested commit. This launch also
+workspace and owner if ready. Only small updates use the previous disk:
+up to 16 MiB of new objects and changed files combined, with bounded Git
+listings, no change to `.gitattributes` and no session limit below 1 GiB.
+These writes come out of the launch's 1 GiB booking, not a separate disk
+build's, and stay on the session's overlay. As on a reopen, `Install` brings
+the missing objects before `Setup` checks out the requested commit. This launch also
 advances the base branch's remote-tracking ref and its local branch if
 present. With neither disk ready the launch waits for the new one. An
 adoption can replace history, so never offers the old disk. A refresh from
