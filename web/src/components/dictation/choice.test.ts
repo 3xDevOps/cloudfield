@@ -498,6 +498,25 @@ for (const choice of [local, null]) {
       })
   }
 
+  it(`tracks ${label} through a server refresh`, () => {
+    const identity = 'refresh-' + label
+    const scope = destination(identity, 'one', 'alice')!
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error() })
+    try {
+      expect(selectChoice(identity, scope, choice)).toBe(false)
+    } finally {
+      put.mockRestore()
+    }
+    expect(unsavedChoice(identity, scope)).toBe(label)
+    expect(unsavedChoice(identity, null)).toBe('unidentified')
+    expect(unsavedChoice(identity + '-other', null)).toBeNull()
+    expect(unsavedChoice(identity, scope)).toBe(label)
+    const next = choice ? null : local
+    expect(selectChoice(identity, null, next)).toBe(true)
+    expect(unsavedChoice(identity, scope)).toBeNull()
+    expect(selectedChoice(identity, scope)).toEqual(next)
+  })
+
   it(`saves ${label} after identifying the server`, async () => {
     const identity = 'retry-' + label
     const scope = destination(identity, 'one', 'alice')!

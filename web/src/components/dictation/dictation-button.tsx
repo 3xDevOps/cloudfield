@@ -107,7 +107,7 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
   const [dialog, setDialog] = useState<'mic' | 'options' | null>(null)
   const { notice } = useDictationState(textarea)
   useEffect(() => {
-    if (notice?.text === localChoiceWarning && unsaved !== 'local') setDictationState(textarea, { notice: null })
+    if (notice?.text === localChoiceWarning && (!unsaved || unsaved === 'reset')) setDictationState(textarea, { notice: null })
   }, [textarea, notice, unsaved])
   const opener = useRef<HTMLElement | null>(null)
   const pinned = useRef<{

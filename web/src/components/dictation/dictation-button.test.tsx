@@ -326,7 +326,7 @@ describe('hosted dictation', () => {
       fireEvent.click(screen.getByRole('radio', { name: 'Local server' }))
       clickButton(action)
       await waitFor(() => expect(document.activeElement).toBe(opener))
-      expect(screen.getByRole('alert').textContent).toContain('This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then save Local again in Dictation options.')
+      expect(screen.getByRole('alert').textContent).toContain('Your browser couldn’t confirm the save. This choice applies only in this tab until you reload.')
       expect(getUserMedia).not.toHaveBeenCalled()
       if (action === 'Save choice') {
         fireEvent.click(optionsButton())
@@ -374,7 +374,7 @@ describe('hosted dictation', () => {
     mount()
     fireEvent.click(optionsButton())
     const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
-    const warning = 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then reset again.'
+    const warning = 'Your browser couldn’t confirm the save. This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space. Press Reset now to retry.'
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         clickButton('Reset now')

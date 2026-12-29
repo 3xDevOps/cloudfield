@@ -204,7 +204,7 @@ failure or sends audio to Deepgram without an explicit request.
 | Error or prefix | Recovery |
 | --- | --- |
 | `Your browser couldn't confirm your dictation choice.` | Allow site storage and check that it has space. Check the account, server and current choice before confirming again. |
-| `This choice applies only in this tab until you reload.` | Allow site storage and free space if needed. Open **Dictation options**, select **Local server** and press **Save choice**. For a reset, press **Reset now** again instead. If the warning persists, save your work, update the dashboard and reload. Check your choice before recording. |
+| `Your browser couldn’t confirm the save.` | Allow site storage and free space if needed. Open **Dictation options**. If Local is available, select **Local server** and press **Save choice**. To retry a reset, press **Reset now**. If the warning persists, save your work, update the dashboard and reload. Check your choice before recording. |
 | `Check the selected server and account before dictating.` | Reload the dashboard and check the server and account. Choose hosted dictation again if asked. |
 | `Microphone: NotAllowedError` | Allow microphone access on HTTPS or localhost. |
 | `dictation is not installed` | Install it in the service's data directory. |

@@ -5,13 +5,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { cn, focusRing } from '@/lib/utils'
 import type { DictationProvider } from '@/store/ui'
-import { disclosure, guides, hostedTerms, localChoiceWarning, type Choice } from './choice'
+import { disclosure, guides, hostedTerms, storageWarning, type Choice, type UnsavedChoice } from './choice'
 
 export function DictationOptions({ local, hosted, saved, unsaved, starting, onClose, onConfirm, onReset, restore }: {
   local: boolean
   hosted: boolean
   saved: Choice | null
-  unsaved: 'local' | 'reset' | null
+  unsaved: UnsavedChoice
   starting: boolean
   onClose: () => void
   onConfirm: (provider: DictationProvider) => boolean
@@ -42,7 +42,6 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           if (event.target instanceof HTMLElement) event.target.focus()
-          if (unsaved) line.current?.scrollIntoView?.({ block: 'center' })
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -63,7 +62,7 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
                 <div className="flex flex-wrap gap-x-4 gap-y-1">
                   {guides.map(([label, anchor]) => (
                     <a key={anchor} href={`https://github.com/cloudfield-ai/cloudfield/blob/main/docs/privacy.md#${anchor}`}
-                      target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex items-center gap-1 rounded-chip text-accent underline-offset-3 hover:underline')}>
+                      target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex min-h-11 items-center gap-1 rounded-chip text-accent underline-offset-3 hover:underline sm:min-h-0')}>
                       {label} <ArrowUpRight aria-hidden className="size-3.25" />
                     </a>
                   ))}
@@ -87,7 +86,8 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
           {!unsaved && <p>This browser remembers your choice for this member and server.</p>}
           <p tabIndex={-1} ref={line} className={unsaved ? 'font-medium text-text' : undefined}>
             {unsaved === 'reset' ? 'Reset in this tab only'
-              : unsaved === 'local' ? 'Local server'
+              : unsaved === 'local' ? 'Local server in this tab only'
+              : unsaved === 'unidentified' ? 'Server not identified'
               : unknown ? "Saved choice: couldn't be confirmed"
               : saved ? `${changed ? 'No longer active' : 'Saved choice'}: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}
           </p>
@@ -102,11 +102,19 @@ export function DictationOptions({ local, hosted, saved, unsaved, starting, onCl
               }}>Reset now</Button>
             </>
           )}
-          <p role="status">
-            {unsaved === 'local' && localChoiceWarning}
+          <p role="status" className={unsaved ? 'text-text' : undefined}>
+            {unsaved === 'unidentified' && 'A choice for a server at this address couldn’t be saved. An earlier choice may return after reload. Check Dictation options when the server reconnects.'}
+            {unsaved === 'local' && (
+              <>
+                {storageWarning}
+                {!local ? ' Local dictation is unavailable. Use Reset now to clear the choice.'
+                  : starting ? ' To save without recording, reopen Dictation options.'
+                  : hosted ? ' Select Local server and press Save choice.' : ' Press Save choice.'}
+              </>
+            )}
             {(reset || unsaved === 'reset') && (
               <>
-                {reset ? 'Choice reset.' : 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then reset again.'}
+                {reset ? 'Choice reset.' : storageWarning + ' Press Reset now to retry.'}
                 {local ? ' The microphone will use local dictation. Cancel won’t undo the reset.' : ' Hosted dictation will ask before using the microphone.'}
               </>
             )}

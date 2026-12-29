@@ -1,6 +1,7 @@
 export type Choice = { provider: 'local' } | { provider: 'deepgram'; terms: number | null }
 export const hostedTerms = 2
-export const localChoiceWarning = 'This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space, then save Local again in Dictation options.'
+export const storageWarning = 'Your browser couldn’t confirm the save. This choice applies only in this tab until you reload. An earlier choice may then return. Check that site storage is allowed and has space.'
+export const localChoiceWarning = storageWarning + ' Review Dictation options before recording.'
 export const disclosure = [
   'Hosted dictation sends your microphone audio outside your Cloudfield server.',
   'Your server sends the audio and a recording ID to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
@@ -207,13 +208,20 @@ function destinations(identity: string) {
   return records
 }
 
-export function unsavedChoice(identity: string | null, scope: string | null): 'local' | 'reset' | null {
+export type UnsavedChoice = 'local' | 'reset' | 'unidentified' | null
+
+export function unsavedChoice(identity: string | null, scope: string | null): UnsavedChoice {
   if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return null
   if (scope && page.has(scope)) {
     const choice = page.get(scope)
     if (choice?.provider !== 'deepgram') return choice ? 'local' : 'reset'
   }
   const withdrawal = pending.get(identity)
+  if (!scope && !withdrawal) {
+    for (const [server, choice] of page) {
+      if (choice?.provider !== 'deepgram' && matchesIdentity(identity, server)) return 'unidentified'
+    }
+  }
   if (withdrawal && scope) {
     // A saved Local or reset already takes precedence here. Keep warning on
     // other servers whose earlier choices could still return after reload.
@@ -239,8 +247,12 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
     }
     const current = snapshot(key)
     const saved = current === version
-    if (saved) pending.delete(identity)
-    else {
+    if (saved) {
+      pending.delete(identity)
+      for (const [server, prior] of page) {
+        if (prior?.provider !== 'deepgram' && matchesIdentity(identity, server)) page.delete(server)
+      }
+    } else {
       pending.set(identity, { version, previous: before === undefined ? null : before ?? undefined })
       if (current == null || before === undefined || current === before) {
         for (const [record, value] of records) removeOlderHosted(record, value)
