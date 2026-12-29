@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1673,6 +1674,59 @@ func TestEnhancedRunSendsInstructionsAsSystemPromptWhenTheAgentTakesOne(t *testi
 	}
 }
 
+func (rt *acpRuntime) identifyAs(name string) {
+	rt.fixture.Initialize = bytes.Replace(rt.fixture.Initialize, []byte("@agentclientprotocol/claude-agent-acp"), []byte(name), 1)
+}
+
+func TestEnhancedNativeInstructions(t *testing.T) {
+	for _, name := range []string{"omp", "opencode", "copilot"} {
+		t.Run(name, func(t *testing.T) {
+			h := &hookedMemory{}
+			e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")), withHookedMemory(t, h))
+			rt.identifyAs(name)
+			c, _ := withCoordination(t, e)
+			seed := seedKnowledge(t, e, h.Service, true)
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", name, domain.LaunchACP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.opened(t, run.ID)
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			file := func() string {
+				b, err := os.ReadFile(filepath.Join(c.root, string(run.ID), acpInstructionsFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			if got := file(); !strings.Contains(got, seed.ruleText) || strings.Count(got, "You are Cloudfield session") != 1 {
+				t.Fatalf("instructions file missing the pack or role card: %q", got)
+			}
+			wire := &rt.all()[0].wire
+			_, mcp := wire.sessionNew(t)
+			if got := wire.prompts(t); len(got) != 1 || !slices.Equal(textOf(got[0]), []string{"say pong"}) || mcp[coordtransport.RoleCardEnv] != "1" {
+				t.Fatalf("instructions repeated: prompts %+v, MCP %v", got, mcp)
+			}
+			addRule(t, e, h.Service)
+			if err := e.sched.Pause(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := file(); !strings.Contains(got, "Never push to main.") {
+				t.Fatalf("resumed agent kept its old pack: %q", got)
+			}
+			if err := e.sched.RevokeHandedOffPack(t.Context(), run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := file(); strings.Contains(got, seed.ruleText) || !strings.Contains(got, "You are Cloudfield session") {
+				t.Fatalf("want just the role card after handoff: %q", got)
+			}
+		})
+	}
+}
+
 func TestEnhancedRunAppendsInstructionsToTheTaskWithoutASystemPromptRoute(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
@@ -1681,8 +1735,8 @@ func TestEnhancedRunAppendsInstructionsToTheTaskWithoutASystemPromptRoute(t *tes
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	wire := &rt.all()[0].wire
 	meta, mcpEnv := wire.sessionNew(t)
-	if card, ok := mcpEnv[coordtransport.RoleCardEnv]; meta["systemPrompt"] != nil || !ok || card != "" {
-		t.Fatalf("session/new _meta %+v, MCP env %v; want no system prompt and the bridge sending the card", meta, mcpEnv)
+	if meta["systemPrompt"] != nil || mcpEnv[coordtransport.RoleCardEnv] != "1" {
+		t.Fatalf("session/new _meta %+v, MCP env %v; want the card only in the first prompt", meta, mcpEnv)
 	}
 	prompts := wire.prompts(t)
 	if want := withInstructions("say pong", e.sched.runInstructions(interactiveGuide(run))); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{want}) {

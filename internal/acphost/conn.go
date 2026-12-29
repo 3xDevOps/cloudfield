@@ -71,6 +71,7 @@ type AgentInfo struct {
 	Resume          bool
 	List            bool
 	Fork            bool
+	SystemPrompt    bool
 	Steering        bool
 	PromptImages    bool
 	PromptEmbedded  bool
@@ -86,9 +87,10 @@ type initializeResult struct {
 			EmbeddedContext bool `json:"embeddedContext"`
 		} `json:"promptCapabilities"`
 		SessionCapabilities struct {
-			Resume json.RawMessage `json:"resume"`
-			List   json.RawMessage `json:"list"`
-			Fork   json.RawMessage `json:"fork"`
+			Resume       json.RawMessage `json:"resume"`
+			List         json.RawMessage `json:"list"`
+			Fork         json.RawMessage `json:"fork"`
+			SystemPrompt json.RawMessage `json:"systemPrompt"`
 		} `json:"sessionCapabilities"`
 	} `json:"agentCapabilities"`
 	AgentInfo *struct {
@@ -101,6 +103,13 @@ type initializeResult struct {
 			Supported bool `json:"supported"`
 		} `json:"steering"`
 	} `json:"_meta"`
+}
+
+// The SDK's session setup requests don't yet include systemPrompt.
+type sessionRequest struct {
+	acp.NewSessionRequest
+	SessionID    string         `json:"sessionId,omitempty"`
+	SystemPrompt map[string]any `json:"systemPrompt,omitempty"`
 }
 
 // sessionResult is the part of a session/new, session/resume or
@@ -183,9 +192,6 @@ type Conn struct {
 	childUpdates bool
 	// questionRefusal answers Codex's request_user_input when set.
 	questionRefusal string
-	// sessionMeta is the _meta of session/new, session/resume and
-	// session/load.
-	sessionMeta map[string]any
 
 	mu       sync.Mutex
 	idle     *sync.Cond
@@ -356,12 +362,14 @@ func (c *Conn) setInfo(res initializeResult) error {
 		return fmt.Errorf("acphost: agent speaks ACP protocol version %d, the host speaks %d", res.ProtocolVersion, acp.ProtocolVersionNumber)
 	}
 	caps := res.AgentCapabilities
+	systemPrompt := caps.SessionCapabilities.SystemPrompt
 	c.info = AgentInfo{
 		ProtocolVersion: res.ProtocolVersion,
 		LoadSession:     caps.LoadSession,
 		Resume:          present(caps.SessionCapabilities.Resume),
 		List:            present(caps.SessionCapabilities.List),
 		Fork:            present(caps.SessionCapabilities.Fork),
+		SystemPrompt:    len(systemPrompt) > 0 && systemPrompt[0] == '{',
 		Steering:        res.Meta.Steering.Supported,
 		PromptImages:    caps.PromptCapabilities.Image,
 		PromptEmbedded:  caps.PromptCapabilities.EmbeddedContext,
@@ -375,8 +383,8 @@ func (c *Conn) setInfo(res initializeResult) error {
 
 func present(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
-func (c *Conn) newSession(ctx context.Context, cwd string, mcp []acp.McpServer) (sessionResult, error) {
-	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionNew, acp.NewSessionRequest{Cwd: cwd, McpServers: nonNil(mcp), Meta: c.sessionMeta})
+func (c *Conn) newSession(ctx context.Context, req sessionRequest) (sessionResult, error) {
+	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionNew, req)
 	if err != nil {
 		return res, err
 	}
@@ -387,30 +395,30 @@ func (c *Conn) newSession(ctx context.Context, cwd string, mcp []acp.McpServer) 
 	return res, nil
 }
 
-func (c *Conn) resumeSession(ctx context.Context, id, cwd string, mcp []acp.McpServer) (sessionResult, error) {
-	c.sessionID.Store(id)
-	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionResume, acp.ResumeSessionRequest{SessionId: acp.SessionId(id), Cwd: cwd, McpServers: nonNil(mcp), Meta: c.sessionMeta})
+func (c *Conn) resumeSession(ctx context.Context, req sessionRequest) (sessionResult, error) {
+	c.sessionID.Store(req.SessionID)
+	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionResume, req)
 	if err != nil {
 		c.sessionID.Store("")
 		return res, err
 	}
-	res.SessionID = id
+	res.SessionID = req.SessionID
 	return res, nil
 }
 
 // loadSession drops the history the agent replays before it answers. The
 // SDK hands every notification received before a response to the handler
 // before the request returns, so clearing the flag afterwards is exact.
-func (c *Conn) loadSession(ctx context.Context, id, cwd string, mcp []acp.McpServer) (sessionResult, error) {
-	c.sessionID.Store(id)
+func (c *Conn) loadSession(ctx context.Context, req sessionRequest) (sessionResult, error) {
+	c.sessionID.Store(req.SessionID)
 	c.replaying.Store(true)
 	defer c.replaying.Store(false)
-	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionLoad, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: cwd, McpServers: nonNil(mcp), Meta: c.sessionMeta})
+	res, err := call[sessionResult](c, ctx, acp.AgentMethodSessionLoad, req)
 	if err != nil {
 		c.sessionID.Store("")
 		return res, err
 	}
-	res.SessionID = id
+	res.SessionID = req.SessionID
 	return res, nil
 }
 

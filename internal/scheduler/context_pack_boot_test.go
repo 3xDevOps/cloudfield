@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,6 +42,8 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 			}
 		}
 		for _, c := range []struct{ agent, when string }{
+			{"fake", "as its container is created"},
+			{"fake", "while its agent starts"},
 			{"omp", "as its container is created"},
 			{"omp", "while its agent starts"},
 			{"claude", "while its agent starts"},
@@ -47,6 +51,7 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("enhanced %s %s %s", c.agent, name, c.when), func(t *testing.T) {
 				e := newHandoffEnv(t)
+				e.rt.identifyAs(c.agent)
 				withCoordination(t, e.testEnv)
 				var once atomic.Bool
 				switch c.when {
@@ -76,10 +81,13 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 					t.Fatal(err)
 				}
 				e.run = run
-				if c.agent == "claude" {
+				switch c.agent {
+				case "claude":
 					waitFor(t, "the conversation", func() bool { return len(systemPrompts(t, e.rt)) == 1 })
 					noPack(t, systemPrompts(t, e.rt)[0], e.seed)
-				} else {
+				case "omp":
+					noPack(t, e.instructionsFile(t), e.seed)
+				default:
 					waitFor(t, "the first prompt", func() bool { return len(e.rt.all()) > 0 && len(e.prompts(t)) == 1 })
 					noPack(t, e.prompts(t)[0], e.seed)
 				}
@@ -129,8 +137,11 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 // note removed as the agent initializes is not in it. A switch turned on
 // meanwhile gives the pack, recorded as written.
 func TestKnowledgeALaunchBriefIsBuiltAsTheAgentStarts(t *testing.T) {
-	for _, agent := range []string{"claude", "omp"} {
+	for _, agent := range []string{"claude", "omp", "fake"} {
 		got := func(e *handoffEnv) string {
+			if agent == "omp" {
+				return e.instructionsFile(t)
+			}
 			if agent == "claude" {
 				waitFor(t, "the conversation", func() bool { return len(systemPrompts(t, e.rt)) == 1 })
 				return systemPrompts(t, e.rt)[0]
@@ -140,6 +151,7 @@ func TestKnowledgeALaunchBriefIsBuiltAsTheAgentStarts(t *testing.T) {
 		}
 		launch := func(t *testing.T, during func(*handoffEnv)) *handoffEnv {
 			e := newHandoffEnv(t)
+			e.rt.identifyAs(agent)
 			withCoordination(t, e.testEnv)
 			switchOff(t, e.testEnv)
 			var once atomic.Bool
@@ -174,6 +186,21 @@ func TestKnowledgeALaunchBriefIsBuiltAsTheAgentStarts(t *testing.T) {
 				return deliveries(t, e.testEnv, e.run.ID)[0].File == store.KnowledgeFileWritten
 			})
 		})
+	}
+}
+
+func TestKnowledgeAFreshRestoreDropsThePreviousInstructionFile(t *testing.T) {
+	e := newFreshEnv(t)
+	e.forget(t, e.sched)
+	if err := e.coord.WriteFiles(e.run.ID, map[string][]byte{acpInstructionsFile: []byte("old instructions")}); err != nil {
+		t.Fatal(err)
+	}
+	entry := e.entry(e.run.ID)
+	if err := e.sched.acp.openRestored(t.Context(), entry, openRestore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(entry.coordDir, acpInstructionsFile)); !os.IsNotExist(err) {
+		t.Fatalf("previous instructions still readable alongside the restored system prompt: %v", err)
 	}
 }
 
