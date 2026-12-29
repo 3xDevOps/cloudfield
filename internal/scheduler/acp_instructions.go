@@ -94,9 +94,14 @@ func (d *acpDriver) adapterLaunch(ctx context.Context, entry *supervised, cid ru
 	return append(env, runtime.EnvList(base)...), nil
 }
 
-func (s *Scheduler) writeACPInstructions(ctx context.Context, run *domain.Run, text string, pack *contextPack) error {
+func (s *Scheduler) writeACPInstructions(ctx context.Context, run *domain.Run, packed bool, pack *contextPack) error {
 	unlock := s.lockPackFiles(run.ID)
 	defer unlock()
+	guide := s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, true)
+	text, err := s.briefedInstructions(ctx, guide, run, packed, pack)
+	if err != nil {
+		return err
+	}
 	write := func(*contextPack) error {
 		return s.coordinationSeam().writeFiles(run.ID, map[string][]byte{acpInstructionsFile: []byte(text + "\n")})
 	}
@@ -117,11 +122,7 @@ func (s *Scheduler) refreshACPFile(ctx context.Context, run *domain.Run, packed 
 		pack, err = s.openPack(ctx, run, route)
 	}
 	if err == nil {
-		guide := s.runGuide(ctx, run.ID, run.Mode == domain.LaunchHeadless, true)
-		var text string
-		if text, err = s.briefedInstructions(ctx, guide, run, packed, pack); err == nil {
-			err = s.writeACPInstructions(ctx, run, text, pack)
-		}
+		err = s.writeACPInstructions(ctx, run, packed, pack)
 	}
 	if pack != nil {
 		s.startedPack(ctx, run, pack, err)

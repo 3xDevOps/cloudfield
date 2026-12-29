@@ -638,17 +638,6 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	if err != nil {
 		return err
 	}
-	if !packed {
-		if err = d.s.removeContext(run.ID); err != nil {
-			return err
-		}
-		if err = d.unpackInstructions(ctx, run.ID, reason); err != nil {
-			return err
-		}
-		unlock := d.s.lockPackFiles(run.ID)
-		defer unlock()
-		return d.s.withdrawACPInstructions(ctx, entry, run, false)
-	}
 	release, err := d.s.tryHoldOwnership(run.ID)
 	if errors.Is(err, errHandoffInProgress) {
 		d.s.afterOwnership(run.ID, func() { d.packAfterOwnership(entry, reason) })
@@ -658,6 +647,21 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 		return err
 	}
 	defer release()
+	owned, err := d.s.ownedRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	if !packed {
+		if err = d.s.removeContext(run.ID); err != nil {
+			return err
+		}
+		if err = d.unpackInstructions(ctx, run.ID, reason); err != nil {
+			return err
+		}
+		unlock := d.s.lockPackFiles(run.ID)
+		defer unlock()
+		return d.s.withdrawACPInstructions(ctx, entry, owned, false)
+	}
 	d.mu.Lock()
 	r := d.runs[run.ID]
 	var sess *acphost.Session
@@ -670,10 +674,6 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	// to the next message.
 	if sess == nil || sending {
 		return nil
-	}
-	owned, err := d.s.ownedRun(ctx, run)
-	if err != nil {
-		return err
 	}
 	latest, err := d.s.cfg.Store.LatestKnowledgeDelivery(ctx, run.ID)
 	if err != nil {
@@ -1219,7 +1219,8 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// an open of a conversation the agent had opens at once without the
 	// pack, and gives it once the hold is let go.
 	owned, packLater := run, false
-	if packed {
+	// Even with knowledge off, a live file can carry personal pins.
+	if packed || d.nativeFile(entry, profile) {
 		if releaseOwner == nil {
 			releaseOwner, err = d.s.tryHoldOwnership(entry.runID)
 			switch {
@@ -1647,7 +1648,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		}
 		if err == nil && adopt == nil && instructions != "" {
 			if channel == channelFile {
-				err = d.s.writeACPInstructions(ctx, owned, instructions, pack)
+				err = d.s.writeACPInstructions(ctx, owned, packed || packLater, pack)
 			} else if how != openNew || change != nil {
 				// Recovery can owe a fresh conversation even after an
 				// earlier open wrote a native file in the same sandbox.

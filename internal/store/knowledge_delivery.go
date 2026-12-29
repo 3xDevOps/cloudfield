@@ -551,8 +551,9 @@ func (d *DB) RecordKnowledgeStart(ctx context.Context, id int64, channel string,
 
 func (d *DB) recordKnowledgeWrite(ctx context.Context, id int64, channel string, writeErr error) error {
 	return d.changeLatestDelivery(ctx, id, channel != "", func(tx *sql.Tx, got *KnowledgeDelivery, now int64) error {
-		// ACP can negotiate a different route after the pack was built.
-		if channel == "" {
+		// ACP can negotiate the same native route again on recovery.
+		started := channel != ""
+		if !started {
 			channel = got.Channel
 		}
 		state, msg, at := KnowledgeFileWritten, "", &now
@@ -560,9 +561,9 @@ func (d *DB) recordKnowledgeWrite(ctx context.Context, id int64, channel string,
 			state, msg, at = KnowledgeFileFailed, writeErr.Error(), nil
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE knowledge_deliveries SET
-			first_message = CASE WHEN channel != ?1 AND first_message = 'waiting' THEN '' ELSE first_message END,
-			channel = ?1, file_state = ?2, file_error = ?3, written_at = COALESCE(?4, written_at)
-			WHERE id = ?5`, channel, state, msg, at, id); err != nil {
+			first_message = CASE WHEN ? AND first_message = 'waiting' THEN '' ELSE first_message END,
+			channel = ?, file_state = ?, file_error = ?, written_at = COALESCE(?, written_at)
+			WHERE id = ?`, started, channel, state, msg, at, id); err != nil {
 			return fmt.Errorf("store: record the write of context delivery %d: %w", id, err)
 		}
 		return nil
