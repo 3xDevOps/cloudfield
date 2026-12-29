@@ -1648,7 +1648,9 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		if err == nil && adopt == nil && instructions != "" {
 			if channel == channelFile {
 				err = d.s.writeACPInstructions(ctx, owned, instructions, pack)
-			} else if !fresh || change != nil {
+			} else if how != openNew || change != nil {
+				// Recovery can owe a fresh conversation even after an
+				// earlier open wrote a native file in the same sandbox.
 				err = d.s.coordinationSeam().removeFile(runID, acpInstructionsFile)
 			}
 		}

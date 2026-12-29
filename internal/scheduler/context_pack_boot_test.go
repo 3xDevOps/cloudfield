@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -184,6 +186,21 @@ func TestKnowledgeALaunchBriefIsBuiltAsTheAgentStarts(t *testing.T) {
 				return deliveries(t, e.testEnv, e.run.ID)[0].File == store.KnowledgeFileWritten
 			})
 		})
+	}
+}
+
+func TestKnowledgeAFreshRestoreDropsThePreviousInstructionFile(t *testing.T) {
+	e := newFreshEnv(t)
+	e.forget(t, e.sched)
+	if err := e.coord.WriteFiles(e.run.ID, map[string][]byte{acpInstructionsFile: []byte("old instructions")}); err != nil {
+		t.Fatal(err)
+	}
+	entry := e.entry(e.run.ID)
+	if err := e.sched.acp.openRestored(t.Context(), entry, openRestore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(entry.coordDir, acpInstructionsFile)); !os.IsNotExist(err) {
+		t.Fatalf("previous instructions still readable alongside the restored system prompt: %v", err)
 	}
 }
 
