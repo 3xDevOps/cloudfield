@@ -23,7 +23,8 @@ manual bridge, use the `/tmp` configuration example in
 
 Docker containers and VM guests expose the session directory read-only
 at `/run/cloudfield`. The CLI and MCP bridge use
-`/run/cloudfield/coord3.sock` for wire v3.
+`/run/cloudfield/coord3.sock` for wire v3. The server retires v1 and v2
+sockets on restart. Reopen affected sessions.
 
 The server also mounts the same verified, read-only staged binary at each of these
 paths:
@@ -158,8 +159,8 @@ message or peer question the server checks these routes in order:
    rights where they have only a grant.
    Collaborators can message their own sessions and, by default, other
    members' unprotected sessions.
-   On this route only, they cannot message another member's protected
-   session or one in a workspace with `--message-others admins-only`.
+   For another member's session, protection or
+   `--message-others admins-only` blocks this route.
 
 The owner's role is re-read on each new send.
 
@@ -480,8 +481,8 @@ Stop it wakes for unread mail not in that record, even mail a hook announced
 during the turn. pi, OMP, and OpenCode add context per model call without
 keeping it, so their notices repeat. OpenCode's plugin gives its `context`
 helper 4 s. If the helper fails or times out, that model call runs without the
-notice and the plugin writes `[cloudfield mailbox]` and the error to
-stderr. Earlier versions used a different prefix. The helper reads
+notice. Check OpenCode's stderr for `[cloudfield mailbox]` and the error.
+The helper reads
 status without acknowledging mail, so a later call can announce it.
 
 Wake admission rechecks the live session, including protection and control. A
@@ -878,6 +879,7 @@ Where the instructions go:
   [enhanced-sessions.md](enhanced-sessions.md#instructions-and-the-session-log).
 - Without the launch marker, a `SessionStart` hook prints the role card
   and, when available, a context pack or [team memory](#team-memory) brief.
+  With the marker, it still prints an available pack on `resume` or `compact`.
   Compaction and clear reset pending notice tracking. See
   [Native hook files and handler](#native-hook-files-and-handler).
 - The MCP bridge sends the role card as its MCP `instructions`, or only a
@@ -1462,9 +1464,8 @@ The notice is unread mail that starts no turn:
   and `cloudfield-internal inbox` returns it.
 - A Standard Codex session in a turn can be steered with the inbox prompt. One
   whose turn ended first can get the steer in its next turn.
-- An idle session is not prompted, woken or typed a line for it, and it does
-  not count as mail the session is [owed a wake](#calls-across-a-server-restart)
-  for. The prompt that other mail starts counts it.
+- This mail alone never wakes an idle session. The prompt that other
+  mail starts counts it.
 - An Enhanced session is told nothing mid-turn, as for all mail: the notice
   waits for the agent's next inbox read, which a `success` or `failure`
   report [asks for](#report-an-outcome) while mail is unread.
@@ -1813,9 +1814,9 @@ and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
 an answer in words from stdin for it.
 
 `coord.status` lists the
-`coord.ask.pictures` capability while the workspace has questions on;
+`coord.ask.pictures` capability while the workspace has questions on.
 Where owner asks are available, `ask --help`, `report --help` and the session tools `cloudfield_ask` and
-`cloudfield_report` describe them only then. From the CLI, a question with
+`cloudfield_report` describe them. From the CLI, a question with
 pictures or a group is a JSON file:
 
 ```sh
@@ -2693,7 +2694,7 @@ to its parent's inbox in one message (`report_body` for the body), subject
 to access and wake rules. Put findings there. The server normalizes CRLF
 to LF and refuses invalid UTF-8, U+FFFD or a
 control character other than a line break or a tab, such as a terminal's color
-codes, is refused. So is a report whose JSON-encoded summary and body plus 512 bytes would print as more
+codes. It also refuses a report whose JSON-encoded summary and body plus 512 bytes would print as more
 than 16 KiB in the parent's inbox read, where quotes, backslashes and line
 breaks print as two bytes each and `<`, `>` and `&` as six: the parent's harness must be able to show the
 report whole before the next read acknowledges it. A longer body is
@@ -2824,7 +2825,9 @@ What a report does depends on the session:
   agent when a reply arrives, so it waits inside its turn with
   `inbox --wait 30`. In Background, wait inside the turn and report the
   result before it ends. To check a process while idle, name its Cloudfield
-  terminal or set a server timer with `time:`. Add `--until <condition>`
+  terminal or set a server timer with `time:`. Use the server timer while
+  idle. Claude Code's `ScheduleWakeup` and `CronCreate` count time only
+  while the agent runs. Add `--until <condition>`
   (up to four conditions, `until` in `cloudfield_report`) for these conditions.
 
   | Condition | What to check |
@@ -2905,12 +2908,12 @@ Use `inbox --wait 30` while actively coordinating.
 `cfd timeline` shows `<outcome>: <first line>` or `waiting for <kind>:
 <first line>`. `cfd sessions <session-id>` shows the latest report on the
 newest timeline page, if any. `cfd wait <session-id>` checks status and
-attention. Success returns 0 and failure or interruption returns 1. A request for input or help
-normally returns 3, and answered, idle or plain waiting returns 4.
-Specific agent, CI and process waits can keep it running. A wait fault
-needing attention returns 5, including a stranded wake or a source unread
-for over an hour when no other condition is live. See [stalled sessions](failure-handling.md#stalled) and
-[exit codes](failure-handling.md#wait-exit-codes).
+attention. Finished work returns 0. A failed or interrupted session returns
+1. A request for input or help normally returns 3. A session parked until a
+message returns 4. Waiting on agents, CI or a process keeps the wait open.
+A broken wait returns 5, including a stranded wake or a source unread for
+over an hour when no other condition is live. A timeout returns 124.
+See [stalled sessions](failure-handling.md#stalled).
 
 Before finalizing success, failure or blocked, Cloudfield captures evidence for the session.
 The capture retains a private Git evidence commit and, when available, the PTY transcript up to
@@ -2933,8 +2936,9 @@ before publication succeeds. An error after finalization can also leave a
 report retryable with its original key unless superseded.
 
 The shipped CLI and MCP bridge allow the full two-minute evidence-capture
-budget plus three seconds for the call. An earlier caller deadline still
-applies. This is a timeout on the whole call, including setup and publication.
+budget plus three seconds per attempt, including setup and publication.
+[Retries across a server restart](#calls-across-a-server-restart) can make
+the call longer. An earlier caller deadline still applies.
 
 ## Lifecycle status is separate
 
