@@ -277,18 +277,62 @@ func TestObserveCountsSharedImagesOnce(t *testing.T) {
 		return ReserveReading{DiskBytes: &n}, err
 	}
 	want := blocksOf(t, data, teams, store, filepath.Dir(image), image)
-	for range 2 {
+	free := *w.machine.DiskFreeBytes
+	reserveWalk, teamWalk := s.src.Reserve, s.src.Disk
+	interrupted := errors.New("interrupted")
+	checkComplete := func() {
 		sample, _ := observe(t, s)
 		reserve := sample.Reserve.DiskBytes
 		first, second := sample.Teams[0].Slice.DiskBytes, sample.Teams[1].Slice.DiskBytes
-		if reserve == nil || *reserve != want || first == nil || *first != 8192 || second == nil || *second != 4096 {
+		if sample.Free.DiskBytes == nil || *sample.Free.DiskBytes != free ||
+			reserve == nil || *reserve != want || first == nil || *first != 8192 || second == nil || *second != 4096 {
 			t.Fatalf("want reserve %d and teams 8192, 4096, got %s", want, encode(t, sample))
 		}
 		w.step(Interval)
 	}
-	sizes, partial, err := teamslice.Account(data, teamB)
-	if err != nil || partial || sizes["vm"] != 12288 || sizes["shared"] != 4096 {
-		t.Fatalf("independent team accounting = %v, partial %v, %v", sizes, partial, err)
+	checkComplete()
+	s.src.Reserve = func(ctx context.Context, _ []teamkey.Key, files *disk.FileSet) (ReserveReading, error) {
+		// Stop after the image store has claimed the shared image.
+		if _, err := blocksOutside(ctx, store, nil, files); err != nil {
+			t.Fatal(err)
+		}
+		return ReserveReading{}, interrupted
+	}
+	partial, _ := observe(t, s)
+	first, second := partial.Teams[0].Slice.DiskBytes, partial.Teams[1].Slice.DiskBytes
+	if partial.Free.DiskBytes == nil || *partial.Free.DiskBytes != free ||
+		partial.Reserve.DiskBytes != nil || first == nil || *first != 16384 || second == nil || *second != 4096 {
+		t.Fatalf("team totals without reserve = %s", encode(t, partial))
+	}
+	w.step(Interval)
+	s.src.Reserve = reserveWalk
+	w.machine.DiskFreeBytes = nil
+	s.src.Disk = func(ctx context.Context, key teamkey.Key, files *disk.FileSet) (uint64, error) {
+		if key != teamA {
+			return teamWalk(ctx, key, files)
+		}
+		// Claim the shared file but leave the VM directory unread.
+		sizes, incomplete, err := files.MeasureStoredTree(ctx, teams, key.String(), "vm")
+		if err != nil || incomplete || sizes["shared"] != 4096 || sizes["vm"] != 0 {
+			t.Fatalf("partial walk = %v, incomplete %v, %v", sizes, incomplete, err)
+		}
+		return uint64(sizes["shared"]), interrupted
+	}
+	partial, gaps := observe(t, s)
+	if partial.Free.DiskBytes != nil || partial.Reserve.DiskBytes == nil || *partial.Reserve.DiskBytes != want ||
+		partial.Teams[0].Slice.DiskBytes != nil || partial.Teams[1].Slice.DiskBytes != nil ||
+		partial.Teams[1].Slice.MemoryBytes == nil ||
+		!slices.Contains(gaps, Gap{Source: SourceSliceDisk, Team: teamA, Err: interrupted}) ||
+		!slices.ContainsFunc(gaps, func(g Gap) bool { return g.Source == SourceSliceDisk && g.Team == teamB && g.Err != nil }) {
+		t.Fatalf("team totals after interruption = %s, gaps %v", encode(t, partial), gaps)
+	}
+	w.step(Interval)
+	s.src.Disk = teamWalk
+	w.machine.DiskFreeBytes = u64(free)
+	checkComplete()
+	sizes, incomplete, err := teamslice.Account(data, teamB)
+	if err != nil || incomplete || sizes["vm"] != 12288 || sizes["shared"] != 4096 {
+		t.Fatalf("independent team accounting = %v, partial %v, %v", sizes, incomplete, err)
 	}
 }
 
