@@ -112,8 +112,10 @@ func TestLoginRevisionLifecycle(t *testing.T) {
 	if id, e := current.Current(ctx); e != nil || id != replacement.StageID() {
 		t.Fatal("published home", e)
 	}
-	if err = homes.Remove(member.ID, login.Agent, initial.StageID()); err != nil {
-		t.Fatal(err)
+	for _, retired := range []*LoginRevision{initial, refresh} {
+		if err = homes.Remove(member.ID, login.Agent, retired.StageID()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	gate.Store = current
 	if err = gate.Disconnect(ctx, g, lr.Ready); err != nil {
@@ -150,6 +152,37 @@ func TestLoginRevisionLifecycle(t *testing.T) {
 	if err = operation().Enroll(ctx); err == nil {
 		t.Fatal("repeated enrollment")
 	}
+	if err = homes.Remove(member.ID, login.Agent, writer.StageID()); err != nil {
+		t.Fatal(err)
+	}
+	g.Revision++
+	renewed := operation()
+	gate.Store = renewed
+	if err = gate.Replace(ctx, g, lr.Disconnected, stage(renewed)); err != nil {
+		t.Fatal(err)
+	}
+	g.Revision++
+	active := operation()
+	gate.Store = active
+	err = gate.Refresh(ctx, g, func(context.Context) (string, error) {
+		home := stage(active)
+		for _, pending := range []int{1, 0} {
+			if _, e := db.db.ExecContext(ctx, "UPDATE members SET pending=? WHERE id=?", pending, member.ID); e != nil {
+				t.Fatal(e)
+			}
+		}
+		return home, nil
+	})
+	if !errors.Is(err, lr.ErrUnavailable) {
+		t.Fatal("membership change", err)
+	}
+	if _, err = active.Current(ctx); err == nil {
+		t.Fatal("previous membership")
+	}
+	if err = homes.Remove(member.ID, login.Agent, active.StageID()); err != nil {
+		t.Fatal(err)
+	}
+
 }
 
 func TestLoginRevisionWriters(t *testing.T) {

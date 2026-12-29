@@ -31,7 +31,7 @@ func (d *DB) LoginRevision(selected lr.Scope, g lr.Grant) (*LoginRevision, error
 func (r *LoginRevision) StageID() domain.LoginID { return r.stage }
 
 const loginOwner = `EXISTS (SELECT 1 FROM agent_logins a JOIN members m ON m.id=a.member_id
- WHERE a.member_id=?2 AND a.agent=?3 AND a.id=?4 AND m.pending=0 AND m.merged_into='' AND m.role <> 'viewer')`
+ WHERE a.member_id=?2 AND a.agent=?3 AND a.id=?4 AND m.pending=0 AND m.merged_into='' AND m.role IN ('collaborator','admin','super_admin'))`
 
 // Enroll records a separately confirmed initial home once. Keep disconnected
 // rows across deletion so reuse of a login ID cannot restart its sequence.
@@ -57,7 +57,7 @@ func (r *LoginRevision) Enroll(ctx context.Context) error {
  WHERE agent=OLD.agent AND login=OLD.id AND member=OLD.member_id;
  END;
  CREATE TRIGGER IF NOT EXISTS login_revision_member AFTER UPDATE OF pending,merged_into,role ON members
- WHEN NEW.pending OR NEW.merged_into<>'' OR NEW.role='viewer' BEGIN
+ WHEN NEW.pending OR NEW.merged_into<>'' OR NEW.role NOT IN ('collaborator','admin','super_admin') BEGIN
  UPDATE login_revisions SET state='disconnected',home='',revision=revision+1 WHERE member=OLD.id;
  END;
  CREATE TRIGGER IF NOT EXISTS login_revision_remove AFTER DELETE ON members BEGIN
