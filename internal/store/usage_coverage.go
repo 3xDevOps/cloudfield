@@ -43,131 +43,135 @@ func (d *DB) ReadClosedUsage(ctx context.Context, start, end time.Time, obs Usag
 		return ClosedUsage{}, ErrUsageIncomplete
 	}
 	out := ClosedUsage{Start: start, End: end}
-	err := d.inTx(ctx, func(tx *sql.Tx) error {
-		var through, total int64
-		var awake int
-		var controller, sessions sql.NullInt64
-		var partial bool
-		err := tx.QueryRowContext(ctx, `SELECT through,awake,session_ns,controller_bytes,session_bytes,disk_partial FROM usage_daily WHERE day=?`, day.UnixNano()).Scan(&through, &awake, &total, &controller, &sessions, &partial)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrUsageIncomplete
-		}
-		if err != nil {
-			return err
-		}
-		until := time.Unix(0, through).UTC()
-		if partial || !controller.Valid || !sessions.Valid || until.After(midnight) {
-			return ErrUsageIncomplete
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,record,digest FROM usage_v1 ORDER BY id`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		active := map[domain.RunID]domain.MemberID{}
-		var previous []byte
-		var digest [sha256.Size]byte
-		var last int64
-		var cursor time.Time
-		var pastDay bool
-		// Reconstruct both the stored projection and the requested slice.
-		accrue := func(at time.Time) bool {
-			lo, hi := max(cursor.UnixNano(), day.UnixNano()), at.UnixNano()
-			if hi > lo && len(active) > 0 {
-				n := int64(len(active))
-				ns := (hi - lo)
-				if ns > math.MaxInt64/n || total < ns*n {
-					return false
-				}
-				total -= ns * n
-				lo, hi = max(lo, start.UnixNano()), min(hi, end.UnixNano())
-				if hi > lo {
-					out.SessionNS += (hi - lo) * n
-				}
-			}
-			cursor = at
-			return true
-		}
-		for rows.Next() {
-			var id int64
-			var body, stored []byte
-			if err := rows.Scan(&id, &body, &stored); err != nil {
-				return err
-			}
-			digest = sha256.Sum256(append(previous, body...))
-			if id != last+1 || len(stored) != len(digest) || [32]byte(stored) != digest {
-				return ErrUsageIncomplete
-			}
-			previous = stored
-			last = id
-			if id == obs.LastID && digest != obs.Digest {
-				return ErrUsageIncomplete
-			}
-			var r usageRecord
-			if json.Unmarshal(body, &r) != nil || r.Version != 1 || (r.Disk == nil) == (r.Awake == nil) {
-				return ErrUsageIncomplete
-			}
-			var at time.Time
-			if r.Disk != nil {
-				at = r.Disk.At
-			} else {
-				at = r.Awake.At
-			}
-			if !time.Unix(0, at.UnixNano()).Equal(at) {
-				return ErrUsageIncomplete
-			}
-			// Later days cannot change this day's closing state. Still check
-			// the chain and reject any records that come back into this day.
-			if !at.Before(midnight) {
-				if !until.Equal(midnight) {
-					return ErrUsageIncomplete
-				}
-				pastDay = true
-				continue
-			}
-			if pastDay || at.Before(cursor) || at.After(until) || (id > obs.LastID && at.Before(end)) || !accrue(at) {
-				return ErrUsageIncomplete
-			}
-			if s := r.Disk; s != nil {
-				if !at.Before(day) {
-					if !out.Disk.At.IsZero() || s.Partial || s.At.Before(start) || !s.At.Before(end) || s.Controller != uint64(controller.Int64) || s.Sessions != uint64(sessions.Int64) {
-						return ErrUsageIncomplete
-					}
-					out.Disk = *s
-					out.Disk.At = s.At.UTC()
-				}
-				continue
-			}
-			c := r.Awake
-			entering := c.To == "awake"
-			member, open := active[c.Run]
-			if c.Run == "" || c.Member == "" || c.Cause == "" || entering == (c.From == "awake") || open == entering {
-				return ErrUsageIncomplete
-			}
-			if entering {
-				active[c.Run] = c.Member
-			} else {
-				if member != c.Member || ((c.Cause == "recovery" || c.Cause == "recording disabled") && !c.At.Before(start) && c.At.Before(end)) {
-					return ErrUsageIncomplete
-				}
-				delete(active, c.Run)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		// CheckpointUsage does nothing when no sessions are awake. An
-		// observed idle tail can end after the last projected event.
-		if until.Before(end) && (awake != 0 || !cursor.Equal(until)) {
-			return ErrUsageIncomplete
-		}
-		if last < obs.LastID || out.Disk.At.IsZero() || len(active) != awake || !accrue(until) || total != 0 {
-			return ErrUsageIncomplete
-		}
-		return nil
-	})
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ClosedUsage{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var through, total int64
+	var awake int
+	var controller, sessions sql.NullInt64
+	var partial bool
+	err = tx.QueryRowContext(ctx, `SELECT through,awake,session_ns,controller_bytes,session_bytes,disk_partial FROM usage_daily WHERE day=?`, day.UnixNano()).Scan(&through, &awake, &total, &controller, &sessions, &partial)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ClosedUsage{}, ErrUsageIncomplete
+	}
+	if err != nil {
+		return ClosedUsage{}, err
+	}
+	until := time.Unix(0, through).UTC()
+	if partial || !controller.Valid || !sessions.Valid || until.After(midnight) {
+		return ClosedUsage{}, ErrUsageIncomplete
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,record,digest FROM usage_v1 ORDER BY id`)
+	if err != nil {
+		return ClosedUsage{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	active := map[domain.RunID]domain.MemberID{}
+	var previous []byte
+	var digest [sha256.Size]byte
+	var last int64
+	var cursor time.Time
+	var pastDay bool
+	// Reconstruct both the stored projection and the requested slice.
+	accrue := func(at time.Time) bool {
+		lo, hi := max(cursor.UnixNano(), day.UnixNano()), at.UnixNano()
+		if hi > lo && len(active) > 0 {
+			n := int64(len(active))
+			ns := (hi - lo)
+			if ns > math.MaxInt64/n || total < ns*n {
+				return false
+			}
+			total -= ns * n
+			lo, hi = max(lo, start.UnixNano()), min(hi, end.UnixNano())
+			if hi > lo {
+				out.SessionNS += (hi - lo) * n
+			}
+		}
+		cursor = at
+		return true
+	}
+	for rows.Next() {
+		var id int64
+		var body, stored []byte
+		if err := rows.Scan(&id, &body, &stored); err != nil {
+			return ClosedUsage{}, err
+		}
+		digest = sha256.Sum256(append(previous, body...))
+		if id != last+1 || len(stored) != len(digest) || [32]byte(stored) != digest {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
+		previous = stored
+		last = id
+		if id == obs.LastID && digest != obs.Digest {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
+		var r usageRecord
+		if json.Unmarshal(body, &r) != nil || r.Version != 1 || (r.Disk == nil) == (r.Awake == nil) {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
+		var at time.Time
+		if r.Disk != nil {
+			at = r.Disk.At
+		} else {
+			at = r.Awake.At
+		}
+		if !time.Unix(0, at.UnixNano()).Equal(at) {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
+		// Later days cannot change this day's closing state. Still check
+		// the chain and reject any records that come back into this day.
+		if !at.Before(midnight) {
+			if !until.Equal(midnight) {
+				return ClosedUsage{}, ErrUsageIncomplete
+			}
+			pastDay = true
+			continue
+		}
+		// Earlier days establish the opening set by transition order.
+		// Once this day starts, timestamps must stay in order.
+		if !cursor.Before(day) && at.Before(cursor) {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
+		if pastDay || at.After(until) || (id > obs.LastID && at.Before(end)) || !accrue(at) {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
+		if s := r.Disk; s != nil {
+			if !at.Before(day) {
+				if !out.Disk.At.IsZero() || s.Partial || s.At.Before(start) || !s.At.Before(end) || s.Controller != uint64(controller.Int64) || s.Sessions != uint64(sessions.Int64) {
+					return ClosedUsage{}, ErrUsageIncomplete
+				}
+				out.Disk = *s
+				out.Disk.At = s.At.UTC()
+			}
+			continue
+		}
+		c := r.Awake
+		entering := c.To == "awake"
+		member, open := active[c.Run]
+		if c.Run == "" || c.Member == "" || c.Cause == "" || entering == (c.From == "awake") || open == entering {
+			return ClosedUsage{}, ErrUsageIncomplete
+		}
+		if entering {
+			active[c.Run] = c.Member
+		} else {
+			if member != c.Member || ((c.Cause == "recovery" || c.Cause == "recording disabled") && !c.At.Before(start) && c.At.Before(end)) {
+				return ClosedUsage{}, ErrUsageIncomplete
+			}
+			delete(active, c.Run)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return ClosedUsage{}, err
+	}
+	// CheckpointUsage does nothing when no sessions are awake. An
+	// observed idle tail can end after the last projected event.
+	if until.Before(end) && (awake != 0 || !cursor.Equal(until)) {
+		return ClosedUsage{}, ErrUsageIncomplete
+	}
+	if last < obs.LastID || out.Disk.At.IsZero() || len(active) != awake || !accrue(until) || total != 0 {
+		return ClosedUsage{}, ErrUsageIncomplete
 	}
 	return out, nil
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
@@ -245,8 +246,49 @@ func TestUsageCoverageReplayAcrossMidnight(t *testing.T) {
 	if got, err := d.ReadClosedUsage(ctx, next.Start, next.Through, next); err != ErrUsageIncomplete || got != (ClosedUsage{}) {
 		t.Fatalf("out of order: %+v, %v", got, err)
 	}
+
+	disk := UsageDisk{At: next.Through.UTC(), Controller: 789, Sessions: 321}
+	check(d.RecordUsageDisk(ctx, disk))
+	check(d.CheckpointUsage(ctx, disk.At.Add(usageDay)))
+	later := fixtureObservation(t, d, disk.At, disk.At.Add(usageDay))
+	want = ClosedUsage{Start: later.Start, End: later.Through, SessionNS: int64(usageDay), Disk: disk}
+	if got, err := d.ReadClosedUsage(ctx, later.Start, later.Through, later); err != nil || got != want {
+		t.Fatalf("survivor the following day: %+v, %v", got, err)
+	}
+
 	check(d.RecordAwake(ctx, AwakeChange{Run: "two", From: "awake", Cause: "stop", At: end.Add(-1)}))
 	if got, err := d.ReadClosedUsage(ctx, start, end, obs); err != ErrUsageIncomplete || got != (ClosedUsage{}) {
 		t.Fatalf("late event in observed day: %+v, %v", got, err)
+	}
+	check(d.RecordAwake(ctx, AwakeChange{Run: "two", Member: "owner", To: "awake", Cause: "launch", At: end.Add(-1)}))
+	later = fixtureObservation(t, d, later.Start, later.Through)
+	if got, err := d.ReadClosedUsage(ctx, later.Start, later.Through, later); err != ErrUsageIncomplete || got != (ClosedUsage{}) {
+		t.Fatalf("backdated pair after midnight: %+v, %v", got, err)
+	}
+}
+
+func TestUsageCoverageWhileWriting(t *testing.T) {
+	d := usageTeam(t, 1)
+	ctx := t.Context()
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	disk := UsageDisk{At: start, Controller: 123, Sessions: 456}
+	if err := d.RecordUsageDisk(ctx, disk); err != nil {
+		t.Fatal(err)
+	}
+	obs := fixtureObservation(t, d, start, start.Add(usageDay))
+	writer, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback() }()
+	if _, err = writer.ExecContext(ctx, "UPDATE usage_daily SET controller_bytes=0"); err != nil {
+		t.Fatal(err)
+	}
+
+	read, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	want := ClosedUsage{Start: obs.Start, End: obs.Through, Disk: disk}
+	if got, err := d.ReadClosedUsage(read, obs.Start, obs.Through, obs); err != nil || got != want {
+		t.Fatalf("read committed sample while writing: %+v, %v", got, err)
 	}
 }
