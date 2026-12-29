@@ -1124,3 +1124,31 @@ func TestACreateOverItsTeamsLimitsIsRefusedWithTheTeamsClass(t *testing.T) {
 		t.Errorf("the engine was asked %v, the checks record generation %d, and %d calls passed the gate", got, h.recorded(), h.entered)
 	}
 }
+
+func TestSessionTimeLeftAcrossCreateRetry(t *testing.T) {
+	h := newLot(t, true)
+	ctx, l := h.on(teamA, firstOfA)
+	statement := h.stated(teamA, firstOfA, nil)
+	if reply := h.create(ctx, statement, createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatal(reply)
+	}
+	h.clock = h.now.Add(time.Second)
+	if reply := h.create(ctx, statement, createCall("op-again", 4)); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		t.Fatal(reply)
+	}
+	record, err := h.s.worker.VM(l, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, left := range []time.Duration{time.Hour - time.Second, time.Nanosecond, 0, -time.Nanosecond} {
+		h.clock = h.now.Add(time.Hour - left)
+		if got := h.service.timeLeft(record); got != max(0, left) {
+			t.Errorf("at %v remaining time = %v, want %v", h.clock, got, max(0, left))
+		}
+		for name, check := range map[string]func(*workercheck.Link, workercheck.VMRecord) error{"first boot": h.service.stands, "wake": h.service.wakes} {
+			if err := check(l, record); (err == nil) != (left > 0) {
+				t.Errorf("%s with %v left returned %v", name, left, err)
+			}
+		}
+	}
+}

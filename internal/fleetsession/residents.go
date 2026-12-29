@@ -207,6 +207,10 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	return reply, nil
 }
 
+func (r *Residents) timeLeft(record workercheck.VMRecord) time.Duration {
+	return max(0, record.EndsAt.Sub(r.now()))
+}
+
 // wakes is nil while the stopped VM the checks wrote down as record may
 // start again for l's controller, asked at the moment it would: this
 // machine starts a VM for the team, the record is the session's on l
@@ -220,7 +224,7 @@ func (r *Residents) wakes(l *workercheck.Link, record workercheck.VMRecord) erro
 	if err != nil || held.Grant != record.Grant || held.Generation != record.Generation {
 		return errors.New("the session's record is no longer of this VM on its controller's link")
 	}
-	if !record.EndsAt.IsZero() && !r.now().Before(record.EndsAt) {
+	if !record.EndsAt.IsZero() && r.timeLeft(record) == 0 {
 		return errors.New("the VM's end has come")
 	}
 	return nil

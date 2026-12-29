@@ -388,7 +388,7 @@ func (r *Residents) stands(l *workercheck.Link, record workercheck.VMRecord) err
 	}) {
 		return errors.New("the team's serve order is not the one the create was admitted under")
 	}
-	if !r.now().Before(record.EndsAt) {
+	if r.timeLeft(record) == 0 {
 		return errors.New("the VM's end has come")
 	}
 	return nil
