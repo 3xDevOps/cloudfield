@@ -33,14 +33,6 @@ type Result struct {
 	Generation, Total                         int64
 }
 
-// Snapshot describes a sealed copy of the durable draft, measured uncompressed.
-type Snapshot struct {
-	Owner
-	Draft, Digest            string
-	Generation, OS, Programs int64
-	Complete, Verified       bool
-}
-
 // Source checks the full request against current authority in the transaction.
 // Authorize is read-only, including on retries after consumption.
 // Enqueue conditionally consumes authorization and inserts work in tx.
@@ -232,15 +224,15 @@ func (s *Store) transition(ctx context.Context, tx *sql.Tx, r Request) (Result, 
 			if err != nil {
 				return Result{}, err
 			}
-			out.Failure = "invalid"
-			if snap.Owner == r.Owner && snap.Draft == id && snap.Generation == generation && snap.OS > 0 && snap.Programs >= 0 && snap.Programs <= math.MaxInt64-snap.OS {
-				out.Total = snap.OS + snap.Programs
-				if out.Total > limit {
-					out.Failure = "oversize"
-				} else if snap.Complete && snap.Verified && vmimage.ValidDigest(snap.Digest) {
-					published, total, digest = generation, out.Total, snap.Digest
-					out.Status, out.Failure, out.Digest = "published", "", digest
-				}
+			out.Total, err = snap.validate(r.Owner, id, generation)
+			switch err {
+			case nil:
+				published, total, digest = generation, out.Total, snap.Digest
+				out.Status, out.Failure, out.Digest = "published", "", digest
+			case errOversize:
+				out.Failure = "oversize"
+			default:
+				out.Failure = "invalid"
 			}
 		}
 	}

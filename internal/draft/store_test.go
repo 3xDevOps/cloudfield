@@ -14,10 +14,11 @@ import (
 )
 
 type fixture struct {
-	consent   Request
-	snapshot  Snapshot
-	revoked   bool
-	failQueue bool
+	consent     Request
+	snapshot    Snapshot
+	snapshotErr error
+	revoked     bool
+	failQueue   bool
 }
 
 func (f *fixture) AuthorizePrevious(_ context.Context, _ *sql.Tx, r Request) error {
@@ -44,14 +45,14 @@ func (f *fixture) Authorize(_ context.Context, _ *sql.Tx, r Request) error {
 	return nil
 }
 func (f *fixture) Snapshot(context.Context, *sql.Tx, Request) (Snapshot, error) {
-	return f.snapshot, nil
+	return f.snapshot, f.snapshotErr
 }
 
 func TestDraft(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "draft.db") + "?_pragma=busy_timeout(5000)"
 	owner := Owner{"cluster", "team", "member"}
-	f := &fixture{snapshot: Snapshot{Owner: owner, Draft: "draft", Generation: 1, OS: 1, Programs: 31_999_999_999, Digest: strings.Repeat("a", 64), Complete: true, Verified: true}}
+	f := &fixture{snapshot: sealedFixture(owner, limit-1)}
 	open := func() *Store {
 		db, err := sql.Open("sqlite", path)
 		if err != nil {
@@ -149,6 +150,11 @@ func TestDraft(t *testing.T) {
 		t.Fatal(count, err)
 	}
 	finish := request("finish", "first", 1)
+	f.snapshotErr = errors.New("traversal interrupted")
+	if _, err := s.Apply(ctx, finish); !errors.Is(err, f.snapshotErr) {
+		t.Fatal(err)
+	}
+	f.snapshotErr = nil
 	first := apply(finish)
 	if first.Status != "published" || first.Total != 32_000_000_000 || first.Digest != f.snapshot.Digest {
 		t.Fatal(first)
@@ -208,9 +214,11 @@ func TestDraft(t *testing.T) {
 		f.snapshot.Generation = gen
 		switch name {
 		case "oversize":
-			f.snapshot.Programs++
+			f.snapshot = sealedFixture(owner, limit)
+			f.snapshot.Generation = gen
 		case "overflow":
-			f.snapshot.Programs = math.MaxInt64
+			f.snapshot = sealedFixture(owner, math.MaxInt64)
+			f.snapshot.Generation = gen
 		case "partial":
 			f.snapshot.Complete = false
 		case "unverified":
@@ -268,6 +276,9 @@ func TestDraft(t *testing.T) {
 		t.Fatal(got)
 	}
 	original.Replayed = true
+	if err := ValidateImport(original, sealedFixture(owner, limit-1)); err != nil {
+		t.Fatal(err)
+	}
 	if apply(pin) != original {
 		t.Fatal("original pin changed")
 	}
