@@ -18,6 +18,10 @@ const FeatureAutoAllow = "auto-allow"
 // to ACP tool requests and defaults to allow on any account.
 const FeaturePermissionPromptDefaults = "permission-prompt-defaults"
 
+// FeatureRememberPermissionPrompts lets New session save the caller's
+// choice on a successful launch without changing any running session.
+const FeatureRememberPermissionPrompts = "remember-permission-prompts"
+
 const (
 	AutoAllowOn      = "on"
 	AutoAllowOff     = "off"

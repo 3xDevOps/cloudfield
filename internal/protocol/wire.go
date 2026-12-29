@@ -757,6 +757,12 @@ type RunLaunchParams struct {
 	// The server records the kind of client with the choice.
 	PermissionPrompts string `json:"permission_prompts,omitempty"`
 	Client            string `json:"client,omitempty"`
+	// RememberPermissionPrompts is dashboard-only. With no permission_prompts
+	// it resets the launch choice to follow the member setting.
+	RememberPermissionPrompts bool `json:"remember_permission_prompts,omitempty"`
+	// ExpectedPermissionPrompts checks the choice shown by New session
+	// when it follows a saved choice or the member setting.
+	ExpectedPermissionPrompts string `json:"expected_permission_prompts,omitempty"`
 	// Empty means the caller's own account.
 	AccountMemberID string `json:"account_member_id,omitempty"`
 	// Login names the caller's default or added login. Empty uses their preferred login.

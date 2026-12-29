@@ -4,10 +4,10 @@
 // owe (workerpoint), its release (workercapture, workerrelease) and its
 // replacement after its worker is lost (workerreplace, workerrecovery).
 //
-// Nothing calls it, and New makes nothing unless its Config is switched
-// on. It opens no connection and signs nothing: its caller gives it the
-// placer, the workers as the controller reaches them on links it admitted,
-// and the controller's records.
+// The controller configures a Lifecycle when it enables worker sessions.
+// New returns ErrOff unless Config.On is set. The controller supplies the
+// placer, access to workers over admitted links and the session records.
+// The Lifecycle opens no connection and signs nothing.
 //
 // A session is on this server or on workers, never both. A session given
 // to a Lifecycle is never started on this server by it: a create that is

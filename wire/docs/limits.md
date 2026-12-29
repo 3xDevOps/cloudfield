@@ -25,6 +25,6 @@ Readers below `min_reader` block new starts and leave running sessions
 alone.
 
 Verification accepts an issue time up to 30 seconds ahead. It also reads
-a stored document past its end. Use `Document.Stale(now)` to refuse an
-expired replacement and report a stale stored document. Continue enforcing
-the stored limits until a newer valid document arrives.
+a stored document past its end. `Document.Stale(now)` becomes true only
+after `not_after` plus 30 seconds. Reject stale replacements, report stale
+stored limits and keep enforcing them until a newer valid document arrives.

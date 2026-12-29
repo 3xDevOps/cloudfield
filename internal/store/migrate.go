@@ -5196,6 +5196,12 @@ ALTER TABLE parked_checkouts ADD COLUMN conversation TEXT;
 `,
 	// v225: a Chat selection in a side question follows the session's read rules.
 	`ALTER TABLE side_questions ADD COLUMN selection TEXT NOT NULL DEFAULT '';`,
+	// v226: the New session choice applies to future launches only. Keep
+	// its time even on reset so a waiting launch cannot undo a later pick.
+	`
+ALTER TABLE members ADD COLUMN launch_prompts TEXT NOT NULL DEFAULT '' CHECK (launch_prompts IN ('', 'ask', 'allow'));
+ALTER TABLE members ADD COLUMN launch_prompts_at INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
