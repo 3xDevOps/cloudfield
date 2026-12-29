@@ -311,4 +311,4 @@ and the saved image.
 | Stopped with no saved image | Only you can reset it. On your computer use `cloudfield env reset` after checking for unsaved work. |
 | `the install did not finish` | Use the environment terminal to inspect output. The Assistant gets the result or recipe digest, never installation output. |
 | `is where a sign-in is kept` | Handle it yourself. Recipe, link, installation and npm package paths overlapping credentials are blocked before reading or installation. These include SSH, Git, GitHub, Anthropic and agent login files, including custom `credential_paths`. Recipe edits use the [checkout limits](#checkouts). |
-| Agent settings | Manage configurations, snapshots and custom definitions yourself in the dashboard or with `cloudfield profile` and `cloudfield agent` on your computer. |
+| Agent settings | Manage configurations, snapshots and custom definitions in the dashboard. For CLI options, run `cloudfield profile --help` and `cloudfield agent --help` on your computer. |
