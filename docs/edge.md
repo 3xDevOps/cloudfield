@@ -65,7 +65,7 @@ access. Independent edges do not require this step.
 | `cfd link --from-edge '<server-id>'` | The edge supplies the ID and could substitute another server. Before confirming, compare the fingerprint with `sudo ssh-keygen -lf /var/lib/cloudfield/ssh/host_ed25519_key` on the server. Noninteractive use requires `--yes`. |
 | `--addr host:2222` | Try a [private route](networking.md#a-direct-address) first. A successful link alone does not prove which path worked. |
 | `--repo '<path>'` | Sets the clone's remote to use `<server-id>.edge.cloudfield.invalid` and configures `core.sshCommand` for `edge-ssh`. Check the printed remote and `git remote -v`. Cloudfield replaces an earlier Cloudfield command but prints the needed change for a custom command. |
-| `identity_stale` or missing invitation | Sign in again. Login and verified email match invitations for 24 hours after GitHub sign-in. Use the admin's link. |
+| `your GitHub sign-in is over 24 hours old` or missing invitation | Sign in again. Login and verified email match invitations for 24 hours after GitHub sign-in. Use the admin's link. |
 
 #### Device lease
 
@@ -114,7 +114,7 @@ and published fingerprint independently before connecting.
 | Other task | Consequences and steps on the server |
 | --- | --- |
 | Disable the relay | Nobody new can join. Device access on private routes expires within 24 hours of the last relayed connection. Existing tailnet logins and the console remain. Run `sudo cloudfield-server config set edge-url ""`, then restart. Status says `the edge is off`. Re-enable with the original URL to return. |
-| Change to a different edge | First get its address and published fingerprint. Run `sudo cloudfield-server edge leave`, `sudo cloudfield-server config set edge-url '<relay-url>'`, then `sudo cloudfield-server edge trust`. Confirm only the published key. Restart, then a super admin runs `cfd edge connect` or uses [console recovery](#console-recovery). For a new address of the same edge, [move](#moving-to-another-address-of-the-edge) instead. |
+| Change to a different edge | First get its address and published fingerprint. Run `sudo cloudfield-server edge leave`, `sudo cloudfield-server config set edge-url '<relay-url>'`, then `sudo cloudfield-server edge trust`. Confirm only the published key. After restarting, use [console recovery](#console-recovery) if the old relay was your only route. With a working direct link, a super admin signed in at the new edge can run `cfd edge connect`. For a new address of the same edge, [move](#moving-to-another-address-of-the-edge) instead. |
 | Leave | `sudo cloudfield-server edge leave` also requests removal, forgets the local owner and claim code on success and keeps the pin. Check for `left` and verify removal on the sign-in host's `/servers` page. Restart to apply the empty URL. Returning requires another claim. |
 | `edge-url is unchanged` | The leave failed. Check the error. An unsigned connection cannot remove a claimed server. Its owner can choose **Remove** on **Servers** even when offline. The operator can use `servers remove`. |
 | `the edge did not answer within 15s` | Local removal can succeed while the edge still lists the server. Check **Servers** and remove the entry. |
@@ -366,7 +366,8 @@ on the server's consent form. Check the connector in `cfd mcp`.
 | `502 the server sent the browser to` | Check shared redirects. Use the relay's `/mcp/authorize`, `chatgpt.com`, `claude.ai` or Claude Code's HTTP `/callback` on localhost or 127.0.0.1. |
 | 401 or `400 invalid_grant` | Check the authentication metadata and reconnect with a token or code for this server and URL. |
 | `404 unknown server`, 409 or 503 | Check ID, ownership and control connection. Allow 30 seconds after a disconnect for reconnection. The edge never replays a delivered request. Check writes before retrying. |
-| 501 or `403 this server does not serve MCP connectors` | Check that the server allows MCP connectors. |
+| 501 | The server is too old for this endpoint. Ask the operator to update it with `sudo cloudfield-server update`. If the error offers a server-specific connector URL, you can use that instead. |
+| `403 this server does not serve MCP connectors` | The server has no connector handler. Ask the operator to check the server build. |
 | 413 or `503 this server already has 8 MCP connector requests in progress` | Keep bodies within 1,048,576 bytes. For saturation wait five seconds and check [limits](#limits). |
 
 #### Reviewer account
@@ -593,7 +594,7 @@ secrets appear in `docker inspect`.
 2. Install the matching file. In `sudoedit` replace the example hosts,
    client ID, certificate resolver and fixed proxy address. Check
    the router includes both hosts. Put the secret in a private file
-   outside your checkout.
+   outside your checkout. Use its absolute path below.
 
    ```sh
    tag='<release-tag>'
@@ -738,6 +739,20 @@ moves by itself. Set these options in the environment file, not as flags.
 In Compose put them under `environment:` as `NAME: value` and apply with
 `sudo docker compose up -d --wait`. Every restart drops connections.
 
+If [automatic updates](#automatic-updates) are enabled, pause the timer
+for each manual change. Leave the recovery service enabled.
+
+1. Run `sudo systemctl disable --now cloudfield-edge-update.timer`.
+2. Check `systemctl is-active cloudfield-edge-update.service cloudfield-edge-update-recover.service`.
+   Wait for both to be `inactive`. If either failed, [resolve the failure](#when-an-update-stops)
+   first. Never stop an update or recovery in progress.
+3. Make and verify the change. Before resuming updates, check that the
+   release the updater would install supports both address options below.
+   Run `sudo systemctl enable --now cloudfield-edge-update.timer` and
+   check the next run with `systemctl list-timers cloudfield-edge-update.timer`.
+
+#### Moving clients
+
 1. On the edge host check that `cloudfield-edge serve -h` lists
    `-retiring-pairs` and `-retired-pairs`. [Back up](#backup-and-recovery)
    the database and key. Set the old relay, its replacement and an optional
@@ -809,7 +824,7 @@ Removing the option does not bring them back.
 | --- | --- |
 | `is still served` | Remove the pair from `CLOUDFIELD_EDGE_ORIGIN_PAIRS` in the same edit. Swap the first pair before retiring it. |
 | `would delete, on every pair, the sign-ins with no recorded origin` | The edge never recorded sign-ins. Serve the pair again without the retired entry, then complete the retiring steps. |
-| Updater during these changes | Run `sudo systemctl disable --now cloudfield-edge-update.timer cloudfield-edge-update-recover.service`. Wait until `systemctl is-active cloudfield-edge-update.service cloudfield-edge-update-recover.service` shows neither `activating` nor `deactivating`. Never stop a running update. Enable both units again afterwards. |
+| `is an IPv6 address; a retired pair is named by host names` | The old sign-in and relay addresses cannot be IPv6 literals in a retired entry. Keep serving the old pair until clients have moved. |
 | Roll back | Use only an image whose `serve -h` lists both options. Never restore the database to undo a retirement. It revives revoked tokens and loses later changes. |
 
 ### Regional relays
@@ -1149,8 +1164,9 @@ cd /opt/cloudfield-edge &&
   sudo docker compose up -d --wait cloudfield-edge
 ```
 
-If it fails, stop the container. Put `data.pre-update` and `.env.pre-update`
-back as `data` and `.env`, then start it again.
+If it fails, stop the container. Move the failed `data` directory and
+`.env` file aside. Restore `data.pre-update` as `data` and
+`.env.pre-update` as `.env`, then start the container again.
 
 #### When an update stops
 
@@ -1331,7 +1347,7 @@ settings, pauses and boot ceilings still apply.
 | --- | --- |
 | Pause compute | Append `"hold":{"reason_code":"maintenance"}` after `limits`. Resume with a higher sequence without the hold. |
 | `stale` | Replace the expired document. Last accepted limits survive restart. |
-| `unsupported` | Existing sessions continue. Check whether the server supports operator limits before starting more sessions. |
+| `unsupported` | Existing sessions continue. Upgrade the server before starting new ones. A new start fails with `operator limits require a newer server`. |
 
 ### Order receipts
 
