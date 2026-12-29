@@ -109,6 +109,49 @@ describe('hydrate', () => {
     expect(store.getState().dictationReady).toBeNull()
   })
 
+  it('keeps disk and display updates during hydration', async () => {
+    const store = createRootStore()
+    const info = { ...serverInfoFixture, dictation_server_id: 'one' }
+    const disk = { used_bytes: 1, total_bytes: 2, free_bytes: 1, worktree_bytes: 0, transcript_bytes: 0, database_bytes: 0 }
+    const stop = store.subscribe((state) => {
+      if (state.info === info) state.setInfo({ ...info, disk, member: { ...info.member, display_name: 'New' } })
+    })
+    try {
+      await hydrate(store, fakeApi({
+        serverInfo: vi.fn(async () => info),
+        capabilities: vi.fn(async () => ({ gateway: 'server', methods: ['*'], ws: [] })),
+      }))
+      expect(store.getState().info).toMatchObject({ disk, member: { display_name: 'New' } })
+      expect(store.getState().dictationReady?.server).toBe('one')
+    } finally {
+      stop()
+    }
+  })
+
+  it('retries a live destination read once without reloading workspaces', async () => {
+    const store = createRootStore()
+    store.getState().setConnection('live')
+    const info = { ...serverInfoFixture, dictation_server_id: 'one' }
+    const caps = { gateway: 'server', methods: ['*'], ws: [] }
+    store.getState().setCapabilities(caps)
+    const client = fakeApi({
+      serverInfo: vi.fn(async () => info),
+      capabilities: vi.fn(async () => caps).mockRejectedValueOnce(new TypeError()),
+    })
+    vi.useFakeTimers()
+    try {
+      await hydrate(store, client)
+      expect(store.getState().dictationReady).toBeNull()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(store.getState().dictationReady?.server).toBe('one')
+      expect(client.serverInfo).toHaveBeenCalledTimes(2)
+      expect(client.capabilities).toHaveBeenCalledTimes(2)
+      expect(client.workspaceListFull).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('tracks destination changes across member refreshes', async () => {
     const store = createRootStore()
     const info = { ...serverInfoFixture, dictation_server_id: 'one' }
@@ -135,7 +178,7 @@ describe('hydrate', () => {
     vi.mocked(client.serverInfo).mockResolvedValueOnce({ ...info, dictation_server_id: 'two' })
     await hydrate(store, client)
     pending.resolve(caps)
-    await older
+    expect(await older).toBe(false)
     expect(store.getState().info?.dictation_server_id).toBe('two')
     expect(store.getState().dictationReady?.server).toBe('two')
 
@@ -2507,24 +2550,29 @@ describe('applyEvent', () => {
     expect(memberList).toHaveBeenCalled()
   })
 
-  it('writes nothing from member.access reads that finish after the identity changed or the connection aborted', async () => {
-    for (const stop of ['identity', 'abort']) {
+  it('keeps the cursor when a pending member refresh is superseded', async () => {
+    for (const stop of ['identity', 'abort', 'disconnect', 'role']) {
       const store = createRootStore()
       await hydrate(store, fakeApi())
-      const before = store.getState().info
+      const before = store.getState().info!
+      const cursor = store.getState().lastSeq
       const controller = new AbortController()
       let release: (v: unknown) => void = () => {}
       const runList = vi.fn(() => new Promise<{ runs: never[] }>((resolve) => { release = resolve as (v: unknown) => void }))
       const applied = applyEvent(store, statusEvent({
         run_id: '', workspace_id: 'server', type: 'member.access',
         payload: { workspace_id: '', member_id: serverInfoFixture.member.id, action: 'granted' },
-      }), fakeApi({ runList, serverInfo: vi.fn(async () => ({ ...serverInfoFixture, tailnet_hostname: 'late' })) }), controller.signal)
+      }), fakeApi({ runList, serverInfo: vi.fn(async () => serverInfoFixture) }), controller.signal)
       await vi.waitFor(() => expect(runList).toHaveBeenCalled())
       if (stop === 'identity') store.setState({ identityKey: 'someone-else' })
+      else if (stop === 'disconnect') store.getState().setConnection('reconnecting')
+      else if (stop === 'role') store.getState().setInfo({ ...before, member: { ...before.member, role: before.member.role === 'admin' ? 'viewer' : 'admin' } })
       else controller.abort()
+      const current = store.getState().info
       release({ runs: [] })
       expect(await applied).toBe(false)
-      expect(store.getState().info).toBe(before)
+      expect(store.getState().lastSeq).toBe(cursor)
+      expect(store.getState().info).toBe(current)
     }
   })
 
@@ -2720,8 +2768,10 @@ describe('connect', () => {
       StubSocket.last().onmessage?.({ data: JSON.stringify({ ok: true }) })
       expect(client.serverInfo).toHaveBeenCalledTimes(2)
       expect(store.getState().dictationReady).toBeNull()
+      store.getState().setInfo({ ...info, diskError: 'pending', member: { ...info.member, display_name: 'New' } })
       pending.resolve({ ...caps })
       await vi.waitFor(() => expect(store.getState().dictationReady?.server).toBe('two'))
+      expect(store.getState().info).toMatchObject({ diskError: 'pending', member: { display_name: 'New' } })
       expect(store.getState().lastSeq).toBe(7)
       expect(client.workspaceListFull).toHaveBeenCalledTimes(1)
     } finally {
