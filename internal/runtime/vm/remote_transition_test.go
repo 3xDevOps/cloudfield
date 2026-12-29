@@ -53,7 +53,7 @@ func TestWaitAcrossAWorkerMove(t *testing.T) {
 						t.Fatalf("old listing = %v, %v, want %s", state, err, name)
 					}
 					hosts.moved("run-a", "machine-2", 3)
-					if current, ok := m.on("run-a"); !ok || current != old || current.host != "machine-1" || current.generation != 3 {
+					if current, found := m.on("run-a"); !found || current != old || current.host != "machine-1" || current.generation != 3 {
 						t.Fatalf("before move = %+v, want machine-1 at generation 3", current)
 					}
 					return

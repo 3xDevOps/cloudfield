@@ -9,6 +9,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 )
 
 func TestHostsDuringTheFirstCreate(t *testing.T) {
@@ -38,6 +39,7 @@ func TestHostsDuringTheFirstCreate(t *testing.T) {
 	if err := create(); !errors.Is(err, ErrUnsettled) {
 		t.Fatalf("Create = %v, want ErrUnsettled", err)
 	}
+	f.placer.reservation.Create.State = workerplacement.Sent
 	for range 2 {
 		check(noWorker)
 		list, err := h.List(ctx, noWorker)
@@ -51,7 +53,10 @@ func TestHostsDuringTheFirstCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("worker-a")
+	if f.placer.selects != 1 || len(f.staged) != 1 || len(f.unstaged) != 0 {
+		t.Fatalf("selections %d, stages %d, discards %d, want 1, 1, 0", f.placer.selects, len(f.staged), len(f.unstaged))
+	}
 	if len(f.placer.created) != 2 || f.placer.created[0] != f.placer.created[1] {
-		t.Fatalf("creates = %+v, want the same reservation twice", f.placer.created)
+		t.Fatalf("creates = %+v, want the same request twice", f.placer.created)
 	}
 }
