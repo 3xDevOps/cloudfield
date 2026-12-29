@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/crypto/ssh"
 
@@ -20,8 +21,9 @@ type Copies struct {
 	// DataDir is the machine's.
 	DataDir string
 
-	mu     sync.Mutex
-	client *ssh.Client
+	opening atomic.Int32
+	mu      sync.Mutex
+	client  *ssh.Client
 }
 
 func (c *Copies) connection(ctx context.Context) (*ssh.Client, error) {
@@ -46,6 +48,15 @@ func (c *Copies) connection(ctx context.Context) (*ssh.Client, error) {
 // DialContext opens a connection to that service. The network and the
 // address are the link's, whatever is asked for.
 func (c *Copies) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	// Match the primary's two copy slots while opens await a reply.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.opening.Add(1) > 2 {
+		c.opening.Add(-1)
+		return nil, &ssh.OpenChannelError{Reason: ssh.ResourceShortage, Message: "too many of these channels are open on this connection"}
+	}
+	defer c.opening.Add(-1)
 	client, err := c.connection(ctx)
 	if err != nil {
 		return nil, err

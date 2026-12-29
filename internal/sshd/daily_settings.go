@@ -335,7 +335,7 @@ func (s *Server) connectorRevokeCard(ctx context.Context, member domain.MemberID
 	}
 	client := cmp.Or(c.ClientName, c.ClientID)
 	return protocol.DailyCard{Title: "Revoke connector " + client, Confirm: "Revoke", Keep: "Keep it", Warning: client + "'s connection to Cloudfield as you is deleted.",
-		Lines: []protocol.DailyLine{line("Connector", fmt.Sprintf("%s (%s), scopes %s", client, c.ID, strings.Join(c.Scopes, ", ")))},
+		Lines: []protocol.DailyLine{line("Connector", fmt.Sprintf("%s (%s), scopes %s", client, c.ID, strings.Join(publicConnectorScopes(c.Scopes), ", ")))},
 		Facts: []protocol.DailyFact{fact("connector", "Connector", c.ID)}}, nil
 }
 

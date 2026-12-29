@@ -62,6 +62,18 @@ describe('token bootstrap', () => {
   })
 })
 
+it('dismisses only a signed-out connector record and keeps live revocation separate', async () => {
+  const fetchSpy = fakeFetch()
+  vi.stubGlobal('fetch', fetchSpy)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await api.connectorDismiss('signed-out-con-old')
+  await api.connectorRevoke('con-live')
+  expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+    ['/api/v1/connector.revoke', { connector_id: 'signed-out-con-old', dismiss: true }],
+    ['/api/v1/connector.revoke', { connector_id: 'con-live' }],
+  ])
+})
+
 it('sends the power-off confirmation only when given separately from force', async () => {
   const fetchSpy = fakeFetch()
   vi.stubGlobal('fetch', fetchSpy)

@@ -493,9 +493,10 @@ func TestSizeUsageOncePerChange(t *testing.T) {
 	if len(got) != 2 || got[1].From != "mem-32" || got[1].To != "base" || !got[1].At.Equal(at.Add(time.Hour)) {
 		t.Fatalf("changes after the return = %+v; want mem-32 to base once", got)
 	}
-	var clocks int
-	if err := db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_size").Scan(&clocks); err != nil || clocks != 0 {
-		t.Fatalf("%d clocks after the return, %v; want none: the sandbox holds no memory", clocks, err)
+	var closed bool
+	if err := db.db.QueryRowContext(ctx, "SELECT size='' AND since=observed AND observed=? FROM usage_size WHERE run=?",
+		at.Add(time.Hour).UnixNano(), run.ID).Scan(&closed); err != nil || !closed {
+		t.Fatalf("size clock after return: closed %v, %v", closed, err)
 	}
 }
 
@@ -549,12 +550,12 @@ func TestSizeUsageRemovalAtLaunchSize(t *testing.T) {
 				changes++
 			}
 		}
-		var clocks int
-		if err = db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_size").Scan(&clocks); err != nil {
+		var rows, active int
+		if err = db.db.QueryRowContext(ctx, "SELECT COUNT(*), COUNT(NULLIF(size,'')) FROM usage_size").Scan(&rows, &active); err != nil {
 			t.Fatal(err)
 		}
-		if want := map[bool]int{false: 0, true: 2}[usage]; changes != want || clocks != 0 {
-			t.Fatalf("usage %v: %d changes, %d clocks; want %d changes, the two the operations made, and no clock", usage, changes, clocks, want)
+		if changes != 2*boolToInt(usage) || rows != boolToInt(usage) || active != 0 {
+			t.Fatalf("usage %v: %d changes, %d rows, %d active clocks", usage, changes, rows, active)
 		}
 	}
 }
