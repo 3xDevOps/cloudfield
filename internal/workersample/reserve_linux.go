@@ -169,47 +169,80 @@ func reserveDisk(ctx context.Context, dataDir, store string, teams []teamkey.Key
 	if err != nil {
 		return 0, err
 	}
-	root, err := fileSystemRoot(store)
+	root, err := fileSystemRoot(store, unix.Statx)
 	if err != nil {
 		return 0, err
 	}
-	return blocksOutside(ctx, root, folders, files)
+	defer func() { _ = root.Close() }()
+	return mountOpen(unix.Openat2).blocksOutside(ctx, root, folders, files)
 }
 
-// fileSystemRoot is the highest folder above dir on dir's file system.
-func fileSystemRoot(dir string) (string, error) {
-	var st unix.Stat_t
-	if err := unix.Lstat(dir, &st); err != nil {
-		return "", fmt.Errorf("lstat %s: %w", dir, err)
-	}
-	dev := st.Dev
-	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(dir) {
-		if err := unix.Lstat(parent, &st); err != nil {
-			return "", fmt.Errorf("lstat %s: %w", parent, err)
+type mountStat func(int, string, int, int, *unix.Statx_t) error
+
+func fileSystemRoot(dir string, stat mountStat) (*os.File, error) {
+	type object struct{ mount, inode uint64 }
+	identity := func(fd int, path string) (object, error) {
+		var st unix.Statx_t
+		const mask = unix.STATX_MNT_ID | unix.STATX_INO
+		if err := stat(fd, path, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW, mask, &st); err != nil {
+			return object{}, fmt.Errorf("statx %s: %w", path, err)
 		}
-		if st.Dev != dev {
+		if st.Mask&mask != mask {
+			return object{}, fmt.Errorf("statx %s: %w", path, errors.ErrUnsupported)
+		}
+		return object{st.Mnt_id, st.Ino}, nil
+	}
+	store := dir
+	id, err := identity(unix.AT_FDCWD, dir)
+	if err != nil {
+		return nil, err
+	}
+	original := id
+	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(dir) {
+		next, err := identity(unix.AT_FDCWD, parent)
+		if err != nil {
+			return nil, err
+		}
+		if next.mount != id.mount {
 			break
 		}
-		dir = parent
+		dir, id = parent, next
 	}
-	return dir, nil
+	fd, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	root := os.NewFile(uintptr(fd), dir)
+	pinned, err := identity(int(root.Fd()), "")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	current, err := identity(unix.AT_FDCWD, store)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if pinned != id || current != original {
+		_ = root.Close()
+		return nil, fmt.Errorf("workersample: %s changed during measurement", store)
+	}
+	return root, nil
 }
 
-// blocksOutside adds up root and what is below it on its file system. Of
-// each of folders it reads only what was quarantined there.
-func blocksOutside(ctx context.Context, root string, folders map[string]bool, files *disk.FileSet) (uint64, error) {
+func (open mountOpen) blocksOutside(ctx context.Context, base *os.File, folders map[string]bool, files *disk.FileSet) (uint64, error) {
+	root := base.Name()
 	var st unix.Stat_t
-	if err := unix.Lstat(root, &st); err != nil {
-		return 0, fmt.Errorf("lstat %s: %w", root, err)
+	if err := unix.Fstat(int(base.Fd()), &st); err != nil {
+		return 0, err
 	}
-	dev := st.Dev
 	total := uint64(st.Blocks) * 512
 	entered := map[uint64]bool{st.Ino: true}
 	count := 0
-	stack := []string{root}
+	stack := []string{"."}
 	read := func(dir string) error {
-		f, err := os.Open(dir)
-		if errors.Is(err, fs.ErrNotExist) {
+		f, err := open.child(base, dir, directory)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.EXDEV) {
 			return nil
 		}
 		if err != nil {
@@ -232,17 +265,23 @@ func blocksOutside(ctx context.Context, root string, folders map[string]bool, fi
 					return err
 				}
 				path := filepath.Join(dir, name)
-				if folders[path] {
-					stack = append(stack, filepath.Join(path, quarantined))
-					continue
-				}
-				if err = unix.Lstat(path, &st); errors.Is(err, unix.ENOENT) {
+				entry, err := open.child(f, name, unix.O_PATH|unix.O_NOFOLLOW)
+				if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EXDEV) {
 					continue
 				}
 				if err != nil {
-					return fmt.Errorf("lstat %s: %w", path, err)
+					return err
 				}
-				if st.Dev != dev {
+				err = unix.Fstat(int(entry.Fd()), &st)
+				_ = entry.Close()
+				if err != nil {
+					return err
+				}
+				if folders[filepath.Join(root, path)] {
+					if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+						return fs.ErrInvalid
+					}
+					stack = append(stack, filepath.Join(path, quarantined))
 					continue
 				}
 				if count++; count > reserveEntries {
@@ -280,12 +319,36 @@ func blocksOutside(ctx context.Context, root string, folders map[string]bool, fi
 
 // DiskOf adds up what a team holds under dataDir, for Sources.Disk.
 func DiskOf(dataDir string) func(context.Context, teamkey.Key, *disk.FileSet) (uint64, error) {
+	return mountOpen(unix.Openat2).diskOf(dataDir)
+}
+
+func (open mountOpen) diskOf(dataDir string) func(context.Context, teamkey.Key, *disk.FileSet) (uint64, error) {
 	return func(ctx context.Context, key teamkey.Key, files *disk.FileSet) (uint64, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		dir, err := teamslice.Dir(dataDir, key)
 		if err != nil {
 			return 0, err
 		}
-		sizes, uncounted, err := files.MeasureStoredTree(ctx, filepath.Dir(dir), filepath.Base(dir), quarantined)
+		base, err := os.Open(dataDir)
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = base.Close() }()
+		rel, err := filepath.Rel(dataDir, dir)
+		if err != nil {
+			return 0, err
+		}
+		team, err := open.child(base, rel, directory)
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = team.Close() }()
+		sizes, uncounted, err := files.MeasureStoredFS(ctx, teamTree{open, team}, filepath.Base(dir), quarantined)
 		if err != nil {
 			return 0, err
 		}

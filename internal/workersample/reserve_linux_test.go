@@ -210,8 +210,13 @@ func TestReserveDiskCountsEachFileOutsideATeamOnce(t *testing.T) {
 	if _, err = blocksOutside(ctx, root, nil, &disk.FileSet{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("a cancelled walk = %v, want the cancellation", err)
 	}
-	if at, rootErr := fileSystemRoot(data); rootErr != nil || !strings.HasPrefix(root, at) {
-		t.Errorf("file system root of %s = %s, %v, want a folder above it", data, at, rootErr)
+	at, rootErr := fileSystemRoot(data, unix.Statx)
+	if rootErr != nil {
+		t.Fatal(rootErr)
+	}
+	defer func() { _ = at.Close() }()
+	if !strings.HasPrefix(root, at.Name()) {
+		t.Errorf("file system root of %s = %s, %v, want a folder above it", data, at.Name(), rootErr)
 	}
 }
 
@@ -384,4 +389,13 @@ func TestReserveUsesStoreFilesystem(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), store) {
 		t.Fatalf("missing store = %v", err)
 	}
+}
+
+func blocksOutside(ctx context.Context, root string, folders map[string]bool, files *disk.FileSet) (uint64, error) {
+	f, err := os.Open(root)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	return mountOpen(unix.Openat2).blocksOutside(ctx, f, folders, files)
 }
