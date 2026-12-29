@@ -1634,6 +1634,31 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
   }
 
+  it.each([
+    ['Ask me', 'ask'],
+    ['Always allow', 'allow'],
+    ['Auto-allow', undefined],
+    ['untouched', undefined],
+  ])('remembers only deliberate New session prompt choices (%s)', async (pick, choice) => {
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 }, launch_permission_prompts: 'ask' })
+    await open()
+    const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
+    expect(group.getByRole('radio', { checked: true }).textContent).toBe('Ask me')
+    expect(screen.queryByText(/Launch saves/)).toBeNull()
+    if (pick !== 'untouched') {
+      await userEvent.click(group.getByRole('radio', { name: pick }))
+      expect(screen.getByText(/Launch saves/).textContent).toBe(`Launch saves ${pick} for your future sessions on this server.`)
+    }
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({
+      workspace_id: workspace.id, harness: 'claude', mode: 'acp',
+      ...(pick !== 'untouched' && { remember_permission_prompts: true, client: 'dashboard' }),
+      ...(choice && { permission_prompts: choice }),
+    }))
+    expect(api.permissionPromptsSet).not.toHaveBeenCalled()
+  })
+
   it('distinguishes the sandbox tier from saved and overridden prompts on a phone', async () => {
     atViewport(375, { pointer: 'coarse', height: 667 })
     useStore.setState({ info: { ...serverInfo, features: ['permission', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })

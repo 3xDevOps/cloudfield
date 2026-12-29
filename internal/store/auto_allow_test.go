@@ -500,6 +500,7 @@ func TestMergeAutoAllowDefaultAndExplicitAsk(t *testing.T) {
 		db := openTestDB(t)
 		ctx := t.Context()
 		survivor, absorbed := mustCreateMember(t, db), mustCreateTeammate(t, db)
+		queued := time.Now()
 		r := &domain.Run{WorkspaceID: mustCreateWorkspace(t, db).ID, MemberID: absorbed.ID, Harness: "claude",
 			Mode: domain.LaunchACP, Status: domain.RunInterrupted, PromptPolicy: domain.PermissionPromptsAllow}
 		if err := db.CreateRun(ctx, r); err != nil {
@@ -527,6 +528,12 @@ func TestMergeAutoAllowDefaultAndExplicitAsk(t *testing.T) {
 		if got, err := db.RunAutoAllow(ctx, r.ID); err != nil || got.On || got.Source != want {
 			t.Fatalf("ask=%v after merge = %+v, %v, want %s", ask, got, err, want)
 		}
+		if err = db.SetLaunchPrompts(ctx, survivor.ID, domain.PermissionPromptsAllow, queued); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.LaunchPrompts(ctx, survivor.ID); err != nil || got != "" {
+			t.Fatalf("launch queued before merge changed the survivor's choice to %q, %v", got, err)
+		}
 	}
 }
 
@@ -552,6 +559,9 @@ func TestAutoAllowChoicesSurviveReopen(t *testing.T) {
 		Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -563,6 +573,12 @@ func TestAutoAllowChoicesSurviveReopen(t *testing.T) {
 	member, err := db.MemberAutoAllow(ctx, m.ID)
 	if err != nil || member.On || member.SetBy != m.ID {
 		t.Fatalf("member choice = %+v, %v", member, err)
+	}
+	if got, err := db.LaunchPrompts(ctx, m.ID); err != nil || got != domain.PermissionPromptsAllow {
+		t.Fatalf("launch choice after reopen = %q, %v", got, err)
+	}
+	if got, err := db.LaunchPrompts(ctx, other.MemberID); err != nil || got != "" {
+		t.Fatalf("second member launch choice after reopen = %q, %v", got, err)
 	}
 	for run, from := range map[domain.RunID]string{parent.ID: domain.AutoAllowSession, child.ID: domain.AutoAllowParent, other.ID: ""} {
 		got, err := db.RunAutoAllow(ctx, run)

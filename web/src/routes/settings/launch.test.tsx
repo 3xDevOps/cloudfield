@@ -90,6 +90,14 @@ describe('saved launch defaults settings', () => {
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
   })
 
+  it('shows the launch choice separately from the live member setting', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts'] }
+    show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 }, launch_permission_prompts: 'allow' }, info)
+    expect((await screen.findByRole('switch', { name: 'Always allow tool requests' })).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(/New session saved/).textContent).toContain('Always allow for future launches')
+    expect(screen.queryByText(/every tool request sent to Cloudfield waits/)).toBeNull()
+  })
+
   it('defaults to allow and offers to include existing sessions and custom commands', async () => {
     const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }
     const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 1 } }, info)

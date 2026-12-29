@@ -113,6 +113,9 @@ func TestAutoAllowMigrationFromV160(t *testing.T) {
 	if r, err := db.GetRun(t.Context(), "r1"); err != nil || r.PromptPolicy != "" {
 		t.Fatalf("legacy session = %+v, %v", r, err)
 	}
+	if got, err := db.LaunchPrompts(t.Context(), "m1"); err != nil || got != "" {
+		t.Fatalf("legacy member received a launch override = %q, %v", got, err)
+	}
 	want := AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: AutoAllowRow{On: true, SetBy: "m1",
 		SetAt: time.Unix(0, 2).UTC(), Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}}
 	if got, err := db.RunAutoAllow(t.Context(), "r1"); err != nil || got != want {

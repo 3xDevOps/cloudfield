@@ -21,6 +21,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const prompts = result?.permission_prompts
+  const launch = result?.launch_permission_prompts
   if (!(defaults || features?.includes(autoAllowFeature)) || !prompts) return null
   const on = prompts.state === 'allow'
   const implicit = implicitAllow(prompts, defaults)
@@ -48,9 +49,11 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
       labelFor="settings-always-allow"
       help={defaults ? (
         <>
-          <p>{on
+          {launch
+            ? <p>New session saved <strong>{launch === 'ask' ? 'Ask me' : 'Always allow'}</strong> for future launches. Changing this setting replaces that choice.</p>
+            : <p>{on
             ? `${status}: Cloudfield allows eligible tool requests once each in new Enhanced sessions, and in Background with an adapter.`
-            : 'Off: every tool request sent to Cloudfield waits in Needs you.'}</p>
+            : 'Off: every tool request sent to Cloudfield waits in Needs you.'}</p>}
           {on && !implicit && prompts.sessions > 0 && <p>This covers {sessions}.</p>}
         </>
       ) : on

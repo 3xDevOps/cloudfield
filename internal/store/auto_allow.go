@@ -71,6 +71,10 @@ type AutoAllowStore interface {
 	// MemberAutoAllow returns the zero row until member makes a choice.
 	// An explicit ask has SetBy populated and On false.
 	MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoAllowRow, error)
+	// LaunchPrompts is the member's choice for new independent sessions
+	// only. Empty follows their live member setting.
+	LaunchPrompts(ctx context.Context, member domain.MemberID) (domain.PermissionPrompts, error)
+	SetLaunchPrompts(ctx context.Context, member domain.MemberID, choice domain.PermissionPrompts, requested time.Time) error
 	// SetMemberAutoAllow turns row.SetBy's setting on or off. Turning it on
 	// preserves an existing on row and removes the off rows that
 	// member set on running sessions they own, except on a subsession,
@@ -335,6 +339,28 @@ func (d *DB) MemberAutoAllow(ctx context.Context, member domain.MemberID) (AutoA
 	return memberAutoAllow(ctx, d.db, member)
 }
 
+func (d *DB) LaunchPrompts(ctx context.Context, member domain.MemberID) (domain.PermissionPrompts, error) {
+	var choice domain.PermissionPrompts
+	if err := d.db.QueryRowContext(ctx, `SELECT launch_prompts FROM members WHERE id = ? AND merged_into = ''`, member).Scan(&choice); err != nil {
+		return "", fmt.Errorf("store: read launch permission prompts: %w", err)
+	}
+	return choice, nil
+}
+
+const setLaunchPrompts = `UPDATE members SET launch_prompts = ?1, launch_prompts_at = ?2
+	WHERE id = ?3 AND merged_into = '' AND launch_prompts_at < ?2`
+
+func (d *DB) SetLaunchPrompts(ctx context.Context, member domain.MemberID, choice domain.PermissionPrompts, requested time.Time) error {
+	at, err := encodeTime(requested)
+	if err != nil {
+		return fmt.Errorf("store: set launch permission prompts: %w", err)
+	}
+	if _, err = d.db.ExecContext(ctx, setLaunchPrompts, choice, at, member); err != nil {
+		return fmt.Errorf("store: set launch permission prompts: %w", err)
+	}
+	return nil
+}
+
 func memberAutoAllow(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, member domain.MemberID) (AutoAllowRow, error) {
@@ -372,6 +398,10 @@ func (d *DB) SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error {
 			source = excluded.source, client = excluded.client WHERE member_auto_allow.state <> excluded.state`,
 		row.SetBy, state, n, row.Source, row.Client); err != nil {
 		return fmt.Errorf("store: set member auto allow: %w", mapConstraint(err, ErrNotFound))
+	}
+	// An all-sessions choice also decides future launches.
+	if _, err = tx.ExecContext(ctx, setLaunchPrompts, "", n, row.SetBy); err != nil {
+		return fmt.Errorf("store: reset launch permission prompts: %w", err)
 	}
 	if row.On {
 		if _, err := tx.ExecContext(ctx,

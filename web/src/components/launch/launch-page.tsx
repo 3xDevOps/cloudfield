@@ -131,7 +131,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const [permission, setPermission] = useState<Permission>(restored?.permission ?? 'default')
   // A saved choice read after the member picked a tier must not replace it.
   const permissionPicked = useRef(false)
-  const [prompts, setPrompts] = useState<PermissionPrompts['state'] | null>(null)
+  // Undefined leaves the server's choice alone. Null deliberately resets it.
+  const [prompts, setPrompts] = useState<PermissionPrompts['state'] | null>()
   const choice = useAgentChoice({ saved: savedRead, hold: preset === 'pending', pick, fallback: last?.harness, initial: restored ?? undefined, open })
   const { agents, agentError, harness, mode, model, effort, noAgents } = choice
   const [prefill] = useState(() => useStore.getState().paletteLaunchTask)
@@ -254,9 +255,11 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const taskMissing = needsTask(mode, task)
   const promptSetting = saved?.permission_prompts
   const promptDefaults = features?.includes(permissionPromptDefaultsFeature) ?? false
+  const remembersPrompts = features?.includes('remember-permission-prompts')
+  const savedPrompts = remembersPrompts ? saved?.launch_permission_prompts : undefined
   const promptsOffered = promptDefaults || (promptSetting && mode === 'acp' && features?.includes(autoAllowFeature))
   const promptSelection = promptsOffered
-    ? permissionPromptSelection({ value: prompts, setting: promptSetting, mode, agent: choice.agent, defaults: promptDefaults })
+    ? permissionPromptSelection({ value: prompts === undefined ? savedPrompts ?? null : prompts, setting: promptSetting, mode, agent: choice.agent, defaults: promptDefaults })
     : undefined
   const promptsChoice = promptSelection && (
     <PermissionPromptsControl selection={promptSelection} onChange={setPrompts} disabled={launching} />
@@ -421,8 +424,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       ...(chosenModel ? { model: chosenModel } : {}),
       ...(effort ? { effort } : {}),
       ...(permissionOffered ? { permission } : {}),
-      // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
+      ...(promptsOffered && remembersPrompts && prompts !== undefined ? { remember_permission_prompts: true, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
       ...(start && ('number' in start ? { pull_request: start.number, pull_request_repository: start.repository } : {
         from_branch: start.name,
@@ -777,6 +780,11 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                 choices={[JSON.stringify([workspaceID, selectedStart, extras, machine]), JSON.stringify([harness, model, effort, mode, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
                 onKeyDownCapture={optionKeyDown}
               >
+                {remembersPrompts && promptSelection && prompts !== undefined && (
+                  <p role="status" className="px-3 pb-2 text-ui-sm text-muted">
+                    Launch saves <strong className="font-medium text-text">{promptSelection.label}</strong> for your future sessions on this server.
+                  </p>
+                )}
                 <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
               </LaunchStations>
             </div>

@@ -28,6 +28,11 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 	if terr != nil {
 		return fmt.Errorf("store: merge: %w", terr)
 	}
+	// Waiting launches move, but cannot save the absorbed member's picks
+	// as the survivor's next launch choice.
+	if _, err := tx.ExecContext(ctx, `UPDATE members SET launch_prompts_at = MAX(launch_prompts_at, ?) WHERE id = ?`, at, sur); err != nil {
+		return fmt.Errorf("store: merge: keep the survivor's launch permission prompts: %w", err)
+	}
 	// Moving the absorbed member's member-scope rules to the survivor must
 	// not leave the survivor two equal active rules, one of which would
 	// stay active after the other is withdrawn.

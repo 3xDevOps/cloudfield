@@ -646,6 +646,7 @@ export interface RunLaunchParams {
   permission?: Permission
   /** Omitted to follow the server default or member setting. Older auto-allow servers accept it only in Enhanced mode. */
   permission_prompts?: 'ask' | 'allow'
+  remember_permission_prompts?: boolean
   client?: 'dashboard'
   /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
   login?: string

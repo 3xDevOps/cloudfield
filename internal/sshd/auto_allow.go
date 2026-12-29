@@ -47,6 +47,22 @@ func autoAllowClient(ctx context.Context, method, declared string) (string, *pro
 	return domain.AutoAllowClientCLI, nil
 }
 
+// ApplyLaunchPrompts gives an independent launch without an override the
+// member's New session choice. A remembered allow cannot substitute for
+// connector control or a person's approval of an Assistant launch.
+func ApplyLaunchPrompts(ctx context.Context, st store.AutoAllowStore, member domain.MemberID, opts *domain.LaunchOptions) error {
+	choice, err := st.LaunchPrompts(ctx, member)
+	if err != nil || choice == "" {
+		return err
+	}
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if fromAssistant(ctx) || id.connector != "" && !slices.Contains(id.scopes, ConnectorScopeControl) {
+		choice = domain.PermissionPromptsAsk
+	}
+	opts.PermissionPrompts, opts.PermissionPromptsClient = choice, domain.AutoAllowClientDashboard
+	return nil
+}
+
 // always is a checked request to turn auto-allow on along with an answer.
 type always struct {
 	scope  string

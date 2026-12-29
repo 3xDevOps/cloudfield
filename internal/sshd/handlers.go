@@ -48,7 +48,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureRememberPermissionPrompts, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
 	if !s.cfg.Operator.Current().Managed {
 		features = append(features, protocol.FeatureMachineManagement)
 	}
@@ -194,6 +194,7 @@ func (s *Server) memberList(ctx context.Context, member domain.MemberID, _ json.
 }
 
 func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	requested := time.Now()
 	p, perr := decodeLaunchParams[protocol.RunLaunchParams](params)
 	if perr != nil {
 		return nil, perr
@@ -271,13 +272,19 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if !prompts.Valid() {
 		return nil, invalidParams(fmt.Sprintf("permission_prompts must be %q, %q or empty", domain.PermissionPromptsAsk, domain.PermissionPromptsAllow))
 	}
-	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok && prompts != "" {
+	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok && (prompts != "" || p.RememberPermissionPrompts) {
 		note.always = true
+	}
+	if p.RememberPermissionPrompts {
+		id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+		if p.Client != protocol.ClientDashboard || id.connector != "" || fromAssistant(ctx) {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "run.launch: only the dashboard can remember permission prompts"}
+		}
 	}
 	// A launch that waited for room is tried again with the client its
 	// first try recorded here.
 	switch {
-	case prompts == "" || assistantCard:
+	case prompts == "" && !p.RememberPermissionPrompts || assistantCard:
 		p.Client = ""
 	case attemptOf(ctx) == nil:
 		if p.Client, perr = autoAllowClient(ctx, protocol.MethodRunLaunch, p.Client); perr != nil {
@@ -461,6 +468,14 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		}
 		return nil, &protocol.Error{Code: childrenErr.Code, Message: fmt.Sprintf("%s; session %s was stopped, so launch again", childrenErr.Message, run.ID)}
 	}
+	if p.RememberPermissionPrompts && !replayed {
+		if attempt != nil {
+			requested = attempt.intent.CreatedAt
+		}
+		if err = s.cfg.Store.SetLaunchPrompts(ctx, member, prompts, requested); err != nil {
+			return nil, rpcError(fmt.Errorf("run.launch: session %s started but its permission prompts were not saved for future launches: %w", run.ID, err))
+		}
+	}
 	res := protocol.RunLaunchResult{Run: s.runSnapshot(ctx, member, run), Replayed: replayed}
 	res.Limits, res.LimitsAsked = limitsReceipt(run.Limits, p.Limits)
 	return res, nil
@@ -568,6 +583,11 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: account, AccountLogin: login, Fallback: policy,
 		Admitted: unlockAuthorization, Created: created, Queue: queue, Base: selected,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch, Machine: p.MachineID,
+	}
+	if !p.RememberPermissionPrompts && opts.PermissionPrompts == "" {
+		if err = ApplyLaunchPrompts(ctx, s.cfg.Store, member, &opts); err != nil {
+			return nil, rpcError(err)
+		}
 	}
 	if attempt != nil {
 		in := attempt.intent

@@ -45,6 +45,9 @@ func (g guardedRuns) LaunchWithOptions(ctx context.Context, workspace domain.Wor
 	if member != account || opts.RequestedAccount != "" && opts.RequestedAccount != member || len(opts.Fallback.Order) != 0 {
 		return nil, errors.New("templates: only the launcher's own login is available")
 	}
+	if err := sshd.ApplyLaunchPrompts(ctx, g.ssh.Store, member, &opts); err != nil {
+		return nil, err
+	}
 	logins, err := g.ssh.Store.ListAgentLogins(ctx, account, harness)
 	if err != nil {
 		return nil, err
