@@ -48,7 +48,6 @@ function writeChoice(identity: string, choice: Choice | null, scoped: boolean, v
     if (choice || scoped) localStorage.setItem(key, JSON.stringify(choice && version ? { ...choice, version } : choice))
     else localStorage.removeItem(key)
     page.delete(identity)
-    if (scoped && choice?.provider !== 'deepgram') localStorage.getItem(key)
   } catch {
     if (choice?.provider === 'local' || (scoped && !choice)) {
       try {
@@ -177,52 +176,99 @@ function rememberLocal(identity: string, scope: string | null) {
   notify(key)
 }
 
-function removeHosted(identity: string) {
+function snapshot(key: string) {
   try {
-    const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
-    for (const key of keys) {
-      if (!key?.startsWith(choiceKey('')) || !matchesIdentity(identity, key.slice(choiceKey('').length))) continue
-      try {
-        if (JSON.parse(localStorage.getItem(key) ?? 'null')?.provider === 'deepgram') localStorage.removeItem(key)
-      } catch {
-        // Continue with the remaining destinations.
-      }
-    }
+    return localStorage.getItem(key)
   } catch {
-    // The pending withdrawal still applies on this page.
+    return undefined
   }
 }
 
-export function selectChoice(identity: string, scope: string | null, choice: Choice | null) {
-  if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return
+function removeOlderHosted(key: string, before: string | null | undefined) {
+  const current = snapshot(key)
+  if (current !== undefined && before !== undefined && current !== before) return
+  const record = current === undefined ? before : current
+  try {
+    if (record === undefined || JSON.parse(record ?? 'null')?.provider === 'deepgram') localStorage.removeItem(key)
+  } catch {
+    // The page choice still applies.
+  }
+}
+
+function destinations(identity: string) {
+  const records = new Map<string, string | null | undefined>()
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key?.startsWith(choiceKey('')) && matchesIdentity(identity, key.slice(choiceKey('').length))) {
+        records.set(key, snapshot(key))
+      }
+    }
+  } catch {
+    // Storage may allow access to only some keys.
+  }
+  return records
+}
+
+export function unsavedChoice(identity: string | null, scope: string | null): 'local' | 'reset' | null {
+  if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return null
+  if (scope && page.has(scope)) {
+    const choice = page.get(scope)
+    if (choice?.provider !== 'deepgram') return choice ? 'local' : 'reset'
+  }
+  const withdrawal = pending.get(identity)
+  return withdrawal ? (withdrawal.version.startsWith('local:') ? 'local' : 'reset') : null
+}
+
+export function selectChoice(identity: string, scope: string | null, choice: Choice | null): boolean {
+  if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return false
+  if (choice !== null && choice?.provider !== 'local' && choice?.provider !== 'deepgram') return false
   if (!scope) {
-    if (choice?.provider === 'deepgram') return
+    if (choice?.provider === 'deepgram') return false
     const version = freshVersion(!!choice)
-    let previous: string | null | undefined = null
+    const records = destinations(identity)
+    const key = withdrawalKey(identity)
+    const before = snapshot(key)
     try {
-      previous = localStorage.getItem(withdrawalKey(identity)) ?? undefined
-      localStorage.setItem(withdrawalKey(identity), version)
-      if (storedVersion(identity) !== version) throw new Error()
-      pending.delete(identity)
+      localStorage.setItem(key, version)
     } catch {
-      pending.set(identity, { version, previous })
-      removeHosted(identity)
+      // Check for a concurrent withdrawal before removing older grants.
+    }
+    const current = snapshot(key)
+    const saved = current === version
+    if (saved) pending.delete(identity)
+    else {
+      pending.set(identity, { version, previous: before === undefined ? null : before ?? undefined })
+      if (current == null || current === before) {
+        for (const [record, value] of records) removeOlderHosted(record, value)
+      }
     }
     rememberLocal(identity, null)
     saveChoice(identity, choice)
-    notify(withdrawalKey(identity))
-    return
+    notify(key)
+    return saved
   }
   if (choice?.provider !== 'deepgram') {
-    saveChoice(scope, choice, true)
+    const key = choiceKey(scope)
+    const before = snapshot(key)
+    const record = JSON.stringify(choice)
+    let saved = false
     try {
-      currentVersion(identity)
+      localStorage.setItem(key, record)
+      saved = localStorage.getItem(key) === record
     } catch {
-      page.set(scope, choice)
-      notify(choiceKey(scope))
+      removeOlderHosted(key, before)
     }
+    try {
+      storedVersion(identity)
+    } catch {
+      saved = false
+    }
+    if (saved) page.delete(scope)
+    else page.set(scope, choice)
+    notify(key)
     rememberLocal(identity, choice ? scope : null)
-    return
+    return saved && !pending.has(identity)
   }
   if (choice.terms !== hostedTerms) return false
   const key = choiceKey(scope)
