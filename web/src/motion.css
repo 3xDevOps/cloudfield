@@ -121,8 +121,6 @@
       transform: scale(var(--scale-popover));
     }
   }
-  /* `transform`, never `translate`: a centred dialog holds its place with the
-     separate `translate` property, which this must not replace. */
   @keyframes dialog-in {
     from {
       opacity: 0;

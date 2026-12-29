@@ -160,7 +160,7 @@ export function ReleaseChannelSection({ client = api }: { client?: Api } = {}) {
           return pointer && <PromoteRow key={c} channel={c} pointer={pointer} />
         })}
       <Dialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
-        <DialogContent className="grid-cols-[minmax(0,1fr)]">
+        <DialogContent>
           {asking?.kind === 'nightly' && <NightlyConfirm />}
           {asking?.kind === 'wait' && <WaitConfirm channel={asking.channel} dry={asking.dry} />}
           <DialogFooter>

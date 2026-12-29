@@ -159,7 +159,7 @@ func TestLinuxLauncherFollowsElectronBuilder(t *testing.T) {
 	if strings.Count(string(entry), "x-scheme-handler/") != 1 || !strings.Contains(string(entry), "MimeType=x-scheme-handler/cloudfield;\n") {
 		t.Fatalf("unexpected link handlers: %s", entry)
 	}
-	if want := "Exec=\"" + filepath.Join(app.App, executable) + "\" "; !strings.Contains(string(entry), want) {
+	if want := "Exec=\"" + filepath.Join(app.App, executable+".sh") + "\" "; !strings.Contains(string(entry), want) {
 		t.Errorf("%s: launcher lacks %q:\n%s", builder.ProductName, want, entry)
 	}
 }

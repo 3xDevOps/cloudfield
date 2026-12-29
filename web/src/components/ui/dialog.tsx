@@ -36,12 +36,12 @@ export function dialogContentClass(variant: DialogVariant = 'center', side: 'lef
   return cn(
     surface,
     'fixed z-50 rounded-dialog shadow-dialog outline-none [-webkit-app-region:no-drag] motion-reduce:animate-none',
-    variant !== 'side' && 'grid gap-3.5 overflow-y-auto px-4 pt-4 pb-3.5',
+    variant !== 'side' && 'grid grid-cols-1 gap-3.5 overflow-y-auto px-4 pt-4 pb-3.5',
     variant === 'center' &&
-      // The centring lives in `translate`, so the entrance's `transform` scale leaves it alone.
-      `top-1/2 left-1/2 max-h-[calc(100dvh-48px)] w-[calc(100%-48px)] ${widths[size]} -translate-x-1/2 -translate-y-1/2 animate-dialog-in`,
+      // Auto margins avoid resampling text at a half-pixel translation on odd-sized dialogs.
+      `inset-0 m-auto h-fit max-h-[calc(100dvh-48px)] w-[calc(100%-48px)] ${widths[size]} animate-dialog-in`,
     variant === 'center' &&
-      'max-md:top-auto max-md:left-0 max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:max-h-[calc(100dvh-52px-var(--keyboard-inset,0px))] max-md:inset-x-0 max-md:bottom-[var(--keyboard-inset,0px)] max-md:rounded-b-none max-md:pb-[calc(0.875rem+env(safe-area-inset-bottom))] motion-safe:max-md:animate-sheet-up',
+      'max-md:top-auto max-md:left-0 max-md:w-full max-md:max-w-none max-md:m-0 max-md:max-h-[calc(100dvh-52px-var(--keyboard-inset,0px))] max-md:inset-x-0 max-md:bottom-[var(--keyboard-inset,0px)] max-md:rounded-b-none max-md:pb-[calc(0.875rem+env(safe-area-inset-bottom))] motion-safe:max-md:animate-sheet-up',
     variant === 'bottom' && bottomSheet,
     variant === 'side' && 'inset-y-0 flex max-w-full flex-col overflow-hidden pt-[var(--safe-top)] pb-[env(safe-area-inset-bottom)]',
     variant === 'side' && side === 'left' && 'left-0 rounded-l-none pl-[env(safe-area-inset-left)] animate-sheet-left',

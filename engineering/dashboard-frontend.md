@@ -678,7 +678,7 @@ menu.
 ### App header
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
-Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
+Its first row, 44px tall, starts with **Home**, **Agents**, **Environment**,
 **Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
 (once the member saved a Linear key) in `nav` "Main navigation", then,
 while the sidebar is hidden, the **Needs you** and **Assistant** buttons. The
@@ -1430,14 +1430,14 @@ and Ctrl on Windows and Linux, with `=` or `+` to zoom in, `-` to zoom out
 and `0` to return to 100%, matched on the character typed.
 `desktop/preload.js` acts only on a key the page has not claimed with
 `preventDefault`, so inside a terminal the same keys zoom the terminal
-instead. `desktop/zoom.js` scales the window's 960×600 minimum size with
-the zoom, so the layout never narrows into the phone toolbar, which has no
-window controls or drag region. It refuses a zoom whose minimum would not fit
-the display, and on macOS moves the traffic lights to stay centred in the
-row, stopping at 91% where **Home** would reach them.
+instead. `desktop/zoom.js` uses an 800×480 layout minimum at 100% and
+fits the window to the display's work area in device-independent pixels.
+Below 768 CSS pixels the desktop shell keeps a draggable title bar and
+window controls above the phone layout. On macOS zooming out stops at
+91% where **Home** would reach the traffic lights.
 
 On macOS, the shell keeps the native traffic lights, centers them in the
-40px navigation row and reserves 80px before **Home**. The row uses
+44px navigation row and reserves 80px before **Home**. The row uses
 `-webkit-app-region: drag`; navigation buttons and window controls use
 `no-drag`, and so does the release tag, so hovering it shows the whole
 version. The logo and unused row space remain draggable at narrow widths.
@@ -1631,7 +1631,7 @@ inspector plus that width; otherwise they open as overlays
 opening one never flips the answer, so the layout cannot oscillate. A
 narrower session also narrows its terminal, and the shared PTY with it, for every
 viewer, which is why the session keeps a readable width rather than giving way to
-whatever opens beside it. At the desktop shell's 960px floor with the default
+whatever opens beside it. At 960px with the default
 260px sidebar, the assistant floats; it docks from 1140px.
 
 **Touch density is one variant, defined once.** `src/index.css` declares
