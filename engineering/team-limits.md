@@ -150,3 +150,34 @@ which VM stopped first, and that it starts again on the same disks.
 
 A sample changes nothing on the machine. To undo a quota or a cap, apply a
 `Shape` with that field 0.
+
+## Check a split across two machines
+
+Run `go test ./internal/teamlimit -run '^TestSplit' -count=1` for the
+synthetic cases. The server does not apply these allocations.
+
+Use one serialized plan per team, verified policy and ordered pair of
+workers in the same cluster. Start only from a fenced snapshot with no
+other live shares. Keep the pending pair and revision durably before
+dispatch. Both workers must confirm that revision and the effective limits,
+even when one part stays unchanged. Reject older writes and conflicting
+writes at the same revision. Retry lost replies with the same allocation.
+If authority, membership or recovery state is uncertain, stop transfers
+until the old grants are fenced. The planner supplies no transport,
+persistence or worker enforcement.
+
+For a later two-host test with enforcement enabled in a test harness,
+use synthetic teams and disable the Assistant. Give one team eight cores
+across both hosts. Keep a second team runnable at its reserved floor on
+each host. Saturate the first team on both hosts, shift all busy work
+to one host, then reverse. Keep the quiet reservation at most half a core.
+Record each slice's cpu.stat usage_usec and monotonic time every second,
+starting before each shift. Divide each usage delta by elapsed microseconds.
+
+At 30 seconds after each shift, require the two busy-team rates to sum
+to 7.5 through 8.5 cores over the preceding second. Require each neighbour
+to retain at least 95% of its floor throughout contention. Fail missing
+samples. Record applied CPU and memory parts at every transition and check
+both sums against policy while delaying one reduction acknowledgement
+and replaying the previous allocation. Verify neither worker grows until
+both reductions are confirmed. Restore the test slices after the run.
