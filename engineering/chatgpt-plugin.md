@@ -33,7 +33,7 @@ The package declares CIMD but lacks the required `authorizationUrl` and
 the endpoints are `https://edge.cloudfield.ai/mcp/authorize` and
 `https://edge.cloudfield.ai/mcp/token`. The build does not check these fields.
 
-Build the ZIP:
+Install `jq` and Python 3 before building the ZIP.
 
 ```sh
 make chatgpt-plugin    # writes dist/cloudfield-chatgpt-plugin.zip
@@ -203,7 +203,8 @@ and concurrent checks can also produce `429`. Use a random login and
 share it and the password only with reviewers. The owner controls
 activation on the project edge.
 
-Check that the edge executable is installed as `cloudfield-edge`. Set it up, with the demo server's id from `cfd-server edge status`
+Check that the edge executable is installed as `cloudfield-edge`. Get
+the demo server's id from `sudo cfd-server edge status`
 (`cloudfield-server` where `cfd-server` is not found) or
 `cloudfield-edge servers list`:
 
@@ -212,7 +213,8 @@ Check that the edge executable is installed as `cloudfield-edge`. Set it up, wit
    `cloudfield-edge reviewer --login <random-login> --server-id <server-id> <file>`.
    Use a random lowercase login. The file is created privately. Save the
    password printed once.
-2. Set `CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE` to that path or pass
+2. In the [edge service settings](../docs/edge.md#installing), set
+   `CLOUDFIELD_EDGE_REVIEWER_ACCOUNT_FILE` to that path or pass
    `--reviewer-account-file <file>` to `cloudfield-edge serve`. Restart and
    check for `reviewer account on` in the edge log.
 3. On the demo server: `sudo cfd-server config set edge-reviewer true`,
@@ -353,7 +355,7 @@ plaintext in memory while relaying.
 | Server, tokens | Access token valid 1 hour; refresh token 30 days, rotated on each use; reuse of a still-tracked rotated token revokes the connector after a 60-second grace period | Hashes only |
 | Server log | Write RPC log: connector, member, method, target id, result. Lines when a connector is authorized, created or revoked. Reads skip this write log | Server operator's log retention |
 | Server records | Sessions and messages created through a connector name the client, for example `via ChatGPT` | Check session and message retention |
-| Server, audit history | Audited connector and assistant write RPCs, including refusals; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, member identity changes, removals and role changes, device removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](../docs/connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
+| Server, audit history | Audited connector and assistant writes, including refusals, and connector creation, revocation and removal. Calls audited for every client include changes to members, devices and permissions, question answers and server log reads. See `auditedMethods` in [audit.go](../internal/sshd/audit.go) and [audit history](../docs/connectors.md#audit-history). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
 
 **Controls.** `cfd mcp` lists a member's connectors and `cfd mcp revoke
 <id>` revokes one; the consent page grants `write` and `control` separately

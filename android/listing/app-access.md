@@ -6,8 +6,10 @@ Cloudfield Edge. Play requires working access to restricted features
 (<https://support.google.com/googleplay/android-developer/answer/9859455>.)
 
 Mark access restricted. Add the first instruction set only for a tested
-review tailnet. For a new server, supply working Edge access instead.
-The second set only demonstrates setup.
+review tailnet. The second set only demonstrates setup. A new server
+needs a sign-in the reviewer can complete on a fresh phone. GitHub can
+ask for an emailed code, and the Edge reviewer account cannot sign in
+a device. Hold the submission until the full sign-in works.
 
 Check prerequisites before submission in
 [README.md](README.md#before-you-submit). The account's sign-in details and

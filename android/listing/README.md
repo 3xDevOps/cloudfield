@@ -7,13 +7,17 @@ Assemble the listing from these files. Submit it manually in Play Console.
 Play requires [review access](https://support.google.com/googleplay/android-developer/answer/9859455).
 A setup form and a WebView error risk rejection for
 [limited functionality](https://support.google.com/googleplay/android-developer/answer/9898783).
-Test the complete sign-in on a fresh phone before submission.
+Test the complete sign-in on a fresh phone. If the reviewer cannot sign
+in without help, stop and ask the owner before submitting.
+
+GitHub can ask for an emailed code on a new device. The
+[Edge reviewer account](../../docs/edge.md#reviewer-account) works only
+for connectors and cannot sign a phone in.
 
 Use the review tailnet instructions only with all of the following.
 
 1. A dedicated review identity already linked by Tailscale login to a
    Cloudfield member. New GitHub invitations do not create this binding.
-   Without it, prepare and test separate Cloudfield Edge review instructions.
 2. An always-on `cloudfield-server` on that tailnet with MagicDNS and HTTPS
    certificates enabled, `tailnet-sign-in` enabled and `web-port` set to 443
    ([Tailscale access](../../docs/networking.md#tailscale)).
@@ -109,7 +113,7 @@ users who cannot see your uploaded assets." Check each description against the c
 
 ## Signing
 
-Release CI signs both APKs and the bundle with one keystore. If Google
+Release CI signs the APK and the bundle with one keystore. If Google
 generates the app signing keys, the bundle signer is the upload key.
 A GitHub APK and a Play APK with the same package ID but incompatible
 signatures cannot update each other or install side by side.
@@ -131,7 +135,6 @@ Registration links each package name to its signing keys.
 1. Check registration for `ai.cloudfield.android` in Play Console after release.
 2. For distribution both on and off Play, use Play Console to register
    any additional GitHub APK signing certificate for that package.
-3. Keep packages with other application IDs out of this listing.
 
 ## Policy positions
 

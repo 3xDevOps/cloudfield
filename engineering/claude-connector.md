@@ -34,7 +34,7 @@ The edge derives metadata from the request origin
 | 401 starts sign-in | "A `401` is required to start sign-in, and Claude ignores a `WWW-Authenticate` header on a `200` response" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `401` with `WWW-Authenticate: Bearer resource_metadata="https://edge.cloudfield.ai/.well-known/oauth-protected-resource/mcp"` (code) |
 | Resource | "the document's `resource` field must equal the URL as the user enters it in Claude, including any path component" ([authentication](https://claude.com/docs/connectors/building/authentication)) | `"resource":"https://edge.cloudfield.ai/mcp"` (code; `TestConnectorAtEveryRelayOrigin`). Compare it with the [URL advertised by the server](../docs/connectors.md#the-universal-url) |
 | PKCE | "Your authorization server must support S256 PKCE." ([authentication](https://claude.com/docs/connectors/building/authentication)) | `code_challenge_methods_supported: ["S256"]` (also reported live in the original check) |
-| CIMD | "Claude selects CIMD only when your authorization server metadata advertises both `"client_id_metadata_document_supported": true` and `"none"` in `token_endpoint_auth_methods_supported`" ([authentication](https://claude.com/docs/connectors/building/authentication)) | Both advertised, no registration endpoint (also reported live in the original check). The listing's auth type is `oauth_cimd` |
+| CIMD | For [Claude authentication](https://claude.com/docs/connectors/building/authentication), advertise `"client_id_metadata_document_supported": true` and include `"none"` in `token_endpoint_auth_methods_supported`. | Both advertised, no registration endpoint. The listing's auth type is `oauth_cimd` |
 | Callback | "register exactly this redirect URI: `https://claude.ai/api/mcp/auth_callback`" ([authentication](https://claude.com/docs/connectors/building/authentication)) | Must be listed in the client metadata document; only `claude.ai` and `chatgpt.com` clients are accepted (code: `internal/connector/authorize.go`) |
 | Claude Code | "Claude Code declares `http://localhost/callback` and `http://127.0.0.1/callback` in its Client ID Metadata Document" ([authentication](https://claude.com/docs/connectors/building/authentication)) | The server permits these loopback callbacks for Claude Code's specific client ID with PKCE. See [Claude Code](#claude-code) |
 | Refresh | "Rotate refresh tokens for public-client connections"; invalid ones return `invalid_grant` ([authentication](https://claude.com/docs/connectors/building/authentication)) | Rotated on each use; reusing a still-tracked token at least 60 seconds after rotation revokes the connector; `invalid_grant` (also reported live in the original check) |
@@ -132,15 +132,15 @@ claiming both. Check discovery without a token.
 
 ```sh
 url=https://edge.cloudfield.ai/mcp
-curl -si -X POST "$url" -H 'content-type: application/json' -d '{}' | grep -i www-authenticate
+curl -si -X POST "$url" -H 'content-type: application/json' -d '{}' | grep -iE '^HTTP/|^www-authenticate'
 curl -s https://edge.cloudfield.ai/.well-known/oauth-protected-resource/mcp
 curl -s https://edge.cloudfield.ai/.well-known/oauth-authorization-server/mcp
 ```
 
-Check rotation separately in a controlled test. See
-`TestConnectorExpiryAndConcurrentRefresh` and
-`TestRevokeEndsEveryTokenAndOpenSession` in
-`internal/connector/connector_test.go`.
+For the last check, `TestConnectorEndToEnd` in
+`internal/connector/connector_test.go` reuses a rotated token before
+and after the grace period. It checks that the new access token stops
+working after late reuse. It does not check the CLI listing.
 
 Checklist:
 
@@ -154,8 +154,9 @@ Checklist:
       its description says.
 - [ ] `cfd mcp revoke <id>` on a second connector makes its next call
       answer 401.
-- [ ] Last: reusing an unexpired rotated token after the 60-second grace period answers
-      `invalid_grant` and `cfd mcp` no longer lists the connector.
+- [ ] In a controlled test, reusing an unexpired rotated token after the
+      60-second grace period returns `invalid_grant`. Check separately
+      that `cfd mcp` no longer lists the connector.
 
 ## Reviewer account
 
