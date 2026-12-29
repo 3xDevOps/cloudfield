@@ -26,6 +26,11 @@ type CopyStream struct {
 	Worker   artifact.Digest
 	Channel  string
 	OnWorker bool
+
+	// Abort must interrupt local I/O on this copy transport, even when
+	// the peer cannot acknowledge an SSH channel close. Bind it to the
+	// connection that opened Conn, never to a replacement or input link.
+	Abort func()
 }
 
 // CopyPin comes from local authorization for the current generation.
@@ -67,10 +72,29 @@ func (s CopyStream) check(p CopyPin, sending bool) (BlockRecord, error) {
 
 var copyOrder = binary.BigEndian
 
+func (s CopyStream) watch(ctx context.Context) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		s.Abort()
+		close(done)
+	})
+	return func() {
+		// Closing an SSH channel can itself wait for a transport write.
+		_ = s.Conn.Close()
+		if !stop() {
+			<-done
+		}
+	}
+}
+
 // Send serves increasing requests from a pinned image until the peer ends
 // the exchange. Completion conveys no permission to restore the disk.
 func (s CopyStream) Send(ctx context.Context, p CopyPin, image io.ReaderAt) error {
-	defer func() { _ = s.Conn.Close() }()
+	if s.Abort == nil {
+		_ = s.Conn.Close()
+		return errCopyStream
+	}
+	defer s.watch(ctx)()
 	r, err := s.check(p, true)
 	if err != nil {
 		return err
@@ -78,8 +102,6 @@ func (s CopyStream) Send(ctx context.Context, p CopyPin, image io.ReaderAt) erro
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = s.Conn.Close() })
-	defer stop()
 	offer := copyOffer{Pin: p}
 	_, _ = rand.Read(offer.Challenge[:])
 	if err = binary.Write(s.Conn, copyOrder, offer); err != nil {
@@ -132,7 +154,11 @@ func (s CopyStream) Send(ctx context.Context, p CopyPin, image io.ReaderAt) erro
 // Receive requests missing blocks only. Retry with a fresh stream and the
 // same store after an interrupted exchange.
 func (s CopyStream) Receive(ctx context.Context, p CopyPin, dir string, key [32]byte, blocks []artifact.Digest) (*artifact.Folder, error) {
-	defer func() { _ = s.Conn.Close() }()
+	if s.Abort == nil {
+		_ = s.Conn.Close()
+		return nil, errCopyStream
+	}
+	defer s.watch(ctx)()
 	r, err := s.check(p, false)
 	if err != nil {
 		return nil, err
@@ -140,8 +166,6 @@ func (s CopyStream) Receive(ctx context.Context, p CopyPin, dir string, key [32]
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = s.Conn.Close() })
-	defer stop()
 	var offer copyOffer
 	if err = binary.Read(s.Conn, copyOrder, &offer); err != nil {
 		return nil, err

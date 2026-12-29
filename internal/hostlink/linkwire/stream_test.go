@@ -31,7 +31,11 @@ func (c fixtureChannel) Write(b []byte) (int, error) { return c.pipe.Write(b) }
 func (c fixtureChannel) Close() error                { return c.pipe.Close() }
 
 func fixtureStream(c net.Conn, worker bool) CopyStream {
-	return CopyStream{Conn: chanconn.New(fixtureChannel{pipe: c}, c.LocalAddr(), c.RemoteAddr()), Worker: artifact.Digest{1}, Channel: hostproto.ChannelCopy, OnWorker: worker}
+	return CopyStream{
+		Conn:   chanconn.New(fixtureChannel{pipe: c}, c.LocalAddr(), c.RemoteAddr()),
+		Worker: artifact.Digest{1}, Channel: hostproto.ChannelCopy, OnWorker: worker,
+		Abort: func() { _ = c.Close() },
+	}
 }
 
 type copyImage struct {
@@ -151,6 +155,52 @@ func TestCopyStream(t *testing.T) {
 		run(pin, nil, true, size)
 		data[size]--
 		ids[1] = sha256.Sum256(data[size:])
+	}
+}
+
+type pendingOffer struct {
+	net.Conn
+	reading chan struct{}
+}
+
+func (c pendingOffer) Read(b []byte) (int, error) {
+	close(c.reading)
+	return c.Conn.Read(b)
+}
+
+// Sending a channel close does not itself deliver EOF to the local reader.
+func (pendingOffer) Close() error { return nil }
+
+func TestCopyStreamCancelOffer(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a, b := net.Pipe()
+	defer func() { _ = a.Close(); _ = b.Close() }()
+	s := fixtureStream(a, true)
+	reading := make(chan struct{})
+	s.Conn = pendingOffer{s.Conn, reading}
+	p := CopyPin{Version: 1, Worker: s.Worker, Operation: artifact.Digest{2}, Generation: 1, Direction: StageBlocks, Scope: artifact.Digest{3}, Base: artifact.Digest{4}, Root: artifact.Digest{5}, Size: 1}
+	dir := t.TempDir()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Receive(ctx, p, dir, [32]byte{1}, nil)
+		done <- err
+	}()
+	select {
+	case <-reading:
+	case err := <-done:
+		t.Fatalf("receive ended before the offer: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("receive did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("copy completed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("receive still pending")
 	}
 }
 
