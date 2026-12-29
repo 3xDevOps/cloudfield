@@ -285,6 +285,57 @@ describe('hosted dictation', () => {
     expect(api.assistantPrompt).not.toHaveBeenCalled()
   })
 
+  it.each(['unmount', 'capabilities', 'textarea', 'local', 'empty final', 'cancel', 'Escape', 'server', 'member', 'shifted text', 'new draft'])(
+    'handles a partial result on %s', async (action) => {
+      stream.mockImplementation(async ({ seq, final }) => seq && !final
+        ? { committed: 'small', tentative: 'red' }
+        : { committed: '', tentative: '' })
+      const textarea = { current: document.createElement('textarea') }
+      textarea.current.value = 'fix the bug'
+      textarea.current.setSelectionRange(4, 7)
+      const insert = vi.fn((value: string) => { textarea.current.value = value })
+      const view = render(<DictationButton textarea={textarea} onInsert={insert} />)
+      fireEvent.click(mic())
+      start()
+      await screen.findByRole('button', { name: 'Dictate', pressed: true })
+      act(() => worklet?.port.onmessage?.({ data: new Float32Array(hardwareRate).fill(0.25) }))
+      await waitFor(() => expect(textarea.current.value).toBe('fix small red bug'), { timeout: 2500 })
+      insert.mockClear()
+      if (action === 'unmount') view.unmount()
+      if (action === 'capabilities') act(() => useStore.setState({ capabilities: { gateway: 'local', methods: [], ws: [] } }))
+      if (action === 'textarea') {
+        textarea.current = textarea.current.cloneNode() as HTMLTextAreaElement
+        textarea.current.value = 'fix small red bug!'
+        view.rerender(<DictationButton textarea={textarea} onInsert={insert} />)
+      }
+      if (action === 'local') {
+        act(() => useStore.setState({ info: { ...serverInfo, features: [...features, 'dictation', 'dictation.local'] } }))
+        expect(insert).not.toHaveBeenCalled()
+        await stop()
+      }
+      if (action === 'empty final') await stop()
+      if (action === 'cancel' || action === 'Escape') {
+        const button = screen.getByRole('button', { name: 'Cancel dictation' })
+        if (action === 'cancel') fireEvent.click(button)
+        else fireEvent.keyDown(button, { key: 'Escape' })
+        await waitFor(() => expect([textarea.current.value, textarea.current.selectionStart, textarea.current.selectionEnd]).toEqual(['fix the bug', 4, 7]))
+      } else if (action === 'member' || action === 'server') {
+        act(() => useStore.setState({ identityKey: action === 'member' ? 'bob@one' : 'alice@two' }))
+        expect(insert).not.toHaveBeenCalled()
+      } else if (action === 'shifted text' || action === 'new draft') {
+        if (action === 'shifted text') {
+          textarea.current.value = 'new small red bug'
+          await stop()
+          await waitFor(() => expect(mic()).toBeDefined())
+        } else view.rerender(<DictationButton textarea={{ current: textarea.current }} onInsert={insert} />)
+        expect(insert).not.toHaveBeenCalled()
+      } else {
+        await waitFor(() => expect(textarea.current.value).toBe(action === 'textarea' ? 'fix small bug!' : 'fix small bug'))
+      }
+      expect(api.dictationTranscribe).not.toHaveBeenCalled()
+    },
+  )
+
   it.each(['cancel', 'identity', 'unmount'])('ignores a pending result after %s', async (action) => {
     let reject!: (err: Error) => void
     stream.mockImplementation(({ final }) => final

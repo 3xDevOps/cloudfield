@@ -50,6 +50,23 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('startLive', () => {
+  it.each(['deepgram', 'local'])('finishes an empty result with %s', async (provider) => {
+    const mic = microphone()
+    stream.mockImplementation(async ({ seq, final }) => ({
+      committed: seq && !final ? ' hello ' : '',
+      tentative: 'there',
+    }))
+    const live = startLive({
+      take: mic.take, onText: vi.fn(), onFail: vi.fn(),
+      ...(provider === 'deepgram' ? { provider: 'deepgram' as const } : { hints: [] }),
+    })
+    mic.speak(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    const expected = provider === 'deepgram' ? 'hello' : ''
+    expect(live.confirmed).toBe(expected)
+    expect(await live.finish()).toBe(expected)
+  })
+
   it('opens with the hints, then sends what was spoken about once a second', async () => {
     stream.mockImplementation(async (params) => said(params))
     const { mic, onText } = start()
