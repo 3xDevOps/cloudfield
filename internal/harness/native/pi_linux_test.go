@@ -3,6 +3,8 @@ package native
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +29,27 @@ func home(t *testing.T) *os.Root {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	return r
+}
+
+func TestRestoreDirectories(t *testing.T) {
+	dst := home(t)
+	dirs := restoreDirs{}
+	if err := checkDir(dst, dir, dirs); err != nil {
+		t.Fatal(err)
+	}
+	want := restoreDirs{".": true, ".pi": true, ".pi/agent": true, ".pi/agent/sessions": true, dir: true}
+	if !maps.Equal(dirs, want) {
+		t.Fatalf("directories to sync: %v", dirs)
+	}
+	if err := dirs.sync(dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := dirs.sync(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sync missing directory: %v", err)
+	}
 }
 
 func TestPiRoundTrip(t *testing.T) {

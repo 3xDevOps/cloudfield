@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"strings"
 	"testing"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func codexFixture(t *testing.T, dir string) (*os.Root, *sql.DB) {
@@ -18,7 +22,7 @@ func codexFixture(t *testing.T, dir string) (*os.Root, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	if err = checkDir(root, dir, true); err != nil {
+	if err = root.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", path.Join(root.Name(), dir, "state_5.sqlite"))
@@ -38,6 +42,39 @@ func codexFixture(t *testing.T, dir string) (*os.Root, *sql.DB) {
 	return root, db
 }
 
+func TestCodexDatabase(t *testing.T) {
+	c := Codex{id, "/tmp", "/home/member", false}
+	src, initDB := codexFixture(t, ".codex")
+	if err := initDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := c.database(t.Context(), src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit, err := sqlite.Limit(db.Conn, sqlite3.SQLITE_LIMIT_LENGTH, -1)
+	if err = errors.Join(err, db.Close()); err != nil || limit != maxHistory {
+		t.Fatalf("database length limit %d: %v", limit, err)
+	}
+	for _, name := range []string{"threads", "thread_spawn_edges", "thread_dynamic_tools"} {
+		t.Run(name, func(t *testing.T) {
+			root, fixture := codexFixture(t, ".codex")
+			if _, err := fixture.Exec("ALTER TABLE " + name + " RENAME TO original; CREATE VIEW " + name + " AS SELECT * FROM original"); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, restore := range []bool{false, true} {
+				if opened, err := c.database(t.Context(), root, restore); err == nil {
+					_ = opened.Close()
+					t.Fatalf("accepted a view for %s", name)
+				}
+			}
+		})
+	}
+}
+
 func TestCodexHistory(t *testing.T) {
 	for _, dir := range []string{".codex", ".codex/vm-sqlite"} {
 		t.Run(dir, func(t *testing.T) {
@@ -52,7 +89,7 @@ func TestCodexHistory(t *testing.T) {
 					d = ".codex/archived_sessions"
 					source = fmt.Sprintf(`{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":1,"agent_nickname":null,"agent_role":null,"agent_path":null}}}`, parent)
 				}
-				if err := checkDir(src, d, true); err != nil {
+				if err := src.MkdirAll(d, 0700); err != nil {
 					t.Fatal(err)
 				}
 				rel = path.Join(d, "rollout-2026-01-02T03-04-05-"+id+".jsonl")
@@ -182,11 +219,11 @@ func TestCodexHistory(t *testing.T) {
 			}
 			var mode string
 			var pinned int
-			reopened, openErr := c.database(dst, false)
+			reopened, openErr := c.database(t.Context(), dst, false)
 			if openErr != nil {
 				t.Fatal(openErr)
 			}
-			err = reopened.QueryRow("SELECT memory_mode,is_pinned FROM threads WHERE id=?", parent).Scan(&mode, &pinned)
+			err = reopened.QueryRowContext(t.Context(), "SELECT memory_mode,is_pinned FROM threads WHERE id=?", parent).Scan(&mode, &pinned)
 			_ = reopened.Close()
 			if err != nil || mode != "disabled" || pinned != 1 {
 				t.Fatalf("thread settings %q %d: %v", mode, pinned, err)
