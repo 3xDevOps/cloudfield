@@ -156,6 +156,9 @@ func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Not
 	blocks := []block{section("mrkdwn", "*"+escape(n.Title)+"*\n"+escape(n.Body))}
 	if info.DashboardURL != "" {
 		page := "/"
+		if n.URL == push.ConnectorsLink {
+			page = n.URL
+		}
 		if n.Workspace != "" {
 			page = "/?page=workspace&id=" + url.QueryEscape(string(n.Workspace))
 		}

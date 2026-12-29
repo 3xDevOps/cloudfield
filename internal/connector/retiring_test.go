@@ -353,6 +353,26 @@ func TestConnectorListAtRetiringAddress(t *testing.T) {
 	}
 }
 
+func TestConnectorSetupAddressWithoutActiveConnectors(t *testing.T) {
+	e := newEnv(t)
+	e.edge.version.Store(int64(edgeproto.VersionRelayOrigin))
+	notices := stored(false, edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: e.origin, Replacement: newRelay})
+	for _, replacement := range []bool{false, true} {
+		relays := []string{e.origin}
+		if replacement {
+			relays = append(relays, newRelay)
+		}
+		e.edge.set(relays, notices)
+		var list protocol.ConnectorListResult
+		if err := e.device.Call(protocol.MethodConnectorList, struct{}{}, &list); err != nil {
+			t.Fatal(err)
+		}
+		if list.URLRetired == replacement || len(list.Connectors) != 0 || strings.HasPrefix(list.URL, newRelay) != replacement {
+			t.Errorf("with replacement %t: retired %t, active %d", replacement, list.URLRetired, len(list.Connectors))
+		}
+	}
+}
+
 func TestConnectorCodeNeverMintsWithoutAURL(t *testing.T) {
 	e := newEnv(t)
 	for k := int64(1); k <= 6; k++ {

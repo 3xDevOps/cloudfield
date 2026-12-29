@@ -908,6 +908,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     pushActive: vi.fn(async () => ({})),
     connectorCode: vi.fn(async () => ({ url: 'https://edge.example/mcp/srv', code: 'ABCD-EFGH', expires_at: '2026-10-25T12:10:00Z' })),
     connectorList: vi.fn(async () => ({ connectors: [] })),
+    connectorDismiss: vi.fn(async () => ({})),
     connectorRevoke: vi.fn(async () => ({ connector: { id: '', member_id: '', client_id: '', client_name: '', redirect_host: '', scopes: [], created_at: '' } })),
     slackStatus: vi.fn(async () => ({ configured: false, connected: false })),
     slackLink: vi.fn(async () => ({ code: 'K7Q2-M9XD', expires_at: '2026-10-25T12:10:00Z' })),
