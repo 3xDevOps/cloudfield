@@ -249,7 +249,7 @@ Every step below differs from a real installation. A behavior that depends on on
 | `stand-ins/claude` | Copied by `$H stand-in <run> claude` to alice's `~/.local/bin/claude`; `launch` does not install it, because an installed `claude` joins New session's agent list. |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
-| `drives/export-import.ts` | Two checks expect old dialog text. Follow [Export and import](features/export-and-import.md) to run a corrected copy. |
+| `drives/export-import.ts` | Three checks expect old text in the section, dialog and download step. Follow [Export and import](features/export-and-import.md) to run a corrected copy. |
 | `drives/two-members.ts` | A drive script for a run launched with `--second-member`: `$H drive <run> $(dirname $H)/drives/two-members.ts [--viewport phone]`. |
 | `drives/readme-demo.ts` | A drive script that records the README demo video: `$H drive <run> $(dirname $H)/drives/readme-demo.ts`. Desktop only; see [engineering/media/README.md](../../../engineering/media/README.md). |
 
