@@ -136,11 +136,19 @@ func TestDictationRelay(t *testing.T) {
 		if callErr := client.Call(protocol.MethodServerInfo, nil, &info); callErr != nil {
 			t.Fatal(callErr)
 		}
+		wantVersion := 0
+		if provider {
+			wantVersion = 2
+		}
+		if info.DictationTermsVersion != wantVersion {
+			t.Fatalf("terms version %d, want %d", info.DictationTermsVersion, wantVersion)
+		}
 		for feature, want := range map[string]bool{
-			"dictation":          local,
-			"dictation.live":     local,
-			"dictation.local":    local,
-			"dictation.deepgram": provider,
+			"dictation":                    local,
+			"dictation.live":               local,
+			"dictation.local":              local,
+			"dictation.deepgram":           false,
+			"dictation.deepgram.versioned": provider,
 		} {
 			if slices.Contains(info.Features, feature) != want {
 				t.Fatalf("%s: want %v, got features %v", feature, want, info.Features)
@@ -162,13 +170,40 @@ func TestDictationRelay(t *testing.T) {
 		}
 		return perr.Message
 	}
+	for _, method := range []string{clip, stream} {
+		msg := refused(client, method, map[string]any{"provider": "deepgram", "session": "test-001", "audio_base64": "!", "terms_version": 1}, protocol.CodeInvalidParams)
+		if msg != "unsupported terms_version" {
+			t.Fatalf("%s: %s", method, msg)
+		}
+	}
+	for _, version := range []any{nil, 0, 1, 3, "2", true, 2.5} {
+		for _, action := range []string{"clip", "open", "chunk", "final", "cancel"} {
+			request := map[string]any{"provider": "deepgram", "session": "test-001"}
+			if version != nil {
+				request["terms_version"] = version
+			}
+			method := stream
+			switch action {
+			case "clip":
+				method = clip
+				request["audio_base64"] = wav
+			case "chunk":
+				request["seq"] = 1
+				request["audio_base64"] = pcm
+			case "final", "cancel":
+				request["seq"] = 1
+				request[action] = true
+			}
+			refused(client, method, request, protocol.CodeInvalidParams)
+		}
+	}
 	refused(client, clip, protocol.DictationTranscribeParams{AudioBase64: wav}, protocol.CodeUnavailable)
 	refused(client, clip, protocol.DictationTranscribeParams{Provider: "other", AudioBase64: wav}, protocol.CodeInvalidParams)
-	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", AudioBase64: wav}, protocol.CodeInvalidParams)
-	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", Session: "test-001", AudioBase64: testWAV(48000, 1, 4)}, protocol.CodeInvalidParams)
-	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "test-001", AudioBase64: "AA=="}, protocol.CodeInvalidParams)
-	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "test-001", Seq: -1}, protocol.CodeInvalidParams)
-	refused(keyClient, stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "test-001"}, protocol.CodeDenied)
+	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, AudioBase64: wav}, protocol.CodeInvalidParams)
+	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001", AudioBase64: testWAV(48000, 1, 4)}, protocol.CodeInvalidParams)
+	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001", AudioBase64: "AA=="}, protocol.CodeInvalidParams)
+	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001", Seq: -1}, protocol.CodeInvalidParams)
+	refused(keyClient, stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "test-001"}, protocol.CodeDenied)
 	if err = os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -190,6 +225,7 @@ func TestDictationRelay(t *testing.T) {
 		if lookupErr != nil || m == nil {
 			t.Fatalf("lookup membership: %v", lookupErr)
 		}
+		fields["terms_version"] = float64(2)
 		fields["subject"], fields["revision"] = subject, m.Revision
 		select {
 		case req := <-calls:
@@ -200,7 +236,7 @@ func TestDictationRelay(t *testing.T) {
 			t.Fatalf("no %s request", path)
 		}
 	}
-	params := map[string]any{"provider": "deepgram", "subject": "999", "revision": "forged", "session": "test-001", "hints": []string{"private repository"}, "audio_base64": wav}
+	params := map[string]any{"provider": "deepgram", "terms_version": 2, "subject": "999", "revision": "forged", "session": "test-001", "hints": []string{"private repository"}, "audio_base64": wav}
 	if err = client.Call(clip, params, &result); err != nil || result.Text != "heard a clip" {
 		t.Fatalf("relay clip: %q, %v", result.Text, err)
 	}
@@ -211,15 +247,19 @@ func TestDictationRelay(t *testing.T) {
 		t.Fatalf("relay stream: %+v, %v", text, err)
 	}
 	check("stream", map[string]any{"session": "live-001", "audio_base64": pcm, "more": true})
+	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-002", Seq: 2, AudioBase64: pcm}, &text); err != nil {
+		t.Fatal(err)
+	}
+	check("stream", map[string]any{"session": "live-002", "seq": float64(2), "audio_base64": pcm})
 	refused(client, stream, protocol.DictationStreamParams{Session: "live-001", Seq: 1, Final: true}, protocol.CodeNotFound)
 	if _, err = e.db.SetMemberRole(ctx, e.member.ID, domain.RoleSuperAdmin, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "live-001", Seq: 1, Final: true}, &text); err != nil {
+	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-001", Seq: 1, Final: true}, &text); err != nil {
 		t.Fatal(err)
 	}
 	check("stream", map[string]any{"session": "live-001", "seq": float64(1), "final": true})
-	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "live-002", Seq: 3, Cancel: true}, nil); err != nil {
+	if err = client.Call(stream, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-002", Seq: 3, Cancel: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("stream", map[string]any{"session": "live-002", "seq": float64(3), "cancel": true})
@@ -228,7 +268,7 @@ func TestDictationRelay(t *testing.T) {
 		if session == "quota-01" {
 			code = protocol.CodeDenied
 		}
-		message := refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", Session: session, AudioBase64: wav}, code)
+		message := refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, Session: session, AudioBase64: wav}, code)
 		if (session == "quota-01" && message != quota) || strings.Contains(message, "private") || strings.Contains(message, cfg.URL) {
 			t.Errorf("%s: %v", session, message)
 		}
@@ -240,7 +280,7 @@ func TestDictationRelay(t *testing.T) {
 		t.Helper()
 		conn := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: member, device: dev.ID})
 		info, err := e.srv.serverInfo(conn, member, nil)
-		if err != nil || slices.Contains(info.(protocol.ServerInfoResult).Features, protocol.FeatureDictationDeepgram) {
+		if err != nil || info.(protocol.ServerInfoResult).DictationTermsVersion != 0 || slices.Contains(info.(protocol.ServerInfoResult).Features, protocol.FeatureDictationDeepgram) {
 			t.Fatalf("unexpected provider availability or info error: %v", err)
 		}
 		if _, perr := e.srv.dispatch(conn, member, stream, raw); perr == nil || perr.Code != protocol.CodeDenied {
@@ -277,7 +317,7 @@ func TestDictationRelayRequiresPrivateMutualTLS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = r.Stream(t.Context(), dictation.RelayAccount{Subject: "42", Revision: "current"}, protocol.DictationStreamParams{Provider: "deepgram", Session: "live-001"}, []byte{1, 2})
+		_, err = r.Stream(t.Context(), dictation.RelayAccount{Subject: "42", Revision: "current"}, protocol.DictationStreamParams{Provider: "deepgram", TermsVersion: 2, Session: "live-001"}, []byte{1, 2})
 		if err == nil || strings.Contains(err.Error(), bad.URL) || requests.Load() != 0 {
 			t.Fatalf("insecure connection: requests=%d, err=%v", requests.Load(), err)
 		}
@@ -342,7 +382,7 @@ func TestDictationClipScheduling(t *testing.T) {
 		}
 	})
 	call := func(c context.Context, identity connIdentity, session string) *protocol.Error {
-		raw, _ := json.Marshal(protocol.DictationTranscribeParams{Provider: "deepgram", Session: session, AudioBase64: testWAV(16000, 1, 4)})
+		raw, _ := json.Marshal(protocol.DictationTranscribeParams{Provider: "deepgram", TermsVersion: 2, Session: session, AudioBase64: testWAV(16000, 1, 4)})
 		_, err := e.srv.dictationTranscribe(context.WithValue(c, connIdentityKey{}, identity), member, raw)
 		return err
 	}

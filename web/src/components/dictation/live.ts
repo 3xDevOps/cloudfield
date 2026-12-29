@@ -1,5 +1,6 @@
 import { base64, joined, pcm16, speechRate } from '@/components/dictation/wav'
 import { api, type DictationStreamParams, type DictationStreamResult } from '@/lib/api'
+import { hostedTerms } from './choice'
 
 const interval = 1000
 const minSamples = speechRate / 4
@@ -19,16 +20,17 @@ function spoken({ committed, tentative }: DictationStreamResult): string {
 }
 
 /** Streams one recording to `dictation.stream` about once a second, one request at a time, and reports the text so far after each answer. */
-export function startLive({ allowed = () => true, sameIdentity = () => true, take, provider, hints, onText, onFail }: {
+export function startLive({ allowed = () => true, sameIdentity = () => true, take, provider, terms_version, hints, onText, onFail }: {
   allowed?: () => boolean
   sameIdentity?: () => boolean
   /** The samples at `speechRate` recorded since the last take. */
   take: () => Float32Array
   onText: (text: string) => void
   onFail: (err: unknown, committed: string) => void
-} & ({ provider: 'deepgram'; hints?: never } | { provider?: never; hints: string[] })): LiveDictation {
+} & ({ provider: 'deepgram'; terms_version: number; hints?: never } | { provider?: never; terms_version?: never; hints: string[] })): LiveDictation {
+  if (provider && terms_version !== hostedTerms) throw new Error('Your dictation choice changed.')
   const session = crypto.randomUUID()
-  const target = provider ? { session, provider } : { session }
+  const target = provider ? { session, provider, terms_version } : { session }
   let committed = ''
   let seq = 0
   let held: Float32Array = new Float32Array(0)
@@ -36,7 +38,7 @@ export function startLive({ allowed = () => true, sameIdentity = () => true, tak
   let cancelled = false
   let wake = () => {}
 
-  const send = (params: Omit<DictationStreamParams, 'session' | 'seq' | 'provider'>) => api.dictationStream({ ...target, seq: seq++, ...params })
+  const send = (params: Omit<DictationStreamParams, 'session' | 'seq' | 'provider' | 'terms_version'>) => api.dictationStream({ ...target, seq: seq++, ...params })
 
   const flush = async (final: boolean): Promise<DictationStreamResult | null> => {
     const audio = held
@@ -59,6 +61,7 @@ export function startLive({ allowed = () => true, sameIdentity = () => true, tak
   const done = (async (): Promise<string | null> => {
     try {
       let due = Date.now()
+      if (!allowed()) return null
       await send(hints ? { hints } : {})
       for (;;) {
         due = Math.max(due + interval, Date.now())

@@ -51,6 +51,8 @@ function clock(ms: number): string {
 type DictationProps = {
   textarea: RefObject<HTMLTextAreaElement | null>
   onInsert: (next: string) => void
+  /** An autosaving field can show provisional words separately from its draft. */
+  onPreview?: (next: string) => void
   hints?: string[]
   /** The idle mic's size, to match the tools beside it. */
   className?: string
@@ -58,23 +60,25 @@ type DictationProps = {
 
 /** Dictation inserts at the caret and never sends. A change of server or member ends any recording or open disclosure. */
 export function DictationButton(props: DictationProps) {
-  const features = useStore((s) => s.info?.features)
+  const info = useStore((s) => s.info)
   const identity = useStore((s) => s.identityKey)
   const caps = useStore((s) => s.capabilities)
   const staleSince = useStore((s) => s.staleSince)
-  return <Recorder key={identity} {...props} identity={identity} {...offers(features, identity, caps, staleSince)} />
+  return <Recorder key={identity} {...props} identity={identity} {...offers(info, identity, caps, staleSince)} />
 }
 
-function offers(features: readonly string[] | undefined, identity: string | null, caps: RootState['capabilities'], staleSince: RootState['staleSince']) {
+function offers(info: RootState['info'], identity: string | null, caps: RootState['capabilities'], staleSince: RootState['staleSince']) {
+  const features = info?.features
+  const versioned = features?.includes('dictation.deepgram.versioned')
   const cap = capability(caps)
   const clips = cap.hasMethod('dictation.transcribe')
   const streams = cap.hasMethod('dictation.stream')
-  const hosted = staleSince === null && !!identity && !!features?.includes('dictation.deepgram') && (streams || clips)
-  const local = clips && !!features?.includes('dictation') && (!features.includes('dictation.deepgram') || features.includes('dictation.local'))
+  const hosted = staleSince === null && !!identity && !!versioned && info?.dictation_terms_version === hostedTerms && (streams || clips)
+  const local = clips && !!features?.includes('dictation') && (features.includes('dictation.local') || (!versioned && !features.includes('dictation.deepgram')))
   return { hosted, local, streams, clips, localLive: !!features?.includes('dictation.live') }
 }
 
-function Recorder({ textarea, onInsert, hints, className, identity, hosted, local, streams, localLive, clips }: DictationProps & ReturnType<typeof offers> & {
+function Recorder({ textarea, onInsert, onPreview, hints, className, identity, hosted, local, streams, localLive, clips }: DictationProps & ReturnType<typeof offers> & {
   identity: string | null
 }) {
   const [saved, setSaved] = useState(() => readChoice(identity))
@@ -95,8 +99,8 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
   const selection = useRef({ value: '', start: 0, end: 0 })
   const press = useRef<{ at: number; started: boolean; held: boolean } | null>(null)
   const mine = useRef<HTMLSpanElement>(null)
-  const latest = useRef({ textarea, onInsert, hints })
-  latest.current = { textarea, onInsert, hints }
+  const latest = useRef({ textarea, onInsert, onPreview, hints })
+  latest.current = { textarea, onInsert, onPreview, hints }
 
   const show = (next: Phase, notice: DictationState['notice'] = null) => {
     if (next.kind === 'idle') pinned.current = null
@@ -124,7 +128,8 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
   const hostedDraft = useRef<typeof textarea | null>(null)
   const originalBox = useRef<HTMLTextAreaElement | null>(null)
   const pending = useRef<{ box: HTMLTextAreaElement; body: string; error?: string } | null>(null)
-  const stopped = 'The microphone stopped.'
+  const uncertain = 'Check the draft. Words may be missing or unconfirmed.'
+  const typing = 'Finish typing the current word, then try dictation again.'
   const sameSelection = (box: HTMLTextAreaElement) => box.value === selection.current.value &&
     box.selectionStart === selection.current.start && box.selectionEnd === selection.current.end
   const currentRange = (shown: Live, field: HTMLTextAreaElement) =>
@@ -145,7 +150,8 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     const text = words || 'Listening…'
     const { value, start, end } = selection.current
     const next = insertTranscript(value, text, start, end)
-    latest.current.onInsert(next.body)
+    const preview = latest.current.onPreview ?? latest.current.onInsert
+    preview(next.body)
     putLive({ box, body: next.body, start: next.caret - text.length, end: next.caret })
   }
   // Return true when the original selection needs restoring.
@@ -196,7 +202,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     pending.current = null
     if (identity !== useStore.getState().identityKey) return
     if (result.box !== textarea.current || result.box.value !== result.body ||
-        (hostedDraft.current && hostedDraft.current !== textarea)) return fail(result.error ?? stopped)
+        (hostedDraft.current && hostedDraft.current !== textarea)) return fail(uncertain)
     if (result.error !== undefined) fail(result.error, true, 'Confirmed words were kept. Check the text before sending.')
     else setStatus('Dictation inserted')
   })
@@ -205,7 +211,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     const state = useStore.getState()
     const pin = pinned.current
     if (!pin || run !== generation.current || identity !== state.identityKey) return false
-    const now = offers(state.info?.features, identity, state.capabilities, state.staleSince)
+    const now = offers(state.info, identity, state.capabilities, state.staleSince)
     const available = pin.target === 'deepgram' ? now.hosted : now.local
     if (!available || (pin.streaming ? !now.streams || (pin.target === 'local' && !now.localLive) : !now.clips)) {
       interrupt(pin.target === 'deepgram' ? 'Hosted dictation is no longer available.' : 'Local dictation is no longer available.')
@@ -213,14 +219,20 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     }
     if (pin.target === 'deepgram' && (hostedDraft.current !== latest.current.textarea ||
         originalBox.current !== latest.current.textarea.current || !originalBox.current || originalBox.current.readOnly)) {
-      interrupt(stopped)
+      interrupt(uncertain)
       return false
     }
     if (pin.target === 'deepgram' && JSON.stringify(readChoice(identity)) !== pin.choice) {
-      interrupt('The dictation choice was reset in another tab.')
+      interrupt('Your dictation choice changed.')
       return false
     }
     return true
+  }
+
+  const acceptedTerms = () => {
+    const choice = readChoice(identity)
+    if (choice?.provider !== 'deepgram' || choice.terms !== hostedTerms) throw new Error('Your dictation choice changed.')
+    return choice.terms
   }
 
   const beginLive = (box: HTMLTextAreaElement, opened: Capture, target: DictationProvider) => {
@@ -238,13 +250,13 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
       allowed: () => allowed(run),
       sameIdentity: () => identity === useStore.getState().identityKey,
       take: () => step(opened.take(target === 'deepgram' ? 'stream' : 'stream-and-keep')),
-      ...(target === 'deepgram' ? { provider: target } : { hints: hintsNow() }),
+      ...(target === 'deepgram' ? { provider: target, terms_version: acceptedTerms() } : { hints: hintsNow() }),
       onText: (words) => {
         if (!allowed(run) || !active()) return
         // A partial answer can arrive while finish is already awaiting the final one.
         if (target === 'deepgram' && !capture.current) return
         const shown = live.current
-        if (target === 'deepgram' && shown && (!currentRange(shown, box) || hostedDraft.current !== latest.current.textarea)) return interrupt(stopped)
+        if (target === 'deepgram' && shown && (!currentRange(shown, box) || hostedDraft.current !== latest.current.textarea)) return interrupt(uncertain)
         showLive(box, words)
       },
       onFail: (err, committed) => {
@@ -262,7 +274,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     const choice = readChoice(identity)
     setSaved(choice)
     if (providerFor(choice, local, hosted) !== target) return
-    if (target === 'deepgram' && composing.current) return fail(stopped)
+    if (target === 'deepgram' && composing.current) return fail(typing)
     hostedDraft.current = target === 'deepgram' ? latest.current.textarea : null
     const box = latest.current.textarea.current
     originalBox.current = box
@@ -282,7 +294,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
       const opened = await startCapture(setup.signal, () => {
         if (run !== generation.current) return
         if (target === 'local' && capture.current) void stop()
-        else if (capture.current || request.current === setup) interrupt(stopped)
+        else if (capture.current || request.current === setup) interrupt('The microphone stopped.')
       })
       if (request.current === setup) request.current = null
       if (!allowed(run)) return opened.cancel()
@@ -292,7 +304,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
       }
       if (target === 'deepgram' && box && !sameSelection(box)) {
         opened.cancel()
-        return interrupt(stopped)
+        return interrupt(uncertain)
       }
       capture.current = { mic: opened, provider: target }
       setMeter({ elapsed: 0, levels: [] })
@@ -318,7 +330,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     try {
       const audio_base64 = base64(encodeWav(resampler(mic.rate)(mic.take('clip'))))
       const { text } = await api.dictationTranscribe(target === 'deepgram'
-        ? { audio_base64, provider: target, session: crypto.randomUUID() }
+        ? { audio_base64, provider: target, terms_version: acceptedTerms(), session: crypto.randomUUID() }
         : { audio_base64, hints: hintsNow() }, controller.signal)
       return text.trim()
     } finally {
@@ -346,23 +358,23 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
       if (session && recording.provider === 'deepgram' && words) {
         stream.current = null
         dropLive(words, (box, body) => { pending.current = { box, body } })
-        if (!pending.current) return fail(stopped)
+        if (!pending.current) return fail(uncertain)
         show({ kind: 'idle' })
         setStatus('')
         return
       }
       stream.current = null
       if (words === null && recording.provider === 'deepgram' && pinned.current?.streaming) {
-        return interrupt(stopped, session?.confirmed)
+        return interrupt(uncertain, session?.confirmed)
       }
       if (words === null) {
-        if (recording.provider === 'deepgram' && (!original || !sameSelection(original))) return interrupt(stopped)
+        if (recording.provider === 'deepgram' && (!original || !sameSelection(original))) return interrupt(uncertain)
         show({ kind: 'transcribing' })
         setStatus('Transcribing')
         words = await transcribe(recording.mic, recording.provider)
         if (!allowed(run)) return
       }
-      if (recording.provider === 'deepgram' && !session && (!original || !sameSelection(original))) return interrupt(stopped)
+      if (recording.provider === 'deepgram' && !session && (!original || !sameSelection(original))) return interrupt(uncertain)
       if (!words) {
         dropLive()
         return fail('No speech was recognized.', false)
@@ -418,7 +430,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     if (state.identityKey !== identity) {
       putLive(null)
       endRecording()
-    } else if (state.staleSince !== previous.staleSince && pinned.current.target === 'deepgram') allowed(generation.current)
+    } else if ((state.info !== previous.info || state.staleSince !== previous.staleSince) && pinned.current.target === 'deepgram') allowed(generation.current)
   }), [identity])
   useEffect(() => { setDialog(null) }, [local, hosted])
   useEffect(() => {
@@ -426,7 +438,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     return watchChoice(identity, (external) => {
       if (external) setDialog(null)
       setSaved(readChoice(identity))
-      if (external && pinned.current?.target === 'deepgram') interrupt('The dictation choice was reset in another tab.')
+      if (external && pinned.current?.target === 'deepgram') interrupt('Your dictation choice changed.')
       else if (pinned.current) allowed(generation.current)
     })
   }, [identity])
@@ -462,7 +474,7 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
     if (!field) return
     const begin = () => {
       composing.current = true
-      if (pinned.current?.target === 'deepgram') interrupt(stopped)
+      if (pinned.current?.target === 'deepgram') interrupt(typing)
     }
     const end = () => { composing.current = false }
     field.addEventListener('compositionstart', begin)
@@ -616,6 +628,8 @@ function Recorder({ textarea, onInsert, hints, className, identity, hosted, loca
           onConfirm={(target) => {
             setDialog(null)
             if (identity !== useStore.getState().identityKey) return
+            const state = useStore.getState()
+            if (target === 'deepgram' && !offers(state.info, identity, state.capabilities, state.staleSince).hosted) return
             saveChoice(identity, target === 'local' ? { provider: target } : { provider: target, terms: hostedTerms })
             if (dialog === 'mic') void start(target)
           }}

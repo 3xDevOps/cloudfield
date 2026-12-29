@@ -104,17 +104,21 @@ type RelayAccount struct {
 // member-provided identity, or future dashboard fields cross this boundary.
 type relayRequest struct {
 	RelayAccount
-	Session string `json:"session"`
-	Seq     int    `json:"seq,omitempty"`
-	PCM     []byte `json:"audio_base64,omitempty"`
-	Final   bool   `json:"final,omitempty"`
-	More    bool   `json:"more,omitempty"`
-	Cancel  bool   `json:"cancel,omitempty"`
+	TermsVersion int    `json:"terms_version"`
+	Session      string `json:"session"`
+	Seq          int    `json:"seq,omitempty"`
+	PCM          []byte `json:"audio_base64,omitempty"`
+	Final        bool   `json:"final,omitempty"`
+	More         bool   `json:"more,omitempty"`
+	Cancel       bool   `json:"cancel,omitempty"`
 }
 
 const relayFailure = "Deepgram dictation is unavailable; try again later"
 
-func (r *Relay) Transcribe(ctx context.Context, account RelayAccount, session string, wav []byte) (string, error) {
+func (r *Relay) Transcribe(ctx context.Context, account RelayAccount, session string, termsVersion int, wav []byte) (string, error) {
+	if termsVersion != protocol.DictationTermsVersion {
+		return "", invalid("unsupported terms_version")
+	}
 	pcm, err := ParseWAV(wav)
 	if err != nil {
 		return "", invalid(err.Error())
@@ -123,7 +127,7 @@ func (r *Relay) Transcribe(ctx context.Context, account RelayAccount, session st
 	var reply struct {
 		Text *string `json:"text"`
 	}
-	if err = r.post(ctx, "clip", relayRequest{RelayAccount: account, Session: session, PCM: pcm}, &reply); err != nil {
+	if err = r.post(ctx, "clip", relayRequest{RelayAccount: account, TermsVersion: termsVersion, Session: session, PCM: pcm}, &reply); err != nil {
 		return "", err
 	}
 	if reply.Text == nil {
@@ -134,6 +138,9 @@ func (r *Relay) Transcribe(ctx context.Context, account RelayAccount, session st
 
 func (r *Relay) Stream(ctx context.Context, account RelayAccount, p protocol.DictationStreamParams, pcm []byte) (protocol.DictationStreamResult, error) {
 	var none protocol.DictationStreamResult
+	if p.TermsVersion != protocol.DictationTermsVersion {
+		return none, invalid("unsupported terms_version")
+	}
 	if err := checkChunk(p.Seq, pcm); err != nil {
 		return none, err
 	}
@@ -141,7 +148,7 @@ func (r *Relay) Stream(ctx context.Context, account RelayAccount, p protocol.Dic
 		Committed *string `json:"committed"`
 		Tentative *string `json:"tentative"`
 	}
-	if err := r.post(ctx, "stream", relayRequest{RelayAccount: account, Session: p.Session, Seq: p.Seq,
+	if err := r.post(ctx, "stream", relayRequest{RelayAccount: account, TermsVersion: p.TermsVersion, Session: p.Session, Seq: p.Seq,
 		PCM: pcm, Final: p.Final, More: p.More, Cancel: p.Cancel}, &reply); err != nil {
 		return none, err
 	}

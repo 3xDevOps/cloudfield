@@ -5,6 +5,7 @@ type Box = RefObject<HTMLTextAreaElement | null>
 export interface DictationState {
   /** Starting the microphone, recording or transcribing: the box's send waits. */
   active: boolean
+  preview?: { base: string; text: string }
   /** `text` is verbatim; `hint` is ours, shown apart from it. */
   notice: { text: string; error: boolean; hint?: string } | null
 }
@@ -16,6 +17,7 @@ const listeners = new Set<() => void>()
 export function setDictationState(box: Box, next: Partial<DictationState>) {
   const current = states.get(box) ?? idle
   const merged = { ...current, ...next }
+  if (!merged.active) delete merged.preview
   if (!merged.active && !merged.notice) states.delete(box)
   else states.set(box, merged)
   for (const listener of listeners) listener()

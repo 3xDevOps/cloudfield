@@ -24,9 +24,13 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
   const line = useRef<HTMLParagraphElement>(null)
   const started = useRef(false)
   const [reset, setReset] = useState(false)
+  const closeOnly = reset && !local
+  const action = !choice ? 'Choose an option'
+    : starting ? (choice === 'local' ? 'Use local and start' : 'Use hosted and start')
+    : choice === 'deepgram' ? 'Use hosted' : 'Save choice'
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent size="md"
+      <DialogContent size="md" showCloseButton={!closeOnly}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           if (event.target instanceof HTMLElement) event.target.focus()
@@ -70,31 +74,35 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
             <ChoiceCard value="deepgram" label="Hosted, Deepgram (US)" description="Audio leaves your server, as described above." />
           </RadioGroup>
         )}
-        <div className="grid gap-1 text-ui-sm text-muted">
+        <div className="grid min-w-0 gap-2 wrap-anywhere text-ui-sm text-muted">
           <p>This browser remembers your choice for this member and server.</p>
           <p tabIndex={-1} ref={line}>{saved ? `Saved choice: ${saved.provider === 'local' ? 'Local server' : 'Hosted, Deepgram (US)'}` : 'No saved choice'}</p>
           {saved && (
             <>
+              <p>Reset takes effect immediately in this browser. Cancel won’t undo it. Resetting doesn’t delete existing records.</p>
               <Button type="button" variant="secondary" size="sm" className="justify-self-start" onClick={() => {
                 onReset()
-                select(local ? 'local' : 'deepgram')
+                select(local ? 'local' : '')
                 setReset(true)
                 line.current?.focus()
               }}>Reset now</Button>
-              <p>Reset takes effect immediately in this browser. Cancel won’t undo it. Resetting doesn’t delete existing records.</p>
             </>
           )}
           <p role="status">{reset && 'Choice reset. Hosted dictation will ask before using the microphone.'}</p>
         </div>
         <DialogFooter className={stickyFooterClass}>
-          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="button" disabled={!choice} onClick={() => {
-            if (!choice) return
-            started.current = starting
-            onConfirm(choice)
-          }}>
-            {!starting ? 'Save choice' : choice === 'local' ? 'Use local and start' : 'Use hosted and start'}
-          </Button>
+          {closeOnly ? (
+            <Button type="button" onClick={onClose}>Close</Button>
+          ) : (
+            <>
+              <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+              <Button type="button" disabled={!choice} onClick={() => {
+                if (!choice) return
+                started.current = starting
+                onConfirm(choice)
+              }}>{action}</Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

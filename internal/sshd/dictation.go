@@ -38,7 +38,7 @@ func init() {
 
 // dictationAccount returns nil for local transcription. Choose on every
 // call, never from a previous request, an installed engine or a fallback.
-func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, provider, session string, stream bool) (*dictation.RelayAccount, *protocol.Error) {
+func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, provider, session string, termsVersion int, stream bool) (*dictation.RelayAccount, *protocol.Error) {
 	if (stream || provider == protocol.DictationDeepgram) && !dictationSession.MatchString(session) {
 		return nil, invalidParams(fmt.Sprintf("session is %d bytes; a dictation session is 8 to 64 characters of A-Z, a-z, 0-9, _ and -", len(session)))
 	}
@@ -56,6 +56,9 @@ func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, p
 		return nil, invalidParams("dictation provider must be local or deepgram")
 	}
 
+	if termsVersion != protocol.DictationTermsVersion {
+		return nil, invalidParams("unsupported terms_version")
+	}
 	return s.dictationRelayAccount(ctx, member)
 }
 
@@ -118,7 +121,7 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 	if perr != nil {
 		return nil, perr
 	}
-	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, false)
+	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, p.TermsVersion, false)
 	if perr != nil {
 		return nil, perr
 	}
@@ -142,7 +145,7 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 	}
 	var text string
 	if account != nil {
-		text, err = s.cfg.Services.DictationRelay.Transcribe(ctx, *account, p.Session, wav)
+		text, err = s.cfg.Services.DictationRelay.Transcribe(ctx, *account, p.Session, p.TermsVersion, wav)
 	} else {
 		text, err = s.cfg.Services.Dictation.Transcribe(ctx, member, wav, p.Hints)
 	}
@@ -157,7 +160,7 @@ func (s *Server) dictationStream(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, true)
+	account, perr := s.dictationAccount(ctx, member, p.Provider, p.Session, p.TermsVersion, true)
 	if perr != nil {
 		return nil, perr
 	}

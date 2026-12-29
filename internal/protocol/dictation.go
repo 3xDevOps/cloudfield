@@ -26,7 +26,8 @@ const FeatureDictationLive = "dictation.live"
 // still means local, even on a server offering only Deepgram.
 const (
 	FeatureDictationLocal    = "dictation.local"
-	FeatureDictationDeepgram = "dictation.deepgram"
+	FeatureDictationDeepgram = "dictation.deepgram.versioned"
+	DictationTermsVersion    = 2
 	DictationLocal           = "local"
 	DictationDeepgram        = "deepgram"
 )
@@ -35,10 +36,11 @@ const (
 // little-endian, mono, 16000 Hz, at most 120 s. Deepgram requires a
 // Session as for streaming. Only local dictation uses spelling hints.
 type DictationTranscribeParams struct {
-	Provider    string   `json:"provider,omitempty"`
-	Session     string   `json:"session,omitempty"`
-	AudioBase64 string   `json:"audio_base64"`
-	Hints       []string `json:"hints,omitempty"`
+	TermsVersion int      `json:"terms_version,omitempty"`
+	Provider     string   `json:"provider,omitempty"`
+	Session      string   `json:"session,omitempty"`
+	AudioBase64  string   `json:"audio_base64"`
+	Hints        []string `json:"hints,omitempty"`
 }
 
 type DictationTranscribeResult struct {
@@ -58,14 +60,15 @@ type DictationTranscribeResult struct {
 // DictationTranscribeParams, are read at seq 0 only. A client using
 // Deepgram must set Provider on every call, including final and cancel.
 type DictationStreamParams struct {
-	Provider    string   `json:"provider,omitempty"`
-	Session     string   `json:"session"`
-	Seq         int      `json:"seq"`
-	AudioBase64 string   `json:"audio_base64,omitempty"`
-	More        bool     `json:"more,omitempty"`
-	Final       bool     `json:"final,omitempty"`
-	Cancel      bool     `json:"cancel,omitempty"`
-	Hints       []string `json:"hints,omitempty"`
+	TermsVersion int      `json:"terms_version,omitempty"`
+	Provider     string   `json:"provider,omitempty"`
+	Session      string   `json:"session"`
+	Seq          int      `json:"seq"`
+	AudioBase64  string   `json:"audio_base64,omitempty"`
+	More         bool     `json:"more,omitempty"`
+	Final        bool     `json:"final,omitempty"`
+	Cancel       bool     `json:"cancel,omitempty"`
+	Hints        []string `json:"hints,omitempty"`
 }
 
 // DictationStreamResult is the text so far, hints applied. Committed will

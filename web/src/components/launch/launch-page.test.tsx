@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
+import * as dictation from '@/components/dictation/dictation-button'
 import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
@@ -204,6 +205,49 @@ describe('saved launch draft', () => {
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     expect(useStore.getState().launchDraft).toBeNull()
     expect(api.launchDefaultsSet).not.toHaveBeenCalled()
+  })
+
+  it.each(['finish', 'close', 'interruption'])('keeps the saved task during dictation through %s', async (action) => {
+    allowDraftStorage()
+    const identity = 'server/alice'
+    useStore.getState().setIdentityKey(identity)
+    const button = vi.spyOn(dictation, 'DictationButton')
+    try {
+      render(<LaunchHost />)
+      await waitFor(() => expect(launchButton().disabled).toBe(false))
+      setTask('Original')
+      const { textarea, onInsert, onPreview } = button.mock.calls.at(-1)![0]
+      try {
+        act(() => setDictationState(textarea, { active: true }))
+        for (const preview of ['Original Listening…', 'Original tentative']) {
+          act(() => onPreview!(preview))
+          expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe(preview)
+          expect(useStore.getState().launchDraft?.task).toBe('Original')
+          expect(readLaunchDraft(identity).draft?.task).toBe('Original')
+        }
+        if (action === 'interruption') {
+          act(() => setDictationState(textarea, { active: false, notice: { text: 'Interrupted', error: true } }))
+          expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('Original')
+          expect(useStore.getState().launchDraft?.task).toBe('Original')
+          expect(readLaunchDraft(identity).draft?.task).toBe('Original')
+          return
+        }
+        if (action === 'close') {
+          fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+          expect(readClosedLaunchDrafts(identity).drafts[0]?.task).toBe('Original')
+          return
+        }
+        act(() => {
+          onInsert('Original confirmed')
+          setDictationState(textarea, { active: false })
+        })
+        expect(readLaunchDraft(identity).draft?.task).toBe('Original confirmed')
+      } finally {
+        act(() => setDictationState(textarea, { active: false, notice: null }))
+      }
+    } finally {
+      button.mockRestore()
+    }
   })
 
   it('keeps the blank draft when an outside click interrupts active dictation', async () => {

@@ -5737,12 +5737,17 @@ is available. The button checks both the features in `server.info` and the
 methods the gateway forwards.
 
 - Local dictation requires `dictation` and `dictation.transcribe`. When the
-  server also advertises `dictation.deepgram`, it must list `dictation.local`
-  for the local option to appear. Local [live text](#live-text) also needs
-  `dictation.live` and `dictation.stream`.
-- Hosted dictation requires a current member, `dictation.deepgram` and either
-  `dictation.stream` or `dictation.transcribe`. The button prefers streaming
-  when the gateway supports it.
+  server also advertises `dictation.deepgram.versioned` or the older
+  `dictation.deepgram`, it must list `dictation.local` for the local option
+  to appear. Local [live text](#live-text) also needs `dictation.live` and
+  `dictation.stream`.
+- Hosted dictation requires a current member, `dictation.deepgram.versioned`
+  and either `dictation.stream` or `dictation.transcribe`. The numeric
+  `dictation_terms_version` in `server.info` must match the disclosure
+  shipped with the dashboard (currently 2). The button prefers streaming
+  when the gateway supports it. It sends the accepted `terms_version` on
+  each hosted clip, stream opening, chunk, final and cancellation. Local
+  requests omit this field.
 
 `choice.ts` stores a preference per member and server in this browser.
 With no saved choice, the button uses local dictation when available.
@@ -5750,6 +5755,9 @@ Hosted dictation requires an explicit choice. The dashboard compares the
 saved disclosure version with `hostedTerms` and asks again on a mismatch.
 **Reset now** clears the preference immediately. **Cancel** leaves it
 cleared. Saving a preference from **Dictation options** leaves the mic off.
+On a hosted-only server, **Close** leaves the choice cleared after a reset.
+The New session box shows provisional words separately from its saved task.
+Only a confirmed insertion updates the draft.
 
 The button and the composer around it share state through `state.ts`, keyed by
 the box's ref: `useDictationState(textarea)` returns `active` (starting,
