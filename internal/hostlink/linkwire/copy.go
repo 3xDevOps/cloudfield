@@ -58,9 +58,9 @@ func ReceiveBlocks(ctx context.Context, dir string, key [32]byte, want, offered 
 		}
 		data, err := store.Get(ctx, d)
 		if errors.Is(err, fs.ErrNotExist) {
-			frame, err := fetch(i)
-			if err != nil {
-				return nil, fmt.Errorf("fetch block %d: %w", i, err)
+			frame, fetchErr := fetch(i)
+			if fetchErr != nil {
+				return nil, fmt.Errorf("fetch block %d: %w", i, fetchErr)
 			}
 			r := bytes.NewReader(frame)
 			data = buf[:n]
