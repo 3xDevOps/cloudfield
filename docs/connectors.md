@@ -86,7 +86,7 @@ In Claude Code run `/mcp`. Find `cloudfield`, authenticate and follow the
 | --- | --- |
 | `https://<edge>/mcp` | Shared across servers. Linked GitHub accounts see their servers. Choose one even if only one appears. Consent grants access to one member on one server. |
 | `https://<edge>/mcp/<server id>` | Use the server's own URL for a tailnet-only login. This path always needs a fresh pairing code, including on reconnect. |
-| On your linked computer | Run `cfd mcp` for the URL, sign-in instructions and connected clients. `cfd mcp code` gives just a code. Each new code replaces the unused one. Codes work once, expire after ten minutes and disappear on restart. Check the client, address, scopes, added and last-used times. |
+| On your linked computer | Run `cfd mcp` for the URL and connected clients. Unless it directs you to GitHub sign-in, it also generates a new code. `cfd mcp code` prints a new code in two groups of four separated by a hyphen, with expiry and usage instructions. Each new code replaces your unused code on this server. Codes work once, expire after ten minutes and disappear on restart. Check the client, address, scopes, added and last-used times. |
 | On the server | Run `sudo cfd-server edge status`. Check the connection and advertised URLs. |
 
 ### Self-hosted and custom edges
@@ -95,13 +95,41 @@ Use the relay host your operator gives you. Each authorization works
 only at the exact address where you granted access. For `invalid_target`
 or `resource must be`, compare the URL with the server's advertised URL.
 
+### Adding a connector again at a new address
+
+Grants stay at the original address. A retiring address works until
+retirement. A retired address rejects calls. Use the replacement URL in
+Settings or `cfd mcp`. If none appears, ask the server admin.
+
+Add the connector again in the client and verify a read at the new
+address. Remove the old entry in the client and [revoke the old
+grant](#revoke-a-connector) in Settings. A retirement notice can stop
+a move or reconnect without revoking the old grant.
+
+### Move a connector to the universal URL
+
+Beside **This server's own URL** in Settings, choose **Move to the
+universal URL** when available. Add Cloudfield again in the same client
+with that URL and [verify the replacement](#change-permissions).
+If moving manually, verify a read first, then run `cfd mcp revoke <old id>`.
+
 ### Change permissions
 
 In **Settings → Connections → MCP connectors**, choose **Reconnect**.
-Review the URL and [scopes](#scopes). Authorize the client and make a
-read within ten minutes. Check its permissions and last use. A call from
-the replacement can revoke the previous authorization. If you need to
-cut off access immediately, [revoke it](#revoke-a-connector).
+Review the URL and [scopes](#scopes) before authorizing.
+
+For either a move or reconnect, **keep Settings open** until the same
+client makes a read through the new connection within ten minutes.
+Leaving early or timing out can leave the old, broader grant active.
+Check last use and confirm Settings revoked the old grant. If it remains
+or you need to cut access immediately, [revoke it](#revoke-a-connector).
+Remove the old entry in the client once the replacement works.
+
+For [Claude Code](#claude-code), repeat `claude mcp add` with the URL
+Settings shows and the name `cloudfield-<old connector id>` in the
+original project or with `--scope user`. Authenticate that entry in
+`/mcp`. After verification, run `claude mcp remove <old name>` in the
+same scope.
 
 ## Scopes
 
@@ -138,11 +166,11 @@ can appear outside it. Dashboard links require a reachable dashboard
 | `cloudfield_list_sessions` | Defaults to yours. Use `mine: false` for all visible sessions. Filter by workspace, activity, needs or title, task, workspace and branch text. Default 20 rows, maximum 100. Look for totals. |
 | `cloudfield_get_session` | Read `needs_you`, `questions` including optional ones, report, pull request and `wait_conditions`. Match summaries, errors and details under `untrusted.wait_conditions` by ID. Check `waiting_until`, `open_subsessions` and `waiting` before treating success as final. With `idempotency_key` you get only [message status](#message-delivery). |
 | `cloudfield_needs_attention` | Up to 30, urgent permissions and questions first. Check `answer_with`. Sudo requests expire after ten minutes. For `stalled` check the rule and `since`, then message. For `message-behind-turn` or repeated provider refusals use the dashboard. Optional questions stay on individual sessions. |
-| `cloudfield_activity_summary` | `today`, `yesterday` or `week` in your time zone. |
+| `cloudfield_activity_summary` | `today`, `yesterday` or `week` in `time_zone` (IANA, default UTC). |
 | `cloudfield_overlaps` | Active pairs with shared file counts and the first three shared files. |
 | `cloudfield_memory_search` | Search [team memory](memory.md). Supply `id` to inspect a note and its replacement chain. |
 | `search`, `fetch` | Search and retrieve sessions. Pass `run:` IDs as `run_id`. These results lack `untrusted`. Fetch can expose whole titles, tasks, reasons and warnings. |
-| `cloudfield_session_changes` | Primary repository or select an extra from `repos` with `repo`. Check conflicts and page 20 commits with `next_commits_offset`. For diffs use `next_diff_file`. Ten files per page, 6,000 bytes each, 12,000 total. Check `diff_clipped_files` and `diff_truncated` for missing work. |
+| `cloudfield_session_changes` | Primary repository or select an extra from `repos` with `repo`. Check conflicts and page 20 commits by passing `next_commits_offset` as `commits_offset`. Set `include_diff: true` and pass `next_diff_file` as `diff_file` for the next diff page. Ten files per page, 6,000 bytes each, 12,000 total. Check `diff_clipped_files` and `diff_truncated` for missing work. |
 | Diff scope | Tracked committed, staged and unstaged changes against the merge base. Untracked files are absent. Check `diff_note` for an empty list and `diff_error` for an unresolved base. |
 
 ### History and missing text
@@ -155,7 +183,7 @@ characters or past 100 timeline events.
 
 | Read | How to continue |
 | --- | --- |
-| Default | 20 entries, maximum 50. Enhanced conversation segments or Standard terminal plus newest reports on each page. Follow `next_before` unchanged, even through empty pages and `acp:` cursors for earlier conversations. `truncated_before` means earlier history is gone. |
+| Default | 20 entries, maximum 50. Enhanced conversation segments or Standard terminal plus newest reports on each page. Pass `next_before` unchanged as `before`, even through empty pages and `acp:` cursors for earlier conversations. `truncated_before` means earlier history is gone. |
 | `view: "reports"` | Whole summaries and available bodies, newest first. Use for `last_report_cut` or shortened reports. Both views aim for 24,000 characters per page. |
 | `view: "messages"` | Session agent's own messages joined from segments, newest page in chronological order. Tools, thoughts and subsession output split messages. Use default view for attachments. Standard needs earlier recorded conversation. |
 | `partial` | Scans stop after 2,000 items. Follow older pages for the beginning. `unfinished` can mean writing, cancellation or interruption. `lost` means missing stored text cannot be recovered here. |
@@ -174,13 +202,13 @@ repositories first. Use `cloudfield_launch_options` before
 | --- | --- |
 | `workspace_id` | Select a workspace and inspect `accounts`, readiness, `refused` and modes. Lists can stop at 100. Check `workspaces_total` and `templates_total`. Usage shows provider percentages and reset times. Missing means unknown. |
 | `task`, `harness` | Explicit fields override [saved choices](teams.md#saved-launch-choices), then server defaults. Check `saved.invalid`, `unknown` or `saved_error`. For `harness is required: you have no saved agent` name an available agent. `saved_defaults: "ignore"` bypasses saved launch choices. Prompt settings still apply. |
-| `mode`, `model`, `effort` | `tui` Standard, `headless` Background, `acp` Enhanced. Query `models` with an agent name for IDs. Omit model for defaults. Use listed `effort_levels`. Check refused models after startup. |
+| `mode`, `model` | `tui` Standard, `headless` Background, `acp` Enhanced. Query `models` with an agent name for IDs. Omit model for defaults. Check refused models after startup. |
 | `permission`, `children` | Check [root, default or isolated](security.md#permission-tiers) and whether the agent can launch [subsessions](teams.md#subsessions). Use `on` or `off` for children or omit for your setting. |
 | `permission_prompts` | `allow` can approve later tool requests across the tree. `ask` leaves eligible requests for review. Omit for your setting. Neither changes native agent launch settings. Standard and non-ACP Background lack this approval layer. |
 | `extra_workspace_ids`, `linear_issue_url`, `branch` | Include only needed repositories. Omit the issue to use the first Linear link in the task. An explicit branch gets no prefix. Otherwise the agent names it. |
 | `template` | Supply only `workspace_id`, template name, `params`, `template_version` and `idempotency_key` as needed. Inspect required placeholders and `untrusted` tasks/defaults. Pass the listed version to reject changes. The template sets its own choices. |
 | `launch` receipt | Check ID, workspace, agent, mode, model, account, repositories, child setting, tier, origin and link. New receipts report `defaults_applied`, `defaults_skipped` and `defaults_unchecked`. Replays can omit them. For `unknown param` check server compatibility before retrying. |
-| `cloudfield_get_session` | Verify actual `model`, `refused_model` and `untrusted.model_error`. Inspect `parent_run_id` and `children` for states, tasks and reports. `stale` means the parent branch advanced. Check `children_error` for missing results. |
+| `cloudfield_get_session` | Verify actual `model`, `refused_model` and `untrusted.model_error`. Inspect `parent_run_id` and `children` for states, tasks and reports. Check `children_error` for missing results. |
 
 ### Progress evidence
 
@@ -214,8 +242,8 @@ unkeyed change. A call can finish after the client disconnects.
 | --- | --- |
 | `starting` | After 30 seconds Cloudfield tries a five-second lookup. Poll `cloudfield_get_session` by ID. If missing, repeat with the key and unchanged arguments. If saved defaults changed, pass the original fields explicitly. |
 | `waiting` | No session yet. Inspect `waiting` for the resource limit and expiry. Repeat with the same key to check. Each repeat counts as a write. A cancelled, expired or refused key cannot start a new session. Templates cannot [wait for room](failure-handling.md#a-launch-that-waits-for-room). |
-| No key | A restart can duplicate waiting work. In the same process an identical call can retrieve the wait or its first final result. Matching live launches within 60 seconds can reuse a session. Check workspace, agent, task, mode, model, effort, account, tier, children, repositories, branch, issue and prompt settings. Explicit `permission_prompts` or an unresolved Enhanced prompt policy can prevent reuse. Templates reuse only in-flight launches. |
-| `publish_refusals` | Check each branch, head, bounds, command, `retry_reason` and `untrusted.publish_errors`. Only you can republish from Cloudfield or `cloudfield republish` on your computer. |
+| No key | A restart can duplicate waiting work. In the same process an identical call can retrieve the wait or its first final result. Matching live launches within 60 seconds can reuse a session. Check workspace, agent, task, mode, model, account, tier, children, repositories, branch, issue and prompt settings. Explicit `permission_prompts` or an unresolved Enhanced prompt policy can prevent reuse. Templates reuse only in-flight launches. |
+| `publish_refusals` | Check each branch, head, bounds, command, `retry_reason` and `untrusted.publish_errors`. Only you can republish from Cloudfield or `cloudfield republish <session-id>` on your computer. |
 | `untrusted.sandbox_error` | Check the failed start before resuming. For `No space left on device` inspect `disk.bound_bytes` and [disk limits](failure-handling.md#disk-limit-per-session). |
 | `untrusted.conversation_error` | Only you can [restore or replace](enhanced-sessions.md#a-conversation-not-restored) an Enhanced conversation. For a stopped Standard agent try `cloudfield_resume_session` on the recorded conversation unless someone else controls it. |
 
@@ -231,7 +259,8 @@ previously merged account's, does not identify it.
 | Result | Next action |
 | --- | --- |
 | `accepted`, `write: "pending"` | After ten seconds the call can return while delivery continues for up to six minutes. Repeat with the same key to join it. |
-| `queued` | Check `deliver_after`, `cause` (`sandbox` or `agent_not_running`) and `awaits_conversation`. Restore the conversation or restart the agent as directed. |
+| `queued` | Check `deliver_after`. The member in control can approve or deny delivery before then. |
+| `sent`, `agent_delivery: "queued"` | For `awaits_conversation`, restore or replace the conversation. For `cause`, wait for the sandbox (`sandbox`) or restart the agent (`agent_not_running`). Do not resend. |
 | `sent`, `write: "done"` | Handover at `delivered_at` does not prove the agent read it. Check `agent_delivery` for `queued`, `taken` or `delivered`. For queued work check `behind_turn_since` after ten minutes. Where offered, repeat with the same key and `steer: true` to deliver into this turn once. Check `not_delivered` on failure. |
 | `denied` or `cancelled` | Verify the decision before sending again. After protection cancelled it, unprotect deliberately and use a new key. |
 | `not_sent` | Check `untrusted.failure`. For `session_protected`, `unsupported_image`, `steer_denied`, `access_revoked`, `control_changed` or `prompt_not_sent` fix the cause then use a new key. Other reasons including `agent_refused`, `agent_disconnected` and `session_unavailable` can leave delivery unknown. |
