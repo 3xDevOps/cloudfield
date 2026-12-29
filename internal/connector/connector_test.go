@@ -322,6 +322,23 @@ func TestRevokeEndsEveryTokenAndOpenSession(t *testing.T) {
 	}
 }
 
+func TestConnectorRollingRefreshWindow(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect(t)
+	const window = 30 * 24 * time.Hour
+	e.skew.Store(int64(window - time.Second))
+	first := e.refresh(t, c, c.token.RefreshToken, http.StatusOK)
+	e.skew.Store(int64(window + time.Hour))
+	second := e.refresh(t, c, first.RefreshToken, http.StatusOK)
+	if status, _, _ := e.bearer(second.AccessToken); status != http.StatusOK {
+		t.Fatalf("access after renewal returned %d", status)
+	}
+	e.skew.Store(int64(2*window + time.Hour))
+	if expired := e.refresh(t, c, second.RefreshToken, http.StatusBadRequest); expired.Error != "invalid_grant" {
+		t.Fatalf("refresh at inactivity deadline returned %q", expired.Error)
+	}
+}
+
 // Refreshes racing with one refresh token must rotate it once and keep
 // the connector.
 func TestConnectorExpiryAndConcurrentRefresh(t *testing.T) {
