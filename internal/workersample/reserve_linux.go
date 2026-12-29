@@ -34,9 +34,8 @@ const quarantined = "quarantine"
 // ReserveOf measures the machine's own work for Sources.Reserve. CPU time
 // and memory are those of every cgroup below cgroupRoot outside the
 // slices of the sample's teams. Kernel threads are in no such cgroup and
-// are not counted. Disk is every file and folder on the file system that
-// holds store, outside what DiskOf counts for those teams, by the
-// blocks each holds.
+// are not counted. Disk counts blocks on the mount that holds store,
+// outside what DiskOf counts for those teams.
 func ReserveOf(cgroupRoot, dataDir, store string) func(context.Context, []teamkey.Key, *disk.FileSet) (ReserveReading, error) {
 	return func(ctx context.Context, teams []teamkey.Key, files *disk.FileSet) (ReserveReading, error) {
 		var r ReserveReading
@@ -139,11 +138,9 @@ func cgroupHeld(dir string) (uint64, error) {
 	return current - min(cache, current), nil
 }
 
-// reserveDisk adds up the blocks of every file and folder on store's
-// file system outside the folders of teams. A folder is entered once and
-// a file with several names counts once, so a second mount of the file
-// system adds nothing. Another file system mounted inside it is passed
-// over, and so is what it hides.
+// reserveDisk counts blocks from the root of the mount that holds store.
+// It skips nested mounts and what they hide. A file with several names
+// counts once.
 func reserveDisk(ctx context.Context, dataDir, store string, teams []teamkey.Key, files *disk.FileSet) (uint64, error) {
 	resolve := func(path string) (string, error) {
 		abs, err := filepath.Abs(path)

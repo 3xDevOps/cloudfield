@@ -79,6 +79,29 @@ func TestObserveKnownFolderExclusionsV1(t *testing.T) {
 	}
 }
 
+func TestMeasurementNames(t *testing.T) {
+	data := t.TempDir()
+	teams := filepath.Join(data, "teams")
+	team := filepath.Join(teams, teamA.String())
+	dir := filepath.Join(data, "dir-\xff")
+	file := filepath.Join(dir, "file-\xfe")
+	diskFile := filepath.Join(team, "dir-\xfd", "disk-\xfc")
+	storeFile(t, file, 4096)
+	storeFile(t, diskFile, 8192)
+	want := blocksOf(t, data, teams, dir, file)
+	read := DiskOf(data)
+	for range 2 {
+		files := &disk.FileSet{}
+		got, err := blocksOutside(t.Context(), data, map[string]bool{team: true}, files)
+		if err != nil || got != want {
+			t.Fatalf("reserve = %d, %v, want %d", got, err, want)
+		}
+		if n, err := read(t.Context(), teamA, files); err != nil || n != blocksOf(t, diskFile) {
+			t.Fatalf("team total = %d, %v", n, err)
+		}
+	}
+}
+
 func TestMeasurementRootV1(t *testing.T) {
 	root := t.TempDir()
 	store := filepath.Join(root, "one", "two")

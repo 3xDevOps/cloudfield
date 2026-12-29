@@ -14,7 +14,8 @@ import (
 type mountOpen func(int, string, *unix.OpenHow) (int, error)
 
 func (open mountOpen) child(parent *os.File, name string, flags int) (*os.File, error) {
-	if !fs.ValidPath(name) {
+	// Linux directory entries need not be UTF-8.
+	if !filepath.IsLocal(name) || filepath.Clean(name) != name {
 		return nil, fs.ErrInvalid
 	}
 	fd, err := open(int(parent.Fd()), name, &unix.OpenHow{
