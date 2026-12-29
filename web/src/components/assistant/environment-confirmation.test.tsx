@@ -27,13 +27,13 @@ describe('Environment draft install', () => {
     render(<EnvironmentConfirmationCard confirmation={install} onDecide={vi.fn()} />)
     const group = screen.getByRole('group', { name: 'Install sample-tool version 1.2.3 in your Environment draft Tools, revision 7' })
     expect(group.textContent).toContain('Install sample-tool version 1.2.3')
-    expect(group.textContent).toContain('Environment draft Tools · revision 7')
-    expect(group.textContent).toContain('Only this draft changes.')
+    expect(group.textContent).toContain('Environment draft Tools, revision 7')
+    expect(group.textContent).toContain('If validation passes, Cloudfield automatically publishes the draft for future sessions. Existing sessions stay unchanged.')
     expect(group.querySelector('time')?.dateTime).toBe(install.expires_at)
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Decline', 'Approve once'])
   })
 
-  it.each([['Approve once', true], ['Decline', false]] as const)('sends %s once and waits for the server', (label, approve) => {
+  it.each([['Approve once', true], ['Decline', false]] as const)('accepts one click on %s and waits for the server', (label, approve) => {
     const onDecide = vi.fn()
     const { rerender } = render(<EnvironmentConfirmationCard confirmation={install} onDecide={onDecide} />)
     fireEvent.click(screen.getByRole('button', { name: label }))
@@ -52,13 +52,27 @@ describe('Environment draft install', () => {
     act(() => { vi.advanceTimersByTime(1000) })
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.getByRole('status').textContent).toContain('Approval window closed.')
-    rerender(<EnvironmentConfirmationCard confirmation={{ ...install, state: 'done' }} onDecide={onDecide} />)
-    expect(screen.getByRole('status').textContent).toBe('Installed in the draft only.')
+    rerender(<EnvironmentConfirmationCard confirmation={{ ...install, state: 'published' }} onDecide={onDecide} />)
+    expect(screen.getByRole('status').textContent).toBe('Published for future sessions. Existing sessions stay unchanged.')
+  })
+
+  it('keeps a failed update on the same card without claiming publication', () => {
+    const onDecide = vi.fn()
+    const { rerender } = render(<EnvironmentConfirmationCard confirmation={{ ...install, state: 'running' }} onDecide={onDecide} />)
+    const card = screen.getByRole('group')
+    expect(screen.getByRole('status').textContent).toBe('Approved. Installing in the draft…')
+    expect(card.textContent).not.toMatch(/publish/i)
+    expect(screen.queryByRole('button')).toBeNull()
+    const failed = { ...install, state: 'failed', error: 'Published' } as const
+    rerender(<EnvironmentConfirmationCard confirmation={failed} onDecide={onDecide} />)
+    expect(screen.getByRole('group')).toBe(card)
+    expect(card.textContent).toContain('Environment draft Tools, revision 7')
+    expect(screen.getByRole('status').textContent).toBe('Draft update failed. Check the draft before trying again.')
+    expect(card.textContent).not.toMatch(/publish/i)
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it.each([
-    ['running', 'Approved. Installing in the draft…'],
-    ['failed', 'Installation failed. Check the draft before trying again.'],
     ['declined', 'Declined. Nothing ran.'],
     ['expired', 'Expired. Nothing ran.'],
     ['withdrawn', 'Withdrawn. Nothing ran.'],

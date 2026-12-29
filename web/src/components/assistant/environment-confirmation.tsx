@@ -10,8 +10,8 @@ import { useSecondsUntil } from '@/lib/hooks'
 
 const outcomes = {
   running: { tone: 'working', text: 'Approved. Installing in the draft…' },
-  done: { tone: 'done', text: 'Installed in the draft only.' },
-  failed: { tone: 'failed', text: 'Installation failed. Check the draft before trying again.' },
+  published: { tone: 'done', text: 'Published for future sessions. Existing sessions stay unchanged.' },
+  failed: { tone: 'failed', text: 'Draft update failed. Check the draft before trying again.' },
   declined: { tone: 'closed', text: 'Declined. Nothing ran.' },
   expired: { tone: 'closed', text: 'Expired. Nothing ran.' },
   withdrawn: { tone: 'closed', text: 'Withdrawn. Nothing ran.' },
@@ -48,9 +48,9 @@ export function EnvironmentConfirmationCard({ confirmation, onDecide }: {
       aria-label={`Install ${packageName} version ${version} in your Environment draft ${draftName}, revision ${revision}`}
       avatar={<IconTile aria-hidden><Wrench className="size-4" /></IconTile>}
       title={<>Install <Code dir="ltr">{packageName}</Code> version <Code dir="ltr">{version}</Code></>}
-      source={<span className="min-w-0 [overflow-wrap:anywhere]">Environment draft <bdi>{draftName}</bdi> · revision {revision}</span>}
+      source={<span className="min-w-0 [overflow-wrap:anywhere]">Environment draft <bdi>{draftName}</bdi>, revision {revision}</span>}
       tone={open ? 'needs-you' : outcome?.tone ?? 'waiting'}
-      description={open && 'Only this draft changes. Your saved environment stays the same.'}
+      description={open && 'If validation passes, Cloudfield automatically publishes the draft for future sessions. Existing sessions stay unchanged.'}
       timeBar={open && <RequestTimeBar left={remaining * 1000} total={total} />}
       footer={
         <RequestFooter className="static">
