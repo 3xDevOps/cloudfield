@@ -93,6 +93,28 @@ func TestASizeRequestIsListedForItsMemberAndAnsweredByAPerson(t *testing.T) {
 	if perr := assistantCall(t, e, e.member.ID, protocol.MethodRunInputRespond, answer); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("the Assistant's answer: %v", perr)
 	}
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "Slack",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	raw, perr := connector.Call(t.Context(), protocol.MethodAttentionList, repoParams(t, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var list protocol.AttentionListResult
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range list.Items {
+		if it.Request != nil && it.Request.ID == request.ID {
+			t.Fatal("the connector listed a restart card")
+		}
+	}
+	for _, option := range []string{domain.SudoAllow, domain.SudoDeny} {
+		reply := answer
+		reply.OptionID = option
+		if _, perr := connector.Call(t.Context(), protocol.MethodRunInputRespond, repoParams(t, reply)); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Fatalf("connector answer %s: %v", option, perr)
+		}
+	}
 	always := answer
 	always.Always = protocol.AlwaysSession
 	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunInputRespond, always); perr == nil || perr.Code != protocol.CodeInvalidParams {
