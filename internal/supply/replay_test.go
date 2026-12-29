@@ -5,6 +5,7 @@ import (
 	"time"
 
 	w "github.com/cloudfield-ai/cloudfield/internal/workersample"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 func value(n uint64) *uint64 { return &n }
@@ -74,6 +75,52 @@ func TestFairSupply(t *testing.T) {
 	}
 }
 
+func TestUnevenShares(t *testing.T) {
+	var r Replay
+	f := fixtureV1()
+	lead, helper := Key{"a", "lead"}, Key{"a", "helper"}
+	f.Work[lead] = Demand{Standard: 601, Extra: 2000, Runnable: true, Benefit: true}
+	f.Work[helper] = Demand{Standard: 600, Extra: 600, Runnable: true, Benefit: true}
+	f.Work[Key{"b", "lead"}] = Demand{Standard: 600, Runnable: true}
+	f.Sample.Free.CPUMillicores = value(401)
+	if got := tick(t, &r, f, 0); got[lead].Standard != 601 || got[lead].Unserved != 0 {
+		t.Fatal(got)
+	}
+	f.Sample.Free.CPUMillicores = value(1602)
+	tick(t, &r, f, 1)
+	tick(t, &r, f, 2)
+	if got := tick(t, &r, f, 3); got[lead].Projected != 601 || got[helper].Projected != 600 {
+		t.Fatal(got)
+	}
+	f.Work[helper] = Demand{Standard: 600, Extra: 2000, Runnable: true, Benefit: true}
+	if got := tick(t, &r, f, 4); got[lead].Projected != 600 || got[helper].Projected != 600 {
+		t.Fatal(got)
+	}
+}
+
+func TestSkewedCPUWindows(t *testing.T) {
+	for _, allRunnable := range []bool{true, false} {
+		var r Replay
+		f := fixtureV1()
+		f.Sample.Free.CPUMillicores = value(2520)
+		if !allRunnable {
+			f.Work[Key{"a", "lead"}] = Demand{Waiting: true, Runnable: true}
+			f.Work[Key{"a", "helper"}] = Demand{}
+			f.Work[Key{"b", "lead"}] = Demand{Standard: 400, Extra: 3000, Runnable: true, Benefit: true}
+		}
+		tick(t, &r, f, 0)
+		tick(t, &r, f, 1)
+		got := tick(t, &r, f, 2)
+		total := f.CPUFloor
+		for _, e := range got {
+			total += max(e.Used, e.Standard) + e.Projected
+		}
+		if total != *f.Sample.Machine.CPUMillicores {
+			t.Fatal(total, got)
+		}
+	}
+}
+
 func TestRefusal(t *testing.T) {
 	k := Key{"a", "lead"}
 	for _, tc := range []struct {
@@ -102,6 +149,43 @@ func TestRefusal(t *testing.T) {
 		for i, want := range []Reason{Cooling, Cooling, Sustaining, Sustaining, Eligible} {
 			if e := tick(t, &r, fixtureV1(), 4+i)[k]; e.Reason != want {
 				t.Fatal(i, e)
+			}
+		}
+	}
+}
+
+func TestRefusalPreservesCooldown(t *testing.T) {
+	k := Key{"a", "lead"}
+	for _, tc := range []struct {
+		pressure bool
+		badTick  int
+		why      Reason
+	}{
+		{true, 3, Stale},
+		{true, 5, Missing},
+		{false, 3, Missing},
+	} {
+		var r Replay
+		f := fixtureV1()
+		for i := 0; i < 3; i++ {
+			tick(t, &r, f, i)
+		}
+		if tc.pressure {
+			f.PressureClear = false
+			tick(t, &r, f, 3)
+		}
+		now := time.Unix(100, 0).Add(time.Duration(tc.badTick) * w.Interval)
+		f.Sample.SampledAt = signed.At(now)
+		f.EvidenceAt = now
+		if tc.why == Missing {
+			f.Sample.Free.MemoryBytes = nil
+		}
+		if _, reason := r.Observe(now, f); reason != tc.why {
+			t.Fatal(tc, reason)
+		}
+		for i, want := range []Reason{Cooling, Cooling, Sustaining, Sustaining, Eligible} {
+			if e := tick(t, &r, fixtureV1(), tc.badTick+1+i)[k]; e.Reason != want {
+				t.Fatal(tc, i, e)
 			}
 		}
 	}
@@ -161,6 +245,7 @@ func TestIncompleteFrame(t *testing.T) {
 		func(f *Frame) { f.Sample.Free.MemoryBytes = nil },
 		func(f *Frame) { f.Sample.Free.CPUMillicores = nil },
 		func(f *Frame) { f.Sample.Teams[0].VMs[0].Use.CPUMillicores = nil },
+		func(f *Frame) { f.Sample.Teams[0].VMs[0].Use.CPUMillicores = value(3500) },
 		func(f *Frame) { f.Sample.Teams[0].VMs[1].VMID = "lead" },
 	} {
 		f := fixtureV1()
@@ -184,5 +269,21 @@ func TestRapidSamplesCannotEstablishBacklog(t *testing.T) {
 	f.EvidenceAt = now
 	if _, why := r.Observe(now, f); why != Stale {
 		t.Fatal(why)
+	}
+}
+
+func TestSampleTimestampResolution(t *testing.T) {
+	var r Replay
+	f := fixtureV1()
+	jitter := 10 * time.Millisecond
+	for i, want := range []Reason{Sustaining, Sustaining, Eligible, Eligible} {
+		now := time.Unix(100, 0).Add(time.Duration(i)*w.Interval + jitter)
+		f.Sample.SampledAt = signed.At(now)
+		f.EvidenceAt = f.Sample.SampledAt.Time
+		got, reason := r.Observe(now, f)
+		if reason != Accepted || got[Key{"a", "lead"}].Reason != want {
+			t.Fatal(i, reason, got)
+		}
+		jitter = -jitter
 	}
 }

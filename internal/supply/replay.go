@@ -23,7 +23,8 @@ type Frame struct {
 	Work                  map[Key]Demand
 }
 
-// Standard is total runnable demand, Extra the additional parallel work.
+// Standard is total runnable demand. Extra is parallel work beyond both
+// Standard and measured use.
 // Helpers sharing a VM contribute to that VM's demand only once.
 type Demand struct {
 	Standard, Extra            uint32
@@ -57,6 +58,13 @@ type history struct {
 	active           bool
 }
 
+func (h history) interrupt() history {
+	if h.active {
+		return history{cooldown: 2}
+	}
+	return history{cooldown: h.cooldown}
+}
+
 // Replay is confined to one worker stream. Only the latest VM set survives.
 type Replay struct {
 	worker string
@@ -77,7 +85,9 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 	s := f.Sample
 	at := s.SampledAt.Time
 	refuse := func(reason Reason) (map[Key]Estimate, Reason) {
-		r.prior = nil
+		for k, h := range r.prior {
+			r.prior[k] = h.interrupt()
+		}
 		r.count(reason)
 		return nil, reason
 	}
@@ -85,20 +95,19 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 		s.Machine.CPUMillicores == nil || s.Free.CPUMillicores == nil || s.Free.MemoryBytes == nil || f.CPUFloor == 0 || f.MemoryFloor == 0 {
 		return refuse(Missing)
 	}
-	if at.IsZero() || !at.Equal(f.EvidenceAt) || now.Before(at) || now.Sub(at) > workersample.Interval || at.Sub(r.last) < workersample.Interval {
+	// Sample timestamps are truncated to whole seconds.
+	gap := at.Sub(r.last)
+	if at.IsZero() || !at.Equal(f.EvidenceAt) || now.Before(at) || now.Sub(at) > workersample.Interval || gap < workersample.Interval-time.Second {
 		return refuse(Stale)
 	}
-	if r.worker != s.WorkerID || at.Sub(r.last) > 2*workersample.Interval {
-		r.prior = nil
-	}
-	r.worker, r.last = s.WorkerID, at
 	capacity, free := *s.Machine.CPUMillicores, *s.Free.CPUMillicores
 	if free > capacity || capacity > 1<<32-1 {
 		return refuse(Missing)
 	}
 	out := make(map[Key]Estimate)
 	standard := make(map[Key]uint64)
-	budget := free
+	remaining := capacity
+	var budget uint64
 	for _, team := range s.Teams {
 		for _, vm := range team.VMs {
 			if vm.State == string(workersample.Paused) || vm.State == string(workersample.Stopped) {
@@ -107,16 +116,17 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 			k := Key{team.TeamID, vm.VMID}
 			d, ok := f.Work[k]
 			_, duplicate := out[k]
-			if !ok || duplicate || k.Team == "" || k.VM == "" || vm.State != string(workersample.Awake) || vm.Use.CPUMillicores == nil || *vm.Use.CPUMillicores > capacity {
+			if !ok || duplicate || k.Team == "" || k.VM == "" || vm.State != string(workersample.Awake) || vm.Use.CPUMillicores == nil || *vm.Use.CPUMillicores > remaining {
 				return refuse(Missing)
 			}
 			e := Estimate{Used: *vm.Use.CPUMillicores}
+			remaining -= e.Used
 			if d.Runnable && !d.Waiting {
 				if d.Standard == 0 {
 					return refuse(Missing)
 				}
 				standard[k] = uint64(d.Standard)
-				budget = min(capacity, budget+e.Used)
+				budget += e.Used
 				e.Requested = uint64(d.Extra)
 			}
 			out[k] = e
@@ -125,6 +135,10 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 	if len(out) != len(f.Work) {
 		return refuse(Missing)
 	}
+	// Machine and VM CPU windows can differ. Never count a millicore
+	// as both free and in use, even by an idle or waiting VM.
+	free = min(free, remaining)
+	budget += free
 	spare := free - min(free, f.CPUFloor)
 	fair := split(standard, budget-min(budget, f.CPUFloor))
 	next := make(map[Key]history)
@@ -143,6 +157,11 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 	for k, e := range out {
 		d := f.Work[k]
 		h := r.prior[k]
+		if r.worker != s.WorkerID {
+			h = history{}
+		} else if gap > 2*workersample.Interval {
+			h = history{cooldown: h.cooldown}
+		}
 		switch {
 		case d.Waiting:
 			e.Reason = Wait
@@ -166,11 +185,7 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 			}
 		}
 		if e.Reason != Eligible && e.Reason != Sustaining {
-			if h.active {
-				h.cooldown = 2
-			}
-			h.active = false
-			h.streak = 0
+			h = h.interrupt()
 		}
 		next[k] = h
 		out[k] = e
@@ -186,7 +201,7 @@ func (r *Replay) Observe(now time.Time, f Frame) (map[Key]Estimate, Reason) {
 		}
 		out[k] = e
 	}
-	r.prior = next
+	r.worker, r.last, r.prior = s.WorkerID, at, next
 	for _, e := range out {
 		r.count(e.Reason)
 	}
@@ -219,12 +234,13 @@ func split(want map[Key]uint64, budget uint64) map[Key]uint64 {
 
 func share(ns []uint64, budget uint64) uint64 {
 	sort.Slice(ns, func(i, j int) bool { return ns[i] < ns[j] })
+	var part uint64
 	for i, n := range ns {
-		part := budget / uint64(len(ns)-i)
-		if n >= part {
-			return part
+		part = budget / uint64(len(ns)-i)
+		if n > part {
+			break
 		}
 		budget -= n
 	}
-	return ^uint64(0)
+	return part
 }
