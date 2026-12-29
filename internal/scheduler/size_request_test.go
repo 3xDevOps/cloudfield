@@ -11,7 +11,9 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
 func TestASizeRequestIsAnsweredOnlyByTheMemberItAsks(t *testing.T) {
@@ -405,6 +407,77 @@ func TestSizeNeedsEveryAttachedMember(t *testing.T) {
 	}
 	if op := e.waitSizeOp(t, run); op.State != store.SizeOpDone {
 		t.Fatalf("all allowed: %v", op)
+	}
+}
+
+func TestSizeApprovalsFollowSessionChanges(t *testing.T) {
+	t.Parallel()
+	e, sr, _ := sizeEnv(t, func(c *Config) { c.Store = c.Store.(storetest.Unscoped).DB })
+	ctx := t.Context()
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	member := newSteerer(t, e, "Lin", "", "")
+	if err := e.db.GrantWorkspace(ctx, e.ws.ID, member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	lock := e.sched.lockForShell(run)
+	lock.Lock()
+	set, err := e.sched.loadRunTerminalsLocked(ctx, run)
+	if err == nil {
+		set.ContainerID = cid
+		set.Terminals["build"] = &runTerminal{ID: "build", Incarnation: "build-1", State: runtime.ExecState{Running: true}}
+	}
+	lock.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sched.NoteShellInput(run, "build", member.ID)
+	got, err := e.sched.SetRunSize(ctx, run, "", "mem-4", "build")
+	if err != nil || got.Outcome != SizeAccepted {
+		t.Fatalf("request %v, %v", got, err)
+	}
+	card := func(id domain.MemberID) string {
+		for _, in := range e.sched.PendingInputs(run) {
+			if in.SessionID == domain.SizeSessionID && in.For == id && strings.Contains(in.Body, "Terminal build, running") {
+				return in.ID
+			}
+		}
+		return ""
+	}
+	waitFor(t, "both size cards", func() bool { return card(member.ID) != "" && card(e.member.ID) != "" })
+	ownerCard, otherCard := card(e.member.ID), card(member.ID)
+	if err := e.db.SetRunProtected(ctx, run, true); err != nil {
+		t.Fatal(err)
+	}
+	check := func(both bool) {
+		t.Helper()
+		f, err := e.sched.readSizeFacts(ctx, run, "", "mem-4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(f.asked, e.member.ID) || slices.Contains(f.asked, member.ID) != both {
+			t.Fatalf("asked %v, want both %t", f.asked, both)
+		}
+	}
+	check(false)
+	waitFor(t, "the owner's card alone", func() bool { return card(member.ID) == "" && card(e.member.ID) == ownerCard })
+	if err := e.sched.AnswerSizeRequest(ctx, run, otherCard, member.ID, true); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("answer to an old card: %v", err)
+	}
+	detach := e.sched.AttachMember(run, member.ID, 8080)
+	check(true)
+	detach()
+	if err := e.db.SetRunProtected(ctx, run, false); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := e.db.RevokeWorkspaceGrant(ctx, e.ws.ID, member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	e.allowSize(t, run)
+	if op := e.waitSizeOp(t, run); op.State != store.SizeOpDone {
+		t.Fatalf("after approval: %v", op)
 	}
 }
 

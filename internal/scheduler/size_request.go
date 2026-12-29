@@ -135,6 +135,8 @@ func (s *Scheduler) askSize(ctx context.Context, op *store.SizeOp, card string, 
 		if err := s.HideSizeRequests(ctx, op.RunID); err != nil {
 			return err
 		}
+	} else if err := s.keepSizeRequests(ctx, op.RunID, asked); err != nil {
+		return err
 	}
 	answers, err := s.cfg.Store.SizeConsents(ctx, op.ID)
 	if err != nil {
@@ -222,9 +224,15 @@ func (s *Scheduler) retellSizeDeferrals(ctx context.Context) {
 // HideSizeRequests takes down every request to allow a size change of run:
 // its operation ended, or asks afresh.
 func (s *Scheduler) HideSizeRequests(ctx context.Context, run domain.RunID) error {
+	return s.keepSizeRequests(ctx, run, nil)
+}
+
+func (s *Scheduler) keepSizeRequests(ctx context.Context, run domain.RunID, asked []domain.MemberID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	kept := slices.DeleteFunc(slices.Clone(s.carry[run]), func(c carryInput) bool { return c.input.SessionID == domain.SizeSessionID })
+	kept := slices.DeleteFunc(s.carry[run], func(c carryInput) bool {
+		return c.input.SessionID == domain.SizeSessionID && !slices.Contains(asked, c.input.For)
+	})
 	if len(kept) == len(s.carry[run]) {
 		return nil
 	}

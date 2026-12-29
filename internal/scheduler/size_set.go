@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/control"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -226,6 +227,30 @@ func (s *Scheduler) readSizeFacts(ctx context.Context, run domain.RunID, asker d
 	attachments, connections, tracked, err := s.sizeAttachments(run)
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: read attachments of %s: %w", run, err)
+	}
+	var target permissions.Target
+	for i, a := range attachments {
+		if a.member == row.MemberID || a.ssh || a.forward || a.control {
+			continue
+		}
+		if target.Workspace == "" {
+			ws, err := s.cfg.Store.GetWorkspace(ctx, row.WorkspaceID)
+			if err != nil {
+				return nil, fmt.Errorf("scheduler: read workspace for size of %s: %w", run, err)
+			}
+			target = permissions.RunTarget(row, ws.SteerOthers)
+		}
+		m, err := s.cfg.Store.GetMember(ctx, a.member)
+		if errors.Is(err, store.ErrNotFound) {
+			attachments[i] = sizeAttachment{}
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("scheduler: read member for size of %s: %w", run, err)
+		}
+		if m.Pending || permissions.Check(permissions.Steer, permissions.ActorOf(m), target) != nil {
+			attachments[i] = sizeAttachment{}
+		}
 	}
 	f.tracked = tracked
 	f.stops = sizeStops{connections: connections, containers: row.Permission != domain.PermissionIsolated, cards: cards}
