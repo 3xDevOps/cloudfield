@@ -1,10 +1,12 @@
 package native
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
@@ -126,19 +129,55 @@ func Capture(home *os.Root, s Scope) (Frozen, artifact.Digest, error) {
 	return Frozen{record, objects}, sha256.Sum256(record), nil
 }
 
-// Restore requires the scope and digest from trusted controller state and a fresh private home.
-// ACP history is referenced independently and never written into the native home.
-func (f Frozen) Restore(home *os.Root, want Scope, pin artifact.Digest) error {
-	if !want.supported() || sha256.Sum256(f.Record) != pin {
+// Verify checks the stored objects and the independent controller log against
+// a trusted frozen generation. Pass the sealed log at that generation, never
+// a live tail. A native-only session with no history reference takes nil.
+func (f Frozen) Verify(want Scope, pin artifact.Digest, history io.Reader) error {
+	if _, _, err := f.verifiedFiles(want, pin); err != nil {
+		return err
+	}
+	if want.ACPHistory == (artifact.Digest{}) {
+		if history != nil {
+			return errManifest
+		}
+		return nil
+	}
+	if history == nil {
 		return errManifest
+	}
+	h := sha256.New()
+	r := bufio.NewReaderSize(io.TeeReader(history, h), acphost.MaxItemBytes+1)
+	var seq int64
+	for {
+		line, err := r.ReadSlice('\n')
+		if err == io.EOF {
+			if len(line) != 0 || seq == 0 || !bytes.Equal(h.Sum(nil), want.ACPHistory[:]) {
+				return errManifest
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var item acphost.Item
+		if json.Unmarshal(line, &item) != nil || item.Seq != seq+1 || item.Kind == "" {
+			return errManifest
+		}
+		seq = item.Seq
+	}
+}
+
+func (f Frozen) verifiedFiles(want Scope, pin artifact.Digest) (ClaudeHistory, File, error) {
+	if !want.supported() || sha256.Sum256(f.Record) != pin {
+		return nil, File{}, errManifest
 	}
 	var m Manifest
 	if json.Unmarshal(f.Record, &m) != nil || m.Version != 1 || m.Scope != want || len(m.Files) == 0 || len(m.Files) > 1024 || want.Adapter != "claude" && len(m.Files) != 1 {
-		return errManifest
+		return nil, File{}, errManifest
 	}
 	canonical, err := json.Marshal(m)
 	if err != nil || !bytes.Equal(canonical, f.Record) {
-		return errManifest
+		return nil, File{}, errManifest
 	}
 	files := ClaudeHistory{}
 	used := map[artifact.Digest]bool{}
@@ -146,16 +185,25 @@ func (f Frozen) Restore(home *os.Root, want Scope, pin artifact.Digest) error {
 	for _, file := range m.Files {
 		data, ok := f.Objects[file.Digest]
 		if !ok || file.Path <= prev || int64(len(data)) != file.Size || sha256.Sum256(data) != file.Digest {
-			return errManifest
+			return nil, File{}, errManifest
 		}
 		files[file.Path] = data
 		used[file.Digest] = true
 		prev = file.Path
 	}
 	if len(used) != len(f.Objects) {
-		return errManifest
+		return nil, File{}, errManifest
 	}
-	file := m.Files[0]
+	return files, m.Files[0], nil
+}
+
+// Restore requires the scope and digest from trusted controller state and a fresh private home.
+// ACP history is referenced independently and never written into the native home.
+func (f Frozen) Restore(home *os.Root, want Scope, pin artifact.Digest) error {
+	files, file, err := f.verifiedFiles(want, pin)
+	if err != nil {
+		return err
+	}
 	switch want.Adapter {
 	case "claude":
 		return files.RestoreClaude(home, want.NativeID, want.CWD, files.Digest())
