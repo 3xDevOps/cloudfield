@@ -62,8 +62,8 @@ type Stored struct {
 // A release that keeps no operation yet goes on only where the session's
 // newest kept point is of this generation and of r.Wake, the wake its
 // worker held when that point was read. It is read with the session held,
-// before the worker is reached. A kept operation is sent again without
-// it: its own wake is the one that counts.
+// before the worker is reached. A retry checks both committed
+// references and their bytes again before sending the kept operation.
 //
 // A non-nil error means the sandbox may still be on the worker. The same
 // call again, with the same ID and At, stores nothing twice. Once the
@@ -145,13 +145,14 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	}
 	return r.Kept.Deliver(ctx, workerrelease.Operation{
 		ID: r.ID, Epoch: s.Epoch, Wake: inventory.Wake, InventoryDigest: bound, Request: request,
-	}, inventory, r.Send)
+	}, inventory, r.sendVerified)
 }
 
 // Resume goes on with the release kept under r.ID, where one is kept, and
 // reads nothing of the sandbox: its worker may have removed it and may
 // keep no record of its create, so r.Admitted is not read and s is made
-// from what the controller stored alone. It answers false, with nothing
+// from what the controller stored alone. DB and Objects are required to
+// check a kept operation. It answers false, with nothing
 // sent, where no operation is kept under the ID. The session is held
 // throughout.
 func (p Points) Resume(ctx context.Context, s Session, r Stored) (workerrelease.Confirmation, bool, error) {
@@ -189,12 +190,17 @@ func (r Stored) resume(ctx context.Context, s Session) (workerrelease.Confirmati
 		if !mine(op) {
 			return workerrelease.Confirmation{}, other
 		}
-		return r.Send(sendCtx, op)
+		return r.sendVerified(sendCtx, op)
 	})
 	switch {
 	case err == nil && !mine(kept):
 		return none, true, other
 	case err == nil:
+		if !asked {
+			if err := workercapture.VerifyStored(ctx, r.DB, r.Objects, kept); err != nil {
+				return none, true, err
+			}
+		}
 		return confirmation, true, nil
 	// Only an ID that keeps no operation is answered as not kept: an
 	// error of the link, whatever it wraps, is the kept operation's.
@@ -202,4 +208,11 @@ func (r Stored) resume(ctx context.Context, s Session) (workerrelease.Confirmati
 		return none, true, err
 	}
 	return none, false, nil
+}
+
+func (r Stored) sendVerified(ctx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+	if err := workercapture.VerifyStored(ctx, r.DB, r.Objects, op); err != nil {
+		return workerrelease.Confirmation{}, err
+	}
+	return r.Send(ctx, op)
 }

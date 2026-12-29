@@ -76,7 +76,7 @@ func Capture(ctx context.Context, db *store.DB, objects *artifact.Folder, admitt
 		err = errors.New("no database or no artifact folder")
 	}
 	if err == nil {
-		err = current(ctx, db, st)
+		err = current(ctx, db, run, st.Worker, st.Generation)
 	}
 	var receipts []artifact.Receipt
 	if err == nil {
@@ -84,7 +84,7 @@ func Capture(ctx context.Context, db *store.DB, objects *artifact.Folder, admitt
 		receipts, err = save(ctx, db, objects, c, snapshot, images)
 	}
 	if err == nil {
-		err = current(ctx, db, st)
+		err = current(ctx, db, run, st.Worker, st.Generation)
 	}
 	if err == nil {
 		err = artifact.VerifyDelete(run, st.Generation, inv.Wake, inv.Disk, inv.Checkouts, receipts)
@@ -127,14 +127,14 @@ func bound(a Admitted, s Snapshot, images Images) error {
 
 // current refuses unless db holds the statement's session with its
 // sandbox on the statement's worker, at the statement's generation.
-func current(ctx context.Context, db *store.DB, st placementv1.Statement) error {
-	r, err := db.GetRun(ctx, domain.RunID(st.Session))
+func current(ctx context.Context, db *store.DB, run domain.RunID, worker string, generation int64) error {
+	r, err := db.GetRun(ctx, run)
 	switch {
 	case err != nil:
 		return fmt.Errorf("read the session: %w", err)
-	case r.Machine != st.Worker:
+	case r.Machine != worker:
 		return errors.New("the session's sandbox is not on the statement's worker")
-	case r.VMGeneration != st.Generation:
+	case r.VMGeneration != generation:
 		return errors.New("the session's sandbox is of another generation")
 	case len(r.Extras) != 0:
 		return errors.New("the session has more than its own checkout")
@@ -185,4 +185,56 @@ func save(ctx context.Context, db *store.DB, objects *artifact.Folder, c artifac
 		},
 		park,
 	}, nil
+}
+
+// VerifyStored checks the kept operation against the current recovery
+// references while the caller excludes changes to the session.
+func VerifyStored(ctx context.Context, db *store.DB, objects *artifact.Folder, op workerrelease.Operation) error {
+	q := op.Request
+	if db == nil || objects == nil {
+		return errors.New("workercapture: missing recovery storage")
+	}
+	points, err := db.StatePoints(ctx, q.Run)
+	if err != nil {
+		return err
+	}
+	parks, err := db.SelectedParks(ctx, q.Run)
+	if err != nil {
+		return err
+	}
+	park, ok := parks[q.Run]
+	if len(points) == 0 || !ok || len(parks) != 1 || park.Live || park.Capture != points[0].Capture {
+		return errors.New("workercapture: missing or inconsistent recovery references")
+	}
+	head := points[0]
+	inv := workerrelease.Inventory{Worker: q.Worker, Booted: true, Stopped: true, Wake: head.Wake, Disk: head.Disk, Checkouts: []domain.RunID{q.Run}}
+	if err := workerrelease.VerifyInventory(op, inv); err != nil {
+		return err
+	}
+	for _, receipt := range q.Receipts {
+		point := head
+		switch receipt.Kind {
+		case "park":
+			point = park.Point
+		case "state":
+		default:
+			return errors.New("workercapture: expected a stored checkout image")
+		}
+		if receipt.Manifest != point.Manifest || receipt.Size != point.Size || !receipt.At.Equal(point.At) || receipt.Clean != point.Clean ||
+			receipt.Generation != point.Generation || receipt.Wake != point.Wake {
+			return errors.New("workercapture: receipt differs from committed recovery point")
+		}
+	}
+	if err := objects.CheckState(ctx, head); err != nil {
+		return fmt.Errorf("workercapture: read state: %w", err)
+	}
+	// ExportPark verifies the whole disk before returning its stream.
+	stream, err := objects.ExportPark(ctx, park)
+	if err != nil {
+		return fmt.Errorf("workercapture: read checkout: %w", err)
+	}
+	if err := stream.Close(); err != nil {
+		return err
+	}
+	return current(ctx, db, q.Run, q.Worker, q.Generation)
 }
