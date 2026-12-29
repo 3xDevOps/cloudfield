@@ -504,6 +504,62 @@ func TestHeldStatusPrecedesTheFinalDrainCheck(t *testing.T) {
 	}
 }
 
+func TestServeCountsHeldSnapshotTimeTowardTheNextReport(t *testing.T) {
+	shortIntervals(t)
+	const interval = 2 * time.Second
+	reportInterval = interval
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	shown, _ := heldCertificate(t)
+	s := newHeldService(t, func(n int) (int, string) {
+		if n == 1 {
+			time.Sleep(interval)
+		}
+		return heldAccepts(n % 2)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	f.mu.Lock()
+	f.answer = func(r fleet.Report) (int, any) {
+		if r.Seq == 3 {
+			cancel()
+		}
+		return http.StatusOK, fleet.ReportReply{}
+	}
+	f.mu.Unlock()
+	var firstDone time.Time
+	err := Serve(ctx, dir, Options{
+		Machine:  testMachine(t, dir, time.Millisecond),
+		VMs:      func(context.Context) (int, error) { return 0, nil },
+		Released: func() error { return nil },
+		Capacity: func() (int, uint64, uint64) { return 1, 1, 1 },
+		ReportHeld: func(ctx context.Context, worker HeldWorker) error {
+			if !firstDone.IsZero() {
+				if gap := time.Since(firstDone); gap >= interval {
+					t.Errorf("next observation started %v after a full interval spent posting", gap)
+				}
+			}
+			if err := s.HeldSnapshotAs(ctx, shown, worker, captures(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if firstDone.IsZero() {
+				firstDone = time.Now()
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports, calls := f.seen(), s.seen()
+	if len(reports) != 3 || len(calls) != 4 || calls[1].path != HeldSnapshotPath || calls[3].path != HeldSnapshotPath {
+		t.Fatalf("got %d reports and %d held requests, want three reports and two challenge/snapshot pairs", len(reports), len(calls))
+	}
+	if reports[1].IssuedAt.Before(firstDone.Truncate(time.Second)) || reports[2].AckSeq != reports[1].Seq {
+		t.Fatal("expected a fresh report after the slow snapshot and its acknowledgement in the next report")
+	}
+}
+
 func TestReportIntervalWithSlowHeldStatus(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var w worker
