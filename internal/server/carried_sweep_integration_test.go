@@ -116,7 +116,7 @@ var sweepParams = map[string]any{
 	protocol.MethodFilesTree:                protocol.FilesTreeParams{},
 	protocol.MethodFilesUpload:              protocol.FilesUploadParams{Path: "zebu.bin", Content: []byte("zebu")},
 	protocol.MethodFilesWrite:               protocol.FilesWriteParams{Path: "zebu.txt", Content: "zebu"},
-	protocol.MethodGitHubOAuthCancel:        protocol.GitHubOAuthCancelParams{},
+	protocol.MethodGitHubOAuthCancel:        protocol.GitHubOAuthCancelParams{SessionID: "sweep-attempt"},
 	protocol.MethodGitHubOAuthStatus:        protocol.GitHubOAuthStatusParams{},
 	protocol.MethodGrantGet:                 protocol.GrantWorkspaceParams{},
 	protocol.MethodHomeDownload:             sweepIDs{},
