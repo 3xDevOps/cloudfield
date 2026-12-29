@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck/checktest"
+	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
@@ -344,6 +345,10 @@ func TestAFinishCutBeforeTheRecordEndsIsFinishedAfterAnotherStart(t *testing.T) 
 	if !slices.Equal(l.w.HeldRetirements(), []teamkey.Key{heldTeam}) {
 		t.Fatal("a finish whose end was not stored left the order unbound")
 	}
+	beforeRetry, err := l.w.CaptureInventory(0, l.now)
+	if err != nil || beforeRetry.Cursor != 0 || len(beforeRetry.Snapshot.Events) != 0 || len(beforeRetry.Snapshot.Holdings) != 4 {
+		t.Fatalf("inventory before retry: %+v, %v", beforeRetry, err)
+	}
 	l.start()
 	if _, err = l.finish(heldTeam); err != nil {
 		t.Fatalf("the finish after another start: %v", err)
@@ -353,5 +358,16 @@ func TestAFinishCutBeforeTheRecordEndsIsFinishedAfterAnotherStart(t *testing.T) 
 	}
 	if state := l.state(); len(state.Retiring) != 0 || recorded(state.VMs, heldTeam, "run-1") || !recorded(state.Ended, heldTeam, "run-1") {
 		t.Errorf("after the finish: bound %+v, records %+v", state.Retiring, state.VMs)
+	}
+	l.start()
+	if _, err = l.finish(heldTeam); !errors.Is(err, ErrNotBegun) || len(l.finished) != 2 {
+		t.Fatalf("repeat finish: %v, asked %d times", err, len(l.finished))
+	}
+	after, err := l.w.CaptureInventory(0, l.now)
+	if err != nil || after.Cursor != 1 || len(after.Snapshot.Events) != 1 || len(after.Snapshot.Holdings) != 3 {
+		t.Fatalf("inventory after restart: %+v, %v", after, err)
+	}
+	if e := after.Snapshot.Events[0]; e.Type != inventoryv1.EventEnd || e.Team != heldTeam || e.Session != "run-1" || e.Generation != 2 || e.Epoch != 1 {
+		t.Errorf("end event: %+v", e)
 	}
 }
