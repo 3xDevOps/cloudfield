@@ -630,10 +630,9 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			digest := orderDigest(token)
 			if have, ok := j.Orders[e.id]; ok {
 				e.bindingErr = checkBinding(e.id, have, digest)
-			}
-			if have, ok := seen[e.id]; ok && e.bindingErr == nil {
-				e.bindingErr = checkBinding(e.id, have, digest)
-			} else if !ok {
+			} else if prior, known := seen[e.id]; known {
+				e.bindingErr = checkBinding(e.id, prior, digest)
+			} else {
 				seen[e.id] = digest
 			}
 			keep(e.bindingErr)

@@ -469,4 +469,13 @@ func TestTeamOrderBatchAudit(t *testing.T) {
 	if got := log.uses(t, true); !slices.Equal(got, []string{retireWaiting, retireRebound}) {
 		t.Fatalf("outcomes: %q", got)
 	}
+	if err := takeOrder(w, reply.Orders[1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.apply(t.Context(), reply, time.Now()); err == nil || len(retire.calls) != 1 {
+		t.Fatalf("repeated batch: %d calls, result %v", len(retire.calls), err)
+	}
+	if got := log.uses(t, true); len(got) != 5 || !slices.Equal(got[3:], []string{retireRebound, retireWaiting}) {
+		t.Fatalf("outcomes after binding: %q", got)
+	}
 }
