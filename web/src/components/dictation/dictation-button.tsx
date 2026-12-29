@@ -291,8 +291,13 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
     const now = offers(state.info, identity, state.capabilities, currentRead(state))
     if (pin.target === 'local' && state.info && (state.info.member?.id !== pin.member ||
         state.info.dictation_server_id !== pin.server)) {
-      putLive(null)
-      endRecording()
+      // Session and Assistant local previews live in the draft. Restore only
+      // our range while the original member still owns the field.
+      if (!taskField && state.info.member?.id === pin.member) interrupt(uncertain, '')
+      else {
+        putLive(null)
+        endRecording()
+      }
       return false
     }
     const refreshing = pin.target === 'local' && capture.current && (!state.info || !state.capabilities)

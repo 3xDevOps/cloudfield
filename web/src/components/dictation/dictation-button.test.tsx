@@ -827,6 +827,40 @@ describe('DictationButton with live text', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each([
+    [undefined, 'one', 'opening'],
+    ['one', undefined, 'recording'],
+    ['one', 'two', 'recording'],
+    ['one', 'two', 'replacement'],
+  ] as const)('checks the local preview from %s to %s during %s', async (from, to, phase) => {
+    const identityKey = useStore.getState().identityKey
+    const info = { ...serverInfo, member: alice, features: ['dictation', 'dictation.live'] }
+    useStore.setState({ identityKey: 'local-preview', info: { ...info, dictation_server_id: from } })
+    stream.mockImplementation(words)
+    const box = mount()
+    try {
+      if (phase === 'opening') {
+        box.setSelectionRange(4, 7)
+        fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+        await waitFor(() => expect(box.value).toBe('fix Listening… bug'))
+      } else await record(box, 7)
+      if (phase === 'replacement') act(() => useStore.getState().setAssistantDraft('another draft'))
+      const calls = stream.mock.calls.length
+      act(() => useStore.setState({ info: { ...info, dictation_server_id: to } }))
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      const expected = phase === 'replacement' ? 'another draft' : 'fix the bug'
+      expect(box.value).toBe(expected)
+      expect(useStore.getState().assistantDraft).toBe(expected)
+      if (phase !== 'replacement') await waitFor(() => expect([box.selectionStart, box.selectionEnd]).toEqual([4, 7]))
+      expect(track.stop).toHaveBeenCalledOnce()
+      expect(stream).toHaveBeenCalledTimes(calls)
+      expect(api.dictationTranscribe).not.toHaveBeenCalled()
+    } finally {
+      cleanup()
+      useStore.setState({ identityKey })
+    }
+  })
+
   it('restores the assistant draft on leaving local live dictation', async () => {
     stream.mockImplementation(words)
     const box = mount()
