@@ -548,8 +548,19 @@ func TestOnlyAnExplicitLoginOverridesThePlanLimit(t *testing.T) {
 	if _, perr := e.srv.Local(e.member.ID).Call(domain.WithVia(t.Context(), "app"), protocol.MethodRunLaunch, params); perr != nil {
 		t.Fatal(perr)
 	}
-	if got = e.runs.LaunchOptions(); len(got) != 4 || got[3].NamedLogin {
-		t.Fatal("a relayed request overrode the owner's limit")
+	if got = e.runs.LaunchOptions(); len(got) != 4 || got[3].NamedLogin || got[3].LoginOwner {
+		t.Fatal("a relayed request got the owner's login controls")
+	}
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID})
+	params, err = json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.dispatch(ctx, e.member.ID, protocol.MethodRunLaunch, params); perr != nil {
+		t.Fatal(perr)
+	}
+	if got = e.runs.LaunchOptions(); len(got) != 5 || !got[4].LoginOwner || got[4].NamedLogin {
+		t.Fatal("tailnet owner should see the refusal without overriding it")
 	}
 }
 

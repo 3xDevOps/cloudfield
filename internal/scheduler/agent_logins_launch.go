@@ -485,7 +485,7 @@ func (e *LoginPlanLimitError) Error() string {
 
 // Check the chosen login after selection. Refusing a login here cannot
 // move the session to another one.
-func (s *Scheduler) checkClaudePlanLimit(ctx context.Context, workspace domain.WorkspaceID, login domain.Account, profile harness.Profile, mode domain.LaunchMode) error {
+func (s *Scheduler) checkClaudePlanLimit(ctx context.Context, workspace domain.WorkspaceID, login domain.Account, profile harness.Profile, mode domain.LaunchMode, owner bool) error {
 	services := s.subscriptionServices()
 	if services == nil || services.Usage == nil {
 		return nil
@@ -504,7 +504,7 @@ func (s *Scheduler) checkClaudePlanLimit(ctx context.Context, workspace domain.W
 		}
 	}
 	// Schedule and subsession failures can reach other people or agents.
-	if !domain.InPersonFrom(ctx) {
+	if !owner && !domain.InPersonFrom(ctx) {
 		return &LoginPlanLimitError{}
 	}
 	name := string(domain.DefaultLogin)

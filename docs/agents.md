@@ -877,8 +877,14 @@ are on.
 Claude subscription login. Turn it off to stop an automatic launch on
 that login when the server's last valid reading shows at least 95% of
 the 5-hour or weekly allowance used. Cloudfield does not try another
-login. Without a current reading, the session can still start. Running
-sessions keep going. Both can spend credits.
+login. Running sessions keep going and can spend credits.
+
+The switch stays off across restarts. The usage reading does not.
+After a server restart or when Claude refreshes its sign-in, Cloudfield
+needs a new reading. An expired sign-in or a failed usage check can
+also leave Cloudfield without one. Until it gets a current reading,
+automatic starts can still spend credits. Check **Agents** for usage
+before relying on the pause.
 
 To start one session anyway, choose the login by name under
 **New session → Login** or name it on the command line. For example,

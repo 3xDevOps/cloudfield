@@ -409,8 +409,10 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
           <div className="mt-1.5 flex flex-col gap-2 border-t border-seam pt-2 text-ui-sm text-text">
             {limitSwitch}
             <p>This does not turn usage credits on or off. Running sessions keep going and may spend credits.</p>
-            {(usage?.provider?.status !== 'ok' || !windows.some((window) => window.id === 'five_hour' || window.id === 'seven_day')) && (
+            {(usage?.provider?.status !== 'ok' || !windows.some((window) => window.id === 'five_hour' || window.id === 'seven_day')) ? (
               <p className="text-state-warning">Without current usage, Cloudfield cannot tell whether this login is at its limit. New sessions can still start and may spend credits.</p>
+            ) : !login.use_at_limit && (
+              <p>After a server restart or a login refresh, automatic starts can spend credits until Cloudfield reads usage again.</p>
             )}
             {!login.use_at_limit && (
               <>

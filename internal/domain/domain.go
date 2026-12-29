@@ -558,6 +558,9 @@ type LaunchOptions struct {
 	// NamedLogin distinguishes a one-session choice, including "default",
 	// from a login selected automatically or inherited from a parent.
 	NamedLogin bool
+	// LoginOwner may see the usage behind a refusal, even over a direct
+	// tailnet SSH connection with no registered device.
+	LoginOwner bool
 	Fallback   AccountFallback
 	// Admitted is called once the run's row is durable and a Kill of the run
 	// stops its provisioning, before any provisioning work. A launcher that

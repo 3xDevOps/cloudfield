@@ -380,7 +380,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	var ask domain.StartAsk
 	if sp == nil {
 		if harness == "claude" && !opts.NamedLogin && !perUse {
-			if err = s.checkClaudePlanLimit(ctx, workspace, domain.Account{Member: account, Login: opts.AccountLogin}, profile, mode); err != nil {
+			if err = s.checkClaudePlanLimit(ctx, workspace, domain.Account{Member: account, Login: opts.AccountLogin}, profile, mode, opts.LoginOwner); err != nil {
 				return nil, err
 			}
 		}

@@ -575,6 +575,8 @@ describe('Claude Code logins', () => {
       expect(claudeRow().textContent).toContain('Automatic starts paused')
       expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toHaveProperty('disabled', false)
       expect(row.textContent).toContain('Automatic starts paused')
+      expect(row.textContent).toContain('After a server restart or a login refresh')
+      expect(row.textContent).toContain('until Cloudfield reads usage again')
       expect(row.textContent).toContain('Running sessions keep going and may spend credits.')
       expect(row.textContent).toContain('cloudfield session "<task>" --agent claude --login default')
       view.unmount()

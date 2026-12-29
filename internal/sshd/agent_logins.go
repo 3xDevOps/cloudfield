@@ -572,7 +572,7 @@ func (s *Server) agentLoginUseAtLimit(ctx context.Context, member domain.MemberI
 		return nil, perr
 	}
 	if !signInsInPerson(ctx) {
-		return nil, denied(method + ": only you can change this setting from the Cloudfield dashboard or CLI")
+		return nil, denied(method + ": only you can change this setting in the Cloudfield dashboard")
 	}
 	p, perr := decodeLaunchParams[protocol.AgentLoginUseAtLimitParams](raw)
 	if perr != nil {
