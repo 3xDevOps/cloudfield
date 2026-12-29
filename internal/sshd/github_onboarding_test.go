@@ -113,9 +113,10 @@ func (f *githubRepositoryFixture) setup(c *Config, mirrorConfig *mirrorservice.C
 }
 
 type githubOAuthFixture struct {
-	mu       sync.Mutex
-	members  []domain.MemberID
-	sessions []string
+	mu             sync.Mutex
+	members        []domain.MemberID
+	sessions       []string
+	onReadOrCancel func()
 }
 
 func (f *githubOAuthFixture) StartGitHubOAuth(_ context.Context, member domain.MemberID) (protocol.GitHubOAuthResult, error) {
@@ -126,6 +127,9 @@ func (f *githubOAuthFixture) StartGitHubOAuth(_ context.Context, member domain.M
 }
 
 func (f *githubOAuthFixture) GitHubOAuthStatus(_ context.Context, member domain.MemberID, session string) (protocol.GitHubOAuthResult, error) {
+	if f.onReadOrCancel != nil {
+		f.onReadOrCancel()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.members = append(f.members, member)
@@ -134,6 +138,9 @@ func (f *githubOAuthFixture) GitHubOAuthStatus(_ context.Context, member domain.
 }
 
 func (f *githubOAuthFixture) CancelGitHubOAuth(_ context.Context, member domain.MemberID, session string) (protocol.GitHubOAuthResult, error) {
+	if f.onReadOrCancel != nil {
+		f.onReadOrCancel()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.members = append(f.members, member)
@@ -200,6 +207,45 @@ func TestGitHubOnboardingUsesTransportActorAcrossGateways(t *testing.T) {
 				t.Fatalf("provider caller = %v pages=%v", provider.members, provider.pages)
 			}
 		})
+	}
+}
+
+func TestGitHubOnboardingRevocationDuringStatusOrCancel(t *testing.T) {
+	for _, method := range []string{protocol.MethodGitHubOAuthStatus, protocol.MethodGitHubOAuthCancel} {
+		t.Run(method, func(t *testing.T) {
+			oauth := &githubOAuthFixture{}
+			e := newTestEnv(t, func(c *Config) { c.Services.GitHubOAuth = oauth })
+			_, member := addMember(t, e, "Caller", domain.RoleCollaborator, false)
+			oauth.onReadOrCancel = func() {
+				if !e.srv.authorizationMu.TryLock() {
+					t.Fatal("waiting on GitHub blocked role changes")
+				}
+				defer e.srv.authorizationMu.Unlock()
+				if _, err := e.db.SetMemberRole(t.Context(), member.ID, domain.RoleViewer, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, perr := e.srv.Local(member.ID).Call(t.Context(), method, json.RawMessage(`{"session_id":"attempt-1"}`)); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Fatalf("returned GitHub status after revocation: %v", perr)
+			}
+		})
+	}
+}
+
+func TestGitHubOnboardingScopedSessions(t *testing.T) {
+	e := newTestEnv(t, func(c *Config) {
+		c.ScopedSessions = true
+		c.Services.GitHubOAuth = &githubOAuthFixture{}
+	})
+	var info protocol.ServerInfoResult
+	if err := controlClient(t, e).Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil || slices.Contains(info.Features, protocol.FeatureGitHubPersonalOAuth) {
+		t.Fatalf("scoped sessions advertised personal GitHub setup: %v, %v", info.Features, err)
+	}
+	_, member := addMember(t, e, "Caller", domain.RoleCollaborator, false)
+	for _, id := range []domain.MemberID{member.ID, e.member.ID} {
+		if _, perr := e.srv.Local(id).Call(t.Context(), protocol.MethodGitHubOAuthStart, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Fatalf("scoped OAuth start for %s: %v", id, perr)
+		}
 	}
 }
 

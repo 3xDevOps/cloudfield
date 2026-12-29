@@ -114,7 +114,16 @@ func (s *Scheduler) ConnectGitHub(ctx context.Context, member domain.MemberID) (
 	lock.Lock()
 	defer lock.Unlock()
 
-	return s.connectGitHubLocked(ctx, member)
+	conn, err := s.connectGitHubLocked(ctx, member)
+	if err == nil {
+		// A direct CLI connection can repair a failed browser setup.
+		s.githubOAuthMu.Lock()
+		if a := s.githubOAuth[member]; a != nil && a.finished && a.stopErr == nil && a.result.Login == conn.Login && a.result.State != "connected" {
+			delete(s.githubOAuth, member)
+		}
+		s.githubOAuthMu.Unlock()
+	}
+	return conn, err
 }
 
 // connectGitHubLocked requires terminalLock; OAuth uses it after proving that

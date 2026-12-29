@@ -150,7 +150,10 @@ the Environment and shows a one-time code. Choose **Copy code and open GitHub**,
 check the account and approve GitHub CLI. Cloudfield sets up Git and signing.
 Admins can then select **Add GitHub repository** to browse private repositories.
 
-**Cancel connection** skips GitHub access without signing you out of Cloudfield.
+Before approving, choose **Continue without GitHub** to skip setup. This does
+not [revoke access](security.md#github-credentials-and-signing-keys) you already approved.
+[Scoped sessions](scoped-sessions.md#github-access) use repository-specific
+access instead and skip personal setup.
 To connect later, use **Onboarding → Agent → GitHub → Connect GitHub**. Admins
 can also use **Settings → GitHub**. **Check connection** only reads the state.
 

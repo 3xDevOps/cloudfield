@@ -461,11 +461,11 @@ func linkKey(cfg cli.Config) string {
 	return strings.Join([]string{cfg.Addr, cfg.User, cfg.EdgeURL, cfg.ServerID}, "|")
 }
 
-// checkBinding refuses a call carrying a passphrase or API key unless its
+// checkBinding refuses a sign-in or a call carrying a secret unless its
 // gateway_link names the link of the connection it would go out on: a relink
 // after the dialog opened could otherwise send it to another server.
 func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
-	if strings.HasPrefix(method, "connection.") {
+	if strings.HasPrefix(method, "connection.") || strings.HasPrefix(method, "github.oauth.") {
 		var p struct {
 			GatewayLink string `json:"gateway_link"`
 		}

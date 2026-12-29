@@ -169,12 +169,6 @@ export function RepositoryStep({
           {error}
         </Callout>
       )}
-      {afterSignIn && supportsGitHubOAuth(caps) && (
-        <div className="flex min-w-0 flex-col gap-2 rounded-card bg-canvas p-3.5 shadow-card">
-          <h3 className="text-title text-text">GitHub access</h3>
-          <GitHubConnection client={client} afterSignIn />
-        </div>
-      )}
       {workspaces && workspaces.length > 0 && (
         <section aria-labelledby="repository-workspaces" className="flex min-w-0 flex-col gap-3">
           <h3 id="repository-workspaces" className="flex items-baseline gap-2 text-title text-text">
@@ -207,7 +201,13 @@ export function RepositoryStep({
           Only an admin can add a repository to this server. You can set up an agent in the meantime.
         </Callout>
       )}
-      <WorkspaceCreate client={client} onCreated={choose} onRefresh={() => void refetch()} />
+      <WorkspaceCreate client={client} onCreated={choose} onRefresh={() => void refetch()}>
+        {afterSignIn && supportsGitHubOAuth(caps) && (
+          <div className="min-w-0 rounded-card bg-canvas p-3.5 shadow-card">
+            <GitHubConnection client={client} afterSignIn />
+          </div>
+        )}
+      </WorkspaceCreate>
       {identity}
     </Step>
   )

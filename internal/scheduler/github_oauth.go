@@ -172,10 +172,10 @@ func (s *Scheduler) GitHubOAuthStatus(ctx context.Context, member domain.MemberI
 	}
 	result.State, result.Login = "connected", entry.Login
 	s.githubOAuthMu.Lock()
-	if a != nil && a.finished && a.result.Login == entry.Login && a.terminal == sup {
+	if a != nil && a.finished && a.result.Login == entry.Login {
 		if a.result.State != "connected" {
 			result = a.result
-		} else {
+		} else if a.terminal == sup {
 			result.Connection = a.result.Connection
 		}
 	}

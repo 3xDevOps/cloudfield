@@ -253,17 +253,69 @@ describe('the servers an account reaches', () => {
     expect(client.githubOAuthStart).not.toHaveBeenCalled()
     useStore.setState({
       info: { ...serverInfo, features: ['github-personal-oauth'], member: { ...serverInfo.member, id: linkResult.member.id, role } },
-      linkStatus: { ...unlinked, server_configured: true, edge_url: edge, server_id: serverID },
+      linkStatus: { ...unlinked, server_configured: true, edge_url: edge, server_id: serverID, link_key: 'linked-server' },
       onboardingWorkspace: '',
     })
     const wizard = render(<OnboardingRoute params={{}} client={client} />)
     await screen.findByText('ABCD-EFGH')
     expect(screen.getByText(/You signed in to Cloudfield as @octocat/)).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel connection' }))
-    await screen.findByText('GitHub connection cancelled.')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without GitHub' }))
+    await vi.waitFor(() => expect(screen.queryByRole('region', { name: 'GitHub connection' })).toBeNull())
+    expect(client.githubOAuthCancel).toHaveBeenCalledWith('oauth_test', 'linked-server')
     wizard.unmount()
     render(<OnboardingRoute params={{}} client={client} />)
+    expect(screen.queryByRole('region', { name: 'GitHub connection' })).toBeNull()
+    expect(client.githubOAuthStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('honors a skip that completes while the repository picker is open', async () => {
+    seed({ ...unlinked, server_configured: true, edge_url: edge, server_id: serverID })
+    useStore.setState({
+      info: { ...serverInfo, features: ['github-personal-oauth'] },
+      githubSetup: { edge, server: serverID, member: serverInfo.member.id, epoch: 0, checked: false },
+      onboardingStep: 'Repository', onboardingWorkspace: '',
+    })
+    const cancel = Promise.withResolvers<{ state: 'cancelled' }>()
+    const client = fakeApi({ githubOAuthCancel: vi.fn(() => cancel.promise) })
+    render(<OnboardingRoute params={{}} client={client} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue without GitHub' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add GitHub repository' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    cancel.resolve({ state: 'cancelled' })
+    await dialog.findByText('GitHub is not connected.')
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('region', { name: 'GitHub connection' })).toBeNull()
+  })
+
+  it('keeps manual checks read-only after a failed first probe and refreshes after a dialog login', async () => {
+    seed({ ...unlinked, server_configured: true, edge_url: edge, server_id: serverID })
+    useStore.setState({
+      info: { ...serverInfo, features: ['github-personal-oauth'] },
+      githubSetup: { edge, server: serverID, member: serverInfo.member.id, epoch: 0, checked: false },
+      onboardingStep: 'Repository', onboardingWorkspace: '',
+    })
+    let login = ''
+    const client = fakeApi({
+      githubOAuthStatus: vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementation(async () => login ? { state: 'connected', login } : { state: 'disconnected' }),
+      githubOAuthStart: vi.fn(async () => {
+        login = 'octocat'
+        return { state: 'connected' as const, login }
+      }),
+    })
+    render(<OnboardingRoute params={{}} client={client} />)
+    await screen.findByText('offline')
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection' }))
     await screen.findByText('GitHub is not connected.')
+    expect(client.githubOAuthStart).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Add GitHub repository' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await dialog.findByText('GitHub is not connected.')
+    fireEvent.click(dialog.getByRole('button', { name: 'Connect GitHub' }))
+    await dialog.findByText('Connected as octocat')
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await screen.findByText('Connected as octocat')
     expect(client.githubOAuthStart).toHaveBeenCalledTimes(1)
   })
 

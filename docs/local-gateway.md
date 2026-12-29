@@ -2489,6 +2489,12 @@ creating workspaces and changing mirrors still require admin access.
 
 Check `server.info.features` for `github-personal-oauth` before offering
 this flow to collaborators. Older servers may support it only for admins.
+Servers with scoped sessions omit it and refuse device authorization because
+their Environment hides the personal GitHub login and SSH keys.
+
+Through `cloudfield gui`, include `gateway_link` in all three `github.oauth.*`
+calls. Use the `link_key` from `link.status` when setup opened. If the link
+changes, the gateway refuses the request. Reopen setup on the intended server.
 
 `GitHubOAuthResult` has required `state` and optional `session_id`, `user_code`,
 `verification_url`, `expires_at` (timestamp), `login`, `connection` and `error`.

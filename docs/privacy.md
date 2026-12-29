@@ -216,7 +216,8 @@ and other providers may keep their own records.
 ## Optional GitHub repository access
 
 **GitHub sign-in does not grant repository access.** When you link a server
-in the dashboard as an admin or collaborator, onboarding checks your saved
+in the dashboard as an admin or collaborator on a server without
+[scoped sessions](scoped-sessions.md), onboarding checks your saved
 GitHub CLI login. If you have none, your Environment starts and requests a
 device code from GitHub. You can cancel without granting access. If you approve,
 your sessions can use the [token and signing key](security.md#github-credentials-and-signing-keys)

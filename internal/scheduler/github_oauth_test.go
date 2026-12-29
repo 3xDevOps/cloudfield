@@ -844,6 +844,16 @@ func TestGitHubOAuthNativeSetupFailureIsNotConnected(t *testing.T) {
 			t.Fatal("fresh status retried native setup")
 		}
 	}
+	if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.savedGitHubLogin = func(context.Context, domain.MemberID) (github.Account, string, error) {
+		return github.Account{Login: "octocat"}, signingKeyScope, nil
+	}
+	fresh, err = e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
+	if err != nil || fresh.State != "failed" || fresh.Error != result.Error {
+		t.Fatalf("stopped Environment lost setup failure = %+v, %v", fresh, err)
+	}
 	failSetup.Store(false)
 	startGitHubOAuthTest(t, e, e.member.ID)
 	recovered := waitGitHubOAuthAttempt(t, e, e.member.ID)
@@ -858,6 +868,37 @@ func TestGitHubOAuthNativeSetupFailureIsNotConnected(t *testing.T) {
 	fresh, err = e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "")
 	if err != nil || fresh.State != "connected" || fresh.Connection == nil {
 		t.Fatalf("fresh status after setup retry = %+v, %v", fresh, err)
+	}
+}
+
+func TestGitHubOAuthDirectConnectRepairsFailedSetup(t *testing.T) {
+	t.Parallel()
+	requireSSHKeygen(t)
+	e, _, auth := newGitHubOAuthTestEnv(t)
+	auth.Store(ghStatusLoggedIn)
+	native := e.rt.execHandler
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, "setup-git") {
+			return 1, "cannot write git config", nil
+		}
+		return native(id, argv)
+	}
+	startGitHubOAuthTest(t, e, e.member.ID)
+	if result := waitGitHubOAuthAttempt(t, e, e.member.ID); result.State != "failed" || result.Login != "octocat" {
+		t.Fatalf("failed setup = %+v", result)
+	}
+	e.rt.execHandler = native
+	if _, err := e.sched.ConnectGitHub(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.savedGitHubLogin = func(context.Context, domain.MemberID) (github.Account, string, error) {
+		return github.Account{Login: "octocat"}, signingKeyScope, nil
+	}
+	if result, err := e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, ""); err != nil || result.State != "connected" {
+		t.Fatalf("status after CLI repair = %+v, %v", result, err)
 	}
 }
 

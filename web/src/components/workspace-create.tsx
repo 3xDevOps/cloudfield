@@ -19,7 +19,8 @@ import { useStore } from '@/store'
 import { useCapability, useIsAdmin } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
-export function WorkspaceCreate({ client, onCreated, onRefresh }: {
+export function WorkspaceCreate({ client, onCreated, onRefresh, children }: {
+  children?: React.ReactNode
   client: Api
   onCreated: (workspace: Workspace, source: 'local' | 'remote', accepted?: boolean) => void
   onRefresh: () => void
@@ -76,7 +77,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
   const canImport = isAdmin && caps.hasMethod('workspace.import')
   const canAdd = isAdmin && caps.hasMethod('workspace.add')
   const canGitHub = canImport && caps.hasMethod('github.oauth.start') && caps.hasMethod('github.repositories.list')
-  if (!canImport && !canAdd) return null
+  if (!canImport && !canAdd) return children ?? null
 
   const option = (Icon: typeof GitHub, title: string, line: string, action: React.ReactNode, chosen = false) => (
     <div className={cn('flex min-w-0 flex-col items-start gap-1 rounded-card bg-canvas p-3.5 shadow-card forced-colors:outline-1 forced-colors:outline-solid', chosen && 'shadow-card-chosen')}>
@@ -88,6 +89,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
   )
 
   return <section aria-label="Add workspace" className="flex min-w-0 flex-col gap-3">
+    {choice !== 'github' && children}
     <h3 className="text-title text-text">Add a workspace</h3>
     <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3">
       {canGitHub && option(GitHub, 'From GitHub', 'Pick a repository from your GitHub account, private ones included.',

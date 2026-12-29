@@ -265,7 +265,11 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 
-			result, perr := b.Call(ctx, tc.method, nil)
+			var params json.RawMessage
+			if tc.method == protocol.MethodGitHubOAuthStart || tc.method == protocol.MethodGitHubOAuthCancel {
+				params = json.RawMessage(`{"gateway_link":` + strconv.Quote(linkKey(b.(*sshBackend).cfg)) + `}`)
+			}
+			result, perr := b.Call(ctx, tc.method, params)
 			if tc.wantError {
 				if perr == nil || perr.Code != protocol.CodeUnavailable || result != nil {
 					t.Fatalf("lost response = %s, %v; want unknown outcome without a result", result, perr)
@@ -282,7 +286,7 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 
 			// A new explicit call can recover, even for an import. Ordinary
 			// calls already recovered and should reuse the healthy connection.
-			if _, perr := b.Call(ctx, tc.method, nil); perr != nil {
+			if _, perr := b.Call(ctx, tc.method, params); perr != nil {
 				t.Fatalf("next explicit request did not recover: %v", perr)
 			}
 			if got := calls.Load(); got != tc.wantCalls+1 {
@@ -402,6 +406,10 @@ func TestSignInsCallRefusedAfterARelink(t *testing.T) {
 	}{
 		{"Codex key bound to the old link", protocol.MethodAgentLoginAPIKey, `{"agent":"codex","api_key":"made-up","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
 		{"Codex key without a binding", protocol.MethodAgentLoginAPIKey, `{"agent":"codex","api_key":"made-up"}`, protocol.CodeInvalidParams},
+		{"GitHub start without a binding", protocol.MethodGitHubOAuthStart, `{}`, protocol.CodeInvalidState},
+		{"GitHub start after relink", protocol.MethodGitHubOAuthStart, `{"gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"GitHub status after relink", protocol.MethodGitHubOAuthStatus, `{"gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
+		{"GitHub cancel after relink", protocol.MethodGitHubOAuthCancel, `{"session_id":"pending","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
 		{"import bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","plan":"p","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
 		{"import preview bound to the old link", protocol.MethodMemberSignInsImport, `{"passphrase":"made-up","dry_run":true,"gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
 		{"seal bound to the old link", protocol.MethodMemberSignInsExport, `{"passphrase":"made-up","inventory":"i","gateway_link":` + strconv.Quote(linkKey(opened)) + `}`, protocol.CodeInvalidState},
