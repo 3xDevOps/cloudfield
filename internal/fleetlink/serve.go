@@ -583,6 +583,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 	type entry struct {
 		payload          []byte
 		action, id, team string
+		bindingErr       error
 	}
 	orders := make([]entry, len(reply.Orders))
 	seen := make(map[string]string)
@@ -601,7 +602,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 				err = o.check(&j.trust, j.WorkerID)
 			}
 			if err != nil || w.opts.RetireHeldVM == nil {
-				keep(w.retire(ctx, e.payload, token, false, now))
+				keep(w.retire(ctx, e.payload, token, false, nil, now))
 				e.action = ""
 				continue
 			}
@@ -628,12 +629,14 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		if len(orders) > 1 {
 			digest := orderDigest(token)
 			if have, ok := j.Orders[e.id]; ok {
-				keep(checkBinding(e.id, have, digest))
+				e.bindingErr = checkBinding(e.id, have, digest)
 			}
-			if have, ok := seen[e.id]; ok {
-				keep(checkBinding(e.id, have, digest))
+			if have, ok := seen[e.id]; ok && e.bindingErr == nil {
+				e.bindingErr = checkBinding(e.id, have, digest)
+			} else if !ok {
+				seen[e.id] = digest
 			}
-			seen[e.id] = digest
+			keep(e.bindingErr)
 		}
 	}
 	refused := make(map[string]bool)
@@ -642,24 +645,26 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		if e.team != "" {
 			keep(ctx.Err())
 			apply := !blocked && !refused[e.team]
+			var err error
 			if action == ActionRetireHeldVM {
-				err := w.retire(ctx, payload, token, apply, now)
-				if err != nil {
-					if _, bound := j.Orders[e.id]; !bound || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-						keep(err)
-					} else {
-						refused[e.team] = true
-						if first == nil {
-							first = err
-						}
-					}
-				}
+				err = w.retire(ctx, payload, token, apply, e.bindingErr, now)
 			} else if apply {
-				err := w.bind(e.id, token)
-				if err == nil {
-					err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+				if err = w.bind(e.id, token); err != nil {
+					keep(err)
+					continue
 				}
+				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+			}
+			if err == nil {
+				continue
+			}
+			if _, bound := j.Orders[e.id]; !bound || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				keep(err)
+				continue
+			}
+			refused[e.team] = true
+			if first == nil {
+				first = err
 			}
 			continue
 		}

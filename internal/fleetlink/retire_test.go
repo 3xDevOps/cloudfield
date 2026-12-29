@@ -395,15 +395,19 @@ func TestTeamOrderSequence(t *testing.T) {
 	b := f.retireOrder(func(o *RetireHeldVMOrder) { o.OrderID, o.TeamID = "other", other })
 	removeA := f.removeTeamOrder(nil)
 	removeB := f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.OrderID, o.TeamID = "remove-other", other })
-	reply := fleet.ReportReply{Orders: []string{a, next, b, removeA, removeB}}
+	removeFirst := f.removeTeamOrder(func(o *fleet.RemoveTeamOrder) { o.OrderID = "remove-first" })
 	refusal := errors.New("first result")
-	for _, stop := range []bool{false, true} {
+	for _, tc := range []struct {
+		first string
+		stop  bool
+	}{{a, false}, {a, true}, {removeFirst, false}, {removeFirst, true}} {
+		reply := fleet.ReportReply{Orders: []string{tc.first, next, b, removeA, removeB}}
 		ctx, cancel := context.WithCancel(t.Context())
 		var calls []string
 		check := func(_ context.Context, _, _, _, token string, _ []ed25519.PublicKey, _ time.Time) error {
 			calls = append(calls, token)
-			if token == a {
-				if stop {
+			if token == tc.first {
+				if tc.stop {
 					cancel()
 				}
 				return refusal
@@ -414,19 +418,19 @@ func TestTeamOrderSequence(t *testing.T) {
 		w := orderWorker(t, dir, Options{RetireHeldVM: check, RemoveTeam: check})
 		_, err := w.apply(ctx, reply, time.Now())
 		cancel()
-		want := []string{a, b, removeB}
-		if stop {
+		want := []string{tc.first, b, removeB}
+		if tc.stop {
 			want = want[:1]
 		}
 		if err != refusal || !slices.Equal(calls, want) {
-			t.Fatalf("cancel %v: got %d calls in unexpected sequence or wrong result: %v", stop, len(calls), err)
+			t.Fatalf("removal first %v, cancel %v: got %d calls in unexpected sequence or wrong result: %v", tc.first == removeFirst, tc.stop, len(calls), err)
 		}
 		stored, err := ReadJoined(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(stored.Orders) != len(want) || stored.Orders["next"] != "" || stored.Orders["remove-1"] != "" {
-			t.Fatalf("cancel %v: unexpected bindings %v", stop, stored.Orders)
+			t.Fatalf("removal first %v, cancel %v: got %d bindings", tc.first == removeFirst, tc.stop, len(stored.Orders))
 		}
 	}
 }
@@ -446,5 +450,23 @@ func TestTeamOrderBatchValidation(t *testing.T) {
 		if err == nil || len(retire.calls) != 0 || retirementBound(t, dir) {
 			t.Fatalf("batch: %d calls, result %v", len(retire.calls), err)
 		}
+	}
+}
+
+func TestTeamOrderBatchAudit(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	var retire handed
+	w := orderWorker(t, dir, Options{RetireHeldVM: retire.check})
+	log := audited(t)
+	reply := fleet.ReportReply{Orders: []string{
+		f.retireOrder(nil),
+		f.retireOrder(func(o *RetireHeldVMOrder) { o.TeamID = "tzyxwvutsrqpo" }),
+	}}
+	if _, err := w.apply(t.Context(), reply, time.Now()); err == nil || len(retire.calls) != 0 || retirementBound(t, dir) {
+		t.Fatalf("batch: %d calls, result %v", len(retire.calls), err)
+	}
+	if got := log.uses(t, true); !slices.Equal(got, []string{retireWaiting, retireRebound}) {
+		t.Fatalf("outcomes: %q", got)
 	}
 }
