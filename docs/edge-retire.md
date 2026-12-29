@@ -1,17 +1,19 @@
 # Revoke a lost device or change its edge address
-If you lost a phone or computer, block its access on the edge and each server. If the CLI says your edge address is retiring, [move your device](#moving-a-device).
+If you lost a phone or computer, revoke it on the edge and each server. If the CLI says your edge address is retiring, [move your device](#moving-a-device).
 
 Server admins [move each server](edge.md#moving-to-another-address-of-the-edge). Operators [retire the address pair](edge.md#retiring-an-address-pair). To move a connector, [add it again at the new address](connectors.md#adding-a-connector-again-at-a-new-address).
 
 ## Revoke a lost device
 
-Use a trusted computer. If you suspect someone also controls your GitHub account, [secure your account](edge.md#recovering-a-github-account).
+Use a trusted computer. If possible, lock the device remotely. It may still display [push notifications](privacy.md#push-notifications).
+
+If someone could use the lost device's browser or your GitHub account, [secure your account](edge.md#recovering-a-github-account). Ask the edge operator to block the account to end browser sessions. After recovery, check for unfamiliar devices.
 
 ### 1. Sign the device out of the edge
 
-Open [Devices](https://auth.cloudfield.ai/devices) or your operator's Devices page. Check the device label, key fingerprint and last use. Select **Revoke** and check that the entry disappears.
+Open [Devices](https://auth.cloudfield.ai/devices) or your operator's Devices page. If the device is already gone, continue to step 2. Otherwise, check its label, key fingerprint and last use. Select **Revoke** and check that the entry disappears.
 
-This ends access through the edge. Direct access can continue for up to 24 hours after the last edge connection. Revoke the device on each server immediately.
+This signs the selected device out of the edge. Direct access can continue for up to 24 hours after the last edge connection. Revoke the device on each server immediately.
 
 ### 2. Revoke the key on each server
 
