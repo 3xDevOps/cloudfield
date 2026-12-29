@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -15,21 +17,21 @@ import (
 type environmentAuthority struct {
 	Cluster, Team, Session                                     string
 	Member                                                     domain.MemberID
-	ControllerRevision, MembershipRevision, PermissionRevision uint64
+	ControllerRevision, MembershipRevision, PermissionRevision int64
 }
 
 type environmentOperation struct {
 	environmentAuthority
-	Draft, ID, Action, Package, Version string
-	Generation                          uint64
-	Expires                             int64
+	Draft, ID, Action, Package, Version, Digest, ArgumentDigest string
+	Generation                                                  int64
+	Expires                                                     int64
 }
 
 type environmentResult struct {
-	Schema                        uint64
+	Schema                        int64
 	Operation                     environmentOperation
 	Status                        string
-	Generation, UncompressedBytes uint64
+	Generation, UncompressedBytes int64
 	Digest, Failure               string
 }
 
@@ -37,7 +39,7 @@ type environmentState struct {
 	Current              environmentAuthority
 	Allowed, TrustedTurn bool
 	Draft                string
-	Generation           uint64
+	Generation           int64
 	Now                  time.Time
 	Card                 Card
 	ApprovedBy           domain.MemberID
@@ -55,8 +57,19 @@ type environmentDraftV1 interface {
 var (
 	errEnvironmentDenied  = errors.New("environment operation denied")
 	errEnvironmentPending = errors.New("environment outcome pending")
+	environmentDigest     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	environmentArgument   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$`)
 )
+
+func (op environmentOperation) argumentDigest() string {
+	args, _ := json.Marshal(struct {
+		Package string `json:"package"`
+		Version string `json:"version"`
+		Digest  string `json:"digest"`
+	}{op.Package, op.Version, op.Digest})
+	sum := sha256.Sum256(args)
+	return hex.EncodeToString(sum[:])
+}
 
 func (op environmentOperation) confirmation(trustedTurn bool, now time.Time) (*protocol.AssistantConfirmation, error) {
 	for _, id := range []string{op.Cluster, op.Team, string(op.Member), op.Session, op.Draft, op.ID} {
@@ -65,9 +78,12 @@ func (op environmentOperation) confirmation(trustedTurn bool, now time.Time) (*p
 		}
 	}
 	if !trustedTurn || now.IsZero() || op.Expires <= now.Unix() ||
-		op.ControllerRevision == 0 || op.MembershipRevision == 0 || op.PermissionRevision == 0 ||
-		op.Generation == 0 || op.Action != "install" ||
+		op.ControllerRevision <= 0 || op.MembershipRevision <= 0 || op.PermissionRevision <= 0 ||
+		op.Generation <= 0 || op.Action != "install" ||
 		!environmentArgument.MatchString(op.Package) || !environmentArgument.MatchString(op.Version) {
+		return nil, errEnvironmentDenied
+	}
+	if !environmentDigest.MatchString(op.Digest) || op.ArgumentDigest != op.argumentDigest() {
 		return nil, errEnvironmentDenied
 	}
 	params, err := json.Marshal(op)
@@ -93,7 +109,7 @@ func (op environmentOperation) consume(ctx context.Context, drafts environmentDr
 				result = *s.Result
 				published := result.Status == "published" && result.Digest != "" && result.Failure == "" && result.Generation > op.Generation && result.UncompressedBytes > 0
 				failed := result.Status == "failed" && result.Failure != "" && result.Digest == "" && result.Generation >= op.Generation
-				if result.Schema != 1 || result.Operation != op || (!published && !failed) {
+				if result.UncompressedBytes < 0 || result.Schema != 1 || result.Operation != op || (!published && !failed) {
 					return false, errEnvironmentDenied
 				}
 				pending = false

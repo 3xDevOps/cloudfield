@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,8 @@ func (f *fakeEnvironmentV1) WithOperation(_ context.Context, _ environmentOperat
 func TestEnvironmentOperation(t *testing.T) {
 	now := time.Unix(1000, 0)
 	op := environmentOperation{environmentAuthority: environmentAuthority{Cluster: "a", Team: "b", Member: "c", Session: "d", ControllerRevision: 1, MembershipRevision: 2, PermissionRevision: 3}, Draft: "draft", Generation: 4, ID: "one", Action: "install", Package: "example", Version: "1.0", Expires: 1100}
+	op.Digest = strings.Repeat("a", 64)
+	op.ArgumentDigest = op.argumentDigest()
 	svc := new(Service)
 	m := &member{id: op.Member, origin: Door(""), running: "turn", conv: t.Context(), read: t.Context()}
 	live := op
@@ -76,7 +79,17 @@ func TestEnvironmentOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := op
+	changed.Digest = strings.Repeat("b", 64)
+	if _, err := changed.confirmation(true, now); err != errEnvironmentDenied {
+		t.Fatal(err)
+	}
+	changed.ArgumentDigest = changed.argumentDigest()
+	if _, err := changed.consume(t.Context(), f, op.Member); err != errEnvironmentDenied {
+		t.Fatal(err)
+	}
+	changed = op
 	changed.Version = "2"
+	changed.ArgumentDigest = changed.argumentDigest()
 	if _, err := changed.consume(t.Context(), f, op.Member); err != errEnvironmentDenied {
 		t.Fatal(err)
 	}
