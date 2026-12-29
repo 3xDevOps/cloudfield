@@ -96,9 +96,9 @@ tailnet login to a member without one.
 
 | Task | Action and check |
 | --- | --- |
-| Preserve access before disabling tailnet login | On the server, run `sudo cfd-server edge status`. For each member without GitHub, run `sudo cfd-server member link '<member-id>' --github '<login>'`. Have them join with that link. Check they leave the list and keep their sessions. Members can also run `cfd member link --github '<login>'` themselves. |
-| Remove a login | On a linked computer check `cfd member identities '<member-id>'`. Unlinking closes its connections, terminals and dashboard streams. You cannot unlink your only sign-in. A super admin can lock someone else out. Run `cfd member unlink '<member-id>' 'tailnet:<login>'` and check identities again. |
-| Remove a person | Tailnet removal or ACL changes leave GitHub access intact. Run `cfd member remove '<member-id>'` and check `cfd member list`. |
+| Preserve access before disabling tailnet login | If the edge is off or the server is unclaimed, [enable and claim it](teams.md#recover-access-from-the-server) first. On the server, run `sudo cfd-server edge status`. For each member without GitHub, run `sudo cfd-server member link '<member-id>' --github '<login>'`. Have them join with that link. Check they leave the list and keep their sessions. Members can also run `cfd member link --github '<login>'` themselves. |
+| Remove a login | On a linked computer check `cfd member identities '<member-id>'`. Unlinking closes its connections, terminals and dashboard streams. Unlinking GitHub also revokes the devices that signed in with it. Only a super admin can unlink someone else's login. Confirm another way in first. Cloudfield only stops you from unlinking your own tailnet login when no GitHub account is linked. Unlinking your only GitHub account can lock you out, and a super admin can lock someone else out. Run `cfd member unlink '<member-id>' '<identity>'` with `tailnet:<login>` or `github:<user-id>` from the list and check identities again. |
+| Remove a person | Tailnet removal or ACL changes leave GitHub access intact. As a super admin, run `cfd member remove '<member-id>'` and check `cfd member list`. |
 
 ### What an attacker can and cannot do
 
@@ -195,7 +195,7 @@ settings. Other dashboard startup failures retry at intervals up to five minutes
 | `status has no DNS name`, `servergw: HTTPS certificate for` | Check MagicDNS, HTTPS and service permissions. |
 | `no tailnet address` | Check the host has a tailnet interface, outside userspace networking, and the port is free and permitted. One successful bind suffices. Setup can suggest 0 if checks fail. |
 | HTTP 503 `tailnet identity unavailable` | Restore tailscaled and connect over the tailnet. |
-| `push: notification not delivered`, `not a public address` | Allow direct outbound HTTPS on TCP 443 to your browser's push service or distributor. Push bypasses `HTTPS_PROXY` and refuses LAN and tailnet destinations. Use a public endpoint. |
+| `push: notification not delivered`, `not a public address` | Allow direct outbound HTTPS on TCP 443 to your distributor or your browser's push service: `fcm.googleapis.com` (Chrome), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari) or `*.notify.windows.com` (Edge). Push bypasses `HTTPS_PROXY` and refuses LAN and tailnet destinations. Use a public endpoint. |
 | Lost `<data-dir>/push/vapid_key.pem` | Turn notifications off and on again on each device. Check site or Android permissions and repeat the test. |
 
 Where `cfd` or `cfd-server` is missing, use `cloudfield` or `cloudfield-server`.
