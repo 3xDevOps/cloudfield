@@ -21,6 +21,8 @@ type CleanupPreview struct {
 	EstimatedBytesAfterGC *int64
 	TargetMet             bool
 	member                domain.MemberID
+	targetCount           int64
+	targetBytes           int64
 	revisions             map[domain.RunID]cleanupRevision
 }
 
@@ -46,6 +48,7 @@ func (d *DB) PreviewCleanup(ctx context.Context, member domain.MemberID, count, 
 
 // ReviewCleanup recalculates the estimate for exactly the checked rows of
 // a server-held preview. A changed or ineligible session needs a new preview.
+// TargetMet compares the selection with the original count or byte goal.
 // Review is read-only. It does not reserve a session or authorize removal.
 func (d *DB) ReviewCleanup(ctx context.Context, member domain.MemberID, previous CleanupPreview, selected []domain.RunID,
 	check func(domain.RunID) CleanupEvidence, objects *artifact.Folder) (CleanupPreview, error) {
@@ -75,7 +78,7 @@ func (d *DB) ReviewCleanup(ctx context.Context, member domain.MemberID, previous
 	if err != nil {
 		return CleanupPreview{}, err
 	}
-	if !current.TargetMet || current.EstimatedBytesAfterGC == nil {
+	if len(current.Runs) != len(include) || current.EstimatedBytesAfterGC == nil {
 		return CleanupPreview{}, ErrCleanupUnavailable
 	}
 	for id, rev := range current.revisions {
@@ -87,6 +90,12 @@ func (d *DB) ReviewCleanup(ctx context.Context, member domain.MemberID, previous
 	}
 	if len(include) == len(previous.revisions) && *previous.EstimatedBytesAfterGC != *current.EstimatedBytesAfterGC {
 		return CleanupPreview{}, ErrCleanupUnavailable
+	}
+	current.targetCount, current.targetBytes = previous.targetCount, previous.targetBytes
+	if current.targetCount > 0 {
+		current.TargetMet = int64(len(current.Runs)) >= current.targetCount
+	} else {
+		current.TargetMet = *current.EstimatedBytesAfterGC >= current.targetBytes
 	}
 	return current, nil
 }
@@ -163,7 +172,7 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	if err = tx.Rollback(); err != nil {
 		return CleanupPreview{}, err
 	}
-	var p CleanupPreview
+	p := CleanupPreview{targetCount: count, targetBytes: targetBytes}
 	for _, id := range candidates {
 		if err := ctx.Err(); err != nil {
 			return CleanupPreview{}, err
