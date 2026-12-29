@@ -35,7 +35,8 @@ On your computer, replace `web` with your workspace. You can omit
 ## Pin a note
 
 A **brief** is a short summary for agents. Pinning adds the title.
-**Even with `--me`, the note remains searchable by teammates.** Use an
+Add `--me` to pin the title only for yourself.
+**Teammates can still search the note.** Use an
 [Assistant preference](assistant.md#preferences) for a personal setting.
 
 1. Check the scope with `cloudfield memory show --workspace web <id>`.
@@ -57,6 +58,9 @@ Writing requires [collaborator access](teams.md#roles) or higher.
 
 ## What a note holds
 
+`cfd memory show` lists the other notes in the chain in replacement order,
+from oldest to newest.
+
 | Field | Limit |
 | --- | --- |
 | Kind | `decision`, `convention`, `gotcha`, `preference`. Cloudfield also writes `outcome`. |
@@ -69,7 +73,8 @@ Writing requires [collaborator access](teams.md#roles) or higher.
 | When | What reaches the session |
 | --- | --- |
 | Launch | Workspace and owner pin titles and counts. No recent tasks. No notes means no launch brief. Failure to build the brief fails launch. |
-| Explicit `memory brief` | Adds up to five sessions finished in 48 hours, including member, agent, result, branch, PR and up to 80 task bytes where visible. The 3,072-byte brief drops oldest recent entries first. |
+| `cloudfield memory brief` on your computer | Previews the launch brief without recent sessions. |
+| `cloudfield-internal memory brief` in a session | Adds up to five other sessions finished in 48 hours, including member, agent, result, branch, PR and up to 80 task bytes where visible. The 3,072-byte brief drops oldest recent entries first. |
 | Knowledge enabled | A [context pack](knowledge.md#the-context-pack) replaces the launch brief on start and reopen. Check the actual pack. |
 | Search | Read full notes, including unpinned decisions and outcome summaries. |
 
@@ -100,7 +105,8 @@ and [MCP tools](mcp-bridge.md).
 
 ## How members use it
 
-In **Memory**, use **Notes** to filter by kind, file, date or source.
+In **Memory → Notes**, filter by kind or source. Group by **Kind** or
+**File**, or choose **Newest first** to group by date.
 Open a note for its history. **Map** shows authors. **Next session**
 (**Team brief** with Knowledge) shows the brief and pin costs.
 
@@ -125,6 +131,15 @@ session look for `[cloudfield error <code>]`.
 
 | Message or fragment | Recovery |
 | --- | --- |
+| `kind must be decision, convention, gotcha or preference` | Choose one of those four kinds. |
+| `a note holds at most 1024` | Shorten the text to 1,024 bytes. |
+| `a note cites at most 20` | Cite at most 20 files. |
+| `a cited path holds at most 512` | Use a repository path of at most 512 bytes. |
+| `already wrote 20 notes` | Ask a member to add the note. |
+| `ask a member to replace it` | Have a member review the existing note and replace it. |
+| `another member's brief: permission denied` | Read your own brief or ask the owner or a super admin. |
+| `limit must be between 1 and 100` | Set `--limit` within that range. |
+| `not found: memory note` | Check the ID and your access to the project. |
 | `pushing to a workspace requires the collaborator role` | Ask the owner to check your access. |
 | `only they or an admin may remove it` | Ask the note's owner. Bulk removal also checks member notes. |
 | `only they or an admin may pin it for themselves` | Keep workspace scope. |

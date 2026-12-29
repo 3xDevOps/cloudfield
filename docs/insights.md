@@ -15,8 +15,9 @@ sessions for a repository.
 
 ## Pricing and limits
 
-Check **Settings → Usage** for subscription quota. A [workspace
-budget](teams.md#budgets) checks cumulative recorded spend at admission.
+You pay your agent providers directly. Check **Settings → Usage** for
+subscription quota. A [workspace budget](teams.md#budgets) checks recorded
+spend when you launch a session or reopen an ended one.
 It leaves running sessions alone.
 
 On your computer, replace `web` with your workspace name.
@@ -65,7 +66,7 @@ trailer and login](coordination.md#native-git-and-pull-requests).
 
 The page checks up to ten open PRs from recent finished work on load.
 For older results or `Could not refresh this pull request:`, check GitHub
-access and refresh the session's PR status.
+access and check the merge on GitHub.
 
 ## Time
 
@@ -84,7 +85,8 @@ sessions. Enhanced agents and Background agents using ACP, including
 OpenCode and omp, can report usage when they send a running USD total.
 
 Cloudfield records increments with turn tokens. Restoring the conversation
-keeps its baseline. A new conversation or Claude Code's `/clear` resets it.
+keeps its baseline. A new conversation or Claude Code's `/clear` resets
+the baseline. Recorded spend stays in the totals.
 After an [agent switch](enhanced-sessions.md#switch-to-a-different-agent),
 **By agent** groups the whole session under its last agent. Ownership
 determines whose statistics include it. Spend follows the paying account.
@@ -99,7 +101,7 @@ figures dim beside the actual error.
 | --- | --- |
 | Time range | Choose 5m, 15m or 1h. Host samples cover one hour. Sandbox sampling needs an open System view. |
 | Tiles and history | Check CPU, memory, load, data disk, disk I/O and network. Pressure measures time tasks waited for CPU, memory or I/O in the last ten seconds. |
-| Resources by session | Select a CPU or memory segment to filter. Up to five sandboxes using at least 2% each get segments. **Other sessions** groups the rest. **Everything else** includes hidden sandboxes and host processes. **Show all** clears the filter. |
+| Resources by session | Select a sandbox or **Other sessions** below the CPU or memory bar to filter the list. Up to five sandboxes using at least 2% each get segments. **Other sessions** groups the rest. **Everything else** includes hidden sandboxes and host processes. **Show all** clears the filter. |
 | Ranked list | Check the 15-minute trend. **Near limit** starts at 80%. **Throttled** flags CPU throttling above 5%. Open the row to inspect the session or Environment. |
 | VM memory | The ranking and first line include the VM kernel and cache. The second line and limit bar show usage inside the VM against its kill limit. Its browser counts inside the VM. A separate browser sandbox has its own row. |
 | Storage | Inspect data categories, Docker layers, disk limits and kept checkouts. Only super admins see all members' sandbox and storage rows and largest owners. Otherwise you see your own. |

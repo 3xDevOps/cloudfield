@@ -8,12 +8,20 @@ and personal information out.
 
 ## Turn it on
 
-Knowledge starts off in each workspace.
+Knowledge starts off in each workspace. Use the
+[authenticated dashboard API](local-gateway.md#post-apiv1method) on a
+server that supports Knowledge. On v0.10.0, omit this setting entirely,
+even when turning it off.
 
-1. With `assistant-actions` enabled, ask the Assistant to turn on
-   Knowledge for your workspace. Check the workspace and setting on the
-   [approval card](assistant-actions.md#workspaces) before approving it.
-2. Reopen **Memory**. Check that **Knowledge** appears for that workspace.
+Post JSON to `/api/v1/workspace.settings` with
+`Content-Type: application/json` and `{"workspace_id":"<id>","knowledge":true}`.
+Use the actual ID. Set `false` to turn it off.
+
+If the server has both `assistant-access` and `assistant-actions` enabled,
+you can ask the Assistant instead. Check the target and setting on the
+[approval card](assistant-actions.md#workspaces) before approving it.
+
+Reopen **Memory**. Check that **Knowledge** appears when enabled.
 
 ## The Knowledge view
 
@@ -80,8 +88,3 @@ can stay in conversations. See [privacy](privacy.md#team-memory).
 | `--version names the version` | Use the reviewed number before the ID in `cloudfield knowledge activate --workspace web --version <n> <id>`. For edits use `cloudfield knowledge edit --workspace web --version <n> <id> "<full text>"`. The API uses `expected_version` for edits. |
 | `permission denied` | Propose the rule for review. |
 | `method not found` | Check `cloudfield knowledge help`. The view uses `knowledge.list`, `show`, `write`, `propose`, `activate`, `supersede` and `invalidate` under that prefix. Context uses `knowledge.delivery`. |
-
-Without the Assistant, use the [authenticated dashboard API](local-gateway.md#post-apiv1method).
-On a supporting server, post JSON to `/api/v1/workspace.settings` with
-`Content-Type: application/json` and `{"workspace_id":"<id>","knowledge":true}`.
-Use the actual ID. Set `false` to turn it off. Recheck **Memory**.
