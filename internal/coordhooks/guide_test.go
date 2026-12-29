@@ -121,9 +121,9 @@ func TestAskOwnerLineNeedsQuestionsAndWake(t *testing.T) {
 // where its launch held it to a disk limit. The untrusted-mail rule goes
 // with the inbox.
 func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
-	all := []string{protocol.MethodDevTerminalStart, protocol.MethodDevBrowserOpen, protocol.MethodChildOptions, protocol.MethodChildStart,
+	all := []string{protocol.MethodDevTerminalStart, protocol.MethodDevTerminalScreenshot, protocol.MethodDevBrowserOpen, protocol.MethodChildOptions, protocol.MethodChildStart,
 		protocol.MethodCoordSend, protocol.MethodCoordInbox, protocol.MethodMemorySearch}
-	every := []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine}
+	every := []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine}
 	noSubsession := slices.DeleteFunc(slices.Clone(every), func(line string) bool { return line == SubsessionLine })
 	for _, tc := range []struct {
 		name string
@@ -131,9 +131,10 @@ func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
 		want []string
 	}{
 		{"unknown", Guide{Role: RoleInteractive}, every},
-		{"unknown without reports", Guide{}, []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, MemoryLine}},
+		{"unknown without reports", Guide{}, []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, MemoryLine}},
 		{"all known", Guide{Role: RoleInteractive, Capabilities: all}, every},
 		{"browser and inbox", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevBrowserOpen, protocol.MethodCoordInbox}}, []string{BrowserLine, InboxLine}},
+		{"captures", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevTerminalStart, protocol.MethodDevTerminalScreenshot}}, []string{TerminalCaptureLine, GitLine}},
 		{"copies", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevTerminalStart, protocol.CapabilityRunCopy}}, []string{TerminalLine, GitLine, CopyLine}},
 		{"subsessions off", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodChildOptions}}, []string{NoSubsessionLine}},
 		{"none", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodCoordReport}}, nil},

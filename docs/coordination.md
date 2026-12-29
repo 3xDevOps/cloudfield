@@ -777,6 +777,13 @@ its parent, says to ask it with `cloudfield-internal ask` before asking the
 user and has no subsession line; a session with extra repositories (`--repo`)
 gets a line naming them.
 
+A session with a browser gets instructions to use it first for viewing
+pages, checking the UI and taking screenshots. Run
+`cloudfield-internal skill browser` to get started. Let the repository's
+automated browser tests launch their own browser. For long commands use
+`cloudfield-internal skill terminal`. The card also points to terminal
+captures when `dev.terminal.screenshot` is available.
+
 A feature line appears only where the session has the feature: terminals and
 Git with `dev.terminal.start`, the browser with `dev.browser.open`,
 subsessions with `child.start`, peer messages with `coord.send`, the inbox
