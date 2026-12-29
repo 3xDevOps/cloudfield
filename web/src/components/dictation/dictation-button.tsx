@@ -133,7 +133,7 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
   const show = (next: Phase, notice: DictationState['notice'] = null) => {
     if (next.kind === 'idle') pinned.current = null
     setPhase(next)
-    setDictationState(latest.current.textarea, { active: next.kind !== 'idle', notice })
+    setDictationState(latest.current.textarea, { active: next.kind !== 'idle', hostedActive: pinned.current?.target === 'deepgram', notice })
   }
   const fail = (text: string, error = true, hint?: string) => {
     show({ kind: 'idle' }, { text, error, hint })

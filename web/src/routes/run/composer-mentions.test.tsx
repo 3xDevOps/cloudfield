@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useRef } from 'react'
+import { createRef, useRef } from 'react'
+import { setDictationState } from '@/components/dictation/state'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { FileTreeEntry, Member, RoomPostResult, Run } from '@/lib/types'
@@ -34,8 +35,8 @@ const highlighted = () => screen.getAllByRole('option').filter((row) => row.getA
 function mount(over: Partial<Run> = {}) {
   const record = toRecord(run({ mode: 'acp', acp: true, ...over }))
   useStore.setState({ runs: { [record.id]: record } })
+  const textarea = createRef<HTMLTextAreaElement>()
   const Box = () => {
-    const textarea = useRef<HTMLTextAreaElement>(null)
     const chat = useRef<HTMLDivElement>(null)
     return (
       <RunAgentContext value={{ agentEntry: agentInfo({ side_questions: true }) } as RunSessionValue}>
@@ -50,6 +51,7 @@ function mount(over: Partial<Run> = {}) {
     useStore.getState().acpStream('run_1', 'live')
     useStore.getState().acpControl('run_1', { has_control: true, control_session_id: 'tab', control_generation: 4 } as never)
   })
+  return textarea
 }
 
 async function open(over?: Partial<Run>) {
@@ -72,6 +74,18 @@ beforeEach(() => {
     acpSessions: {},
     roomMessages: {},
   })
+})
+
+it.each(['@bo', '/co'])('pauses suggestions for %s during hosted dictation', async (value) => {
+  const textarea = mount()
+  await waitFor(() => expect(box().placeholder).toBe(placeholder))
+  await userEvent.type(box(), value)
+  await waitFor(() => expect(screen.queryAllByRole('option').length).toBeGreaterThan(0))
+  act(() => setDictationState(textarea, { active: true, hostedActive: true }))
+  expect(screen.queryAllByRole('option')).toHaveLength(0)
+  expect(box().value).toBe(value)
+  act(() => setDictationState(textarea, { active: false }))
+  await waitFor(() => expect(screen.queryAllByRole('option').length).toBeGreaterThan(0))
 })
 
 describe('the @ list in Chat', () => {

@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useRef } from 'react'
+import { createRef } from 'react'
+import { setDictationState } from '@/components/dictation/state'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { GatewayCapabilities } from '@/lib/types'
@@ -29,8 +30,8 @@ function mount(methods: GatewayCapabilities['methods'] = ['*'], busy = false) {
     hydrated: true,
   })
   saveComposerDraft(record.id, { body: 'Look at this:', busy: busy ? 1 : undefined })
+  const textarea = createRef<HTMLTextAreaElement>()
   const Box = () => {
-    const textarea = useRef<HTMLTextAreaElement>(null)
     const { body } = useComposerDraft(record.id)
     return (
       <>
@@ -40,7 +41,7 @@ function mount(methods: GatewayCapabilities['methods'] = ['*'], busy = false) {
       </>
     )
   }
-  return render(<Box />)
+  return { ...render(<Box />), textarea }
 }
 
 afterEach(() => saveComposerDraft(record.id, { body: '', busy: undefined }))
@@ -57,6 +58,26 @@ describe('insertAt', () => {
 })
 
 describe('Insert a template', () => {
+  it('tracks the current recording while the picker stays open', async () => {
+    vi.mocked(api.templateList).mockResolvedValue([{ ...template, task: 'Review' }])
+    const { textarea } = mount()
+    const trigger = screen.getByRole('button', { name: 'Insert a template' })
+    fireEvent.click(trigger)
+    const insert = await screen.findByRole('button', { name: 'Insert' }) as HTMLButtonElement
+    act(() => {
+      setDictationState(textarea, { active: true, hostedActive: true })
+      insert.click()
+    })
+    expect(insert.disabled).toBe(true)
+    expect(composerDraft(record.id).body).toBe('Look at this:')
+    act(() => setDictationState(textarea, { active: false }))
+    act(() => setDictationState(textarea, { active: true }))
+    expect(insert.disabled).toBe(false)
+    fireEvent.click(insert)
+    expect(composerDraft(record.id).body).toBe('Look at this:\n\nReview')
+    act(() => setDictationState(textarea, { active: false }))
+  })
+
   it('fills the chosen template into the draft without sending it', async () => {
     vi.mocked(api.templateList).mockResolvedValue([{ ...template, task: 'Triage {{area}} issues.' }])
     mount()
