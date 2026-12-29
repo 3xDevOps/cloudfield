@@ -251,10 +251,15 @@ requests in a new [Enhanced session](enhanced-sessions.md) by default. The launc
 
 **Ask me** leaves tool requests sent to Cloudfield for you to answer. Agents
 keep their native permission bypass and can act without sending a request.
-Existing sessions keep their recorded behavior.
 
-Custom command definitions receive no implicit Enhanced answer. A tool
-request can come from an agent following instructions in a file or message.
+Custom command definitions receive no implicit Enhanced answer. On servers
+with `remember-permission-prompts`, selecting **Ask me** or **Always allow**
+in **New session** and launching saves that choice for future independent
+sessions, including custom agents. On v0.14.0 the choice applies only to
+that launch. Running sessions keep their settings.
+
+A tool request can come from an agent following instructions in a file or
+message.
 With Always allow, Cloudfield can approve that request even when an agent’s
 own rule asked for confirmation. The [permission tier](#permission-tiers)
 still applies. Use **Ask me** when you need to review such requests.
@@ -262,7 +267,7 @@ still applies. Use **Ask me** when you need to review such requests.
 | Decision | What to check |
 | --- | --- |
 | Authority | A card or `run.auto_allow.set` needs steering rights and no other controller. Choosing at launch requires launch permission. A member default requires that permission and covers only sessions they launched and still own. |
-| Callers | The coordination socket used by session tools, hooks, MCP and `cloudfield-internal` offers none of these calls. `child.start` rejects `permission_prompts`. The Assistant cannot enable it. A connector needs `control` and can only enable it by answering or launching. It cannot change the [member setting](local-gateway.md#always-allow). |
+| Callers | The coordination socket used by session tools, hooks, MCP and `cloudfield-internal` offers none of these calls. `child.start` rejects `permission_prompts`. The Assistant cannot enable it. A connector needs `control` and can only enable it by answering or launching. It cannot change the [member setting](local-gateway.md#always-allow) or the saved launch choice. |
 | Timing | Cloudfield checks each request, including implicit defaults. The chooser must still have steering rights and nobody else may hold control. [Loss of steering rights](enhanced-sessions.md#when-the-chooser-can-no-longer-steer) permanently ends the choice. |
 | Eligible requests | Only an unambiguous `allow_once` for a known tool kind qualifies. Sudo, plans, questions and ambiguous requests still need a person. |
 | Audit | Each automatic answer requires a timeline note. Cloudfield also notes choices it ends, session choice changes (excluding removed subsession choices) and member changes on affected running sessions. These notes follow saving, so a failed note leaves the change in place. Calls enter [audit history](connectors.md#audit-history) unless the write fails. |
@@ -956,8 +961,9 @@ needs `--overwrite`.
 listed but cannot be read, downloaded, edited, renamed or moved: each shipped
 agent's login files, `.env` and `.env.*`, anything ending in `.pem`,
 everything in `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`,
-`~/.git-credentials` and `~/.netrc`. You can still delete one or upload over
-it. The lock keeps credential bytes out of the browser; only a
+`~/.git-credentials` and `~/.netrc`. Files cannot delete or replace agent
+logins used by sessions. You can delete or upload over other locked files.
+The lock keeps credential bytes out of the browser. Only a
 [sign-ins export](privacy.md#sign-ins) you make carries named fields of some
 of them off the server, encrypted. It is not a boundary
 against you, since your terminal reads the same home, and a credential under
