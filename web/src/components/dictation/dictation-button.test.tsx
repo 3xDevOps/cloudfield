@@ -56,6 +56,7 @@ beforeEach(() => {
   URL.createObjectURL = () => 'blob:recorder'
   URL.revokeObjectURL = () => {}
   useStore.setState({
+    staleSince: null,
     workspaces: { [workspace.id]: { ...workspace, name: 'cloudfield' } },
     activeWorkspace: workspace.id,
     capabilities: { gateway: 'local', methods: ['*'], ws: [] },
@@ -294,13 +295,27 @@ describe('hosted dictation', () => {
     expect(getUserMedia).not.toHaveBeenCalled()
   })
 
-  it.each(['member', 'choice'])('checks the %s again after microphone permission', async (change) => {
+  it('offers hosted dictation when the member is current', () => {
+    useStore.setState({ staleSince: 0 })
+    mount()
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
+    act(() => useStore.setState({ staleSince: null }))
+    fireEvent.click(mic())
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it.each(['member', 'choice', 'refresh'])('checks the %s again after microphone permission', async (change) => {
     let allow = (_: { getTracks: () => typeof track[] }) => {}
     getUserMedia.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve }))
     mount()
     fireEvent.click(mic())
     start()
     if (change === 'member') act(() => useStore.setState({ identityKey: 'bob@one' }))
+    else if (change === 'refresh') act(() => {
+      useStore.setState({ staleSince: 0 })
+      useStore.setState({ staleSince: null })
+    })
     else localStorage.removeItem(choiceKey('alice@one'))
     await act(async () => allow({ getTracks: () => [track] }))
     expect(track.stop).toHaveBeenCalled()
@@ -308,7 +323,7 @@ describe('hosted dictation', () => {
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
   })
 
-  it.each(['track', 'reset', 'method'])('keeps only confirmed words on interruption by %s', async (cause) => {
+  it.each(['track', 'reset', 'method', 'refresh', 'composition'])('keeps only confirmed words on interruption by %s', async (cause) => {
     stream.mockResolvedValue({ committed: 'small', tentative: 'red' })
     const box = mount()
     box.setSelectionRange(4, 7)
@@ -318,6 +333,8 @@ describe('hosted dictation', () => {
     act(() => worklet?.port.onmessage?.({ data: new Float32Array(hardwareRate) }))
     await waitFor(() => expect(box.value).toBe('fix small red bug'), { timeout: 2500 })
     act(() => {
+      if (cause === 'refresh') useStore.setState({ staleSince: 0 })
+      if (cause === 'composition') fireEvent.compositionStart(box)
       if (cause === 'track') track.dispatchEvent(new Event('ended'))
       if (cause === 'reset') {
         localStorage.removeItem(choiceKey('alice@one'))
@@ -330,6 +347,74 @@ describe('hosted dictation', () => {
     expect(track.stop).toHaveBeenCalled()
     expect(stream.mock.calls.filter(([params]) => !params.cancel)).toHaveLength(2)
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('leaves a replacement draft in place while finishing', async () => {
+    let finish!: (answer: DictationStreamResult) => void
+    stream.mockImplementation(({ final }) => final
+      ? new Promise((resolve) => { finish = resolve })
+      : Promise.resolve({ committed: '', tentative: '' }))
+    const box = mount()
+    fireEvent.click(mic())
+    start()
+    await stop()
+    await waitFor(() => expect(finish).toBeDefined())
+    act(() => useStore.getState().setAssistantDraft('another draft'))
+    await act(async () => finish({ committed: 'done', tentative: '' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('The microphone stopped.')
+    expect(box.value).toBe('another draft')
+    expect(screen.queryByText('Dictation inserted')).toBeNull()
+    expect(api.dictationTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('announces insertion only after the field reflects the final words', async () => {
+    const textarea = { current: document.createElement('textarea') }
+    const insert = vi.fn((value: string) => {
+      if (value === 'Listening…') textarea.current.value = value
+    })
+    render(<DictationButton textarea={textarea} onInsert={insert} />)
+    fireEvent.click(mic())
+    start()
+    await stop()
+    await waitFor(() => expect(insert).toHaveBeenCalledWith('done'))
+    expect(screen.queryByText('Dictation inserted')).toBeNull()
+  })
+
+  it('keeps a new selection while a hosted clip finishes', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.transcribe', 'assistant.prompt'], ws: [] } })
+    let finish!: (answer: { text: string }) => void
+    vi.mocked(api.dictationTranscribe).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const box = mount()
+    box.setSelectionRange(4, 7)
+    fireEvent.click(mic())
+    start()
+    await stop()
+    await waitFor(() => expect(finish).toBeDefined())
+    box.setSelectionRange(0, 3)
+    await act(async () => finish({ text: 'done' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('The microphone stopped.')
+    expect([box.value, box.selectionStart, box.selectionEnd]).toEqual(['fix the bug', 0, 3])
+  })
+
+  it('finishes a local recording once with its original provider', async () => {
+    useStore.setState({ info: { ...serverInfo, features: [...features, 'dictation', 'dictation.local'] } })
+    saveChoice('alice@one', { provider: 'local' })
+    const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'done' })
+    const box = mount()
+    box.setSelectionRange(11, 11)
+    fireEvent.click(mic())
+    await screen.findByRole('button', { name: 'Dictate', pressed: true })
+    act(() => {
+      saveChoice('alice@one', null)
+      saveChoice('alice@one', { provider: 'deepgram', terms: hostedTerms })
+      track.dispatchEvent(new Event('ended'))
+      track.dispatchEvent(new Event('ended'))
+    })
+    await waitFor(() => expect(box.value).toBe('fix the bug done'))
+    expect(clips).toHaveBeenCalledTimes(1)
+    expect(clips.mock.calls[0][0]).not.toHaveProperty('provider')
+    expect(track.stop).toHaveBeenCalledTimes(1)
+    expect(stream).not.toHaveBeenCalled()
   })
 
   it('uses the advertised provider with only the stream method', async () => {
@@ -707,7 +792,7 @@ describe('DictationButton with live text', () => {
     expect(box.value).toBe('fix the bug and the lexer')
   })
 
-  it('transcribes the whole recording after a failed stream request, showing no error for it', async () => {
+  it.each(['button', 'track'])('transcribes the whole recording after a failed stream request on %s stop', async (source) => {
     stream.mockImplementation((params) => params.seq === 2 ? Promise.reject(new Error('dictation.stream: dictation is busy')) : words(params))
     vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'hello world' })
     const box = mount()
@@ -719,7 +804,8 @@ describe('DictationButton with live text', () => {
     expect(typed(box)).toBe(true)
     expect(screen.getByRole('button', { name: 'Dictate', pressed: true })).toBe(stop)
 
-    fireEvent.click(stop)
+    if (source === 'track') act(() => track.dispatchEvent(new Event('ended')))
+    else fireEvent.click(stop)
     await waitFor(() => expect(box.value).toBe('fix hello world the bug'))
     expect(wav(vi.mocked(api.dictationTranscribe).mock.calls[0][0].audio_base64).getUint32(40, true)).toBe(3 * 16_000 * 2)
     expect(stream).toHaveBeenCalledTimes(3)
