@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -66,6 +67,7 @@ type linkEnd struct {
 	// refused that of each one refused: as a worker does, it takes no
 	// stage, fresh checkout or discard for a create it already made.
 	stages, refused []linkwire.Header
+	received        *[2][]byte
 	made            map[string]bool
 	thaws           int
 	// listed is the VMs a list answers, and admitted its record of each
@@ -198,6 +200,10 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
+	l.mu.Lock()
+	collect := l.received
+	l.mu.Unlock()
+	var staged [2]bytes.Buffer
 	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
 		if image == nil {
 			continue
@@ -207,7 +213,11 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
 		}
 		hash := sha256.New()
-		if _, err = io.CopyN(hash, body, image.Size); err != nil {
+		var dst io.Writer = hash
+		if collect != nil && i < len(staged) {
+			dst = io.MultiWriter(hash, &staged[i])
+		}
+		if _, err = io.CopyN(dst, body, image.Size); err != nil {
 			return
 		}
 		if h.Blocks == 0 && image.Digest != hex.EncodeToString(hash.Sum(nil)) {
@@ -231,6 +241,11 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		return
 	}
 	l.mu.Lock()
+	if collect != nil {
+		for i := range staged {
+			collect[i] = staged[i].Bytes()
+		}
+	}
 	l.stages = append(l.stages, h)
 	l.mu.Unlock()
 	_ = linkwire.WriteLine(ch, linkwire.Taken)
