@@ -1291,10 +1291,16 @@ The row disappears after 30 days.
 Each successful refresh moves the sign-in deadline 30 days ahead. With
 seven days left, Settings shows the deadline. Use the client before then
 so it can refresh its sign-in. Check that the warning clears.
+Each connection has its own deadline. If you connected the app again,
+check **last used** and choose **Revoke** on the old connection.
 
 Cloudfield also sends the warning and a sign-out notice to your enabled
 push devices and linked Slack account. It waits for quiet hours to end
-and for the dashboard to be idle. Sign-out notices cover inactivity,
+and for the dashboard to be idle. A pending sign-out notice does not
+keep the [server awake](server-sleep.md). If it sleeps, delivery waits
+until it wakes. Notices expire after 30 days.
+
+Sign-out notices cover inactivity,
 an administrator revoking your connector and reuse of an old refresh
 token after the one-minute grace period. Revoking your own connector
 does not send a notice.

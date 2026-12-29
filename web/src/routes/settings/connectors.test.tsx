@@ -215,6 +215,7 @@ it('warns at seven days to the refresh deadline and checks for sign-out when it 
   const warning = screen.getByText(`MCP connector sign-in expires on ${day}.`)
   expect(warning.closest('[data-slot=callout]')?.getAttribute('data-tone')).toBe('warning')
   expect(screen.getByText(/Ask Claude “What needs me in Cloudfield\?” before then. Using this connection renews your sign-in and clears this warning/)).toBeTruthy()
+  expect(screen.getByText(/If you connected this app again, revoke the old connection/)).toBeTruthy()
   const setup = screen.getByText('Connect an MCP client')
   expect(warning.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(setup.compareDocumentPosition(screen.getByText('ChatGPT (chatgpt.com)')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

@@ -672,6 +672,7 @@ function Connectors({ client }: { client: Api }) {
         {expiring && (
           <Callout tone="warning" title={`MCP connector sign-in expires on ${calendarDate.format(deadline)}.`}>
             Ask {c.client_name} “What needs me in Cloudfield?” before then. Using this connection renews your sign-in and clears this warning.
+            {' '}If you connected this app again, revoke the old connection.
           </Callout>
         )}
         {movable && <Button size="sm" variant="secondary" className="self-start" aria-label={`Move ${label(c)} to the universal URL`} disabled={busy || target !== null} onClick={() => setConfirming({ connector: c, action: 'move' })}>Move to the universal URL</Button>}

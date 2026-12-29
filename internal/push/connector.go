@@ -47,10 +47,10 @@ func (s *Service) sendConnectorNotices(ctx context.Context) {
 		if _, quiet := QuietUntil(prefs, now); quiet {
 			continue
 		}
-		notice := Notice{Title: "MCP connector", Body: "Signed out. Sign in again", URL: ConnectorsLink}
+		notice := Notice{Title: "MCP connector", Body: "One MCP connection signed out. Check MCP connectors.", URL: ConnectorsLink}
 		if !n.SignedOut {
 			notice.Title = "Cloudfield"
-			notice.Body = "MCP connector sign-in expires on " + n.At.UTC().Format("2006-01-02 15:04 UTC")
+			notice.Body = "One MCP connection expires on " + n.At.UTC().Format("2006-01-02 15:04 UTC") + "."
 		}
 		if !n.PushDone {
 			s.sendConnectorNotice(ctx, n, notice, true, prefs.Push)

@@ -43,7 +43,7 @@ func TestConnectorNoticesFollowMemberPreferencesAndRenewal(t *testing.T) {
 	h.clock.advance(time.Minute)
 	owner.answer.Store(http.StatusServiceUnavailable)
 	h.svc.sendConnectorNotices(h.ctx)
-	warning := "MCP connector sign-in expires on " + c.RefreshExpiresAt.Format("2006-01-02 15:04 UTC")
+	warning := "One MCP connection expires on " + c.RefreshExpiresAt.Format("2006-01-02 15:04 UTC") + "."
 	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, warning))
 	if err := h.svc.Close(); err != nil {
 		t.Fatal(err)
@@ -71,20 +71,30 @@ func TestConnectorNoticesFollowMemberPreferencesAndRenewal(t *testing.T) {
 	}
 	h.clock.advance(16 * day)
 	h.svc.sendConnectorNotices(h.ctx)
-	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, "MCP connector sign-in expires on "+tokens.RefreshExpiresAt.Format("2006-01-02 15:04 UTC")))
+	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, "One MCP connection expires on "+tokens.RefreshExpiresAt.Format("2006-01-02 15:04 UTC")+"."))
 	if owner.tries.Load() != 2 {
 		t.Fatal("pushed with device notices off")
 	}
 	if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, store.NotifyPrefs{Push: true, Level: "blockers"}); err != nil {
 		t.Fatal(err)
 	}
+	reconnected := h.clock.now()
+	newer := &store.Connector{Member: c.Member, ClientID: c.ClientID, ClientName: c.ClientName, CreatedAt: reconnected}
+	if err := h.db.CreateConnector(h.ctx, newer, store.ConnectorTokens{
+		Access: "b2", AccessExpiresAt: reconnected.Add(time.Hour), Refresh: "s2", RefreshExpiresAt: reconnected.Add(30 * day),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h.clock.advance(7 * day)
 	h.svc.sendConnectorNotices(h.ctx)
-	owner.expect(t, notification{Title: "MCP connector", Body: "Signed out. Sign in again", Notice: true})
-	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, "Signed out. Sign in again"))
+	owner.expect(t, notification{Title: "MCP connector", Body: "One MCP connection signed out. Check MCP connectors.", Notice: true})
+	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, "One MCP connection signed out. Check MCP connectors."))
 	h.svc.sendConnectorNotices(h.ctx)
 	if owner.tries.Load() != 3 || len(heard.heard) != 0 || other.tries.Load() != 0 {
 		t.Fatal("sent duplicate or cross-member notices")
+	}
+	if live, err := h.db.ListConnectors(h.ctx, h.ada.ID, h.clock.now()); err != nil || len(live) != 1 || live[0].ID != newer.ID {
+		t.Fatalf("expected the newer connection to remain active, got %d connections, %v", len(live), err)
 	}
 }
 
@@ -126,5 +136,5 @@ func TestConnectorNoticeInterruptedBeforeSendRetriesAfterRestart(t *testing.T) {
 	if len(heard.heard) != 1 || phone.tries.Load() != 1 {
 		t.Fatalf("after restart: %d sink deliveries, %d device attempts, want one each", len(heard.heard), phone.tries.Load())
 	}
-	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, "Signed out. Sign in again"))
+	heard.expect(t, fmt.Sprintf("%s hears %q", h.ada.ID, "One MCP connection signed out. Check MCP connectors."))
 }
