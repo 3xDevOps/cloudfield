@@ -515,12 +515,16 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 		}
 		applyCacheEnvironment(env)
-		applyInstallEnvironment(env, home)
+		var scopedPaths []string
 		if layered {
 			if checkErr := scope.check(plan.Mounts, s.cfg.Homes.Root(), homePath); checkErr != nil {
 				return nil, checkErr
 			}
+			if purpose == EnvironmentPurposeRun {
+				scopedPaths = slices.Concat(scope.read, scope.write, scope.denied, scope.covered, []string{harness.HomeRelative(profile.LocalRoot)})
+			}
 		}
+		applyInstallEnvironment(env, home, scopedPaths)
 	}
 	var roots []string
 	if s.cfg.Homes != nil {
@@ -782,15 +786,33 @@ func applyCacheEnvironment(env map[string]string) {
 	}
 }
 
-// Global npm and cargo installs go to the member home, which persists, rather
-// than the image prefix, which vanishes with the container.
-func applyInstallEnvironment(env map[string]string, home string) {
-	prefix := path.Join(home, ".local")
+func applyInstallEnvironment(env map[string]string, home string, scopedPaths []string) {
 	_, npmLower := env["npm_config_prefix"]
-	if _, npmUpper := env["NPM_CONFIG_PREFIX"]; !npmLower && !npmUpper {
+	_, npmUpper := env["NPM_CONFIG_PREFIX"]
+	_, cargo := env["CARGO_INSTALL_ROOT"]
+	if (npmLower || npmUpper) && cargo {
+		return
+	}
+	prefix := path.Join(home, ".local")
+	if scopedPaths != nil {
+		// A scoped session reads ~/.local/bin and ~/.local/lib from the
+		// member. Keep installs in its own home, clear of custom agent paths.
+		used := make(map[string]bool)
+		for _, rel := range scopedPaths {
+			dir, _, _ := strings.Cut(rel, "/")
+			used[dir] = true
+		}
+		dir := ".cloudfield-tools"
+		for n := 1; used[dir]; n++ {
+			dir = fmt.Sprintf(".cloudfield-tools-%d", n)
+		}
+		prefix = path.Join(home, dir)
+		env["PATH"] += ":" + path.Join(prefix, "bin")
+	}
+	if !npmLower && !npmUpper {
 		env["NPM_CONFIG_PREFIX"] = prefix
 	}
-	if _, set := env["CARGO_INSTALL_ROOT"]; !set {
+	if !cargo {
 		env["CARGO_INSTALL_ROOT"] = prefix
 	}
 }

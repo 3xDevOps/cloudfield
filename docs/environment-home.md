@@ -1,6 +1,6 @@
 # Member environment home
 
-Your home (`$HOME`) lives on your team's server. Your [environment](environments.md)
+Your home (`$HOME`) lives on your team's server. By default, your [environment](environments.md)
 and your Default and Root access sessions share it. A change to a file there
 can affect your other sessions immediately. Each session has its own checkout.
 
@@ -20,6 +20,8 @@ The home survives every stop, save, reset and server restart:
 - Executables in `~/.local/bin`. `npm install -g` and `cargo install` write to
   `~/.local` because Cloudfield sets `NPM_CONFIG_PREFIX` and
   `CARGO_INSTALL_ROOT` to it, unless the image, workspace or profile sets them.
+  [Scoped sessions](scoped-sessions.md#install-tools-for-one-sandbox) default
+  to a private directory that disappears with the sandbox.
   nvm refuses to switch versions while `NPM_CONFIG_PREFIX` is set, so put `unset
   NPM_CONFIG_PREFIX` before nvm's lines in `~/.bashrc` if you use it.
 - Agent logins and other files the agent writes.

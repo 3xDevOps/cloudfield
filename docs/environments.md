@@ -1088,7 +1088,8 @@ The server also sets some variables after the workspace's, including `HOME`,
 [security.md](security.md#github-credentials-and-signing-keys)) and the
 `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity, so a workspace variable with one
 of those names has no effect. A `PATH` variable is kept, with `~/.local/bin`
-put in front.
+put in front. [Scoped sessions](scoped-sessions.md#install-tools-for-one-sandbox)
+append a private `bin` directory for default npm or Cargo installs.
 
 ### Secrets
 
