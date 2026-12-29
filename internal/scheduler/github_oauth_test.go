@@ -844,7 +844,7 @@ func TestGitHubOAuthNativeSetupFailureIsNotConnected(t *testing.T) {
 			t.Fatal("fresh status retried native setup")
 		}
 	}
-	if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
+	if err = e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.savedGitHubLogin = func(context.Context, domain.MemberID) (github.Account, string, error) {
