@@ -11,7 +11,7 @@ export interface LiveDictation {
   readonly confirmed: string
   /** Sends the audio left, the last request `final`; resolves to the committed text, or to null when a request failed or it was cancelled. */
   finish: () => Promise<string | null>
-  /** Drops the session on the server once the request in flight settles; nothing waits for it. */
+  /** Requests hosted cancellation immediately. Local cancellation waits for pending audio. */
   cancel: () => void
 }
 
@@ -51,8 +51,9 @@ export function startLive({ allowed = () => true, sameIdentity = () => true, tak
       const params: Parameters<typeof send>[0] = piece.length > 0 ? { audio_base64: base64(pcm16(piece)) } : {}
       if (i < count - 1) params.more = true
       else if (final) params.final = true
-      if (!allowed()) return null
+      if (!allowed() || (provider && !sameIdentity())) return null
       answer = await send(params)
+      if (provider && cancelled) return null
       if (answer.committed.trim()) committed = answer.committed.trim()
     }
     return cancelled ? null : answer
@@ -61,7 +62,7 @@ export function startLive({ allowed = () => true, sameIdentity = () => true, tak
   const done = (async (): Promise<string | null> => {
     try {
       let due = Date.now()
-      if (!allowed()) return null
+      if (!allowed() || (provider && !sameIdentity())) return null
       await send(hints ? { hints } : {})
       for (;;) {
         due = Math.max(due + interval, Date.now())
@@ -76,7 +77,7 @@ export function startLive({ allowed = () => true, sameIdentity = () => true, tak
         held = joined(held, take())
         if (!final && held.length < minSamples) continue
         const answer = await flush(final)
-        if (!answer) return null
+        if (!answer || (provider && cancelled)) return null
         if (final) return provider ? committed : answer.committed.trim()
         onText(spoken(answer))
       }
@@ -97,7 +98,11 @@ export function startLive({ allowed = () => true, sameIdentity = () => true, tak
       if (cancelled) return
       cancelled = true
       wake()
-      void done.then(() => sameIdentity() ? send({ cancel: true }) : undefined).catch(() => {})
+      const discard = async () => {
+        if (!provider) await done
+        if (sameIdentity()) await send({ cancel: true })
+      }
+      void discard().catch(() => {})
     },
   }
 }

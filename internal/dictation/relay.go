@@ -175,6 +175,9 @@ func (r *Relay) post(ctx context.Context, path string, in relayRequest, out any)
 		return unavailable(relayFailure)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusConflict {
+		return unavailable("Dictation is busy or this recording has ended. Try again in a moment.")
+	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusTooManyRequests {
 		return unavailable(relayFailure)
 	}
