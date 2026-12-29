@@ -1,49 +1,74 @@
 {
+  "gateway_capabilities": {
+    "gateway": "local",
+    "methods": [
+      "dictation.stream",
+      "dictation.transcribe"
+    ],
+    "ws": [],
+    "dictation_binding": true
+  },
   "server_info": {
     "features": [
       "dictation.deepgram.versioned"
     ],
-    "dictation_terms_version": 2
+    "dictation_terms_version": 2,
+    "dictation_server_id": "abcdefghijklmnopqrstuvwxyz",
+    "member": {
+      "id": "fixture-member"
+    }
   },
   "clip": {
     "provider": "deepgram",
     "terms_version": 2,
     "session": "fixtureClip",
-    "audio_base64": "UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA=="
+    "audio_base64": "UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==",
+    "expected_server_id": "abcdefghijklmnopqrstuvwxyz",
+    "expected_member_id": "fixture-member"
   },
   "stream": [
     {
       "provider": "deepgram",
       "terms_version": 2,
       "session": "fixtureStream",
-      "seq": 0
+      "seq": 0,
+      "expected_server_id": "abcdefghijklmnopqrstuvwxyz",
+      "expected_member_id": "fixture-member"
     },
     {
       "provider": "deepgram",
       "terms_version": 2,
       "session": "fixtureStream",
       "seq": 1,
-      "audio_base64": "AAA="
+      "audio_base64": "AAA=",
+      "expected_server_id": "abcdefghijklmnopqrstuvwxyz",
+      "expected_member_id": "fixture-member"
     },
     {
       "provider": "deepgram",
       "terms_version": 2,
       "session": "fixtureStream",
       "seq": 2,
-      "final": true
+      "final": true,
+      "expected_server_id": "abcdefghijklmnopqrstuvwxyz",
+      "expected_member_id": "fixture-member"
     },
     {
       "provider": "deepgram",
       "terms_version": 2,
       "session": "fixtureCancel",
-      "seq": 0
+      "seq": 0,
+      "expected_server_id": "abcdefghijklmnopqrstuvwxyz",
+      "expected_member_id": "fixture-member"
     },
     {
       "provider": "deepgram",
       "terms_version": 2,
       "session": "fixtureCancel",
       "seq": 1,
-      "cancel": true
+      "cancel": true,
+      "expected_server_id": "abcdefghijklmnopqrstuvwxyz",
+      "expected_member_id": "fixture-member"
     }
   ]
 }

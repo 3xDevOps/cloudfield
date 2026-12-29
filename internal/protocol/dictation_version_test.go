@@ -40,9 +40,10 @@ func TestDictationVersionFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
-		Info   ServerInfoResult `json:"server_info"`
-		Clip   DictationTranscribeParams
-		Stream []DictationStreamParams
+		Gateway GatewayCapabilities `json:"gateway_capabilities"`
+		Info    ServerInfoResult    `json:"server_info"`
+		Clip    DictationTranscribeParams
+		Stream  []DictationStreamParams
 	}
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
@@ -50,6 +51,18 @@ func TestDictationVersionFixture(t *testing.T) {
 	if !slices.Contains(fixture.Info.Features, FeatureDictationDeepgram) || fixture.Info.DictationTermsVersion != DictationTermsVersion {
 		t.Fatal("unexpected dictation capability")
 	}
+	if fixture.Gateway.Gateway != "local" || !fixture.Gateway.DictationBinding ||
+		!slices.Contains(fixture.Gateway.Methods, MethodDictationStream) ||
+		!slices.Contains(fixture.Gateway.Methods, MethodDictationTranscribe) {
+		t.Fatal("unexpected gateway capabilities")
+	}
+	checkDestination := func(server, member string) {
+		t.Helper()
+		if server == "" || member == "" || server != fixture.Info.DictationServerID || member != fixture.Info.Member.ID {
+			t.Fatal("unexpected dictation destination")
+		}
+	}
+	checkDestination(fixture.Clip.ExpectedServerID, fixture.Clip.ExpectedMemberID)
 	if fixture.Clip.Provider != DictationDeepgram || fixture.Clip.TermsVersion != DictationTermsVersion {
 		t.Fatal("unexpected clip choice")
 	}
@@ -57,6 +70,7 @@ func TestDictationVersionFixture(t *testing.T) {
 		t.Fatal("incomplete stream fixture")
 	}
 	for i, p := range fixture.Stream {
+		checkDestination(p.ExpectedServerID, p.ExpectedMemberID)
 		if p.Provider != DictationDeepgram || p.TermsVersion != DictationTermsVersion {
 			t.Errorf("stream packet %d has an unexpected choice", i)
 		}

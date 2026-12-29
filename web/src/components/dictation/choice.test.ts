@@ -9,11 +9,18 @@ const local = { provider: 'local' } as const
 describe('dictation choices', () => {
   it('matches the advertised version and every packet in the protocol fixture', () => {
     const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../internal/protocol/testdata/dictation-v2.json')
-    const { server_info, clip, stream } = JSON.parse(readFileSync(file, 'utf8'))
+    const { gateway_capabilities, server_info, clip, stream } = JSON.parse(readFileSync(file, 'utf8'))
+    expect(gateway_capabilities).toMatchObject({ gateway: 'local', dictation_binding: true })
+    expect(gateway_capabilities.methods).toEqual(expect.arrayContaining(['dictation.stream', 'dictation.transcribe']))
     expect(server_info.features).toContain('dictation.deepgram.versioned')
     expect(server_info.dictation_terms_version).toBe(hostedTerms)
+    const { dictation_server_id: server, member: { id: member } } = server_info
+    expect(destination('dashboard', server, member)).not.toBeNull()
     for (const packet of [clip, ...stream]) {
-      expect(packet).toMatchObject({ provider: hosted.provider, terms_version: hostedTerms })
+      expect(packet).toMatchObject({
+        provider: hosted.provider, terms_version: hostedTerms,
+        expected_server_id: server, expected_member_id: member,
+      })
     }
   })
 

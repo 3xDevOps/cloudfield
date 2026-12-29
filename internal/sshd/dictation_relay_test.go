@@ -92,6 +92,11 @@ func TestDictationRelay(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		for _, name := range []string{"expected_server_id", "expected_member_id"} {
+			if _, present := data[name]; present {
+				t.Errorf("unexpected relay field %s", name)
+			}
+		}
 		calls <- request{r.RequestURI, data}
 		session := data["session"]
 		switch session {
