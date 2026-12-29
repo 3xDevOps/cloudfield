@@ -65,7 +65,7 @@ Use a machine or sandbox whose Docker daemon you know holds nothing else. An idl
 | Linux socket inspection | `ss -V` |
 | If the caller cannot read Docker's `engine-id` | `sudo -n true` succeeds, or you are root. Why: see Launch |
 
-Build in a clean shell without session variables (engineering/testing.md, "Running the Docker suites inside a session"). `go.mod` pins `go1.26.11`. If `docker info` fails, check the selected daemon and socket permissions. Keep the socket private.
+Build in a clean shell without session variables (engineering/testing.md, "Running the Docker suites inside a session"). `go.mod` pins `go1.26.11`. If `docker info` fails, check the selected daemon and socket permissions. If the session has no daemon of its own, switch to a private test machine with Docker running. Verify the server version before building. Keep the socket private.
 
 Rebuild with `make build` after every change to `cmd/`, `internal/` or `web/src`: the CLI serves the dashboard embedded at build time, so a stale `dist/` proves the old code. `launch` refuses a `dist/` built from another commit; it cannot see uncommitted edits, and `doctor` prints a note when there are some. A rebuild does not reach a running instance: run `cleanup`, then `launch` again.
 
