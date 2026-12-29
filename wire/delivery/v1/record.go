@@ -158,7 +158,9 @@ func Verify(doc string, key ed25519.PublicKey, want Scope, prior Head, now time.
 		case r.OwnerEpoch != prior.OwnerEpoch && (r.BudgetGrant == prior.BudgetGrant || r.Reservation == prior.Reservation):
 			return Record{}, Head{}, errors.New("delivery: new owner needs its own reservation and allowance")
 		}
-		if prior.Sequence == prior.LastSequence {
+		// A committed move at the watermark leaves the old worker
+		// no interval to report. The new grant must start there.
+		if prior.Sequence == prior.LastSequence || r.OwnerEpoch > prior.OwnerEpoch {
 			if r.Sequence != r.FirstSequence {
 				return Record{}, Head{}, errors.New("delivery: missing start of reservation window")
 			}

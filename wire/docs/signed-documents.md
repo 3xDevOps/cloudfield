@@ -285,6 +285,10 @@ Each interval includes `start_ns` and excludes `end_ns`. Keep both as
    handoff time. The reader must obtain the revised end and last sequence
    independently of the worker. Neither revision can change an accepted
    interval, extend the grant or reopen a completed window.
+   If the controller commits the move exactly at the watermark, verify
+   that the source reservation ended there. The first record of the new
+   owner then follows the last accepted record directly. Do not insert an
+   empty interval.
 3. Call `deliveryv1.Verify` with the envelope, worker public key, expected
    scope, head and current time. Require certificate and ownership coverage
    for the entire window. Clock tolerance never extends the reservation.

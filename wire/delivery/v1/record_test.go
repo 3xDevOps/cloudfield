@@ -114,6 +114,34 @@ func TestReservationTail(t *testing.T) {
 	mid := first.WatermarkNS + 500_000_000
 	second.Covered = Interval{first.WatermarkNS, mid}
 	second.Delivered = &Interval{first.WatermarkNS, mid - 250_000_000}
+	t.Run("handoff at watermark", func(t *testing.T) {
+		next := second
+		next.FirstSequence = next.Sequence
+		next.Granted.StartNS = first.WatermarkNS
+		next.Covered, next.Delivered = next.Granted, &next.Granted
+		next.Worker, next.VM, next.GrantID = "worker-b", "vm-b", "placement-b"
+		next.BudgetGrant, next.Reservation = "budget-b", "reservation-b"
+		pubB, keyB, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := Sign(keyB, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, verifyErr := Verify(doc, pubB, next.Scope, first, now); verifyErr == nil {
+			t.Fatal("accepted a move with no ownership change")
+		}
+		next.OwnerEpoch++
+		doc, err = Sign(keyB, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, end, err := Verify(doc, pubB, next.Scope, first, now)
+		if err != nil || end.WatermarkNS != r.Granted.EndNS {
+			t.Fatalf("handoff at the last observation = %+v, %v", end, err)
+		}
+	})
 	t.Run("pause", func(t *testing.T) {
 		burst := second
 		burst.LastSequence = 3
