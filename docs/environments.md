@@ -177,7 +177,10 @@ curl and tar in custom images for GitHub and [editors](terminal.md#editors).
 
 ### Select the standard image
 
-Your saved image takes precedence. To use the standard image, save needed
+The default standard image follows the [server release](security.md#server-and-client-updates).
+For a newer one, ask a super admin to update the server.
+Your saved image takes precedence. To keep it, update the tool in your
+environment and save again. To use the standard image, save needed
 work outside the environment, [reset](#reset-to-standard), reopen and
 check the tool version in a new session.
 
@@ -228,7 +231,7 @@ System**. Limits cap consumption. They do not reserve resources.
 | `--run-memory` | 8 GiB (8589934592 bytes) |
 | `--run-pids` | 4096 processes and threads |
 
-An admin can change **Settings → Server → Session limits**
+A super admin can change **Settings → Server → Session limits**
 (`server.run_limits`). Check the effective values there. New sandboxes
 inherit them. Existing sessions keep their limits.
 
@@ -473,12 +476,12 @@ cloudfield workspace env script --workspace web
 ```
 
 Launch a new session and check the installed dependencies before relying
-on the script. Setup can hold other launches by the same member. Keep
-builds and tests out of it.
+on the script. Setup has no time limit and can hold other launches by
+the same member. Keep builds and tests out of it.
 
 | Context or error | Behavior and recovery |
 | --- | --- |
-| Shell | `/bin/sh -ec` as the session user in `/workspace`, with merged output. Extra repositories from `cloudfield session --repo` live under `/repos/<workspace name>`. The primary script gets `CLOUDFIELD_RUN_ID`, `CLOUDFIELD_WORKSPACE_ID` and their `CLOUDFIELD_` equivalents. |
+| Shell | `/bin/sh -ec` as the session user in `/workspace`, with merged output. Extra repositories from `cloudfield session --repo` live under `/repos/<workspace name>`. The primary script gets `CLOUDFIELD_RUN_ID` and `CLOUDFIELD_WORKSPACE_ID`. |
 | `E: Unable to locate package` | Refresh the standard image’s package lists first, for example `sudo apt-get update && sudo apt-get install -y libpq-dev`. Root access uses the image’s sudo. |
 | `sudo: an isolated session cannot run commands as root` | Remove sudo steps for Isolated sessions or install the dependency in the saved image. |
 | `runtime: setup script exited 1` | Launch fails and Cloudfield removes the sandbox. Check `setup script output:` in the CLI or **New session**. Fix the first error, upload and retry. The launcher gets the last 16 KiB after exact secret masking. Docker can log the script and masked output on failure. |

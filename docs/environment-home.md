@@ -54,10 +54,14 @@ before connecting.** A session with your shared home can use or replace your
 GitHub login, push branches and register signing keys. A session with access
 to the signing agent can sign commits as you.
 
-When you open, claim or join a server from the dashboard after GitHub sign-in,
+On v0.14.0, use [the CLI](#from-the-cli). Only admins can start the
+device flow on that release. Collaborators can [sign in manually](#manual-sign-in).
+
+On newer servers, when you link a server after GitHub sign-in,
 **Onboarding → Repository** checks your saved GitHub CLI login, even if your
 Environment is stopped. For admins and collaborators without a login, it starts
-the Environment and shows a one-time code. Choose **Copy code and open GitHub**,
+the Environment and shows a one-time code. If the saved login fails or lacks
+signing access, choose **Connect GitHub**. Choose **Copy code and open GitHub**,
 check the account and approve GitHub CLI. Cloudfield sets up Git and signing.
 Admins can then select **Add GitHub repository** to browse private repositories.
 
@@ -77,8 +81,9 @@ On **your computer**, run the following.
 cloudfield github connect
 ```
 
-If the terminal is stopped or the login is missing or lacks signing access,
-an admin or collaborator gets a device code. Open the printed GitHub URL in your browser.
+The device flow starts a stopped Environment. A saved login with signing
+access can finish setup without a code. If the login is missing or lacks
+signing access, open the URL printed with the device code in your browser.
 Check the scopes (`repo`, `read:org`, `gist`, `admin:ssh_signing_key`),
 enter the code and approve. Check both output lines for your account and key.
 
@@ -97,7 +102,8 @@ signing agent through `SSH_AUTH_SOCK`. You can reconnect safely.
 
 | What happens | Recovery |
 | --- | --- |
-| `github.oauth.start requires the admin role` | On older servers, use the member sign-in below. |
+| `github.oauth.start requires the admin role` | On v0.14.0, collaborators use [manual sign-in](#manual-sign-in). |
+| `scoped sessions cannot use personal GitHub logins` | Follow [GitHub access for scoped sessions](scoped-sessions.md#github-access). |
 | `github: authorization expired after 15 minutes; connect again` | Repeat the command. A pending attempt shows the same code. Ctrl-C cancels. |
 | Missing `ssh-keygen` | Install the OpenSSH client on the [server host](server-admin.md#server-prerequisites) before retrying. |
 | `github: not logged in to github.com in the environment terminal; run cloudfield github connect: HTTP 401: Bad credentials` | Run `cloudfield github connect`. The line ends with gh's own reason. |
@@ -106,8 +112,10 @@ signing agent through `SSH_AUTH_SOCK`. You can reconnect safely.
 | `github: gh is not on PATH in the environment terminal` | See [No gh in the environment](#no-gh-in-the-environment). |
 | `github: the gh in the environment terminal is too old to check the login: 2.81.0 is the oldest gh that answers auth status --json; ...` | See [No gh in the environment](#no-gh-in-the-environment). |
 
-On older servers, a collaborator who gets `github.oauth.start requires the admin role`
-logs in by hand instead. The environment needs `gh` 2.81.0 or newer (the
+### Manual sign-in
+
+Use these steps as a collaborator on v0.14.0 or if an earlier server
+requires an admin for the device flow. The environment needs `gh` 2.81.0 or newer (the
 standard image has one). In `cloudfield terminal`, run:
 
 ```sh
