@@ -62,9 +62,9 @@ the session.
 
 The bridge's MCP `instructions` are the session's role card (see
 [Agent instructions](coordination.md#agent-instructions)). When
-`CLOUDFIELD_ROLE_CARD=1` is set, as it is on the bridge for every Enhanced session,
-the bridge supplies a reporting reminder of at most 448 bytes. Follow the
-outcomes and timing in the session's instructions. Interactive sessions
+`CLOUDFIELD_ROLE_CARD=1` is set on the bridge, it supplies a reporting
+reminder of at most 448 bytes. Follow the outcomes and timing in the
+session's instructions. Interactive sessions
 can report `answered` for a reply with nothing pending. Background sessions
 cannot use `answered`, `waiting` or `needs-input`. Use `needs-input` for a question only
 a human can answer and `blocked` when a human must act. Report success or
