@@ -766,6 +766,66 @@ describe('DictationButton with live text', () => {
     expect(screen.getByTestId('saved').textContent).toBe(box.value)
   })
 
+  it.each(['task', 'composer'])('uses one local clip for a %s when live support ends during finish', async (field) => {
+    let finish = (_: DictationStreamResult) => {}
+    stream.mockImplementation((params) => params.final ? new Promise((resolve) => { finish = resolve }) : words(params))
+    const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'complete' })
+    if (field === 'task') render(<TaskDraft />)
+    const box = field === 'task' ? screen.getByRole('textbox') as HTMLTextAreaElement : mount()
+    const stop = await record(box)
+    fireEvent.click(stop)
+    await waitFor(() => expect(stream.mock.calls.at(-1)?.[0].final).toBe(true))
+    act(() => useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.transcribe'], ws: [] } }))
+    await waitFor(() => expect(box.value).toBe('fix complete the bug'))
+    await act(async () => finish({ committed: 'later', tentative: '' }))
+    expect(box.value).toBe('fix complete the bug')
+    if (field === 'task') expect(screen.getByTestId('saved').textContent).toBe(box.value)
+    expect(clips).toHaveBeenCalledTimes(1)
+    expect(clips.mock.calls[0][0]).not.toHaveProperty('provider')
+    expect(wav(clips.mock.calls[0][0].audio_base64).getUint32(40, true)).toBe(2 * 16_000 * 2)
+  })
+
+  it.each(['cancel', 'stop', 'unavailable'])('keeps a local task through live changes until %s', async (action) => {
+    stream.mockImplementation(words)
+    const clips = vi.mocked(api.dictationTranscribe).mockResolvedValue({ text: 'complete' })
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    const stop = await record(box)
+    act(() => useStore.setState({ info: { ...serverInfo, member: alice, features: ['dictation'] } }))
+    expect(box.value).toBe('fix hello the bug')
+    expect(track.stop).not.toHaveBeenCalled()
+    if (action === 'cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+    else if (action === 'stop') fireEvent.click(stop)
+    else act(() => useStore.setState({ capabilities: { gateway: 'local', methods: ['dictation.stream'], ws: [] } }))
+    const expected = action === 'cancel' ? 'fix the bug' : action === 'stop' ? 'fix complete the bug' : 'fix hello the bug'
+    await waitFor(() => expect(track.stop).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(box.value).toBe(expected))
+    expect(screen.getByTestId('saved').textContent).toBe(expected)
+    expect(clips).toHaveBeenCalledTimes(action === 'stop' ? 1 : 0)
+  })
+
+  it.each([true, false])('keeps local task edits during startup with composition %s', async (compose) => {
+    stream.mockImplementation(words)
+    useStore.setState({ identityKey: 'alice@one' })
+    saveChoice('alice@one', null)
+    let allow = (_: { getTracks: () => typeof track[] }) => {}
+    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve }))
+    render(<TaskDraft />)
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    if (compose) fireEvent.compositionStart(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    fireEvent.change(box, { target: { value: 'new draft' } })
+    box.setSelectionRange(4, 4)
+    act(() => saveChoice('alice@one', { provider: 'local' }))
+    await act(async () => allow({ getTracks: () => [track] }))
+    expect(box.value).toBe(compose ? 'new draft' : 'new Listening… draft')
+    if (compose) fireEvent.compositionEnd(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+    expect(box.value).toBe('new draft')
+    expect(screen.getByTestId('saved').textContent).toBe(box.value)
+    act(() => saveChoice('alice@one', null))
+  })
+
   it('keeps confirmed local words when live dictation becomes unavailable', async () => {
     stream.mockImplementation(words)
     const box = mount()

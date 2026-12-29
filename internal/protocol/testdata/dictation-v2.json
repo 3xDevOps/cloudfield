@@ -1,0 +1,49 @@
+{
+  "server_info": {
+    "features": [
+      "dictation.deepgram.versioned"
+    ],
+    "dictation_terms_version": 2
+  },
+  "clip": {
+    "provider": "deepgram",
+    "terms_version": 2,
+    "session": "fixtureClip",
+    "audio_base64": "UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA=="
+  },
+  "stream": [
+    {
+      "provider": "deepgram",
+      "terms_version": 2,
+      "session": "fixtureStream",
+      "seq": 0
+    },
+    {
+      "provider": "deepgram",
+      "terms_version": 2,
+      "session": "fixtureStream",
+      "seq": 1,
+      "audio_base64": "AAA="
+    },
+    {
+      "provider": "deepgram",
+      "terms_version": 2,
+      "session": "fixtureStream",
+      "seq": 2,
+      "final": true
+    },
+    {
+      "provider": "deepgram",
+      "terms_version": 2,
+      "session": "fixtureCancel",
+      "seq": 0
+    },
+    {
+      "provider": "deepgram",
+      "terms_version": 2,
+      "session": "fixtureCancel",
+      "seq": 1,
+      "cancel": true
+    }
+  ]
+}

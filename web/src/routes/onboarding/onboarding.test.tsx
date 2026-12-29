@@ -1999,8 +1999,11 @@ describe('onboarding wizard', () => {
 })
 
 describe('task dictation preview', () => {
-  it.each(['interrupt', 'finish'])('restores the first task during preview and after %s', async (action) => {
-    const hosted = action === 'interrupt'
+  it.each([
+    ['hosted', 'interrupt'], ['local', 'finish'],
+    ['hosted', 'cancel'], ['local', 'cancel'],
+  ])('restores the first task during %s preview and after %s', async (provider, action) => {
+    const hosted = provider === 'hosted'
     const identity = 'server/alice'
     const original = 'Original'
     seed({
@@ -2040,10 +2043,11 @@ describe('task dictation preview', () => {
       expect(stream.mock.calls[0]?.[0].provider).toBe(hosted ? 'deepgram' : undefined)
       expect.soft(restoredTask()).toBe(prefix + 'small')
       if (action === 'interrupt') act(() => interrupt())
+      else if (action === 'cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
       else fireEvent.click(recording)
-      const confirmed = action === 'interrupt' ? 'Original small' : 'Original small blue'
-      await waitFor(() => expect(box.value).toBe(confirmed))
-      expect(restoredTask()).toBe(confirmed)
+      const expected = action === 'cancel' ? original : action === 'interrupt' ? 'Original small' : 'Original small blue'
+      await waitFor(() => expect(box.value).toBe(expected))
+      expect(restoredTask()).toBe(expected)
       expect(clip).not.toHaveBeenCalled()
     } finally {
       await act(async () => { view.unmount() })

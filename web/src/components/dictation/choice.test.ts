@@ -1,9 +1,22 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice } from './choice'
 
 const hosted = { provider: 'deepgram', terms: hostedTerms } as const
 const local = { provider: 'local' } as const
 
 describe('dictation choices', () => {
+  it('matches the advertised version and every packet in the protocol fixture', () => {
+    const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../internal/protocol/testdata/dictation-v2.json')
+    const { server_info, clip, stream } = JSON.parse(readFileSync(file, 'utf8'))
+    expect(server_info.features).toContain('dictation.deepgram.versioned')
+    expect(server_info.dictation_terms_version).toBe(hostedTerms)
+    for (const packet of [clip, ...stream]) {
+      expect(packet).toMatchObject({ provider: hosted.provider, terms_version: hostedTerms })
+    }
+  })
+
   it('pins the disclosure to its version', () => {
     expect({ hostedTerms, disclosure, guides }).toEqual({
       hostedTerms: 2,

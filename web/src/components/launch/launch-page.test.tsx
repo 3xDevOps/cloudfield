@@ -3453,9 +3453,10 @@ describe('notes drawer', () => {
 
 describe('task dictation preview', () => {
   it.each([
-    ['local', ''], ['local', 'Original'],
-    ['hosted', ''], ['hosted', 'Original'],
-  ])('closes a %s task starting with "%s" with confirmed words', async (provider, original) => {
+    ['local', '', 'close'], ['local', 'Original', 'close'],
+    ['hosted', '', 'close'], ['hosted', 'Original', 'close'],
+    ['local', 'Original', 'cancel'], ['hosted', 'Original', 'cancel'],
+  ])('saves a %s task starting with "%s" on %s', async (provider, original, action) => {
     const hosted = provider === 'hosted'
     const identity = 'server/alice'
     const other = 'server/bob'
@@ -3497,8 +3498,14 @@ describe('task dictation preview', () => {
       const saved = readLaunchDraft(identity)
       expect.soft(saved.error).toBeNull()
       expect.soft(saved.draft?.task).toBe(prefix + 'small')
+      if (action === 'cancel') {
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+        await waitFor(() => expect(box.value).toBe(original))
+        expect(readLaunchDraft(identity).draft?.task).toBe(original)
+      }
       fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-      await waitFor(() => expect(readClosedLaunchDrafts(identity).drafts[0]?.task).toBe(prefix + 'small'))
+      const expected = action === 'cancel' ? original : prefix + 'small'
+      await waitFor(() => expect(readClosedLaunchDrafts(identity).drafts[0]?.task).toBe(expected))
       expect(readLaunchDraft(other).draft?.task).toBe('Separate task')
       expect(readClosedLaunchDrafts(other).drafts).toEqual([])
       expect(clip).not.toHaveBeenCalled()
