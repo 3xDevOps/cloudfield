@@ -214,7 +214,7 @@ as root.
 
 ```sh
 sudo cloudfield-server sysbox install
-cloudfield-server sysbox status
+sudo cloudfield-server sysbox status
 ```
 
 Check for `on`. Allow a minute for detection. In a **new session** run
