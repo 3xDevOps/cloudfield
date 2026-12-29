@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	fleet "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
@@ -501,4 +502,37 @@ func TestHeldStatusPrecedesTheFinalDrainCheck(t *testing.T) {
 	if reports := f.seen(); attempts < 2 || reports[1].State != fleet.StateDrained || reports[1].AckSeq != reports[0].Seq {
 		t.Fatalf("after %d captures the next report was %s with ack %d", attempts, reports[1].State, reports[1].AckSeq)
 	}
+}
+
+func TestReportIntervalWithSlowHeldStatus(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var w worker
+		check := func(slow, want time.Duration) {
+			t.Helper()
+			started := time.Now()
+			time.Sleep(slow)
+			if !w.waitForReport(t.Context(), started) {
+				t.Fatal("unexpected cancellation")
+			}
+			if got := time.Since(started); got != want {
+				t.Fatalf("report after %v of work took %v, want %v", slow, got, want)
+			}
+		}
+		check(reportInterval/2, reportInterval)
+		check(reportInterval, reportInterval)
+		check(2*reportInterval, 2*reportInterval)
+		w.denied = true
+		check(reportInterval, reportInterval+deniedInterval)
+		w.opts.Dialer = &linkDialer{}
+		check(reportInterval, 2*reportInterval)
+
+		w.denied = false
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := time.Now()
+		time.AfterFunc(reportInterval/2, cancel)
+		if w.waitForReport(ctx, started) || time.Since(started) != reportInterval/2 {
+			t.Fatal("wait continued after cancellation")
+		}
+	})
 }
