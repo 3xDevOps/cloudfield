@@ -450,7 +450,8 @@ func TestWithTheGateOffRepliesAndCardsAreUnchanged(t *testing.T) {
 // text written outside the server or by someone its row cannot name.
 var outsidePaths = func() map[string][]string {
 	const (
-		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
+		run = `account_login account_login_name allow_for_now.client allow_for_now.expires_at allow_for_now.set_at allow_for_now.set_by
+			auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
 			conversation_error effort harness last_commit last_interruption.at
@@ -583,7 +584,7 @@ var outsidePaths = func() map[string][]string {
 			enhanced_install_script executable glyph install_script login_command login_kind login_problem name saved_login_kind
 			sign_in_refused source wake_standard_refusal`),
 		protocol.MethodAuditList: under("entries[].", "client method target via workspace_id"),
-		protocol.MethodConnectorRevoke: under("connector.", `client_id client_name notice.date notice.state notice.url
+		protocol.MethodConnectorRevoke: under("connector.", `client_id client_name expires_at notice.date notice.state notice.url
 			redirect_host resource`),
 		protocol.MethodDailyKnowledgePropose: under("item.", `approved_at approved_by body expires_at files[] harness note_kind
 			pinned_at pinned_by run_id scope_ref state_by state_reason superseded_by title`),
@@ -628,9 +629,10 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodWorkspaceList:           under("workspaces[].", workspace),
 		protocol.MethodWorkspaceGet:            under("workspace.", workspace),
 		protocol.MethodConnectorList: `connectors[].client_id connectors[].client_name connectors[].created_at
-			connectors[].device_id connectors[].id connectors[].last_used_at connectors[].member_id connectors[].notice.date
+			connectors[].device_id connectors[].expires_at connectors[].id connectors[].last_used_at connectors[].member_id connectors[].notice.date
 			connectors[].notice.state connectors[].notice.url connectors[].redirect_host connectors[].resource
-			connectors[].scopes[] universal_url universal_urls[] url`,
+			connectors[].scopes[] signed_out[].client_name signed_out[].id signed_out[].reason signed_out[].redirect_host
+			signed_out[].signed_out_at universal_url universal_urls[] url url_retired`,
 		protocol.MethodSlackStatus: "bot error link.linked_at link.team_id link.user_id team",
 		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind logins[].model_refusals
 			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id

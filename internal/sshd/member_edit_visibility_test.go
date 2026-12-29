@@ -123,6 +123,49 @@ func TestRevokingAnotherMembersConnectorReadsAsUnknown(t *testing.T) {
 	if err := revoke("S", connectors["N"]); err != nil {
 		t.Errorf("S revokes N's connector: %v", err)
 	}
+	list := func(who string) protocol.ConnectorListResult {
+		t.Helper()
+		var out protocol.ConnectorListResult
+		if err := w.call(t, who, protocol.MethodConnectorList, struct{}{}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, who := range []string{"U", "S", "B"} {
+		if len(list(who).SignedOut) != 0 {
+			t.Fatalf("%s saw a sign-out after U disconnected and S removed N's connector", who)
+		}
+	}
+	out := list("N")
+	if len(out.Connectors) != 0 || len(out.SignedOut) != 1 || out.SignedOut[0].Reason != "" || out.SignedOut[0].ClientName != "Claude" {
+		t.Fatalf("N's sign-out = %+v", out)
+	}
+	live := list("B")
+	if len(live.Connectors) != 1 || live.Connectors[0].ExpiresAt == "" {
+		t.Fatalf("B's connector has no deadline: %+v", live)
+	}
+	assistant := w.e.srv.AssistantLocal(w.n.ID)
+	raw, perr := assistant.Call(t.Context(), protocol.MethodConnectorList, nil)
+	if perr != nil || strings.Contains(string(raw), "signed_out") {
+		t.Fatalf("assistant connector list = %s, %v", raw, perr)
+	}
+	id := out.SignedOut[0].ID
+	dismiss := func(who, id string) error {
+		return w.call(t, who, protocol.MethodConnectorRevoke, map[string]any{"connector_id": id, "dismiss": true}, nil)
+	}
+	if _, perr := assistant.Call(t.Context(), protocol.MethodConnectorRevoke, []byte(`{"connector_id":"`+id+`","dismiss":true}`)); perr == nil {
+		t.Fatal("assistant dismissed a sign-out")
+	}
+	if dismiss("S", id) == nil || dismiss("B", connectors["B"]) == nil || dismiss("B", signOutPrefix+connectors["B"]) == nil {
+		t.Fatal("dismiss accepted another member's record or a live connector")
+	}
+	if err := dismiss("N", id); err != nil || len(list("N").SignedOut) != 0 || len(list("B").Connectors) != 1 {
+		t.Fatalf("N dismisses the sign-out: %v", err)
+	}
+	var audit protocol.AuditListResult
+	if err := w.call(t, "N", protocol.MethodAuditList, protocol.AuditListParams{ConnectorID: id}, &audit); err != nil || len(audit.Entries) != 0 {
+		t.Fatalf("dismissal listed as a revocation: %+v, %v", audit, err)
+	}
 }
 
 // An admin revokes a device signing in registered for a member below

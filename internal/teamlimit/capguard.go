@@ -28,7 +28,10 @@ type Slice interface {
 type VMs interface {
 	// List is the team's VMs on this machine now. Grew is not read. A VM
 	// that Freeze stopped keeps the state it had: Paused is only a VM its
-	// user paused, which the guard may stop.
+	// user paused, which the guard may stop. Use a generation-specific ID,
+	// measured working set, durable pause time and current question status
+	// (KeepPaused). Return an error if any required input is unknown.
+	// Serialize each action with resume and recheck eligibility under that lock.
 	List(ctx context.Context, key teamkey.Key) ([]teamslice.VM, error)
 	// Stop ends a paused VM and keeps its disks.
 	Stop(ctx context.Context, key teamkey.Key, vm teamslice.VM) error
@@ -192,13 +195,15 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, record func(*guarde
 	if err != nil {
 		return fmt.Errorf("%w: list the VMs of team %s: %w", ErrPending, key, err)
 	}
-	before := team.held
-	team.held = make(map[string]uint64, len(vms))
-	for i, v := range vms {
-		last, seen := before[v.ID]
-		vms[i].Grew = seen && v.MemoryBytes > last || team.owed[v.ID]
-		team.held[v.ID] = v.MemoryBytes
+	held, err := readings(key, vms)
+	if err != nil {
+		return err
 	}
+	for i, v := range vms {
+		last, seen := team.held[v.ID]
+		vms[i].Grew = seen && v.MemoryBytes > last || team.owed[v.ID]
+	}
+	team.held = held
 	// A VM that is gone has nothing to freeze or thaw.
 	for id := range team.frozen {
 		if _, listed := team.held[id]; !listed {
@@ -216,18 +221,16 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, record func(*guarde
 			return guardErr
 		}
 		if d.Over {
-			return g.step(ctx, key, team, c, usage.MemoryBytes, d)
+			return g.step(ctx, key, team, c, act, usage.MemoryBytes, d)
 		}
 	}
-	for _, l := range []limit{c.applied, c.prepared} {
-		d, guardErr := l.guard(key, usage.MemoryBytes, nil)
-		// Only a call that releases has checked the cap it does not step for.
-		if guardErr != nil && release {
-			return guardErr
-		}
-		if guardErr != nil || d.Over {
-			return nil
-		}
+	below, guardErr := c.belowBoth(key, usage.MemoryBytes)
+	// Only a call that releases has checked the cap it does not step for.
+	if guardErr != nil && release {
+		return guardErr
+	}
+	if !below {
+		return nil
 	}
 	team.owed = nil
 	if release {
@@ -236,8 +239,80 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, record func(*guarde
 	return nil
 }
 
+func (c caps) belowBoth(key teamkey.Key, used uint64) (bool, error) {
+	for _, l := range []limit{c.applied, c.prepared} {
+		d, err := l.guard(key, used, nil)
+		if err != nil || d.Over {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func readings(key teamkey.Key, vms []teamslice.VM) (map[string]uint64, error) {
+	held := make(map[string]uint64, len(vms))
+	for _, v := range vms {
+		if v.Team != key {
+			continue
+		}
+		_, duplicate := held[v.ID]
+		if duplicate || v.ID == "" || v.State < teamslice.Paused || v.State > teamslice.AwakeWorking ||
+			v.State == teamslice.Paused && !v.KeepPaused && v.PausedSince.IsZero() {
+			return nil, fmt.Errorf("%w: ambiguous VM %q for team %s", ErrPending, v.ID, key)
+		}
+		held[v.ID] = v.MemoryBytes
+	}
+	return held, nil
+}
+
+// A stale freeze candidate skips only that VM. A change to the team's
+// pressure, caps or stop order ends the whole step.
+func (g *CapGuard) confirm(ctx context.Context, key teamkey.Key, team *guarded, c caps, l limit, target teamslice.VM) (bool, error) {
+	vms, err := g.VMs.List(ctx, key)
+	if err != nil {
+		return false, fmt.Errorf("%w: refresh team %s: %w", ErrPending, key, err)
+	}
+	if _, err = readings(key, vms); err != nil {
+		return false, err
+	}
+	for i, v := range vms {
+		vms[i].Grew = v.ID == target.ID && v.MemoryBytes >= target.MemoryBytes
+	}
+	usage, err := g.Slice.Usage(key)
+	if err != nil {
+		return false, fmt.Errorf("%w: refresh usage of team %s: %w", ErrPending, key, err)
+	}
+	d, err := l.guard(key, usage.MemoryBytes, vms)
+	if err != nil {
+		return false, err
+	}
+	if err = ctx.Err(); err != nil {
+		return false, errors.Join(ErrPending, err)
+	}
+	if err = g.unchanged(key, team, c); err != nil {
+		return false, err
+	}
+	if !d.Over {
+		below, guardErr := c.belowBoth(key, usage.MemoryBytes)
+		if below {
+			team.owed = nil
+		}
+		return false, errors.Join(fmt.Errorf("%w: pressure fell for team %s", ErrPending, key), guardErr)
+	}
+	if target.State == teamslice.Paused {
+		if len(d.Stop) == 0 || d.Stop[0].ID != target.ID || !d.Stop[0].PausedSince.Equal(target.PausedSince) {
+			return false, fmt.Errorf("%w: stop decision changed for team %s", ErrPending, key)
+		}
+		return true, nil
+	}
+	if len(d.Stop) > 0 {
+		return false, fmt.Errorf("%w: stop decision changed for team %s", ErrPending, key)
+	}
+	return len(d.Freeze) > 0 && d.Freeze[0].State == target.State, nil
+}
+
 // step takes the one step d asks for and returns why the cap waits.
-func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, c caps, used uint64, d Decision) error {
+func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, c caps, act limit, used uint64, d Decision) error {
 	for _, v := range d.Freeze {
 		if team.frozen[v.ID] {
 			continue
@@ -248,7 +323,7 @@ func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, c c
 		team.owed[v.ID] = true
 	}
 	if len(d.Stop) > 0 {
-		if err := g.unchanged(key, team, c); err != nil {
+		if _, err := g.confirm(ctx, key, team, c, act, d.Stop[0]); err != nil {
 			return err
 		}
 		if err := g.VMs.Stop(ctx, key, d.Stop[0]); err != nil {
@@ -261,10 +336,14 @@ func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, c c
 		if team.frozen[v.ID] {
 			continue
 		}
-		if err := g.unchanged(key, team, c); err != nil {
+		freeze, err := g.confirm(ctx, key, team, c, act, v)
+		if err != nil {
 			return errors.Join(append(failed, err)...)
 		}
-		if err := g.VMs.Freeze(ctx, key, v); err != nil {
+		if !freeze {
+			continue
+		}
+		if err = g.VMs.Freeze(ctx, key, v); err != nil {
 			failed = append(failed, fmt.Errorf("%w: freeze VM %s of team %s: %w", ErrPending, v.ID, key, err))
 			continue
 		}

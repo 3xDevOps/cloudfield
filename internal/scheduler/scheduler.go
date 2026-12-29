@@ -503,6 +503,7 @@ type Scheduler struct {
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
 	vmCPU          vmCPURings
+	mapReadings    mapReadings
 	awake          awakeGate
 	vmFreezes      vmFreezes
 

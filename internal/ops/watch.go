@@ -40,10 +40,10 @@ const (
 
 var watchOps = []Op{
 	opOf("cloudfield_watches", "List watches", ScopeRead, true, nextWatches,
-		"Use this when the user asks about their watches, or one watch_id's notices."+untrustedRule, listWatches).
+		"Use this when listing watches or a watch_id's notices."+untrustedRule, listWatches).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWatchList, protocol.MethodWatchGet),
 	opOf("cloudfield_watch", "Watch", ScopeWrite, false, nextWatches,
-		"Use this when the user wants notices on a session or pr (owner/name#7); with watch_id, change or pause it.", watch).
+		"Use this when asked to watch a session or PR (owner/name#7). Use watch_id to edit or pause.", watch).
 		hints(false, false).offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodWatchCreate, protocol.MethodWatchUpdate),
 	opOf("cloudfield_unwatch", "Delete watch", ScopeWrite, true, nextWatches,
 		"Use this when the user deletes a watch.", unwatch).

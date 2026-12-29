@@ -205,7 +205,7 @@ func TestDraft(t *testing.T) {
 		t.Fatal(got)
 	}
 	gen := int64(2)
-	for _, name := range []string{"oversize", "overflow", "partial", "unverified", "digest", "generation", "owner"} {
+	for _, name := range []string{"oversize", "measured-oversize", "measured-invalid", "measured-other", "overflow", "partial", "unverified", "digest", "generation", "owner"} {
 		if got := apply(request("edit", name, gen)); got.Status != "editing" {
 			t.Fatal(got)
 		}
@@ -213,9 +213,14 @@ func TestDraft(t *testing.T) {
 		snap := f.snapshot
 		f.snapshot.Generation = gen
 		switch name {
-		case "oversize":
+		case "oversize", "measured-oversize", "measured-other":
 			f.snapshot = sealedFixture(owner, limit)
 			f.snapshot.Generation = gen
+			if name == "measured-other" {
+				f.snapshot.Member = "other"
+			}
+		case "measured-invalid":
+			f.snapshot.Digest = "invalid"
 		case "overflow":
 			f.snapshot = sealedFixture(owner, math.MaxInt64)
 			f.snapshot.Generation = gen
@@ -230,9 +235,25 @@ func TestDraft(t *testing.T) {
 		case "owner":
 			f.snapshot.Member = "other"
 		}
-		got := apply(request("finish", "finish-"+name, gen))
-		if got.Failure == "" || got.Digest != "" || (name == "oversize" && got.Total != 32_000_000_001) {
+		if strings.HasPrefix(name, "measured-") {
+			f.snapshot, f.snapshotErr = NewSnapshot(f.snapshot.Seal)
+			if f.snapshotErr == nil {
+				t.Fatal(name, "expected measurement error")
+			}
+		}
+		finishRequest := request("finish", "finish-"+name, gen)
+		got := apply(finishRequest)
+		f.snapshotErr = nil
+		wantFailure, wantTotal := "invalid", int64(0)
+		if name == "oversize" || name == "measured-oversize" {
+			wantFailure, wantTotal = "oversize", limit+1
+		}
+		if got.Status != "failed" || got.Failure != wantFailure || got.Digest != "" || got.Total != wantTotal {
 			t.Fatal(name, got)
+		}
+		got.Replayed = true
+		if replay := apply(finishRequest); replay != got {
+			t.Fatal(name, replay)
 		}
 		if got := apply(request("pin", "pin-"+name, gen)); got.Failure != "selection-required" || got.Digest != "" {
 			t.Fatal(name, got)

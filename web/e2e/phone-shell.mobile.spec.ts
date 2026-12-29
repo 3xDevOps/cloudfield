@@ -45,6 +45,23 @@ for (const width of [360, 430]) {
   })
 }
 
+test('Status keeps the timer controls clear of Close on a phone', async ({ page, cloudfield }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const alice = await cloudfield.member('alice')
+  await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
+  await page.goto(alice.url)
+  await page.getByRole('button', { name: /^Status: / }).tap()
+  const panel = page.getByRole('dialog', { name: 'Status' })
+  const toggle = panel.getByRole('switch', { name: 'Always allow for now' })
+  await toggle.tap()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Turn on for 8 hours' }).tap()
+  await panel.getByRole('button', { name: 'Turn off now' }).tap()
+  await expect(toggle).toBeEnabled()
+  await expect(toggle).not.toBeChecked()
+  await panel.getByRole('button', { name: 'Close', exact: true }).tap()
+  await expect(panel).toBeHidden()
+})
+
 // The container may still be provisioning, so the first report retries
 // until the socket answers; then the turn ends, as the pi reporter says it.
 const idleAgent = `i=0

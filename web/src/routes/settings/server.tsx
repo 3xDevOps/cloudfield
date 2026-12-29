@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Confirm } from '@/components/confirm'
 import { useCheckForUpdates, useUpdateNotice, useUpdateTargets } from '@/components/update-banner'
 import { checkedTime, packagedLine, verbatim } from '@/components/update-banner-shared'
 import { draftOf, limitsText, parseLimits, RunLimitsFields, useServerRunLimits } from '@/components/launch/run-limits'
@@ -9,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { CodeBlock } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { Spinner } from '@/components/ui/spinner'
+import { Switch } from '@/components/ui/switch'
 import { api, type Api } from '@/lib/api'
 import type { ServerLiveSessionLimit } from '@/lib/types'
 import { errorSentence } from '@/lib/format'
@@ -19,7 +21,8 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { AwakeSessionsRow } from '@/routes/settings/awake-sessions'
 import { ReleaseChannelSection } from '@/routes/settings/release-channel'
 import { useStore } from '@/store'
-import { useAwakeSettings, useCapability, useIsSuperAdmin } from '@/store/hooks'
+import { changeAllowForNow, refreshAllowForNow, useAllowForNow, useAllowForNowPolicy } from '@/store/allow-for-now'
+import { useAwakeSettings, useCapability, useIsSuperAdmin, useStale } from '@/store/hooks'
 
 /** The server retries a tailnet dashboard that cannot start, so its error can clear or appear while Settings is open. */
 const tailnetDashboardRecheckMs = 30_000
@@ -29,6 +32,8 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
   const superAdmin = useIsSuperAdmin()
   const caps = useCapability()
   const awakeSettings = useAwakeSettings()
+  const timerPolicy = useAllowForNowPolicy()
+  const identity = useStore((s) => s.identityKey)
   const update = useUpdateNotice(true)
   const { server, client: cli } = useUpdateTargets()
   const packaged = useStore((s) => s.update?.cli.packaged)
@@ -133,15 +138,56 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
         />
       </SettingsSection>
       <ReleaseChannelSection client={client} />
-      {superAdmin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit') || awakeSettings) && (
+      {superAdmin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit') || awakeSettings || timerPolicy) && (
         <SettingsSection title="Admin" scope="Admins only">
           <RunLimitsRow client={client} />
           <LiveSessionLimitRow client={client} />
           {awakeSettings && <AwakeSessionsRow client={client} />}
+          {timerPolicy && <AllowForNowPolicy key={identity} client={client} />}
           <DockerInRunsRow client={client} />
         </SettingsSection>
       )}
     </>
+  )
+}
+
+export function AllowForNowPolicy({ client }: { client: Api }) {
+  const stale = useStale()
+  const { result, busy, error } = useAllowForNow()
+  const [change, setChange] = useState<{ was: string; denied: boolean }>()
+  useEffect(() => {
+    if (!stale) void refreshAllowForNow(client)
+  }, [client, stale])
+  return (
+    <SettingRow
+      id="allow-for-now"
+      label="Always allow for now"
+      labelFor="allow-for-now-policy"
+      help={!result ? error ? null : 'Checking server policy…' : result.denied
+        ? 'Blocked for everyone. Permitting it lets each member decide for their own sessions.'
+        : 'Members can turn it on for their own sessions. Blocking it ends all active timers immediately.'}
+      control={(
+        <Switch
+          id="allow-for-now-policy"
+          checked={!!result && !result.denied}
+          disabled={!result || stale || busy}
+          onCheckedChange={(permit) => result && setChange({ was: result.revision, denied: !permit })}
+        />
+      )}
+    >
+      {error && <Callout tone="failed" role="alert" actions={<TryAgain onClick={() => void refreshAllowForNow(client)} />}>{error}</Callout>}
+      {change && (
+        <Confirm
+          title={change.denied ? 'Block Always allow for now?' : 'Permit Always allow for now?'}
+          description={change.denied
+            ? 'This ends every active timer and blocks new ones. Each session keeps its own permission settings.'
+            : 'Members can turn on automatic tool approvals in their own sessions. Previous timers stay off.'}
+          action={stale ? undefined : change.denied ? 'Block and end timers' : 'Permit timers'}
+          onConfirm={() => changeAllowForNow(client, () => client.serverAllowForNow(change.denied, change.was))}
+          onClose={() => setChange(undefined)}
+        />
+      )}
+    </SettingRow>
   )
 }
 
