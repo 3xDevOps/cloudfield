@@ -74,7 +74,7 @@ export function OnboardingRoute({ client = api }: RouteProps & { client?: Api })
       <ViewHeader
         title="Onboarding"
         actions={assistant && !mobile && (
-          <Button size="sm" variant="ghost" onClick={() => useStore.getState().setAssistantOpen(true)}>
+          <Button size="sm" variant="secondary" className="coarse:focus-visible:-outline-offset-2" onClick={() => useStore.getState().setAssistantOpen(true)}>
             <Sparkles aria-hidden />
             Ask the Assistant
           </Button>

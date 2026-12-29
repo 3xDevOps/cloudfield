@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/devexec"
@@ -88,6 +89,49 @@ func TestWaitEndsWhenTheVMDiesMidWait(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("wait kept waiting on a VM that died")
+	}
+}
+
+func TestWaitDuringMainCompletion(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.guest("run-a").procs[guest.MainID].exit(9)
+
+	synctest.Test(t, func(t *testing.T) {
+		e := h.newEngine(h.engine.cfg.DataDir)
+		unlock := e.lock("run-a")
+		defer unlock()
+		for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.wait(ctx, "run-a")
+				done <- err
+			}()
+			synctest.Wait()
+			if want == context.Canceled {
+				cancel()
+			} else {
+				time.Sleep(time.Millisecond)
+			}
+			synctest.Wait()
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, want) {
+					t.Fatalf("wait = %v, want %v", err, want)
+				}
+			default:
+				t.Fatalf("wait still pending after %v", want)
+			}
+		}
+	})
+
+	for range 2 {
+		st, err := h.engine.wait(t.Context(), "run-a")
+		if err != nil || st.Code != 9 {
+			t.Fatalf("wait after completion = %+v, %v", st, err)
+		}
 	}
 }
 

@@ -14,8 +14,16 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
+var (
+	errMeterDisk    = errors.New("vm meter: disk unavailable")
+	errMeterHelpers = errors.New("vm meter: helpers unavailable")
+	errMeterCPU     = errors.New("vm meter: CPU unavailable")
+	errMeterMemory  = errors.New("vm meter: memory unavailable")
+)
+
 // SessionMeter gives the census state of a session and a reader bound
 // to this instance. A replacement or removal returns runtime.ErrNotFound.
+// Read retains measured fields on partial failure. Field errors omit guest and path data.
 type SessionMeter struct {
 	VM   VM
 	Read func(context.Context) (SessionUsage, error)
@@ -183,9 +191,12 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 		return SessionUsage{}, err
 	}
 	var use SessionUsage
+	var gaps []error
 	if parts, whole := e.diskParts(key, rec); whole && parts.Total() >= 0 {
 		n := uint64(parts.Total())
 		use.DiskBytes = &n
+	} else {
+		gaps = append(gaps, errMeterDisk)
 	}
 	if m.reachable && rec.Helpers {
 		helpers, cancel := context.WithDeadline(ctx, m.deadline())
@@ -193,19 +204,26 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 			use.Helpers = e.countHelpers(helpers, key)
 		}
 		cancel()
+		if use.Helpers == nil {
+			gaps = append(gaps, errMeterHelpers)
+		}
 	}
 	if m.up && m.unit != 0 {
 		if cpu, cpuErr := e.unitCPU(key); cpuErr == nil {
 			use.CPUUsec, use.UnitInode = &cpu.UsageUsec, m.unit
+		} else {
+			gaps = append(gaps, errMeterCPU)
 		}
 		if mem, memErr := e.unitMemory(key); memErr == nil {
 			use.MemoryBytes = &mem
+		} else {
+			gaps = append(gaps, errMeterMemory)
 		}
 	}
 	if _, err = current(); err != nil {
 		return SessionUsage{}, err
 	}
-	return use, nil
+	return use, errors.Join(gaps...)
 }
 
 func (e *engine) countHelpers(ctx context.Context, key string) *uint64 {

@@ -3328,8 +3328,19 @@ export interface Connector {
   scopes: string[]
   created_at: string
   last_used_at?: string
+  /** Rolling refresh deadline. Older servers omit it. */
+  expires_at?: string
   /** Set when the server's edge says the address of `resource` is retiring or retired. */
   notice?: ConnectorNotice
+}
+
+/** A member's past sign-in. Its id dismisses the record, never a live connector. */
+export interface SignedOutConnector {
+  id: string
+  client_name: string
+  redirect_host: string
+  signed_out_at: string
+  reason?: 'expired' | 'reused'
 }
 
 /**
@@ -3356,7 +3367,9 @@ export interface ConnectorNotice {
  */
 export interface ConnectorList {
   connectors: Connector[]
+  signed_out?: SignedOutConnector[]
   url?: string
+  url_retired?: boolean
   universal_url?: string
   universal_urls?: string[]
   sign_in?: boolean

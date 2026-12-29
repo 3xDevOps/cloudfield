@@ -23,9 +23,19 @@ type tokenResponse struct {
 type tokenError struct {
 	Error       string `json:"error"`
 	Description string `json:"error_description"`
+	URI         string `json:"error_uri,omitempty"`
 }
 
 const reconnect = "; start the connection again from your MCP client; cloudfield mcp prints the URL and a code if the page asks for one"
+
+// The client must start OAuth. A public guide also works when the grant
+// is gone and the server cannot identify the member.
+const signInGuide = "https://github.com/cloudfield-ai/cloudfield/blob/main/docs/connectors.md#sign-in-again"
+const signInAgain = ". Signed out. Sign in again here (" + signInGuide + ")"
+
+func signedOut(w http.ResponseWriter, cause string) {
+	writeJSON(w, http.StatusBadRequest, tokenError{Error: "invalid_grant", Description: cause + signInAgain, URI: signInGuide})
+}
 
 // token is the token endpoint: authorization_code with PKCE, and
 // refresh_token with rotation.
@@ -127,14 +137,18 @@ func (h *handler) refresh(ctx context.Context, w http.ResponseWriter, r *http.Re
 		tokenFail(w, http.StatusBadRequest, "invalid_grant", "the refresh token was issued to another client")
 		return
 	case !now.Before(c.RefreshExpiresAt):
-		tokenFail(w, http.StatusBadRequest, "invalid_grant", "the refresh token lapsed after 30 days unused"+reconnect)
+		signedOut(w, "the refresh token lapsed after 30 days unused")
 		return
 	case c.Resource != res.base:
 		tokenFail(w, http.StatusBadRequest, "invalid_grant", "the refresh token is for "+c.Resource+", not "+res.base+reconnect)
 		return
 	}
 	if err = h.ssh.CheckConnectorGrant(ctx, grantOf(c)); err != nil {
-		tokenFail(w, http.StatusBadRequest, "invalid_grant", "connector "+c.ID+": "+err.Error()+reconnect)
+		if errors.As(err, new(sshd.GrantRefused)) {
+			signedOut(w, "connector "+c.ID+": "+err.Error())
+		} else {
+			tokenFail(w, http.StatusInternalServerError, "server_error", err.Error())
+		}
 		return
 	}
 	access, refresh, tokens, err := newTokens(now, res.prefix)
@@ -157,9 +171,9 @@ func (h *handler) refreshFail(ctx context.Context, w http.ResponseWriter, err er
 	case errors.As(err, &reused):
 		h.ssh.RecordConnectorEvent(ctx, sshd.MethodConnectorReused, reused.Member, reused.Connector, reused.Client)
 		slog.Warn("connector: a rotated refresh token was used again; connector revoked", "connector", reused.Connector, "member", reused.Member)
-		tokenFail(w, http.StatusBadRequest, "invalid_grant", "this refresh token was already used, so its connector was revoked"+reconnect)
+		signedOut(w, "this refresh token was already used, so its connector was revoked")
 	case errors.Is(err, store.ErrNotFound):
-		tokenFail(w, http.StatusBadRequest, "invalid_grant", "no connector holds this refresh token; it lapsed, or the connector was revoked"+reconnect)
+		signedOut(w, "no connector holds this refresh token; it lapsed, or the connector was revoked")
 	default:
 		tokenFail(w, http.StatusInternalServerError, "server_error", err.Error())
 	}
