@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,12 +10,12 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
-import type { Run } from '@/lib/types'
+import type { AllowForNow, Run } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Row } from '@/routes/run/details'
 import { type AlwaysOffer, autoAllowFeature, autoAllowLabel, autoAllowLive, autoAllowSource, followTarget, implicitAllow, memberAlwaysNote, ownChoice, permissionPromptDefaultsFeature, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { sameIdentity, useStore } from '@/store'
-import { useRunAllowForNow } from '@/store/allow-for-now'
+import { refreshAllowForNow, timerRevision, turnOffAllowForNow, useAllowForNow, useAllowForNowSupported, useRunAllowForNow } from '@/store/allow-for-now'
 import { useSelf } from '@/store/hooks'
 import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
@@ -106,9 +106,37 @@ function useSetBy(run: Run): string {
   return useStore((s) => (run.auto_allow && run.auto_allow.source !== 'default' ? memberName(s, run.auto_allow.set_by) : ''))
 }
 
+function TurnOffTimer({ timer }: { timer: AllowForNow }) {
+  const { result, busy, error } = useAllowForNow()
+  const supported = useAllowForNowSupported()
+  const live = useStore((s) => s.hydrated && s.connection === 'live' && s.staleSince === null)
+  const was = timerRevision(timer, result)
+  useEffect(() => {
+    if (supported && live && !was) void refreshAllowForNow()
+  }, [supported, live, was, timer.set_at])
+  if (!supported) return null
+  const off = () => {
+    if (!was || !live || busy || error) return
+    const same = sameIdentity()
+    void turnOffAllowForNow(was).catch((err) => {
+      if (same()) toast.error(message(err))
+    })
+  }
+  return (
+    <>
+      <Button size="sm" variant="secondary" busy={busy} disabled={!live || !was || !!error} onClick={off}>Turn off for all my sessions</Button>
+      {error && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>
+          <Button size="sm" variant="secondary" disabled={!live || busy} onClick={() => void refreshAllowForNow()}>Retry</Button>
+        </div>
+      )}
+    </>
+  )
+}
+
 export function AutoAllowStatus({ run }: { run: Run }) {
   useLaunchDefaultsRead()
-  const mobile = useIsMobile()
   const viewer = useStore((s) => s.info?.member.id)
   const upsertRun = useStore((s) => s.upsertRun)
   const defaults = useStore((s) => s.info?.features?.includes(permissionPromptDefaultsFeature))
@@ -158,9 +186,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   const chooser = useStore((s) => timer && memberName(s, timer.set_by))
   if (!timer && run.mode === 'headless') return null
   if (timer) {
-    const saved = run.mode === 'headless'
-      ? run.prompt_policy === 'allow' ? 'Always allow' : run.prompt_policy === 'ask' ? 'Ask me' : 'its launch setting'
-      : auto ? `${autoAllowLabel(auto)} (${source})` : 'Ask me'
+    const saved = auto ? `${autoAllowLabel(auto)} (${source})` : 'Ask me'
     return (
       <Row
         label="Permission prompts"
@@ -171,11 +197,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
               <p>Requests wait while {run.controller_member_id === viewer ? 'you control' : `${holder} controls`} this session.</p>
             )}
             <p className="text-ui-sm text-muted">After it ends, this session returns to {saved}.</p>
-            {timer.set_by === viewer && (
-              <p className="text-ui-sm text-muted">
-                {mobile && 'Close Details and tap Back. '}Open Status and choose Turn off now to end it for all your sessions.
-              </p>
-            )}
+            {timer.set_by === viewer && <TurnOffTimer timer={timer} />}
           </>
         )}
       >
@@ -232,6 +254,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
 /** Beside the access tier, at the end of the chat card's head. */
 export function AutoAllowBadge({ run }: { run: Run }) {
   const supported = useAutoAllowSupported()
+  const mobile = useIsMobile()
   const viewer = useStore((s) => s.info?.member.id)
   const setBy = useSetBy(run)
   const auto = run.auto_allow
@@ -241,7 +264,7 @@ export function AutoAllowBadge({ run }: { run: Run }) {
     const by = timer.set_by === viewer ? 'you' : chooser
     return (
       <Badge tone="warning" title={`Turned on by ${by} at ${clockTime(timer.set_at)}. See Permission prompts in Details.`}>
-        <span className="truncate">Always allow until {clockTime(timer.expires_at)}</span>
+        <span className="truncate">{mobile ? 'Allow' : 'Always allow'} until {clockTime(timer.expires_at)}</span>
       </Badge>
     )
   }

@@ -902,7 +902,7 @@ read. Read again after a conflict or lost response.
 
 | Method | Change |
 | --- | --- |
-| `member.allow_for_now` | `"state":"on"` requires Launch and `"confirm":true`. Set `hours` to 1, 8 (default) or 24. An active timer cannot be extended. `"state":"off"` ends it early. A connector needs `control` even to read and can choose only 1 or 8 hours. |
+| `member.allow_for_now` | `"state":"on"` requires Launch and `"confirm":true`. Set `hours` to 1, 8 (default) or 24. An active timer cannot be extended. `"state":"off"` ends it early. A connector needs a current `control` grant even to read and must specify 1 or 8 hours to start the timer. |
 | `server.allow_for_now` | Super admin only, unavailable to connectors. Send `"confirm":true` and `"denied":true` to end and block all timers, or `"denied":false` to permit new timers. |
 
 `run.launch` takes an optional `extra_workspace_ids`:

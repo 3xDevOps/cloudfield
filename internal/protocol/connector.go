@@ -13,6 +13,14 @@ const (
 	MethodConnectorRevoke = "connector.revoke"
 )
 
+// ConnectorControlV2 is a stored consent marker. Only a new grant can
+// extend Stop and approve, never a refresh of an older grant.
+const ConnectorControlV2 = "control-v2"
+
+func NeedsControlV2(method string) bool {
+	return method == MethodMemberAllowForNow
+}
+
 // ConnectorCodeResult is the URL to add as a custom connector, the
 // pairing code its consent page asks for, and when the code expires, in
 // RFC 3339.

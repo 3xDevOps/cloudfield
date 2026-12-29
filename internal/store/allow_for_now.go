@@ -29,7 +29,9 @@ type AllowForNowChange struct {
 
 type AllowForNowStore interface {
 	MemberAllowForNow(ctx context.Context, member domain.MemberID) (AllowForNow, error)
-	SetAllowForNow(ctx context.Context, member domain.MemberID, change AllowForNowChange) error
+	// SetAllowForNow returns session and workspace IDs for the timeline
+	// notes owed by a server-wide denial, captured before the timers end.
+	SetAllowForNow(ctx context.Context, member domain.MemberID, change AllowForNowChange) ([]*domain.Run, error)
 	AllowForNowCandidates(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
 	// EffectiveAutoAllow includes a temporary choice for an open or starting session.
 	// RunAutoAllow reads only saved choices, including for child launches.
@@ -68,23 +70,39 @@ func memberAllowForNow(ctx context.Context, q interface {
 	return a, nil
 }
 
-func (d *DB) SetAllowForNow(ctx context.Context, member domain.MemberID, change AllowForNowChange) error {
+func (d *DB) SetAllowForNow(ctx context.Context, member domain.MemberID, change AllowForNowChange) ([]*domain.Run, error) {
 	d.allowMu.Lock()
 	defer d.allowMu.Unlock()
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: begin Allow for now: %w", err)
+		return nil, fmt.Errorf("store: begin Allow for now: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // committed below
 	a, err := memberAllowForNow(ctx, tx, member)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if a.Revision != change.Was {
-		return fmt.Errorf("%w: Allow for now changed, read it again", ErrConflict)
+		return nil, fmt.Errorf("%w: Allow for now changed, read it again", ErrConflict)
 	}
+	var ended []*domain.Run
 	switch {
 	case change.Denied != nil:
+		if *change.Denied {
+			rows, readErr := tx.QueryContext(ctx, `SELECT r.id, r.workspace_id
+				FROM visible_runs r JOIN member_allow_for_now t ON t.member_id = r.member_id
+				WHERE t.set_at <= ?1 AND ?1 < t.expires_at AND `+eligibleForNow, a.Now.UnixNano())
+			if readErr != nil {
+				return nil, fmt.Errorf("store: list sessions losing Allow for now: %w", readErr)
+			}
+			ended, err = collect(rows, func(row interface{ Scan(...any) error }) (*domain.Run, error) {
+				var r domain.Run
+				return &r, row.Scan(&r.ID, &r.WorkspaceID)
+			})
+			if err != nil {
+				return nil, fmt.Errorf("store: read sessions losing Allow for now: %w", err)
+			}
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE allow_for_now_policy SET denied = ?, revision = lower(hex(randomblob(16))) WHERE id = 1`, *change.Denied)
 		if err == nil && *change.Denied {
 			_, err = tx.ExecContext(ctx, `DELETE FROM member_allow_for_now`)
@@ -92,11 +110,11 @@ func (d *DB) SetAllowForNow(ctx context.Context, member domain.MemberID, change 
 	case change.Hours == 0:
 		_, err = tx.ExecContext(ctx, `UPDATE member_allow_for_now SET expires_at = 0, revision = lower(hex(randomblob(16))) WHERE member_id = ?`, member)
 	case a.Denied:
-		return fmt.Errorf("%w: the server has disabled Allow for now", ErrConflict)
+		return nil, fmt.Errorf("%w: the server has disabled Allow for now", ErrConflict)
 	case a.Active():
-		return fmt.Errorf("%w: Allow for now is already on until %s", ErrConflict, a.ExpiresAt.Format(time.RFC3339))
+		return nil, fmt.Errorf("%w: Allow for now is already on until %s", ErrConflict, a.ExpiresAt.Format(time.RFC3339))
 	case change.Hours != 1 && change.Hours != 8 && (change.Hours != 24 || change.Client == domain.AutoAllowClientConnector):
-		return fmt.Errorf("%w: invalid Allow for now duration", ErrConflict)
+		return nil, fmt.Errorf("%w: invalid Allow for now duration", ErrConflict)
 	default:
 		end := a.Now.Add(time.Duration(change.Hours) * time.Hour)
 		_, err = tx.ExecContext(ctx, `INSERT INTO member_allow_for_now (member_id, set_at, expires_at, client, revision)
@@ -108,13 +126,15 @@ func (d *DB) SetAllowForNow(ctx context.Context, member domain.MemberID, change 
 		err = tx.Commit()
 	}
 	if err != nil {
-		return fmt.Errorf("store: set Allow for now: %w", err)
+		return nil, fmt.Errorf("store: set Allow for now: %w", err)
 	}
-	return nil
+	return ended, nil
 }
 
 // The adapter can send its first request before launch marks the run running.
-const openAdapter = `r.acp = 1 AND r.mode IN ('acp','headless') AND r.status IN ('provisioning','running','needs-attention')`
+// Background sessions reach the callback only when launched with Ask.
+const openAdapter = `r.acp = 1 AND (r.mode = 'acp' OR (r.mode = 'headless' AND r.prompt_policy = 'ask'))
+	AND r.status IN ('provisioning','running','needs-attention')`
 
 // A local Ask can hide a protected off higher up. Check every attached
 // ancestor, including the one above any local choice. A missing ancestor,

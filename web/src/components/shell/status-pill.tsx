@@ -122,13 +122,13 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
           <StatusMark tone="neutral" mark="sleep" size={12} />
           <span className={hidden}>All quiet</span>
         </span>
-      ) : words.slice(0, urgent ? 1 : undefined).map(({ key, count, noun }) => (
+      ) : words.slice(0, urgent || (mobile && until) ? 1 : undefined).map(({ key, count, noun }) => (
         <StateBadge key={key === 'needs' ? `needs-${pops}` : key} tone={tones[key]} className={cn('tabular-nums', key === 'needs' && pops > 0 && 'animate-count-pop motion-reduce:animate-none')}>
           {count}
           <span className={hidden}> {noun}</span>
         </StateBadge>
       ))}
-      {until && <Badge tone="warning"><span className={hidden}>Until </span>{until}</Badge>}
+      {until && <Badge tone="warning">Allow until {until}</Badge>}
       <ChevronDown aria-hidden className="size-3 text-icon-faint" />
     </Button>
   )

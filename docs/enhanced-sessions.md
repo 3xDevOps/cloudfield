@@ -206,16 +206,21 @@ even in sessions set to **Ask me**. Review requests already waiting in
 
 The timer covers new eligible tool requests in open and new sessions
 you launched and still own, including attached children with the same
-ownership up the tree. The exclusions above still apply. Another
+ownership up the tree. In Background, only ACP sessions launched with
+**Ask me** use the timer. Background sessions launched with **Always
+allow** keep that choice independently. The exclusions above still apply. Another
 member's control, a handoff or a loss of steering rights can prevent
 the timer from covering a session. Native agent flags and sandbox
 permissions stay the same.
 
-Look for **Always allow until** on each covered session. **Details →
-Permission prompts** shows who started the timer, when and what happens
-afterward. The timer keeps running while you work and across a server
-restart. At expiry or when you choose **Status → Turn off now**, each
-session uses its own settings again. Those settings may still allow tools.
+Look for **Always allow until** on each covered session, or **Allow
+until** on a phone. **Details → Permission prompts** shows who started
+the timer, when and what happens afterward. The timer keeps running
+while you work and across a server restart.
+
+To end it early, choose **Status → Turn off now** or **Turn off for all
+my sessions** in **Details**. When the timer ends, each session uses
+its own settings again. Those settings may still allow tools.
 
 On your computer, start a one-hour timer, check it or end it early with
 these commands.

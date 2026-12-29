@@ -277,7 +277,11 @@ func TestConnectorToolList(t *testing.T) {
 		}
 		return res.Tools
 	}
-	all := list(ScopeWrite, ScopeControl)
+	legacy := list(ScopeWrite, ScopeControl)
+	if len(legacy) != 35 || slices.ContainsFunc(legacy, func(tool *mcp.Tool) bool { return tool.Name == "cloudfield_allow_for_now" }) {
+		t.Fatal("unexpected tools for an earlier control grant")
+	}
+	all := list(ScopeWrite, ScopeControl, protocol.ConnectorControlV2)
 	sum, largest := 0, ""
 	sizes := map[string]int{}
 	for _, tool := range all {
@@ -1657,7 +1661,7 @@ func TestNeedsAttentionMarksACutReportReason(t *testing.T) {
 func TestAllowForNowConnectorControl(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodMemberAllowForNow] = returns(protocol.AllowForNowResult{Revision: "r2", Active: true, Hours: 1, AllowForNow: &protocol.AllowForNow{ExpiresAt: "2026-12-01T10:00:00Z"}})
-	cs := connectorSession(t, f, ScopeControl)
+	cs := connectorSession(t, f, ScopeControl, protocol.ConnectorControlV2)
 	text, out := run(t, cs, "cloudfield_allow_for_now", map[string]any{"state": "on", "was": "r1", "confirm": true, "hours": 1})
 	act := f.acted()
 	if act.scope != ScopeControl || act.method != protocol.MethodMemberAllowForNow || act.params != `{"state":"on","was":"r1","hours":1,"confirm":true}` || out["active"] != true || out["write"] != writeDone || !strings.Contains(text, "2026-12-01T10:00:00Z") {

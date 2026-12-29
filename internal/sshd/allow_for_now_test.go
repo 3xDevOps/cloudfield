@@ -3,10 +3,12 @@ package sshd
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
@@ -22,6 +24,11 @@ func TestAllowForNowMemberAndServerPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	pendingPermission(e, r.ID)
+	e.runs.sudo = map[domain.RunID][]domain.RunInputRequest{r.ID: {
+		{ID: "sudo-1", SessionID: domain.SudoSessionID, Kind: "permission"},
+		{ID: "carry-1", SessionID: domain.CarrySessionID, Kind: "permission", For: ada},
+		{ID: "carry-2", SessionID: domain.CarrySessionID, Kind: "permission", For: bob.ID},
+	}}
 	call := func(m domain.MemberID, method string, p any, code int) protocol.AllowForNowResult {
 		t.Helper()
 		raw, perr := cliCall(t, e, m, method, p)
@@ -43,7 +50,7 @@ func TestAllowForNowMemberAndServerPolicy(t *testing.T) {
 	const method = protocol.MethodMemberAllowForNow
 	read := func(m domain.MemberID) protocol.AllowForNowResult { return call(m, method, struct{}{}, 0) }
 	initial := read(ada)
-	if initial.Active || initial.Denied || initial.Sessions != 1 || initial.Pending != 4 || initial.Revision == "" {
+	if initial.Active || initial.Denied || initial.Sessions != 1 || initial.Pending != 6 || initial.Revision == "" {
 		t.Fatalf("initial %+v", initial)
 	}
 	p := protocol.MemberAllowForNowParams{State: "on", Was: initial.Revision}
@@ -56,7 +63,7 @@ func TestAllowForNowMemberAndServerPolicy(t *testing.T) {
 	p.Hours = nil
 	call(viewer.ID, method, p, protocol.CodeDenied)
 	on := call(ada, method, p, 0)
-	if !on.Active || on.Hours != 8 || on.AllowForNow == nil || on.SetBy != string(ada) || on.Client != "cli" || on.Sessions != 1 || on.Pending != 4 || on.SetAt == "" || on.ExpiresAt == "" || on.Now == "" {
+	if !on.Active || on.Hours != 8 || on.AllowForNow == nil || on.SetBy != string(ada) || on.Client != "cli" || on.Sessions != 1 || on.Pending != 6 || on.SetAt == "" || on.ExpiresAt == "" || on.Now == "" {
 		t.Fatalf("on %+v", on)
 	}
 	if got := e.srv.runSnapshot(ctx, ada, r); got.AllowForNow == nil || *got.AllowForNow != *on.AllowForNow || got.AutoAllowOff != domain.AutoAllowSession {
@@ -65,29 +72,62 @@ func TestAllowForNowMemberAndServerPolicy(t *testing.T) {
 	call(ada, method, p, protocol.CodeConflict)
 	p.Was = on.Revision
 	call(ada, method, p, protocol.CodeConflict)
-	if read(bob.ID).Active {
-		t.Fatal("other member activated")
+	if other := read(bob.ID); other.Active || other.Pending != 0 || other.Sessions != 0 {
+		t.Fatalf("other member: %+v", other)
 	}
 	off := call(ada, method, protocol.MemberAllowForNowParams{State: "off", Was: on.Revision}, 0)
-	if off.Active || off.Pending != 4 || len(e.runs.ACPPending(r.ID)) != 4 {
+	if off.Active || off.Pending != 6 || len(e.runs.ACPPending(r.ID)) != 4 {
 		t.Fatalf("off %+v", off)
 	}
 	if got := e.srv.runSnapshot(ctx, ada, r); got.AllowForNow != nil || got.AutoAllowOff != domain.AutoAllowSession {
 		t.Fatalf("lost underlying Ask: %+v", got)
 	}
+	background := func(policy domain.PermissionPrompts) *domain.Run {
+		t.Helper()
+		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Task: "review", Harness: "opencode",
+			Mode: domain.LaunchHeadless, ACP: true, Status: domain.RunRunning, PromptPolicy: policy}
+		if err := e.store.CreateRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	ask, allow, defaultAllow := background(domain.PermissionPromptsAsk), background(domain.PermissionPromptsAllow), background("")
 	for _, m := range []domain.MemberID{ada, bob.ID} {
 		p.Was = read(m).Revision
 		p.Hours = new(24)
 		p.Client = protocol.ClientDashboard
-		if result := call(m, method, p, 0); !result.Active || result.Hours != 24 || result.Client != "dashboard" {
+		if result := call(m, method, p, 0); !result.Active || result.Hours != 24 || result.Client != "dashboard" || result.Sessions != 1 {
 			t.Fatalf("dashboard %+v", result)
 		}
 	}
+	for _, run := range []*domain.Run{ask, allow, defaultAllow} {
+		if got := e.srv.runSnapshot(ctx, bob.ID, run); (got.AllowForNow != nil) != (run == ask) {
+			t.Fatalf("Background policy %q: timer %+v", run.PromptPolicy, got.AllowForNow)
+		}
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close() //nolint:errcheck // test cleanup
 	d := protocol.ServerAllowForNowParams{Was: read(root.ID).Revision, Denied: new(true), Confirm: true}
 	call(ada, protocol.MethodServerAllowForNow, d, protocol.CodeDenied)
 	denied := call(root.ID, protocol.MethodServerAllowForNow, d, 0)
-	if !denied.Denied || denied.Active {
-		t.Fatal("admin denial not applied")
+	if !denied.Denied || denied.Active || denied.Sessions != 0 {
+		t.Fatalf("admin denial: %+v", denied)
+	}
+	owed := map[domain.RunID]bool{r.ID: true, ask.ID: true}
+	for len(owed) > 0 {
+		select {
+		case ev := <-sub.Events():
+			note, ok := ev.Payload.(events.TimelinePayload)
+			if !ok || !owed[ev.RunID] || ev.ActorID != root.ID || !strings.Contains(note.Message, "turned off temporary Always allow") {
+				t.Fatalf("admin denial note: %+v", ev)
+			}
+			delete(owed, ev.RunID)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no denial note for %v", owed)
+		}
 	}
 	for _, m := range []domain.MemberID{ada, bob.ID} {
 		st := read(m)
@@ -122,22 +162,32 @@ func TestAllowForNowOnlyConfirmedControlConnectorCanEnable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connect := func(scope string) *Local {
-		return e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, scope})
+	connect := func(scopes ...string) *Local {
+		return e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", append([]string{ConnectorScopeRead}, scopes...))
 	}
 	p := protocol.MemberAllowForNowParams{State: "on", Was: st.Revision, Hours: new(8), Confirm: true, Client: "dashboard"}
-	for _, c := range []*Local{e.srv.AssistantLocal(e.member.ID), connect(ConnectorScopeWrite), connect(ConnectorScopeRead)} {
+	for _, c := range []*Local{e.srv.AssistantLocal(e.member.ID), connect(), connect(ConnectorScopeWrite), connect(ConnectorScopeControl)} {
 		raw, _ := json.Marshal(p)
 		if _, perr := c.Call(ctx, method, raw); perr == nil || perr.Code != protocol.CodeDenied {
-			t.Fatalf("client enabled without control: %v", perr)
+			t.Fatalf("client enabled without current control permission: %v", perr)
 		}
 	}
-	c := connect(ConnectorScopeControl)
+	c := connect(ConnectorScopeControl, protocol.ConnectorControlV2)
 	if _, perr := c.Call(ctx, protocol.MethodServerAllowForNow, json.RawMessage(`{"denied":true,"confirm":true}`)); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("admin via connector: %v", perr)
 	}
 	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(ctx, protocol.MethodServerAllowForNow, json.RawMessage(`{"denied":true,"confirm":true}`)); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("admin via assistant: %v", perr)
+	}
+	for _, null := range []bool{false, true} {
+		activate := map[string]any{"state": "on", "was": st.Revision, "confirm": true}
+		if null {
+			activate["hours"] = nil
+		}
+		raw, _ := json.Marshal(activate)
+		if _, perr := c.Call(ctx, method, raw); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Fatalf("connector activation without explicit duration %s: %v", raw, perr)
+		}
 	}
 	for _, hours := range []int{24, 1, 8} {
 		p.Hours, p.Confirm = &hours, hours != 1

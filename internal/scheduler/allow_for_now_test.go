@@ -17,7 +17,7 @@ func (e *testEnv) allowForNow(t *testing.T, hours int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = e.db.SetAllowForNow(ctx, e.member.ID, store.AllowForNowChange{Was: state.Revision, Hours: hours, Client: domain.AutoAllowClientDashboard}); err != nil {
+	if _, err = e.db.SetAllowForNow(ctx, e.member.ID, store.AllowForNowChange{Was: state.Revision, Hours: hours, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
 }

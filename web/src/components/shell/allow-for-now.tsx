@@ -3,6 +3,7 @@ import { Confirm } from '@/components/confirm'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { ServerText } from '@/components/ui/server-text'
 import { Switch } from '@/components/ui/switch'
@@ -12,15 +13,16 @@ import { clockTime, message } from '@/lib/format'
 import { allowed } from '@/lib/permissions'
 import { useAttentionSupported } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
-import { changeAllowForNow, refreshAllowForNow, useAllowForNow, useAllowForNowSupported } from '@/store/allow-for-now'
+import { changeAllowForNow, refreshAllowForNow, turnOffAllowForNow, useAllowForNow, useAllowForNowSupported } from '@/store/allow-for-now'
 import { useSelf, useStale } from '@/store/hooks'
 
 function Pending({ count }: { count: number }) {
   const navigate = useStore((s) => s.navigate)
   const attention = useAttentionSupported()
+  if (!count) return null
   return (
     <div className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
-      <span>{count ? `${count} pending ${count === 1 ? 'request still needs' : 'requests still need'} a person.` : 'No pending requests.'}</span>
+      <span>{count} pending {count === 1 ? 'request still needs' : 'requests still need'} a person.</span>
       {attention && <Button variant="link" size="sm" onClick={() => navigate('needs-you')}>Review in Needs you</Button>}
     </div>
   )
@@ -51,8 +53,13 @@ function TurnOn({ was, onClose, focusAfter }: { was: string; onClose: () => void
         </RadioPills>
         <p className="text-ui">Until <strong className="font-medium tabular-nums">{until}</strong>, even if you stay active. Turn off early in Status to restore each session’s setting.</p>
       </div>
-      <p className="text-ui-sm text-muted">Sudo, plans, mode changes, questions, links, forms and ambiguous requests still need a person. Requests wait while another member controls a session.</p>
       {result && <Pending count={result.pending} />}
+      <Collapsible>
+        <CollapsibleTrigger className="-ml-1 w-auto text-ui-sm text-muted hover:text-text">Some requests still ask you</CollapsibleTrigger>
+        <CollapsibleContent className="overflow-hidden">
+          <p className="pt-1.5 text-ui-sm text-muted">Sudo, plans, mode changes, questions, links, forms and ambiguous requests still need a person. Requests wait while another member controls a session.</p>
+        </CollapsibleContent>
+      </Collapsible>
       {changed && !busy && <Callout tone="warning" role="alert">Check the current setting in Status before trying again.</Callout>}
     </Confirm>
   )
@@ -74,7 +81,7 @@ export function AllowForNowRow() {
   const count = result && `${result.sessions} open session${result.sessions === 1 ? '' : 's'}`
   const off = (was: string) => {
     setFailure(undefined)
-    void changeAllowForNow(api, () => api.allowForNow({ state: 'off', was })).catch((err) => setFailure(message(err)))
+    void turnOffAllowForNow(was).catch((err) => setFailure(message(err)))
   }
   return (
     <div className="flex min-w-0 flex-col gap-2 border-b border-seam px-1 pb-3">
@@ -85,14 +92,14 @@ export function AllowForNowRow() {
             <Button ref={turnOff} size="sm" variant="secondary" busy={busy} disabled={stale} onClick={() => off(result.revision)}>Turn off now</Button>
           </div>
           <p className="text-ui-sm text-muted">You turned this on at {clockTime(result.set_at)} for {count} and new sessions you launch and own.</p>
-          {result.pending > 0 && <Pending count={result.pending} />}
+          <Pending count={result.pending} />
         </>
       ) : (
         <div className="flex items-center justify-between gap-3">
           <div className="flex flex-col gap-0.5">
             <label htmlFor={id} className="text-ui font-medium">Always allow for now</label>
             <p id={`${id}-help`} className="text-ui-sm text-muted">
-              {result?.denied ? 'A super admin disabled this on the server.' : result ? `Approve tools in ${count} and new sessions you launch and own.` : !error && 'Checking your setting…'}
+              {result?.denied ? 'A super admin disabled this on the server.' : result ? `Approve eligible tool requests in ${count} and new sessions you launch and own.` : !error && 'Checking your setting…'}
             </p>
           </div>
           <Switch id={id} aria-describedby={`${id}-help`} checked={false} disabled={busy || stale || !result || result.denied} onCheckedChange={() => setConfirm(result?.revision)} />

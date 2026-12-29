@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { api, type Api } from '@/lib/api'
 import { useClockText } from '@/lib/clock'
 import { message } from '@/lib/format'
-import type { AllowForNowResult, Run } from '@/lib/types'
+import type { AllowForNow, AllowForNowResult, Run } from '@/lib/types'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
@@ -40,13 +40,21 @@ export function useAllowForNowUntil() {
   return useAllowForNow(({ result }) => result?.active ? result.expires_at : undefined)
 }
 
+// A session snapshot can lag behind a member read. Never use the revision
+// of a newer timer to turn off the one displayed in Details.
+export function timerRevision(timer: AllowForNow, result?: AllowForNowResult) {
+  if (result?.active && !result.denied && result.set_by === timer.set_by && result.set_at === timer.set_at && result.expires_at === timer.expires_at) {
+    return result.revision
+  }
+}
+
 export function useRunAllowForNow(run: Run) {
   const viewer = useStore((s) => s.info?.member.id)
   const timer = run.allow_for_now
   const skew = useAllowForNow((s) => timer ? s.skew : 0)
   const ended = useAllowForNow(({ result }) => {
     if (!timer || !result || Date.parse(timer.set_at) > Date.parse(result.now)) return false
-    return result.denied || (timer.set_by === viewer && (!result.active || timer.expires_at !== result.expires_at))
+    return result.denied || (timer.set_by === viewer && !timerRevision(timer, result))
   })
   const expires = useClockText((now) => timer && Date.parse(timer.expires_at) > now + skew ? timer.expires_at : '')
   return !ended && expires ? timer : undefined
@@ -100,6 +108,10 @@ export async function changeAllowForNow(client: Api, change: () => Promise<Allow
   } finally {
     if (save === sequence) useAllowForNow.setState({ busy: false })
   }
+}
+
+export function turnOffAllowForNow(was: string) {
+  return changeAllowForNow(api, () => api.allowForNow({ state: 'off', was }))
 }
 
 export function useAllowForNowWatch(live: boolean) {

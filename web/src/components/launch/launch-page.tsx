@@ -737,7 +737,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               {launching && press && <PageTrack key={press.began} press={press} task={task.trim()} workspaceID={workspaceID} harness={harness} mode={mode} agent={{ glyph: choice.agent?.glyph ?? harness, name: agentLabel(choice.agent, harness) }} />}
             </div>
             <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
-              {until && mode !== 'tui' && (
+              {until && (mode === 'acp' || (mode === 'headless' && promptSelection?.selected === 'ask')) && (
                 <Callout tone="warning">Always allow for now overrides Ask me for eligible tools until {clockTime(until)}. Your choice applies afterwards.</Callout>
               )}
               {offers}

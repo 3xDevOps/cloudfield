@@ -331,6 +331,10 @@ than `offline_access`, the only one the OAuth metadata lists in
 | `write` | **Launch and message**, unchecked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
 | `control` | **Stop and approve**, unchecked by default | Deciding permission requests, setting temporary approvals across your sessions, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
 
+To manage automatic tool approvals with a connector added before the consent page named that action,
+select **Reconnect** in **Settings → Connections → MCP connectors** and check
+**Stop and approve** again. Renewing the existing sign-in keeps its original permissions.
+
 Leave both boxes unchecked for read-only access. **Stop and approve** can
 allow a merge into the target branch. Do not rely on a second prompt before a
 tool runs.

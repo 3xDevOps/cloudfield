@@ -57,7 +57,7 @@ func TestAllowForNowKeepsTheDeadlineAndEverySavedChoice(t *testing.T) {
 		t.Fatalf("initial %+v, %v", initial, err)
 	}
 	change := AllowForNowChange{Was: initial.Revision, Hours: 1, Client: domain.AutoAllowClientCLI}
-	if err = db.SetAllowForNow(ctx, ada.ID, change); err != nil {
+	if _, err = db.SetAllowForNow(ctx, ada.ID, change); err != nil {
 		t.Fatal(err)
 	}
 	on, err := db.MemberAllowForNow(ctx, ada.ID)
@@ -78,7 +78,7 @@ func TestAllowForNowKeepsTheDeadlineAndEverySavedChoice(t *testing.T) {
 	if err != nil || !again.Active() || again.ExpiresAt != on.ExpiresAt || again.Revision != on.Revision {
 		t.Fatalf("restart %+v, %v", again, err)
 	}
-	if err = db.SetAllowForNow(ctx, ada.ID, change); !errors.Is(err, ErrConflict) {
+	if _, err = db.SetAllowForNow(ctx, ada.ID, change); !errors.Is(err, ErrConflict) {
 		t.Fatalf("replay %v", err)
 	}
 	for _, r := range runs {
@@ -136,7 +136,7 @@ func TestAllowForNowChecksAllAttachedAncestors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.SetAllowForNow(ctx, ada.ID, AllowForNowChange{Was: a.Revision, Hours: 8, Client: domain.AutoAllowClientCLI}); err != nil {
+	if _, err = db.SetAllowForNow(ctx, ada.ID, AllowForNowChange{Was: a.Revision, Hours: 8, Client: domain.AutoAllowClientCLI}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []domain.RunID{parent.ID, child.ID, leaf.ID, mixed.ID} {

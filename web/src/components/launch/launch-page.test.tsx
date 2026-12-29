@@ -1707,6 +1707,12 @@ describe('new run', () => {
       expires_at: new Date(Date.now() + 3_600_000).toISOString(), sessions: 0, pending: 0,
     } })
     await open()
+    await pickMode('Background')
+    fireEvent.click(await screen.findByRole('radio', { name: 'Always allow' }))
+    expect(screen.queryByText(/Always allow for now overrides Ask me/)).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
+    expect(screen.getByText(/Always allow for now overrides Ask me/)).toBeDefined()
+    await pickMode('Enhanced')
     fireEvent.click(await screen.findByRole('radio', { name: 'Ask me' }))
     expect(screen.getByText(/Always allow for now overrides Ask me/)).toBeDefined()
     fireEvent.click(launchButton())

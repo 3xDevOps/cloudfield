@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { StatusPill, StatusWatch, useStatus } from '@/components/shell/status-pill'
 import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
@@ -67,12 +68,18 @@ it.each([360, 1180])('confirms before enabling, preserves pending requests and r
   })
   status()
   const toggle = await screen.findByRole('switch', { name: 'Always allow for now' })
+  expect(screen.getByText(/Approve eligible tool requests in 1 open session/)).toBeDefined()
   await userEvent.click(toggle)
   const dialog = within(await screen.findByRole('alertdialog'))
   expect(dialog.getByRole('radio', { name: '8 hours' }).getAttribute('aria-checked')).toBe('true')
   expect(dialog.getByText(/even where you chose Ask me/)).toBeDefined()
+  expect(dialog.getByText(/run commands and change files before you review them/)).toBeDefined()
+  expect(dialog.getByText(/even if you stay active/)).toBeDefined()
   expect(dialog.getByText(/2 pending requests/)).toBeDefined()
   expect(dialog.getByRole('button', { name: 'Review in Needs you' })).toBeDefined()
+  expect(dialog.queryByText(/Sudo, plans/)).toBeNull()
+  await userEvent.click(dialog.getByRole('button', { name: 'Some requests still ask you' }))
+  expect(dialog.getByText(/Sudo, plans, mode changes, questions, links, forms and ambiguous requests/)).toBeDefined()
   await userEvent.click(dialog.getByRole('radio', { name: '1 hour' }))
   expect(writes).toEqual([])
   await userEvent.click(dialog.getByRole('button', { name: 'Turn on for 1 hour' }))
@@ -82,11 +89,16 @@ it.each([360, 1180])('confirms before enabling, preserves pending requests and r
   expect(useStore.getState().runs[mine.id].allow_for_now).toEqual(timer)
   const session = render(<CoveredSession />)
   const view = within(session.container)
-  expect(view.getAllByText(`Always allow until ${clockTime(timer.expires_at)}`)).toHaveLength(2)
+  expect(view.getAllByText(`Always allow until ${clockTime(timer.expires_at)}`)).toHaveLength(width === 360 ? 1 : 2)
   expect(view.getByText(/Turned on by you at/)).toBeDefined()
   expect(view.getByText(/returns to Ask me/)).toBeDefined()
-  if (width === 360) expect(view.getByText(/tap Back. Open Status/)).toBeDefined()
-  fireEvent.click(screen.getByRole('button', { name: 'Turn off now' }))
+  if (width === 360) {
+    expect(view.getByText(`Allow until ${clockTime(timer.expires_at)}`)).toBeDefined()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.click(view.getByRole('button', { name: 'Turn off for all my sessions' }))
+  } else {
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off now' }))
+  }
   await waitFor(() => expect(view.queryByText(/Always allow until/)).toBeNull())
   expect(view.getByText('Asks you')).toBeDefined()
   expect(writes[1]).toEqual({ state: 'off', was: 'r2', client: 'dashboard' })
@@ -105,7 +117,7 @@ it('does not let a pending read, a cancelled confirmation or a different identit
   await act(async () => { finish(active); await read })
   expect(useAllowForNow.getState().result?.active).toBe(false)
   expect(screen.queryByRole('alertdialog')).toBeNull()
-  expect(screen.getByRole('button', { name: /^Status:/ }).textContent).not.toContain('Until')
+  expect(screen.getByRole('button', { name: /^Status:/ }).textContent).not.toContain('Allow until')
 })
 
 it('removes the warning at server expiry even when this device clock is behind', async () => {
@@ -124,12 +136,12 @@ it('removes the warning at server expiry even when this device clock is behind',
 })
 
 it('identifies a connector and its member without offering another member control of the timer', () => {
-  const session = { ...other, mode: 'headless', controller_member_id: alice.id, prompt_policy: 'allow' as const, allow_for_now: { ...timer, set_by: bob.id, client: 'connector' as const } }
+  const session = { ...other, mode: 'headless', controller_member_id: alice.id, prompt_policy: 'ask' as const, allow_for_now: { ...timer, set_by: bob.id, client: 'connector' as const } }
   const { rerender } = render(<AutoAllowStatus run={session} />)
   expect(screen.getByText(/Turned on by Bob at .* from a connector/)).toBeDefined()
-  expect(screen.getByText(/returns to Always allow/)).toBeDefined()
+  expect(screen.getByText(/returns to Ask me/)).toBeDefined()
   expect(screen.getByText(/Requests wait while you control/)).toBeDefined()
-  expect(screen.queryByText(/Turn off now/)).toBeNull()
+  expect(screen.queryByText('Turn off for all my sessions')).toBeNull()
   rerender(<AutoAllowStatus run={{ ...session, allow_for_now: { ...session.allow_for_now, expires_at: now } }} />)
   expect(screen.queryByText('Permission prompts')).toBeNull()
 })
@@ -155,6 +167,46 @@ it('links to the pending requests without turning the timer on', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Review in Needs you' }))
   expect(useStore.getState().route.name).toBe('needs-you')
   expect(call.mock.calls.every((args) => args.length === 0)).toBe(true)
+})
+
+it('omits the pending request count and link when there is nothing to review', async () => {
+  vi.spyOn(api, 'allowForNow').mockResolvedValue({ ...off, pending: 0 })
+  status()
+  await userEvent.click(await screen.findByRole('switch'))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.queryByText(/pending requests/)).toBeNull()
+  expect(dialog.queryByRole('button', { name: 'Review in Needs you' })).toBeNull()
+})
+
+it('waits for a live matching timer in Details and lets a failed read be retried', async () => {
+  const call = vi.spyOn(api, 'allowForNow').mockRejectedValueOnce(new Error('member.allow_for_now: offline')).mockResolvedValue(active)
+  useStore.setState({ staleSince: Date.now() })
+  render(<AutoAllowStatus run={{ ...mine, allow_for_now: timer }} />)
+  const button = screen.getByRole('button', { name: 'Turn off for all my sessions' })
+  expect(button).toHaveProperty('disabled', true)
+  expect(call).not.toHaveBeenCalled()
+  act(() => useStore.setState({ staleSince: null }))
+  expect((await screen.findByRole('alert')).textContent).toBe('member.allow_for_now: offline')
+  expect(button).toHaveProperty('disabled', true)
+  vi.spyOn(api, 'runList').mockResolvedValue({ runs: [] })
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(button).toHaveProperty('disabled', false))
+  act(() => useStore.setState({ staleSince: Date.now() }))
+  expect(button).toHaveProperty('disabled', true)
+})
+
+it('reports a stale off action in Details and never retries against a replacement timer', async () => {
+  const replacement = new Date(Date.now() + 1000).toISOString()
+  const failure = vi.spyOn(toast, 'error').mockReturnValue('error')
+  const call = vi.spyOn(api, 'allowForNow').mockRejectedValueOnce(new Error('member.allow_for_now: setting changed'))
+    .mockResolvedValue({ ...active, revision: 'newer', now: replacement, set_at: replacement })
+  vi.spyOn(api, 'runList').mockResolvedValue({ runs: [] })
+  useAllowForNow.setState({ result: active })
+  render(<AutoAllowStatus run={{ ...mine, allow_for_now: timer }} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Turn off for all my sessions' }))
+  expect(failure).toHaveBeenCalledWith('member.allow_for_now: setting changed')
+  expect(call.mock.calls).toEqual([[{ state: 'off', was: 'r2' }], []])
+  expect(screen.queryByText('Turn off for all my sessions')).toBeNull()
 })
 
 it('hides the control on older servers and for a viewer without launch rights', async () => {

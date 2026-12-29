@@ -34,7 +34,6 @@ func (s *Server) memberAllowForNow(ctx context.Context, member domain.MemberID, 
 		if p.Hours != nil || p.Was != "" || p.Confirm {
 			return nil, invalidParams("specify state on or off to change Allow for now")
 		}
-		return s.allowForNowResult(ctx, member, "")
 	case protocol.AutoAllowOn:
 		if !p.Confirm {
 			return nil, invalidParams("confirm that eligible tool requests across all your open and new sessions can run without asking, including those set to Ask")
@@ -46,8 +45,8 @@ func (s *Server) memberAllowForNow(ctx context.Context, member domain.MemberID, 
 		if hours != 1 && hours != 8 && hours != 24 {
 			return nil, invalidParams("hours must be 1, 8 or 24")
 		}
-		if client == domain.AutoAllowClientConnector && hours > 8 {
-			return nil, invalidParams("a connector may enable Allow for now for 1 or 8 hours")
+		if client == domain.AutoAllowClientConnector && (p.Hours == nil || hours > 8) {
+			return nil, invalidParams("a connector must specify 1 or 8 hours to enable Allow for now")
 		}
 	case protocol.AutoAllowOff:
 		if p.Hours != nil {
@@ -56,14 +55,20 @@ func (s *Server) memberAllowForNow(ctx context.Context, member domain.MemberID, 
 	default:
 		return nil, invalidParams("state must be on or off")
 	}
-	s.authorizationMu.Lock()
+	// Keep the session owner stable while reading pending inputs.
+	if err := s.authorizationMu.LockContext(ctx); err != nil {
+		return nil, rpcError(err)
+	}
 	defer s.authorizationMu.Unlock()
+	if p.State == "" {
+		return s.allowForNowResult(ctx, member, "")
+	}
 	if p.State == protocol.AutoAllowOn {
 		if err := checkIn(ctx, s.cfg.Store, member, permissions.Launch, ""); err != nil {
 			return nil, rpcError(err)
 		}
 	}
-	if err := s.cfg.Store.SetAllowForNow(ctx, member, store.AllowForNowChange{Was: p.Was, Client: client, Hours: hours}); err != nil {
+	if _, err := s.cfg.Store.SetAllowForNow(ctx, member, store.AllowForNowChange{Was: p.Was, Client: client, Hours: hours}); err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
@@ -86,10 +91,19 @@ func (s *Server) serverAllowForNow(ctx context.Context, member domain.MemberID, 
 	if err := checkIn(ctx, s.cfg.Store, member, permissions.ServerAdmin, ""); err != nil {
 		return nil, rpcError(err)
 	}
-	if err := s.cfg.Store.SetAllowForNow(ctx, member, store.AllowForNowChange{Was: p.Was, Denied: p.Denied}); err != nil {
+	ended, err := s.cfg.Store.SetAllowForNow(ctx, member, store.AllowForNowChange{Was: p.Was, Denied: p.Denied})
+	if err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
+	ctx = context.WithoutCancel(ctx)
+	var noteErr error
+	for _, r := range ended {
+		noteErr = errors.Join(noteErr, s.noteAutoAllow(ctx, r, member, "turned off temporary Always allow by disabling Allow for now on this server"))
+	}
+	if noteErr != nil {
+		return nil, rpcError(fmt.Errorf("Allow for now disabled on this server but %w", noteErr))
+	}
 	return s.allowForNowResult(ctx, member, "")
 }
 
@@ -134,7 +148,11 @@ func (s *Server) allowForNowResult(ctx context.Context, member domain.MemberID, 
 		if !otherController {
 			out.Sessions++
 			if s.cfg.Runs != nil {
-				out.Pending += len(s.cfg.Runs.ACPPending(id))
+				for _, in := range s.cfg.Runs.PendingInputs(id) {
+					if in.For == member || in.For == "" && in.SessionID != domain.CarrySessionID {
+						out.Pending++
+					}
+				}
 			}
 		}
 		if change != "" {

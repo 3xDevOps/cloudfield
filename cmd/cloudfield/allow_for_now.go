@@ -80,7 +80,7 @@ func allowForNow(c *protocol.Client, action string, hours int, yes, interactive 
 			return err
 		}
 		if !yesAnswer(bufio.NewReader(in)) {
-			return errors.New("Allow for now was unchanged")
+			return errors.New("allow for now was unchanged")
 		}
 	}
 	if action != "" {

@@ -32,7 +32,7 @@ const scopeNames: Record<string, string> = { read: 'Read', write: 'Launch and me
 const scopes: [string, string][] = [
   ['Read, always', 'Workspaces, agents, every member’s sessions and their history, pull requests and team memory.'],
   ['Launch and message, checked by default', 'Launch sessions; message, pause and resume sessions; answer agents and teammates; mark sessions reviewed.'],
-  ['Stop and approve, unchecked by default', 'Decide permission requests, stop and close sessions. Text an agent wrote could talk the assistant into approving or ending work without asking you.'],
+  ['Stop and approve, unchecked by default', 'Decide permission requests, stop and close sessions. This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for up to 8 hours in your open and new sessions. Text an agent wrote could talk the assistant into approving or ending work without asking you.'],
 ]
 
 type Failure = { text: string; fix: ReactNode; old?: boolean }
