@@ -1,0 +1,188 @@
+package draft
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+type fixture struct {
+	snapshot Snapshot
+	revoked  bool
+}
+
+func (f *fixture) Authorize(_ context.Context, _ *sql.Tx, r Request) error {
+	if f.revoked || r.MembershipRevision != 1 {
+		return errors.New("denied")
+	}
+	return nil
+}
+func (f *fixture) Snapshot(context.Context, *sql.Tx, Request) (Snapshot, error) {
+	return f.snapshot, nil
+}
+
+func TestDraft(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "draft.db") + "?_pragma=busy_timeout(5000)"
+	owner := Owner{"cluster", "team", "member"}
+	f := &fixture{snapshot: Snapshot{Owner: owner, Draft: "draft", Generation: 1, OS: 1, Programs: 31_999_999_999, Digest: strings.Repeat("a", 64), Complete: true, Verified: true}}
+	open := func() *Store {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		s, err := New(ctx, db, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	request := func(action, op string, g int64) Request {
+		r := Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1, Session: "terminal", Draft: "draft", Operation: op, Scope: "edit", Action: action, ArgumentDigest: strings.Repeat("c", 64), Expected: g, Expires: time.Now().Add(time.Hour).Unix()}
+		if action == "pin" {
+			r.Scope = "launch"
+			r.Session = "launch"
+		}
+		return r
+	}
+	apply := func(r Request) Result {
+		t.Helper()
+		out, err := s.Apply(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	reject := func(r Request) {
+		t.Helper()
+		if out, err := s.Apply(ctx, r); err == nil || out != (Result{}) {
+			t.Fatal(out, err)
+		}
+	}
+	start := request("edit", "start", 0)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ApplyTx(ctx, tx, start); err != nil || got.Status != "editing" {
+		t.Fatal(got, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	bad := start
+	bad.Version++
+	reject(bad)
+	bad = start
+	bad.Scope = "launch"
+	reject(bad)
+	bad = start
+	bad.Expires = 1
+	reject(bad)
+	if got := apply(start); got.Replayed || got.Generation != 1 || got.Status != "editing" {
+		t.Fatal(got)
+	}
+	finish := request("finish", "first", 1)
+	first := apply(finish)
+	if first.Status != "published" || first.Total != 32_000_000_000 || first.Digest != f.snapshot.Digest {
+		t.Fatal(first)
+	}
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	first.Replayed = true
+	if apply(finish) != first {
+		t.Fatal("receipt changed")
+	}
+	bad = finish
+	bad.ArgumentDigest = strings.Repeat("d", 64)
+	reject(bad)
+	f.revoked = true
+	reject(finish)
+	f.revoked = false
+	pin := request("pin", "original", 1)
+	original := apply(pin)
+	if original.Status != "pinned" || original.Total != first.Total || original.Digest != first.Digest {
+		t.Fatal(original)
+	}
+	apply(request("edit", "second", 1))
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	if got := apply(request("interrupt", "stop", 2)); got.Failure != "interrupted" {
+		t.Fatal(got)
+	}
+	gen := int64(2)
+	for _, name := range []string{"oversize", "overflow", "partial", "unverified", "digest", "generation", "owner"} {
+		if got := apply(request("edit", name, gen)); got.Status != "editing" {
+			t.Fatal(got)
+		}
+		gen++
+		snap := f.snapshot
+		f.snapshot.Generation = gen
+		switch name {
+		case "oversize":
+			f.snapshot.Programs++
+		case "overflow":
+			f.snapshot.Programs = math.MaxInt64
+		case "partial":
+			f.snapshot.Complete = false
+		case "unverified":
+			f.snapshot.Verified = false
+		case "digest":
+			f.snapshot.Digest = "invalid"
+		case "generation":
+			f.snapshot.Generation--
+		case "owner":
+			f.snapshot.Member = "other"
+		}
+		got := apply(request("finish", "finish-"+name, gen))
+		if got.Failure == "" || got.Digest != "" || (name == "oversize" && got.Total != 32_000_000_001) {
+			t.Fatal(name, got)
+		}
+		if got := apply(request("pin", "pin-"+name, gen)); got.Generation != 1 || got.Digest != first.Digest {
+			t.Fatal(name, got)
+		}
+		f.snapshot = snap
+	}
+	if got := apply(request("finish", "late", 1)); got.Failure != "stale" {
+		t.Fatal(got)
+	}
+	apply(request("edit", "last", gen))
+	gen++
+	f.snapshot.Generation = gen
+	f.snapshot.Digest = strings.Repeat("b", 64)
+	race := request("pin", "race", gen)
+	done := make(chan error, 1)
+	go func() {
+		got, err := s.Apply(ctx, race)
+		if err == nil && !((got.Generation == 1 && got.Digest == first.Digest) || (got.Generation == gen && got.Digest == f.snapshot.Digest)) {
+			err = errors.New("inconsistent pin")
+		}
+		done <- err
+	}()
+	if got := apply(request("finish", "publish", gen)); got.Status != "published" {
+		t.Fatal(got)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	original.Replayed = true
+	if apply(pin) != original {
+		t.Fatal("original pin changed")
+	}
+	if got := apply(request("pin", "current", gen)); got.Digest != f.snapshot.Digest {
+		t.Fatal(got)
+	}
+}
