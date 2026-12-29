@@ -236,13 +236,18 @@ cpu() {
 		if ! awk -v i="$n" -v a="$was" -v b="$is" '
 			function ms(us) { return us == "" ? "none" : sprintf("%.1f", us / 1000) }
 			$1 == "probe" && $2 == i {
-				if ($3 == "miss") missing++
-				else if (FILENAME == ARGV[2] && $3 > gap) gap = $3
+				busy = FILENAME == ARGV[2]
+				total[busy]++
+				if ($3 == "miss") { missing++; lost[busy]++ }
+				else if (busy && $3 > gap) gap = $3
 			}
 			END {
 				ok = a != "" && b != "" && !missing && b - a < 50000
 				printf "%-6sVM %d echo p95: idle %s ms, busy %s ms, longest %.1f ms, missing %d\n", \
 					ok ? "ok" : "FAIL", i, ms(a), ms(b), gap / 1000, missing
+				printf "      idle lost %d/%d, busy lost %d/%d", lost[0], total[0], lost[1], total[1]
+				if (a != "" && b != "") printf ", p95 change %+.3f ms", (b - a) / 1000
+				print ""
 				exit !ok
 			}
 		' "$idle" "$busy"; then
