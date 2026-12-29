@@ -336,6 +336,17 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
 
   const beginLive = (box: HTMLTextAreaElement, opened: Capture, target: DictationProvider) => {
     const localInfo = target === 'local' ? useStore.getState().info : null
+    const epoch = useStore.getState().connectionEpoch
+    const canCancel = () => {
+      const state = useStore.getState()
+      if (!identity || !ready || state.identityKey !== identity || state.connectionEpoch !== epoch ||
+          state.connection !== 'live' || state.streamDead || state.unreachable || state.hydrationError ||
+          state.info?.dictation_server_id !== ready.server || state.info?.member?.id !== ready.member ||
+          state.capabilities?.gateway !== ready.caps.gateway ||
+          (state.dictationReady !== null && !currentRead(state))) return false
+      const available = offers(state.info, identity, state.capabilities, ready)
+      return available.hosted && available.streams
+    }
     const sameLocal = () => {
       const state = useStore.getState()
       return identity === state.identityKey && !!state.info && localInfo?.member?.id === state.info.member?.id &&
@@ -358,6 +369,8 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
     stream.current = startLive({
       allowed: () => allowed(run) && !!pinned.current?.streaming,
       sameIdentity: target === 'deepgram' ? sameDestination : sameLocal,
+      canCancel,
+      watchCancel: (check) => useStore.subscribe(check),
       take: () => step(opened.take(target === 'deepgram' ? 'stream' : 'stream-and-keep')),
       ...(target === 'deepgram' ? { provider: target, ...acceptedTarget() } : { hints: hintsNow() }),
       onText: (words) => {

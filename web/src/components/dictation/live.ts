@@ -20,9 +20,11 @@ function spoken({ committed, tentative }: DictationStreamResult): string {
 }
 
 /** Streams one recording to `dictation.stream` about once a second, one request at a time, and reports the text so far after each answer. */
-export function startLive({ expected_server_id, expected_member_id, allowed = () => true, sameIdentity = () => true, take, provider, terms_version, hints, onText, onFail }: {
+export function startLive({ expected_server_id, expected_member_id, allowed = () => true, sameIdentity = () => true, canCancel = sameIdentity, watchCancel, take, provider, terms_version, hints, onText, onFail }: {
   allowed?: () => boolean
   sameIdentity?: () => boolean
+  canCancel?: () => boolean
+  watchCancel?: (check: () => void) => () => void
   /** The samples at `speechRate` recorded since the last take. */
   take: () => Float32Array
   onText: (text: string) => void
@@ -31,6 +33,7 @@ export function startLive({ expected_server_id, expected_member_id, allowed = ()
   if (provider && (!expected_server_id?.trim() || !expected_member_id?.trim() || terms_version !== hostedTerms)) throw new Error('Your dictation choice changed.')
   const session = crypto.randomUUID()
   const target = provider ? { session, provider, terms_version, expected_server_id, expected_member_id } : { session }
+  let opening: Promise<DictationStreamResult> | undefined
   let committed = ''
   let seq = 0
   let held: Float32Array = new Float32Array(0)
@@ -63,7 +66,12 @@ export function startLive({ expected_server_id, expected_member_id, allowed = ()
     try {
       let due = Date.now()
       if (!allowed() || (provider && !sameIdentity())) return null
-      await send(hints ? { hints } : {})
+      opening = send(hints ? { hints } : {})
+      try {
+        await opening
+      } finally {
+        opening = undefined
+      }
       for (;;) {
         due = Math.max(due + interval, Date.now())
         if (!finishing && !cancelled) {
@@ -99,8 +107,25 @@ export function startLive({ expected_server_id, expected_member_id, allowed = ()
       cancelled = true
       wake()
       const discard = async () => {
-        if (!provider) await done
-        if (sameIdentity()) await send({ cancel: true })
+        if (!provider) {
+          await done
+          if (sameIdentity()) await send({ cancel: true })
+          return
+        }
+        if (!canCancel()) return
+        const pending = opening
+        const packet = { ...target, seq, cancel: true }
+        let current = true
+        const unsubscribe = pending && watchCancel?.(() => { current &&= canCancel() })
+        try {
+          await api.dictationStream(packet)
+        } catch {
+          if (!pending) return
+          await pending
+          if (current && canCancel()) await api.dictationStream(packet)
+        } finally {
+          unsubscribe?.()
+        }
       }
       void discard().catch(() => {})
     },

@@ -413,6 +413,40 @@ describe('hosted dictation', () => {
     expect(screen.getByTestId('saved').textContent).toBe('fix the bug')
   })
 
+  it.each(['refresh', 'disconnect', 'epoch', 'member', 'server', 'identity', 'revoked', 'reconnect'])(
+    'checks the hosted destination during %s', async (change) => {
+      let open = () => {}
+      stream.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => { open = resolve })
+        return { committed: 'late', tentative: 'words' }
+      })
+      if (change === 'reconnect') stream.mockRejectedValueOnce(new Error())
+      const box = mount()
+      fireEvent.click(mic())
+      start()
+      await waitFor(() => expect(stream).toHaveBeenCalledTimes(1))
+      const before = useStore.getState()
+      act(() => {
+        useStore.setState({
+          dictationReady: null,
+          ...(change === 'disconnect' && { connection: 'offline' as const }),
+          ...(change === 'epoch' && { connectionEpoch: before.connectionEpoch + 1 }),
+          ...(change === 'member' && { info: { ...hostedInfo, member: { ...alice, id: 'another' } } }),
+          ...(change === 'server' && { info: { ...hostedInfo, dictation_server_id: 'two' } }),
+          ...(change === 'identity' && { identityKey: null }),
+          ...(change === 'revoked' && { unreachable: 'device-revoked' as const }),
+        })
+        if (change === 'reconnect') useStore.setState({ connection: 'offline' })
+        useStore.setState(before)
+      })
+      await act(async () => { open() })
+      const packet = { ...stream.mock.calls[0][0], seq: 1, cancel: true }
+      expect(stream.mock.calls.slice(1)).toEqual(change === 'refresh' || change === 'reconnect' ? [[packet]] : [])
+      expect(box.value).toBe('fix the bug')
+      expect(track.stop).toHaveBeenCalled()
+    },
+  )
+
   it.each(['track', 'reset', 'method', 'refresh', 'composition', 'version'])('keeps only confirmed words on interruption by %s', async (cause) => {
     stream.mockResolvedValue({ committed: 'small', tentative: 'red' })
     const box = mount()
