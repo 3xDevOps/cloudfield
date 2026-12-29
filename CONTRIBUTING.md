@@ -138,7 +138,7 @@ command, sign in to the edge, and link the server by its id (set `server_id` fro
 ([docs/teams.md](docs/teams.md#join-the-server)):
 
 ```sh
-devhome=$(mktemp -d) && mkdir "$devhome/cloudfield"
+devhome=$(mktemp -d)
 HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/cloudfield login
 HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/cloudfield servers
 HOME=$devhome CLOUDFIELD_CONFIG_DIR=$devhome ./dist/cloudfield link --from-edge "${server_id:?set server_id from the list}"
@@ -195,7 +195,7 @@ where you can:
 | Command | Catches |
 | --- | --- |
 | `make fmt-check` | Go files gofmt would change |
-| `make vet` | Local vet pass including tagged packages and `wire/`. CI uses lint and vet-client |
+| `make vet` | Local vet pass including the `edgeupgrade` and `kvm` checks and `wire/`. CI uses lint and vet-client |
 | `make lint` | golangci-lint findings, then `make vet-client`: `go vet` of the client and its tests for Windows and macOS; both under `go.mod`'s toolchain (no install needed) |
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
@@ -300,9 +300,13 @@ channel with automatic updates on. Set `CLOUDFIELD_NO_UPDATE_CHECK=1` in
 `/etc/cloudfield/cloudfield-server.env` and restart the service to disable
 background checks.
 
-Before deploying, [back up the server](docs/server-recovery.md#back-up-a-running-server).
-Keep the archive, its trusted digest and the highest controller epoch
-outside the data directory.
+Before deploying, record the installed release and keep a backup outside
+the data directory. Choose one method.
+
+- With a read-only storage snapshot, [back up a running server](docs/server-recovery.md#back-up-a-running-server).
+  Keep the archive, its trusted digest and the highest controller epoch.
+- Otherwise, [back up a stopped server](docs/server-recovery.md#back-up-a-stopped-server).
+  Keep the whole set together.
 
 ### Test the latest main
 
@@ -352,9 +356,19 @@ refusing to downgrade: this database is at schema N and <tag> only knows schema 
 An older release needs `cfd server update --version "$tag"
 --allow-downgrade` from a super admin's client, with the same database check.
 
-If the release cannot read the migrated database, keep the original data
-intact. [Restore the pre-deploy backup into a new directory](docs/server-recovery.md#restore-into-a-new-directory)
-with a compatible release. Do not run two controllers for the same data.
+If the release cannot read the migrated database, stop the service and
+preserve the current data separately. Restoring loses changes since the
+backup. The development binary can migrate a restored database again.
+
+1. Before restoring, reinstall the pre-deploy server binary at the path
+   the service uses. With [the installer](scripts/install.sh), choose
+   `--server --role none --version <tag>` for the recorded release.
+   Leave the service stopped. Check the installed binary's version.
+2. For a snapshot archive, [restore into a new directory](docs/server-recovery.md#restore-into-a-new-directory).
+   For a stopped-server copy, [restore the whole set at its original path](docs/server-recovery.md#back-up-a-stopped-server).
+   Only the snapshot archive works with `cfd-server restore`.
+3. Start only one controller. Check the server ID and a known conversation
+   before reopening access.
 
 Building in `dist/` leaves a separate installed CLI in place. If you ran
 `./dist/cloudfield gui build --source`, run `cfd gui build` to tie the desktop app to
@@ -768,7 +782,7 @@ artifact with the `gh run download ... && gh release upload channels
 --clobber ...` command the failed run prints. Once the artifact has expired
 there is no workflow path to re-sign a pointer: `first-pointer` takes only the
 migration's `v0.8.7-beta.N` and refuses once a pointer exists, and
-`nightly.yml` has no such input. Escalate to a maintainer. Never sign one
+`nightly.yml` has no such input. Re-signing needs a code change. Never sign one
 below what installs have seen: they refuse a lower pointer.
 
 ### Hotfixes
