@@ -138,25 +138,25 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	}
 	check := func() (time.Time, error) {
 		at := clock()
-		if err := validAt(at); err != nil {
-			return at, err
+		if checkErr := validAt(at); checkErr != nil {
+			return at, checkErr
 		}
 		if at.Before(now) {
-			if _, _, _, _, err := w.heldOrder(envelope, w.cfg.Placement(at)); err != nil {
-				return at, err
+			if _, _, _, _, checkErr := w.heldOrder(envelope, w.cfg.Placement(at)); checkErr != nil {
+				return at, checkErr
 			}
 			at = now
 		}
-		if _, _, _, _, err := w.heldOrder(envelope, w.cfg.Placement(at)); err != nil {
-			return at, err
+		if _, _, _, _, checkErr := w.heldOrder(envelope, w.cfg.Placement(at)); checkErr != nil {
+			return at, checkErr
 		}
 		current := clock()
-		if err := validAt(current); err != nil {
-			return current, err
+		if checkErr := validAt(current); checkErr != nil {
+			return current, checkErr
 		}
 		if !current.Equal(at) {
-			if _, _, _, _, err := w.heldOrder(envelope, w.cfg.Placement(current)); err != nil {
-				return current, err
+			if _, _, _, _, checkErr := w.heldOrder(envelope, w.cfg.Placement(current)); checkErr != nil {
+				return current, checkErr
 			}
 		}
 		if current.After(at) {
