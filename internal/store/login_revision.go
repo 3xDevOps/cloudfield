@@ -114,3 +114,14 @@ func (r *LoginRevision) CompareAndSwap(ctx context.Context, g lr.Grant, from, to
 	n, err := res.RowsAffected()
 	return n == 1, err
 }
+
+// CurrentLoginGrant reads a fresh selection after controller authorization.
+func (d *DB) CurrentLoginGrant(ctx context.Context, s lr.Scope) (lr.Grant, error) {
+	g := lr.Grant{Scope: s, Version: 1}
+	err := d.db.QueryRowContext(ctx, `SELECT revision FROM login_revisions WHERE
+ team=?1 AND member=?2 AND agent=?3 AND login=?4 AND version=1 AND state='ready' AND home<>'' AND `+loginOwner, s.Team, s.Member, s.Provider, s.Login).Scan(&g.Revision)
+	if err != nil {
+		return lr.Grant{}, err
+	}
+	return g, nil
+}

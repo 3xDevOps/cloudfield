@@ -1,0 +1,158 @@
+package store_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler/loginhomes"
+	lr "github.com/cloudfield-ai/cloudfield/internal/scheduler/loginrefresh"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+)
+
+func TestLoginHomes(t *testing.T) {
+	ctx := context.Background()
+	path := store.LoginTestDBPath(t)
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if db != nil {
+			if err := db.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	m := store.LoginTestMember(t, db)
+	homes, err := memberhome.NewLogins(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := loginhomes.Controller{DB: db, Homes: homes}
+	identity := memberhome.LoginIdentity{Kind: memberhome.LoginSubscription}
+	fill := func(context.Context, string) (memberhome.LoginIdentity, error) { return identity, nil }
+	prepare := func(string) error { return nil }
+	enroll := func(team, name string) lr.Grant {
+		l := store.AddTestLogin(t, db, m.ID, name)
+		g := lr.Grant{Scope: lr.Scope{Team: team, Member: m.ID, Provider: l.Agent, Login: l.ID}, Version: 1, Revision: 1}
+		if err := c.Enroll(ctx, g.Scope, g, fill); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	g := enroll("one", "work")
+	other := enroll("one", "second")
+	secondDB := store.OpenLoginTestDB(t)
+	secondMember := store.LoginTestMember(t, secondDB)
+	same := store.AddTestLogin(t, secondDB, secondMember.ID, "work")
+	second := loginhomes.Controller{DB: secondDB, Homes: homes}
+	twin := lr.Grant{Scope: lr.Scope{Team: "two", Member: secondMember.ID, Provider: same.Agent, Login: same.ID}, Version: 1, Revision: 1}
+	if err := second.Enroll(ctx, twin.Scope, twin, fill); err != nil {
+		t.Fatal(err)
+	}
+	s := g.Scope
+	never := func(context.Context, string) (memberhome.LoginIdentity, error) {
+		t.Fatal("unexpected stage")
+		return identity, nil
+	}
+	wrong := s
+	wrong.Member = "mem-other"
+	if c.Refresh(ctx, wrong, g, never) == nil {
+		t.Fatal("member")
+	}
+	wrong = s
+	wrong.Team = "two"
+	if _, err := c.Wake(ctx, wrong, prepare); err == nil {
+		t.Fatal("team")
+	}
+	r, err := db.LoginRevision(s, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := r.Current(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged string
+	err = c.Refresh(ctx, s, g, func(ctx context.Context, p string) (memberhome.LoginIdentity, error) {
+		staged = p
+		if c.Refresh(ctx, s, g, never) == nil {
+			t.Fatal("duplicate")
+		}
+		if _, err := c.Wake(ctx, s, prepare); err == nil {
+			t.Fatal("pending")
+		}
+		return identity, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Refresh(ctx, s, g, never) == nil {
+		t.Fatal("replay")
+	}
+	g.Revision++
+	got, err := c.Wake(ctx, s, func(p string) error {
+		if p != staged {
+			t.Fatal("path")
+		}
+		return nil
+	})
+	if err != nil || got != g {
+		t.Fatal("wake", err)
+	}
+	if got, err := second.Wake(ctx, twin.Scope, prepare); err != nil || got != twin {
+		t.Fatal("same name", err)
+	}
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if c.Refresh(cancelCtx, s, g, func(context.Context, string) (memberhome.LoginIdentity, error) { cancel(); return identity, nil }) == nil {
+		t.Fatal("cancel")
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.DB = db
+	if _, err := c.Wake(ctx, s, prepare); err == nil {
+		t.Fatal("pending after reopen")
+	}
+	if got, err := homes.Identity(s.Member, s.Provider, old); err != nil || got != identity {
+		t.Fatal("retained", err)
+	}
+	if err = c.Resolve(ctx, s, g, fill); err != nil {
+		t.Fatal(err)
+	}
+	g.Revision++
+	if _, err = c.Wake(ctx, s, func(string) error {
+		if err := db.DeleteAgentLogin(ctx, m.ID, s.Provider, s.Login); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}); err == nil {
+		t.Fatal("restore")
+	}
+	if _, err = c.Wake(ctx, s, prepare); err == nil {
+		t.Fatal("disconnect")
+	}
+	if got, err := c.Wake(ctx, other.Scope, prepare); err != nil || got != other {
+		t.Fatal("second", err)
+	}
+	if c.Refresh(ctx, other.Scope, other, func(context.Context, string) (memberhome.LoginIdentity, error) {
+		if err := db.SetLoginTestPending(ctx, m.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+		return identity, nil
+	}) == nil {
+		t.Fatal("membership")
+	}
+	if err = db.SetLoginTestPending(ctx, m.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Wake(ctx, other.Scope, prepare); err == nil {
+		t.Fatal("membership restored")
+	}
+}
