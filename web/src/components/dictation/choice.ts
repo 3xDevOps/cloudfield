@@ -48,6 +48,7 @@ function writeChoice(identity: string, choice: Choice | null, scoped: boolean, v
     if (choice || scoped) localStorage.setItem(key, JSON.stringify(choice && version ? { ...choice, version } : choice))
     else localStorage.removeItem(key)
     page.delete(identity)
+    if (scoped && choice?.provider !== 'deepgram') localStorage.getItem(key)
   } catch {
     if (choice?.provider === 'local' || (scoped && !choice)) {
       try {
@@ -58,7 +59,7 @@ function writeChoice(identity: string, choice: Choice | null, scoped: boolean, v
       }
     }
     // A page alone cannot establish a current destination preference.
-    if (scoped && choice?.provider === 'deepgram') page.set(identity, askAgain)
+    if (choice?.provider === 'deepgram') page.set(identity, askAgain)
     else page.set(identity, choice)
   }
   notify(key)
@@ -70,7 +71,12 @@ function notify(key: string) {
 
 const withdrawalKey = (identity: string) => 'cloudfield.dictation-withdrawal.' + identity
 const localHintKey = (identity: string) => 'cloudfield.dictation-local.' + identity
-const pending = new Map<string, string>()
+const pending = new Map<string, { version: string; previous?: string }>()
+
+function freshVersion(local: boolean) {
+  const random = crypto.getRandomValues(new Uint8Array(16))
+  return (local ? 'local:' : 'reset:') + Array.from(random, n => n.toString(16).padStart(2, '0')).join('')
+}
 
 export function watchChoice(identity: string, scope: string | null, refresh: (external: boolean) => void) {
   const relevant = (key: string | null) => key === null || key === withdrawalKey(identity) ||
@@ -110,16 +116,20 @@ const askAgain = { provider: 'deepgram', terms: null } as const
 
 function currentVersion(identity: string) {
   const fallback = pending.get(identity)
-  if (fallback) return fallback
+  if (fallback) return fallback.version
+  return storedVersion(identity)
+}
+
+function storedVersion(identity: string) {
   const version = localStorage.getItem(withdrawalKey(identity))
   if (version !== null && !/^(local|reset):[a-f0-9]{32}$/.test(version)) throw new Error('Unknown preference version')
   return version ?? undefined
 }
 
-export function selectedChoice(identity: string | null, scope: string | null): Choice | null {
+export function selectedChoice(identity: string | null, scope: string | null, localOnly = false): Choice | null {
   if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return null
   if (scope && page.has(scope)) return page.get(scope) ?? null
-  if (pending.has(identity) && !scope) return pending.get(identity)?.startsWith('local:') ? { provider: 'local' } : null
+  if (pending.has(identity) && !scope) return pending.get(identity)?.version.startsWith('local:') ? { provider: 'local' } : null
   try {
     const version = currentVersion(identity)
     const fallback = version?.startsWith('local:') ? { provider: 'local' } as const : null
@@ -144,7 +154,9 @@ export function selectedChoice(identity: string | null, scope: string | null): C
     const legacy = readChoice(identity)
     return legacy?.provider === 'deepgram' ? askAgain : legacy
   } catch {
-    if (pending.has(identity)) return pending.get(identity)?.startsWith('local:') ? { provider: 'local' } : null
+    if (pending.has(identity)) return pending.get(identity)?.version.startsWith('local:') ? { provider: 'local' } : null
+    if (localOnly && readChoice(scope ?? identity)?.provider !== 'deepgram' &&
+      (!scope || readChoice(identity)?.provider !== 'deepgram')) return null
     return askAgain
   }
 }
@@ -181,13 +193,15 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
   if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return
   if (!scope) {
     if (choice?.provider === 'deepgram') return
-    const random = crypto.getRandomValues(new Uint8Array(16))
-    const version = (choice ? 'local:' : 'reset:') + Array.from(random, n => n.toString(16).padStart(2, '0')).join('')
+    const version = freshVersion(!!choice)
+    let previous
     try {
+      previous = storedVersion(identity)
       localStorage.setItem(withdrawalKey(identity), version)
+      if (storedVersion(identity) !== version) throw new Error()
       pending.delete(identity)
     } catch {
-      pending.set(identity, version)
+      pending.set(identity, { version, previous })
       removeHosted(identity)
     }
     rememberLocal(identity, null)
@@ -197,17 +211,47 @@ export function selectChoice(identity: string, scope: string | null, choice: Cho
   }
   if (choice?.provider !== 'deepgram') {
     saveChoice(scope, choice, true)
+    try {
+      currentVersion(identity)
+    } catch {
+      page.set(scope, choice)
+      notify(choiceKey(scope))
+    }
     rememberLocal(identity, choice ? scope : null)
     return
   }
-  if (pending.has(identity)) return
-  let version
+  if (choice.terms !== hostedTerms) return false
+  const key = choiceKey(scope)
+  const withdrawal = pending.get(identity)
+  let written = false
   try {
-    version = currentVersion(identity)
+    const before = localStorage.getItem(key)
+    let version = storedVersion(identity)
+    if (withdrawal) {
+      if (version !== withdrawal.previous && version !== withdrawal.version) return false
+      version = freshVersion(withdrawal.version.startsWith('local:'))
+      localStorage.setItem(withdrawalKey(identity), version)
+      withdrawal.version = version
+      if (storedVersion(identity) !== version || pending.get(identity) !== withdrawal) return false
+      pending.delete(identity)
+      notify(withdrawalKey(identity))
+    }
+    rememberLocal(identity, null)
+    writeChoice(identity, askAgain, false, version)
+    if (storedVersion(identity) !== version || localStorage.getItem(key) !== before) return false
+    const record = JSON.stringify({ ...choice, version: version ?? 'initial' })
+    localStorage.setItem(key, record)
+    written = true
+    if (localStorage.getItem(key) !== record || storedVersion(identity) !== version || pending.has(identity)) return false
+    page.delete(scope)
+    notify(key)
+    const saved = selectedChoice(identity, scope)
+    return saved?.provider === 'deepgram' && saved.terms === hostedTerms
   } catch {
-    return
+    if (written && !page.has(scope)) {
+      page.set(scope, askAgain)
+      notify(key)
+    }
+    return false
   }
-  rememberLocal(identity, null)
-  writeChoice(identity, askAgain, false, version)
-  writeChoice(scope, choice, true, version ?? 'initial')
 }

@@ -13,7 +13,7 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
   saved: Choice | null
   starting: boolean
   onClose: () => void
-  onConfirm: (provider: DictationProvider) => void
+  onConfirm: (provider: DictationProvider) => boolean
   onReset: () => void
   restore: (started: boolean) => void
 }) {
@@ -100,8 +100,7 @@ export function DictationOptions({ local, hosted, saved, starting, onClose, onCo
               <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
               <Button type="button" disabled={!choice} onClick={() => {
                 if (!choice) return
-                started.current = starting
-                onConfirm(choice)
+                started.current = onConfirm(choice) && starting
               }}>{action}</Button>
             </>
           )}

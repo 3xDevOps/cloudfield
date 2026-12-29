@@ -283,6 +283,32 @@ describe('hosted dictation', () => {
     },
   )
 
+  it.each(['Use hosted', 'Use hosted and start'])('returns to the opener before retrying %s', async (action) => {
+    mount()
+    const opener = action === 'Use hosted' ? screen.getByRole('button', { name: 'Dictation options' }) : mic()
+    const confirm = () => {
+      fireEvent.click(opener)
+      fireEvent.click(screen.getByRole('button', { name: action }))
+    }
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error() })
+    try {
+      confirm()
+      await waitFor(() => expect(document.activeElement).toBe(opener))
+      expect(screen.getByRole('alert').textContent).toContain("Your browser couldn't save your dictation choice. Check that site storage is allowed and has space, then try again.")
+      expect(getUserMedia).not.toHaveBeenCalled()
+      expect(stream).not.toHaveBeenCalled()
+      expect(api.dictationTranscribe).not.toHaveBeenCalled()
+      expect(readChoice(scope)).toBeNull()
+    } finally {
+      put.mockRestore()
+    }
+    confirm()
+    expect(readChoice(scope)).toEqual({ provider: 'deepgram', terms: hostedTerms })
+    expect(screen.queryByRole('alert')).toBeNull()
+    if (action === 'Use hosted') expect(getUserMedia).not.toHaveBeenCalled()
+    else await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1))
+  })
+
   it('requires a new selection when details change and both providers are available', () => {
     saveChoice('alice@one', { provider: 'deepgram', terms: 0 })
     useStore.setState({ info: { ...hostedInfo, features: [...features, 'dictation', 'dictation.local'] } })
