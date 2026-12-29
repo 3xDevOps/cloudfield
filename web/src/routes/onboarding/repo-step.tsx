@@ -78,6 +78,7 @@ export function RepoStep({
 }) {
   // In the UI slice so walking back does not ask for a connected path again.
   const remembered = useStore((s) => s.onboardingRepo)
+  const onboarding = useStore((s) => s.route.name === 'onboarding')
   const setConnected = useStore((s) => s.setOnboardingRepo)
   const currentLink = useStore((s) => s.linkStatus)
   const [linkChecked, setLinkChecked] = useState(!remembered || currentLink?.repo === remembered.remote.repo)
@@ -618,8 +619,8 @@ export function RepoStep({
           )}
           {extra}
           <div className={`${actionRow} self-stretch`}>
-            <Button variant="quiet" className="mr-auto" onClick={repoint}>
-              Use a different repository
+            <Button variant={onboarding ? 'secondary' : 'quiet'} className="mr-auto" onClick={repoint}>
+              {onboarding ? 'Use a different folder' : 'Use a different repository'}
             </Button>
             {back}
             <Button
