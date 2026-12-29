@@ -130,17 +130,26 @@ func TestDictationRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := controlAs(t, e, signer)
-	features := func(local bool) {
+	features := func(client *protocol.Client, local, provider bool) {
 		t.Helper()
 		var info protocol.ServerInfoResult
 		if callErr := client.Call(protocol.MethodServerInfo, nil, &info); callErr != nil {
 			t.Fatal(callErr)
 		}
-		if !slices.Contains(info.Features, "dictation") || !slices.Contains(info.Features, "dictation.live") || !slices.Contains(info.Features, "dictation.deepgram") || slices.Contains(info.Features, "dictation.local") != local {
-			t.Fatalf("dictation features (installed=%v): %v", local, info.Features)
+		for feature, want := range map[string]bool{
+			"dictation":          local,
+			"dictation.live":     local,
+			"dictation.local":    local,
+			"dictation.deepgram": provider,
+		} {
+			if slices.Contains(info.Features, feature) != want {
+				t.Fatalf("%s: want %v, got features %v", feature, want, info.Features)
+			}
 		}
 	}
-	features(false)
+	keyClient := controlAs(t, e, e.signer)
+	features(client, false, true)
+	features(keyClient, false, false)
 	const stream, clip = protocol.MethodDictationStream, protocol.MethodDictationTranscribe
 	wav := testWAV(16000, 1, len(audioMarker))
 	pcm := base64.StdEncoding.EncodeToString([]byte(audioMarker))
@@ -159,11 +168,12 @@ func TestDictationRelay(t *testing.T) {
 	refused(client, clip, protocol.DictationTranscribeParams{Provider: "deepgram", Session: "test-001", AudioBase64: testWAV(48000, 1, 4)}, protocol.CodeInvalidParams)
 	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "test-001", AudioBase64: "AA=="}, protocol.CodeInvalidParams)
 	refused(client, stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "test-001", Seq: -1}, protocol.CodeInvalidParams)
-	refused(controlAs(t, e, e.signer), stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "test-001"}, protocol.CodeDenied)
+	refused(keyClient, stream, protocol.DictationStreamParams{Provider: "deepgram", Session: "test-001"}, protocol.CodeDenied)
 	if err = os.WriteFile(filepath.Join(dir, "install.json"), []byte(`{"provider":"cpu","precision":"int8"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	features(true)
+	features(client, true, true)
+	features(keyClient, true, false)
 	var result protocol.DictationTranscribeResult
 	localClip := testWAV(16000, 1, 96000)
 	for _, provider := range []string{"", "local"} {
@@ -229,6 +239,10 @@ func TestDictationRelay(t *testing.T) {
 	deny := func(member domain.MemberID) {
 		t.Helper()
 		conn := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: member, device: dev.ID})
+		info, err := e.srv.serverInfo(conn, member, nil)
+		if err != nil || slices.Contains(info.(protocol.ServerInfoResult).Features, protocol.FeatureDictationDeepgram) {
+			t.Fatalf("unexpected provider availability or info error: %v", err)
+		}
 		if _, perr := e.srv.dispatch(conn, member, stream, raw); perr == nil || perr.Code != protocol.CodeDenied {
 			t.Fatalf("mismatched or revoked device: %v", perr)
 		}

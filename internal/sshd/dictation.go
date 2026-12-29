@@ -56,6 +56,10 @@ func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, p
 		return nil, invalidParams("dictation provider must be local or deepgram")
 	}
 
+	return s.dictationRelayAccount(ctx, member)
+}
+
+func (s *Server) dictationRelayAccount(ctx context.Context, member domain.MemberID) (*dictation.RelayAccount, *protocol.Error) {
 	// A member can have several sign-ins. Only the account that authenticated
 	// this device can be charged, and only while it still belongs to the
 	// caller. Read the owner and revision together, even on final and cancel.
@@ -70,12 +74,12 @@ func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, p
 		return nil, denied
 	}
 	dev, err := ids.GetDevice(ctx, id.device)
-	if err != nil || dev.Member != member || deviceRefusal(dev) != nil || (id.direct && leaseRunOut(dev)) ||
+	if err != nil || dev == nil || dev.Member != member || deviceRefusal(dev) != nil || (id.direct && leaseRunOut(dev)) ||
 		dev.Provider != edgeproto.ProviderGitHub || !operator.ValidGitHubSubject(dev.Subject) {
 		return nil, denied
 	}
 	found, err := members.LookupMembership(ctx, dev.Provider, dev.Subject)
-	if err != nil || found == nil || found.Member != member {
+	if err != nil || found == nil || found.Member != member || found.Revision == "" {
 		return nil, denied
 	}
 	return &dictation.RelayAccount{Subject: dev.Subject, Revision: found.Revision}, nil
