@@ -183,12 +183,12 @@ func (s CopyStream) Receive(ctx context.Context, p CopyPin, dir string, key [32]
 	}
 	request := func(index uint32) error {
 		q := copyRequest{session, index}
-		if err := binary.Write(s.Conn, copyOrder, q); err != nil {
-			return err
+		if writeErr := binary.Write(s.Conn, copyOrder, q); writeErr != nil {
+			return writeErr
 		}
 		var echo copyRequest
-		if err := binary.Read(s.Conn, copyOrder, &echo); err != nil {
-			return err
+		if readErr := binary.Read(s.Conn, copyOrder, &echo); readErr != nil {
+			return readErr
 		}
 		if echo != q {
 			return errCopyStream
@@ -196,8 +196,8 @@ func (s CopyStream) Receive(ctx context.Context, p CopyPin, dir string, key [32]
 		return ctx.Err()
 	}
 	folder, err := ReceiveBlocks(ctx, dir, key, r, r, blocks, func(i int) ([]byte, error) {
-		if err := request(uint32(i)); err != nil {
-			return nil, err
+		if requestErr := request(uint32(i)); requestErr != nil {
+			return nil, requestErr
 		}
 		var n uint32
 		if err := binary.Read(s.Conn, copyOrder, &n); err != nil {
