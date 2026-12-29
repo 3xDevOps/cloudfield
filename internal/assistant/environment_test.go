@@ -2,30 +2,16 @@ package assistant
 
 import (
 	"context"
+	"database/sql"
 	"math"
+	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	_ "modernc.org/sqlite"
 )
-
-type fakeEnvironmentV1 struct {
-	mu     sync.Mutex
-	state  environmentState
-	queued int
-}
-
-func (f *fakeEnvironmentV1) WithOperation(_ context.Context, _ environmentOperation, decide func(environmentState) (bool, error)) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	claim, err := decide(f.state)
-	if claim && err == nil {
-		f.state.Claimed = true
-		f.queued++
-		f.state.Generation++
-	}
-	return err
-}
 
 func TestEnvironmentOperation(t *testing.T) {
 	now := time.Unix(1000, 0)
@@ -66,101 +52,118 @@ func TestEnvironmentOperation(t *testing.T) {
 	if _, err := svc.environmentCard(t.Context(), m, live, true); err != nil {
 		t.Fatal(err)
 	}
-	card, err := op.confirmation(true, now)
+}
+
+func installFixture(t *testing.T, db *sql.DB, op environmentOperation) (environmentRecords, *environmentLive) {
+	t.Helper()
+	ctx := t.Context()
+	m := &member{id: op.Member, origin: Door(""), running: "turn", conv: ctx, fresh: ctx}
+	live := &environmentLive{environmentAuthority: op.environmentAuthority, Turn: "turn", Door: m.origin.Door, Granted: true, TrustedTurn: true}
+	records, err := newEnvironmentRecords(ctx, db, func(context.Context, *sql.Tx, domain.MemberID) (environmentLive, error) { return *live, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := environmentState{Current: op.environmentAuthority, Allowed: true, TrustedTurn: true, Draft: op.Draft, Generation: op.Generation, Now: now, Card: Card{AssistantConfirmation: *card, Origin: Door("")}, ApprovedBy: op.Member}
-	for name, change := range map[string]func(*environmentState){
-		"cluster":    func(s *environmentState) { s.Current.Cluster = "other" },
-		"team":       func(s *environmentState) { s.Current.Team = "other" },
-		"session":    func(s *environmentState) { s.Current.Session = "other" },
-		"controller": func(s *environmentState) { s.Current.ControllerRevision++ },
-		"membership": func(s *environmentState) { s.Current.MembershipRevision++ },
-		"permission": func(s *environmentState) { s.Current.PermissionRevision++ },
-		"revoked":    func(s *environmentState) { s.Allowed = false },
-		"wake":       func(s *environmentState) { s.Card.Origin = WakeOrigin("batch") },
-		"repository": func(s *environmentState) { s.TrustedTurn = false },
-		"expired":    func(s *environmentState) { s.Now = card.ExpiresAt },
-		"draft":      func(s *environmentState) { s.Draft = "other" },
-		"stale":      func(s *environmentState) { s.Generation++ },
-		"approval":   func(s *environmentState) { s.ApprovedBy = "other" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := &fakeEnvironmentV1{state: state}
-			change(&f.state)
-			if _, err := op.consume(t.Context(), f, op.Member); err != errEnvironmentDenied || f.queued != 0 {
-				t.Fatal(err)
-			}
-		})
-	}
-	f := &fakeEnvironmentV1{state: state}
-	if _, err := op.consume(t.Context(), f, "other"); err != errEnvironmentDenied {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer tx.Rollback()
+	if _, err = records.issue(ctx, tx, new(Service), m, op); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return records, live
+}
+
+func TestEnvironmentRecords(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "records.db")
+	open := func() *sql.DB {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	db := open()
+	defer func() { db.Close() }()
+	op := environmentOperation{environmentAuthority: environmentAuthority{"a", "b", "s", "m", 1, 2, 3}, Draft: "draft", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	op.ArgumentDigest = op.argumentDigest()
+	r, live := installFixture(t, db, op)
+	begin := func() *sql.Tx {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	deny := func(err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("unexpected acceptance")
+		}
+	}
+	tx := begin()
+	deny(r.claimInstall(ctx, tx, op, 1))
+	deny(r.decide(ctx, tx, "other", op, true))
 	changed := op
-	changed.Digest = strings.Repeat("b", 64)
-	if _, err := changed.confirmation(true, now); err != errEnvironmentDenied {
-		t.Fatal(err)
-	}
+	changed.Package = "example; echo"
 	changed.ArgumentDigest = changed.argumentDigest()
-	if _, err := changed.consume(t.Context(), f, op.Member); err != errEnvironmentDenied {
+	deny(changed.validate(true, time.Now()))
+	deny(r.decide(ctx, tx, op.Member, changed, true))
+	live.OutsideRead = true
+	deny(r.decide(ctx, tx, op.Member, op, true))
+	live.OutsideRead = false
+	must(r.decide(ctx, tx, op.Member, op, false))
+	deny(r.decide(ctx, tx, op.Member, op, true))
+	deny(r.claimInstall(ctx, tx, op, 1))
+	must(tx.Rollback())
+	tx = begin()
+	must(r.decide(ctx, tx, op.Member, op, true))
+	must(tx.Commit())
+	must(db.Close())
+	db = open()
+	tx = begin()
+	original := *live
+	for _, change := range []func(*environmentLive){
+		func(l *environmentLive) { l.Member = "other" }, func(l *environmentLive) { l.MembershipRevision++ }, func(l *environmentLive) { l.ControllerRevision++ }, func(l *environmentLive) { l.PermissionRevision++ }, func(l *environmentLive) { l.Granted = false }, func(l *environmentLive) { l.TrustedTurn = false }, func(l *environmentLive) { l.OutsideRead = true }, func(l *environmentLive) { l.Turn = "other" }, func(l *environmentLive) { l.Door = "other" }, func(l *environmentLive) { l.Cluster = "other" }, func(l *environmentLive) { l.Team = "other" }, func(l *environmentLive) { l.Session = "other" },
+	} {
+		change(live)
+		deny(r.claimInstall(ctx, tx, op, 1))
+		*live = original
+	}
+	must(r.claimInstall(ctx, tx, op, 1))
+	deny(r.claimInstall(ctx, tx, op, 1))
+	if _, err := r.outcome(ctx, tx, op.Member, op, nil); err != errEnvironmentPending {
 		t.Fatal(err)
 	}
-	changed = op
-	changed.Version = "2"
-	changed.ArgumentDigest = changed.argumentDigest()
-	if _, err := changed.consume(t.Context(), f, op.Member); err != errEnvironmentDenied {
-		t.Fatal(err)
+	out := environmentResult{Schema: 1, Operation: op, Generation: 2, Status: "failed", Failure: "invalid"}
+	_, err := r.outcome(ctx, tx, op.Member, op, &out)
+	deny(err)
+	out.Generation = 1
+	_, err = r.outcome(ctx, tx, op.Member, op, &out)
+	must(err)
+	_, err = r.outcome(ctx, tx, op.Member, op, &out)
+	deny(err)
+	must(tx.Commit())
+	must(db.Close())
+	db = open()
+	tx = begin()
+	defer tx.Rollback()
+	got, err := r.outcome(ctx, tx, op.Member, op, nil)
+	must(err)
+	if got != out {
+		t.Fatal("wrong result")
 	}
-	var wg sync.WaitGroup
-	for range 16 {
-		wg.Go(func() {
-			if _, err := op.consume(t.Context(), f, op.Member); err != errEnvironmentPending {
-				t.Error(err)
-			}
-		})
-	}
-	wg.Wait()
-	if f.queued != 1 {
-		t.Fatal(f.queued)
-	}
-	restarted := &fakeEnvironmentV1{state: f.state}
-	if _, err := op.consume(t.Context(), restarted, op.Member); err != errEnvironmentPending {
-		t.Fatal(err)
-	}
-	for _, want := range []environmentResult{{Schema: 1, Operation: op, Status: "published", Generation: 5, UncompressedBytes: 123, Digest: strings.Repeat("b", 64)}, {Schema: 1, Operation: op, Status: "failed", Generation: 5, Failure: "validation failed"}} {
-		recovered := &fakeEnvironmentV1{state: restarted.state}
-		recovered.state.Result = &want
-		if got, err := op.consume(t.Context(), recovered, op.Member); err != nil || got != want || recovered.queued != 0 {
-			t.Fatal(got, err)
-		}
-		wrong := want
-		for _, generation := range []int64{op.Generation, op.Generation + 2} {
-			wrong.Generation = generation
-			recovered.state.Result = &wrong
-			if _, err := op.consume(t.Context(), recovered, op.Member); err != errEnvironmentDenied {
-				t.Fatal("unexpected generation accepted")
-			}
-		}
-		wrong = want
-		wrong.Digest = strings.Repeat("A", 64)
-		if _, err := op.consume(t.Context(), recovered, op.Member); err != errEnvironmentDenied {
-			t.Fatal("invalid digest accepted")
-		}
-		wrong = want
-		wrong.Operation = changed
-		recovered.state.Result = &wrong
-		if _, err := op.consume(t.Context(), recovered, op.Member); err != errEnvironmentDenied {
-			t.Fatal(err)
-		}
-		recovered.state.Result = &want
-		recovered.state.Allowed = false
-		if _, err := op.consume(t.Context(), recovered, op.Member); err != errEnvironmentDenied {
-			t.Fatal(err)
-		}
-	}
-	if restarted.queued != 0 {
-		t.Fatal("repeated uncertain work")
-	}
+	must(r.revoke(ctx, tx, op.Member, op))
+	_, err = r.outcome(ctx, tx, op.Member, op, nil)
+	deny(err)
 }

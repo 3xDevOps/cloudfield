@@ -11,15 +11,11 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 )
 
-// LoadInstall reads current authority and the exact trusted, approved install,
-// including after consumption. ClaimInstall must conditionally consume that
-// approval and queue its pinned arguments in tx.
-type environmentApprovals interface {
-	LoadInstall(context.Context, *sql.Tx, string) (environmentOperation, environmentAuthority, error)
-	ClaimInstall(context.Context, *sql.Tx, environmentOperation, int64) error
-}
+type environmentSource struct{ approvals environmentRecords }
 
-type environmentSource struct{ approvals environmentApprovals }
+func (environmentSource) AuthorizePrevious(context.Context, *sql.Tx, draft.Request) error {
+	return errEnvironmentDenied
+}
 
 func (op environmentOperation) edit() draft.Request {
 	return draft.Request{Version: 1, Owner: draft.Owner{Cluster: op.Cluster, Team: op.Team, Member: string(op.Member)},
@@ -29,11 +25,11 @@ func (op environmentOperation) edit() draft.Request {
 }
 
 func (s environmentSource) approved(ctx context.Context, tx *sql.Tx, r draft.Request) (environmentOperation, error) {
-	op, current, err := s.approvals.LoadInstall(ctx, tx, r.Operation)
+	op, err := s.approvals.load(ctx, tx, r.Operation, true)
 	if err != nil {
 		return environmentOperation{}, err
 	}
-	if op.validate(true, time.Now()) != nil || current != op.environmentAuthority || op.edit() != r {
+	if op.edit() != r {
 		return environmentOperation{}, errEnvironmentDenied
 	}
 	return op, nil
@@ -49,10 +45,7 @@ func (s environmentSource) Enqueue(ctx context.Context, tx *sql.Tx, r draft.Requ
 	if err != nil {
 		return err
 	}
-	if generation != op.Generation+1 {
-		return errEnvironmentDenied
-	}
-	return s.approvals.ClaimInstall(ctx, tx, op, generation)
+	return s.approvals.claimInstall(ctx, tx, op, generation)
 }
 
 func (environmentSource) Snapshot(context.Context, *sql.Tx, draft.Request) (draft.Snapshot, error) {

@@ -1,0 +1,160 @@
+package assistant
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+)
+
+type environmentLive struct {
+	environmentAuthority
+	Turn, Door                        string
+	Granted, TrustedTurn, OutsideRead bool
+}
+
+// The server resolves the current member and grant against the same snapshot.
+type environmentRecords struct {
+	current func(context.Context, *sql.Tx, domain.MemberID) (environmentLive, error)
+}
+
+func newEnvironmentRecords(ctx context.Context, db *sql.DB, current func(context.Context, *sql.Tx, domain.MemberID) (environmentLive, error)) (environmentRecords, error) {
+	if current == nil {
+		return environmentRecords{}, errEnvironmentDenied
+	}
+	_, err := db.ExecContext(ctx, `
+ CREATE TABLE IF NOT EXISTS install_cards(
+ id TEXT PRIMARY KEY, terms BLOB NOT NULL, door TEXT NOT NULL, turn_id TEXT NOT NULL,
+ decision INTEGER, revoked INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS install_jobs(
+ id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, result BLOB);`)
+	return environmentRecords{current}, err
+}
+
+func (r environmentRecords) issue(ctx context.Context, tx *sql.Tx, s *Service, m *member, op environmentOperation) (*Card, error) {
+	origin, turn := m.turn()
+	card, err := s.environmentCard(ctx, m, op, true)
+	if err != nil {
+		return nil, err
+	}
+	if origin.Door != card.Origin.Door || turn == "" {
+		return nil, errEnvironmentDenied
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO install_cards(id,terms,door,turn_id) VALUES(?,?,?,?)", op.ID, card.Params, origin.Door, turn); err != nil {
+		return nil, err
+	}
+	if _, err = r.load(ctx, tx, op.ID, false); err != nil {
+		return nil, err
+	}
+	return card, nil
+}
+
+func (r environmentRecords) load(ctx context.Context, tx *sql.Tx, id string, approved bool) (environmentOperation, error) {
+	var raw []byte
+	var door, turn string
+	var op environmentOperation
+	err := tx.QueryRowContext(ctx, `SELECT terms,door,turn_id FROM install_cards WHERE id=? AND revoked=0 AND
+ ((? AND decision=1) OR (NOT ? AND decision IS NULL))`, id, approved, approved).Scan(&raw, &door, &turn)
+	if err != nil {
+		return op, err
+	}
+	if json.Unmarshal(raw, &op) != nil || op.ID != id {
+		return environmentOperation{}, errEnvironmentDenied
+	}
+	live, err := r.current(ctx, tx, op.Member)
+	if err != nil {
+		return environmentOperation{}, err
+	}
+	expected, err := op.confirmation(live.TrustedTurn, time.Now())
+	if err != nil || string(expected.Params) != string(raw) || live.environmentAuthority != op.environmentAuthority || !live.Granted || live.OutsideRead || live.Turn != turn || turn == "" || live.Door != door || Door(door).Door != door {
+		return environmentOperation{}, errEnvironmentDenied
+	}
+	return op, nil
+}
+
+func (r environmentRecords) decide(ctx context.Context, tx *sql.Tx, actor domain.MemberID, op environmentOperation, approve bool) error {
+	saved, err := r.load(ctx, tx, op.ID, false)
+	if err != nil {
+		return err
+	}
+	if actor != saved.Member || saved != op {
+		return errEnvironmentDenied
+	}
+	var id string
+	return tx.QueryRowContext(ctx, "UPDATE install_cards SET decision=? WHERE id=? AND decision IS NULL AND revoked=0 RETURNING id", approve, op.ID).Scan(&id)
+}
+
+func (r environmentRecords) revoke(ctx context.Context, tx *sql.Tx, actor domain.MemberID, op environmentOperation) error {
+	if actor != op.Member {
+		return errEnvironmentDenied
+	}
+	raw, err := json.Marshal(op)
+	if err != nil {
+		return err
+	}
+	var id string
+	return tx.QueryRowContext(ctx, "UPDATE install_cards SET revoked=1 WHERE id=? AND terms=? RETURNING id", op.ID, raw).Scan(&id)
+}
+
+func (r environmentRecords) claimInstall(ctx context.Context, tx *sql.Tx, op environmentOperation, generation int64) error {
+	saved, err := r.load(ctx, tx, op.ID, true)
+	if err != nil {
+		return err
+	}
+	if saved != op || generation != op.Generation+1 {
+		return errEnvironmentDenied
+	}
+	var raw []byte
+	if err = tx.QueryRowContext(ctx, "UPDATE install_cards SET claimed=1 WHERE id=? AND decision=1 AND claimed=0 AND revoked=0 RETURNING terms", op.ID).Scan(&raw); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO install_jobs(id,payload,generation) VALUES(?,?,?)", op.ID, raw, generation)
+	return err
+}
+
+func (r environmentRecords) outcome(ctx context.Context, tx *sql.Tx, actor domain.MemberID, op environmentOperation, finish *environmentResult) (environmentResult, error) {
+	saved, err := r.load(ctx, tx, op.ID, true)
+	if err != nil {
+		return environmentResult{}, err
+	}
+	if actor != saved.Member || saved != op {
+		return environmentResult{}, errEnvironmentDenied
+	}
+	terms, err := json.Marshal(op)
+	if err != nil {
+		return environmentResult{}, err
+	}
+	var raw []byte
+	if finish == nil {
+		err = tx.QueryRowContext(ctx, "SELECT result FROM install_jobs WHERE id=? AND payload=? AND generation=?", op.ID, terms, op.Generation+1).Scan(&raw)
+		if err != nil {
+			return environmentResult{}, err
+		}
+		if raw == nil {
+			return environmentResult{}, errEnvironmentPending
+		}
+	} else {
+		raw, err = json.Marshal(finish)
+		if err != nil {
+			return environmentResult{}, err
+		}
+	}
+	var out environmentResult
+	if json.Unmarshal(raw, &out) != nil || out.Schema != 1 || out.Operation != op || out.Generation != op.Generation+1 {
+		return environmentResult{}, errEnvironmentDenied
+	}
+	published := out.Status == "published" && environmentDigest.MatchString(out.Digest) && out.UncompressedBytes > 0 && out.Failure == ""
+	failed := out.Status == "failed" && out.Failure != "" && out.Digest == "" && out.UncompressedBytes == 0
+	if !published && !failed {
+		return environmentResult{}, errEnvironmentDenied
+	}
+	if finish != nil {
+		var id string
+		if err = tx.QueryRowContext(ctx, "UPDATE install_jobs SET result=? WHERE id=? AND payload=? AND generation=? AND result IS NULL RETURNING id", raw, op.ID, terms, out.Generation).Scan(&id); err != nil {
+			return environmentResult{}, err
+		}
+	}
+	return out, nil
+}
