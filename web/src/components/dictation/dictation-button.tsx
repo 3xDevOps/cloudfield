@@ -52,7 +52,8 @@ type DictationProps = {
   textarea: RefObject<HTMLTextAreaElement | null>
   onInsert: (next: string) => void
   /** An autosaving field can show provisional words separately from its draft. */
-  onPreview?: (next: string) => void
+  onPreview?: (next: string, confirmedTask?: string) => void
+  taskValue?: string
   hints?: string[]
   /** The idle mic's size, to match the tools beside it. */
   className?: string
@@ -78,7 +79,7 @@ function offers(info: RootState['info'], identity: string | null, caps: RootStat
   return { hosted, local, streams, clips, localLive: !!features?.includes('dictation.live') }
 }
 
-function Recorder({ textarea, onInsert, onPreview, hints, className, identity, hosted, local, streams, localLive, clips }: DictationProps & ReturnType<typeof offers> & {
+function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, identity, hosted, local, streams, localLive, clips }: DictationProps & ReturnType<typeof offers> & {
   identity: string | null
 }) {
   const [saved, setSaved] = useState(() => readChoice(identity))
@@ -145,13 +146,19 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
     const shown = live.current
     if (shown && shown.box.value !== shown.body) selection.current = withoutTranscript(shown, selection.current, shown.box.value)
   }
+  const taskField = taskValue !== undefined
+  const savedTask = useRef<string | undefined>(undefined)
   const showLive = (box: HTMLTextAreaElement, words: string) => {
     rebase()
     const text = words || 'Listening…'
     const { value, start, end } = selection.current
     const next = insertTranscript(value, text, start, end)
-    const preview = latest.current.onPreview ?? latest.current.onInsert
-    preview(next.body)
+    const { onPreview, onInsert } = latest.current
+    if (taskField && onPreview) {
+      const confirmed = stream.current?.confirmed
+      savedTask.current = confirmed ? insertTranscript(value, confirmed, start, end).body : value
+      onPreview(next.body, savedTask.current)
+    } else (onPreview ?? onInsert)(next.body)
     putLive({ box, body: next.body, start: next.caret - text.length, end: next.caret })
   }
   // Return true when the original selection needs restoring.
@@ -162,6 +169,7 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
     if (!shown) return false
     putLive(null)
     const field = latest.current.textarea.current
+    if (taskField && (field !== shown.box || field.value !== shown.body || field.readOnly)) return false
     if (hostedDraft.current) {
       if (field?.readOnly || hostedDraft.current !== latest.current.textarea || !currentRange(shown, field ?? shown.box)) return false
     } else if (field && field !== shown.box) return false
@@ -173,11 +181,11 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
     }
     const { value, start, end } = selection.current
     if (!committed) {
-      latest.current.onInsert(value)
+      if (!taskField || value !== savedTask.current) latest.current.onInsert(value)
       return true
     }
     const next = insertTranscript(value, committed, start, end)
-    latest.current.onInsert(next.body)
+    if (!taskField || next.body !== savedTask.current) latest.current.onInsert(next.body)
     kept?.(field ?? shown.box, next.body)
     place(next.caret, next.caret, next.body)
     return false
@@ -194,6 +202,13 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
     discard(committed, (box, body) => { pending.current = { box, body, error: text } })
     fail(text)
   }
+
+  useLayoutEffect(() => {
+    if (taskField && live.current && taskValue !== savedTask.current) {
+      putLive(null)
+      interrupt(uncertain)
+    }
+  }, [taskValue])
 
   // Controlled fields reflect onInsert after React commits the draft.
   useLayoutEffect(() => {
@@ -222,7 +237,7 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
       interrupt(uncertain)
       return false
     }
-    if (pin.target === 'deepgram' && JSON.stringify(readChoice(identity)) !== pin.choice) {
+    if ((pin.target === 'deepgram' || (taskField && pin.streaming)) && JSON.stringify(readChoice(identity)) !== pin.choice) {
       interrupt('Your dictation choice changed.')
       return false
     }
@@ -254,8 +269,9 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
       onText: (words) => {
         if (!allowed(run) || !active()) return
         // A partial answer can arrive while finish is already awaiting the final one.
-        if (target === 'deepgram' && !capture.current) return
+        if (!taskField && target === 'deepgram' && !capture.current) return
         const shown = live.current
+        if (taskField && shown && box.value !== shown.body) return interrupt(uncertain)
         if (target === 'deepgram' && shown && (!currentRange(shown, box) || hostedDraft.current !== latest.current.textarea)) return interrupt(uncertain)
         showLive(box, words)
       },
@@ -263,8 +279,13 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
         if (target === 'local' && !active()) return
         if (run !== generation.current || identity !== useStore.getState().identityKey) return
         if (target === 'deepgram') return interrupt(message(err), committed)
+        if (taskField && committed) {
+          if (live.current?.body !== box.value) return interrupt(uncertain)
+          return showLive(box, committed)
+        }
         stream.current = null
         dropLive()
+        if (taskField) setDictationState(latest.current.textarea, { preview: undefined })
       },
     })
   }
@@ -274,7 +295,7 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
     const choice = readChoice(identity)
     setSaved(choice)
     if (providerFor(choice, local, hosted) !== target) return
-    if (target === 'deepgram' && composing.current) return fail(typing)
+    if ((taskField || target === 'deepgram') && composing.current) return fail(typing)
     hostedDraft.current = target === 'deepgram' ? latest.current.textarea : null
     const box = latest.current.textarea.current
     originalBox.current = box
@@ -302,7 +323,7 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
         opened.cancel()
         return cancel()
       }
-      if (target === 'deepgram' && box && !sameSelection(box)) {
+      if ((target === 'deepgram' || (taskField && streaming)) && box && !sameSelection(box)) {
         opened.cancel()
         return interrupt(uncertain)
       }
@@ -363,7 +384,7 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
         setStatus('')
         return
       }
-      stream.current = null
+      if (!taskField || recording.provider === 'deepgram') stream.current = null
       if (words === null && recording.provider === 'deepgram' && pinned.current?.streaming) {
         return interrupt(uncertain, session?.confirmed)
       }
@@ -375,10 +396,12 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
         if (!allowed(run)) return
       }
       if (recording.provider === 'deepgram' && !session && (!original || !sameSelection(original))) return interrupt(uncertain)
+      stream.current = null
       if (!words) {
-        dropLive()
+        dropLive(taskField ? session?.confirmed : undefined)
         return fail('No speech was recognized.', false)
       }
+      if (taskField && live.current && live.current.box.value !== live.current.body) return interrupt(uncertain)
       rebase()
       const box = latest.current.textarea.current
       const value = live.current ? selection.current.value : box?.value ?? ''
@@ -387,8 +410,9 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
         ? selection.current
         : box && document.activeElement === box ? { start: box.selectionStart, end: box.selectionEnd } : { start: value.length, end: value.length }
       const next = insertTranscript(value, words, at.start, at.end)
+      const alreadySaved = taskField && live.current && savedTask.current === next.body
       putLive(null)
-      latest.current.onInsert(next.body)
+      if (!alreadySaved) latest.current.onInsert(next.body)
       show({ kind: 'idle' })
       if (recording.provider === 'deepgram' && box) {
         pending.current = { box, body: next.body }
@@ -474,7 +498,7 @@ function Recorder({ textarea, onInsert, onPreview, hints, className, identity, h
     if (!field) return
     const begin = () => {
       composing.current = true
-      if (pinned.current?.target === 'deepgram') interrupt(typing)
+      if (taskField || pinned.current?.target === 'deepgram') interrupt(typing)
     }
     const end = () => { composing.current = false }
     field.addEventListener('compositionstart', begin)

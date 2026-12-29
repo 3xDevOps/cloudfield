@@ -5731,10 +5731,10 @@ scroll back, as in a group chat:
 `components/dictation/` turns speech into text in a message box. Its
 `DictationButton` takes a `textarea` ref, an `onInsert` callback that stores
 the new text, and optional local spelling hints. It sits left of **Send** in
-the session composer and the assistant composer, and in a row under the New
-session **Task** box (`run-fields.tsx`). It appears when at least one provider
-is available. The button checks both the features in `server.info` and the
-methods the gateway forwards.
+the session composer and the assistant composer. Both **Task** fields also
+use it, in New session (`launch-box.tsx`) and onboarding (`run-fields.tsx`).
+It appears when at least one provider is available. The button checks both
+the features in `server.info` and the methods the gateway forwards.
 
 - Local dictation requires `dictation` and `dictation.transcribe`. When the
   server also advertises `dictation.deepgram.versioned` or the older
@@ -5756,8 +5756,12 @@ saved disclosure version with `hostedTerms` and asks again on a mismatch.
 **Reset now** clears the preference immediately. **Cancel** leaves it
 cleared. Saving a preference from **Dictation options** leaves the mic off.
 On a hosted-only server, **Close** leaves the choice cleared after a reset.
-The New session box shows provisional words separately from its saved task.
-Only a confirmed insertion updates the draft.
+
+Both task fields use `useTaskPreview` with `taskValue` and `onPreview`.
+They display the full live transcript and save only confirmed words in
+the original selection. Until the first confirmation the draft stays
+unchanged. Closing or reloading keeps the confirmed text. Explicitly
+canceling the recording restores the original selection and task.
 
 The button and the composer around it share state through `state.ts`, keyed by
 the box's ref: `useDictationState(textarea)` returns `active` (starting,

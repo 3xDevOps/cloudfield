@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 
 type Box = RefObject<HTMLTextAreaElement | null>
 
@@ -42,4 +43,20 @@ export function useDictating(): boolean {
     },
     () => [...states.values()].some((state) => state.active),
   )
+}
+
+export function useTaskPreview(textarea: Box, task: string, onTask: (value: string) => void) {
+  const { preview } = useDictationState(textarea)
+  return {
+    value: preview?.base === task ? preview.text : task,
+    onPreview(text: string, base = task) {
+      const display = () => setDictationState(textarea, { preview: { base, text } })
+      if (base === task) return display()
+      // Publish the controlled task and its preview in the same render.
+      flushSync(() => {
+        onTask(base)
+        display()
+      })
+    },
+  }
 }

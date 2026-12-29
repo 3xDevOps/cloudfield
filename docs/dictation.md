@@ -127,13 +127,21 @@ your task or message. See [privacy](privacy.md#dictation).
 
 Approved members can use the [gateway](local-gateway.md). Connectors
 and the Assistant cannot call these methods. Check `server.info` for
-`dictation` and `dictation.live`. `dictation.deepgram` advertises hosted
-transcription and `dictation.local` an installed local engine. Servers
-predating these provider flags offer only local transcription.
+`dictation` and `dictation.live`. The `dictation.local` feature indicates
+an installed local engine. Servers predating the provider flags offer
+only local transcription.
 
-Omit `provider` or send `local` for local dictation. For hosted dictation
-send `provider: "deepgram"` on **each** request, including final and
-cancel. Supply a fresh `session` for a hosted clip, with the same format
+For local dictation, omit `provider` or send `local`. Omit `terms_version`.
+
+For hosted dictation, check for `dictation.deepgram.versioned` in
+`server.info.features`. Before requesting microphone access, check that
+`server.info.dictation_terms_version` matches the disclosure the client
+can show (currently 2). Ask the member to accept the disclosure on first
+use and again when it changes. A matching version alone grants no consent.
+
+Send `provider: "deepgram"` and the accepted integer `terms_version`
+on every hosted request, including stream open, chunks, final and cancel.
+Supply a fresh `session` for a hosted clip, with the same format
 as a stream. Don’t include hints. Neither method switches providers on
 failure or sends audio to Deepgram without an explicit request.
 
