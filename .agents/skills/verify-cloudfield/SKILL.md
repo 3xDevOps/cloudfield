@@ -207,7 +207,7 @@ A proof meets these standards:
 - It names the feature id and the entry point used, and calls an unreached entry point a failure with the missing precondition, never "verified" through another path.
 - It holds test data only and never a gateway token. Page screenshots do not include an address bar. `drive`, `note` and `cli` replace each gateway's token, and any `token=<value>`, with `[token]` before they write, and when a drive ends, even when closing the browser failed, it reads every file in its evidence directory, deletes each that holds either token, and fails. Check before sharing: `grep -rl 'token=' /tmp/cloudfield-verify-evidence-$(id -u)/<cfv-XXXXXX>` prints nothing. `state.json` holds the tokens and is scratch, removed by cleanup.
 
-For a pull request's "What it looks like" (engineering/testing.md, "Pictures for a pull request"), the shots are already dark mode at desktop and phone width. Turn `video.webm` into a GIF with the commands there.
+For a pull request's "What it looks like", the shots are already dark mode at desktop and phone width. Attach the selected shots and optional GIF directly to the PR description. Never commit the evidence or push a branch for it. See [Pictures for a pull request](../../../engineering/testing.md#pictures-for-a-pull-request) for the GIF and upload commands.
 
 ## Cleanup
 
