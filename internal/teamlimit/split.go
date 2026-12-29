@@ -7,10 +7,12 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
 )
 
+// Both workers must report memory.max in 4 KiB pages.
+const memoryStep = 4 << 10
+
 // Demand describes one worker in a pair in stable worker ID order.
-// Floor holds the reserved CPU and the memory the guard cannot release.
-// Want includes that floor. A throttled slice can request the full CPU
-// ceiling even when its measured usage is low.
+// Floor holds the CPU already reserved and the smallest safe memory cap,
+// including guard headroom. Count a waiting start in Want until confirmed.
 type Demand struct {
 	Floor, Want Limits
 }
@@ -19,7 +21,8 @@ type Demand struct {
 // from one team snapshot, never treating an absent reading as an idle VM.
 func Split(total Limits, workers [2]Demand) ([2]Limits, error) {
 	var out [2]Limits
-	if total.CPUMilliCores < 0 || total.CPUMilliCores%quotaStep != 0 || total.MemoryBytes < 0 {
+	if total.CPUMilliCores < 0 || total.CPUMilliCores%quotaStep != 0 || total.MemoryBytes < 0 ||
+		total.MemoryBytes > 0 && total.MemoryBytes < 2*memoryStep {
 		return out, errors.New("team limit: invalid total")
 	}
 	// systemd takes whole percentages of one core.
@@ -27,12 +30,12 @@ func Split(total Limits, workers [2]Demand) ([2]Limits, error) {
 	if err != nil {
 		return out, fmt.Errorf("team limit: CPU: %w", err)
 	}
-	memory, err := divide(total.MemoryBytes, workers[0].Floor.MemoryBytes, workers[1].Floor.MemoryBytes, workers[0].Want.MemoryBytes, workers[1].Want.MemoryBytes, 1)
+	memory, err := divide(total.MemoryBytes/memoryStep, workers[0].Floor.MemoryBytes, workers[1].Floor.MemoryBytes, workers[0].Want.MemoryBytes, workers[1].Want.MemoryBytes, memoryStep)
 	if err != nil {
 		return out, fmt.Errorf("team limit: memory: %w", err)
 	}
 	for i := range out {
-		out[i] = Limits{CPUMilliCores: cpu[i] * quotaStep, MemoryBytes: memory[i]}
+		out[i] = Limits{CPUMilliCores: cpu[i] * quotaStep, MemoryBytes: memory[i] * memoryStep}
 	}
 	return out, nil
 }
@@ -75,7 +78,7 @@ func (s Settings) PartShape(total, part Limits, reserved int64) (teamslice.Shape
 	if reserved < 0 || part.CPUMilliCores%quotaStep != 0 ||
 		part.CPUMilliCores > total.CPUMilliCores || (part.CPUMilliCores == 0) != (total.CPUMilliCores == 0) ||
 		part.CPUMilliCores > 0 && part.CPUMilliCores < reserved ||
-		part.MemoryBytes > total.MemoryBytes || (part.MemoryBytes == 0) != (total.MemoryBytes == 0) {
+		part.MemoryBytes%memoryStep != 0 || part.MemoryBytes > total.MemoryBytes || (part.MemoryBytes == 0) != (total.MemoryBytes == 0) {
 		return teamslice.Shape{}, errors.New("team limit: invalid worker part")
 	}
 	return s.Shape(reserved, part)
@@ -122,13 +125,19 @@ func (p *SplitPlan) Next(confirmed Allocation, workers [2]Demand) (Allocation, e
 	if err != nil {
 		return Allocation{}, err
 	}
-	reduced := confirmed.Parts
-	for i, t := range target {
-		reduced[i].CPUMilliCores = min(reduced[i].CPUMilliCores, t.CPUMilliCores)
-		reduced[i].MemoryBytes = min(reduced[i].MemoryBytes, t.MemoryBytes)
-	}
-	if reduced != confirmed.Parts {
-		target = reduced
+	// Either worker may apply first. Use already released room even if
+	// changing demand calls for another reduction in the same revision.
+	for i := range target {
+		peer := confirmed.Parts[1-i]
+		cpu := p.total.CPUMilliCores - peer.CPUMilliCores
+		memory := (p.total.MemoryBytes - peer.MemoryBytes) / memoryStep * memoryStep
+		target[i].CPUMilliCores = min(target[i].CPUMilliCores, cpu)
+		target[i].MemoryBytes = min(target[i].MemoryBytes, memory)
+		floor := workers[i].Floor
+		if p.total.CPUMilliCores > 0 && target[i].CPUMilliCores < floor.CPUMilliCores ||
+			p.total.MemoryBytes > 0 && target[i].MemoryBytes < floor.MemoryBytes {
+			return Allocation{}, errors.New("team limit: worker floor needs unconfirmed capacity")
+		}
 	}
 	if target != confirmed.Parts {
 		p.pending = Allocation{confirmed.Revision + 1, target}

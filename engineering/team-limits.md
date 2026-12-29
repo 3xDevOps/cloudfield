@@ -165,6 +165,13 @@ writes at the same revision. Retry lost replies with the same allocation.
 If authority, membership or recovery state is uncertain, stop transfers
 until the old grants are fenced.
 
+Use workers with 4 KiB pages. Each finite memory share has at least one
+page. Round each floor up to whole pages and leave any partial page in
+the total unassigned. Include guard headroom in the memory floor.
+Count a waiting start or wake in `Want` and raise its reservation only
+after confirmation. An increase can use room released in an earlier
+revision even when the same update asks for another reduction.
+
 Use `SplitJournal.Start` once on a new path in an existing durable directory.
 After restart, call `Pending` to retry the saved pair. Pass both effective
 readings in worker order to `Advance` before dispatching its result. Stop on

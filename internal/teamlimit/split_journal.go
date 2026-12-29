@@ -78,7 +78,7 @@ func (j SplitJournal) Pending() (Allocation, error) {
 		return Allocation{}, err
 	}
 	var r splitRecord
-	if err := json.Unmarshal(b, &r); err != nil {
+	if err = json.Unmarshal(b, &r); err != nil {
 		return Allocation{}, fmt.Errorf("team limit: read split: %w", err)
 	}
 	expected, err := json.Marshal(splitRecord{1, j.Team, j.Workers, j.Total, r.Pending})
