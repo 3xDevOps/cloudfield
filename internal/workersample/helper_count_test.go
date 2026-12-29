@@ -13,6 +13,7 @@ func TestObserveHelperCount(t *testing.T) {
 	}{
 		{"disabled", Usage{MemoryBytes: u64(42)}, `"use":{"memory_bytes":42}`},
 		{"zero", Usage{Helpers: u64(0), MemoryBytes: u64(42)}, `"helpers":0,"use":{"memory_bytes":42}`},
+		{"no readings", Usage{}, `"use":{}`},
 		{"count only", Usage{Helpers: u64(0)}, `"helpers":0,"use":{}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
