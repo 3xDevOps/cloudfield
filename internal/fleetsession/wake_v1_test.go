@@ -35,7 +35,7 @@ type wakeFixture struct {
 	Queue *wakeQueueV1        `json:"queue"`
 	End   struct {
 		Version int       `json:"version"`
-		Attempt uint64    `json:"attempt"`
+		Attempt *uint64   `json:"attempt,omitempty"`
 		Reason  WakeEnd   `json:"reason"`
 		EndedAt time.Time `json:"ended_at"`
 	} `json:"end"`
@@ -80,28 +80,39 @@ func (f wakeFixture) ask(link *workercheck.Link, now time.Time) (Ask, bool) {
 	return ask, true
 }
 
-func (q *wakeQueueV1) identity(link *workercheck.Link, version int, attempt uint64) (wakepool.Hold, string, bool) {
+func (q *wakeQueueV1) identity(link *workercheck.Link, version int) (wakepool.Hold, string, bool) {
 	c := q.original()
-	if c == nil || version != 1 || attempt == 0 {
+	if c == nil || version != 1 {
 		return wakepool.Hold{}, "", false
 	}
 	id := wakepool.ID{Team: link.Team, Session: c.GetRunId()}
-	return wakepool.Hold{ID: id, Generation: uint64(c.GetGeneration()), Attempt: attempt}, callID(link.Controller, c), true
+	return wakepool.Hold{ID: id, Generation: uint64(c.GetGeneration())}, callID(link.Controller, c), true
 }
 
 func (f wakeFixture) end(a *Accounts, link *workercheck.Link) (WakeReceipt, bool, error) {
-	h, key, ok := f.Queue.identity(link, f.End.Version, f.End.Attempt)
+	h, key, ok := f.Queue.identity(link, f.End.Version)
 	if !ok {
+		return WakeReceipt{}, false, nil
+	}
+	// Only the worker knows the attempt after a lost refusal. AbandonWake
+	// rechecks the exact hold and key if a retry races this lookup.
+	a.mu.Lock()
+	if e := a.attempts[h.ID]; e != nil && e.Generation == h.Generation && e.Key == key {
+		h.Attempt = e.Attempt
+	}
+	a.mu.Unlock()
+	if h.Attempt == 0 || f.End.Attempt != nil && *f.End.Attempt != h.Attempt {
 		return WakeReceipt{}, false, nil
 	}
 	return a.AbandonWake(h, key, f.End.Reason, f.End.EndedAt)
 }
 
 func (f wakeFixture) ack(a *Accounts, link *workercheck.Link, ack wakeAckV1) error {
-	h, key, ok := f.Queue.identity(link, ack.Version, ack.Attempt)
-	if !ok {
+	h, key, ok := f.Queue.identity(link, ack.Version)
+	if !ok || ack.Attempt == 0 {
 		return nil
 	}
+	h.Attempt = ack.Attempt
 	return a.AcknowledgeWake(h, key, ack.Order)
 }
 
@@ -127,7 +138,7 @@ func TestWakeQueueV1(t *testing.T) {
 			t.Fatal("missing queue data")
 		}
 		wait, err := a.Begin(ask)
-		if err != nil || wait.Admitted || wait.Hold.Attempt != f.End.Attempt {
+		if err != nil || wait.Admitted || f.End.Attempt == nil || wait.Hold.Attempt != *f.End.Attempt {
 			t.Fatal(wait, err)
 		}
 	}
@@ -207,14 +218,22 @@ func TestWakeQueueV1(t *testing.T) {
 	}
 	unchanged(first, f)
 	f.Queue.RunID = f.Call.GetRunId()
-	f.End.Attempt++
-	unchanged(first, f)
-	f.End.Attempt--
-	unchanged(&workercheck.Link{Team: accountTeamA, Controller: "other"}, f)
+	for _, wrong := range []uint64{0, *f.End.Attempt + 1} {
+		stale := f
+		stale.End.Attempt = &wrong
+		unchanged(first, stale)
+	}
+	lost := f
+	lost.End.Attempt = nil
+	f.Queue.FirstOpID = "earlier"
+	unchanged(first, lost)
+	f.Queue.FirstOpID = opID
+	unchanged(&workercheck.Link{Team: accountTeamA, Controller: "other"}, lost)
+	unchanged(&workercheck.Link{Team: accountTeamB, Controller: first.Controller}, lost)
 
-	r, ok, err := f.end(a, first)
-	if err != nil || !ok || r.Abandoned().Wait != 30*time.Second || r.Reason != WakeCancelled {
-		t.Fatal(r, ok, err)
+	r, ok, endErr := f.end(a, first)
+	if endErr != nil || !ok || r.Abandoned().Wait != 30*time.Second || r.Reason != WakeCancelled {
+		t.Fatal(r, ok, endErr)
 	}
 	a = b.open()
 	if _, ok, err := f.end(a, first); err != nil || ok {
@@ -238,6 +257,7 @@ func TestWakeQueueV1(t *testing.T) {
 	}
 	for _, other := range []wakeAckV1{
 		{Version: 2, Attempt: ack.Attempt, Order: ack.Order},
+		{Version: 1, Order: ack.Order},
 		{Version: 1, Attempt: ack.Attempt + 1, Order: ack.Order},
 		{Version: 1, Attempt: ack.Attempt, Order: ack.Order + 1},
 	} {

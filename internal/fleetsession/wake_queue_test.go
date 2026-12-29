@@ -239,10 +239,10 @@ func TestWakeQueueConcurrentLastFloor(t *testing.T) {
 		got, err := a.Begin(ask)
 		results <- result{got, err}
 	}()
-	_, cancelled, err := a.AbandonWake(waiting, "wake", WakeCancelled, now)
+	_, cancelled, cancelErr := a.AbandonWake(waiting, "wake", WakeCancelled, now)
 	r := <-results
-	if err != nil || cancelled != errors.Is(r.err, wakepool.ErrStale) || cancelled == r.answer.Measured || !cancelled && r.err != nil {
-		t.Fatal(cancelled, err, r)
+	if cancelErr != nil || cancelled != errors.Is(r.err, wakepool.ErrStale) || cancelled == r.answer.Measured || !cancelled && r.err != nil {
+		t.Fatal(cancelled, cancelErr, r)
 	}
 	a = b.open()
 	if pending := a.WakeReceipts(accountTeamA); (len(pending) == 1) != cancelled || len(pending) > 1 {
@@ -282,9 +282,9 @@ func TestWakeQueueOlderSleeperAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	ask.Now = ask.Now.Add(12 * time.Second)
-	got, err := a.Begin(ask)
-	if err != nil || got.Hold != pending.Hold || !got.Admitted || !got.Measured || got.Wait != 12*time.Second {
-		t.Fatal(got, err)
+	got, retryErr := a.Begin(ask)
+	if retryErr != nil || got.Hold != pending.Hold || !got.Admitted || !got.Measured || got.Wait != 12*time.Second {
+		t.Fatal(got, retryErr)
 	}
 	a = b.open()
 	if err := a.Failed(got.Hold); err != nil {
@@ -312,8 +312,8 @@ func TestWakeQueueReceiptsSurviveReplacement(t *testing.T) {
 		if err != nil || got.Admitted {
 			t.Fatal(got, err)
 		}
-		if _, ok, err := a.AbandonWake(got.Hold, ask.Key, "", ask.Now); err == nil || ok {
-			t.Fatal("missing decision", ok, err)
+		if _, ok, endErr := a.AbandonWake(got.Hold, ask.Key, "", ask.Now); endErr == nil || ok {
+			t.Fatal("missing decision", ok, endErr)
 		}
 		r, ok, err := a.AbandonWake(got.Hold, ask.Key, WakeCancelled, ask.Now.Add(time.Second))
 		if err != nil || !ok || r.Key != key {

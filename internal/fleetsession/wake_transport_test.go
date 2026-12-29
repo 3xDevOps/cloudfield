@@ -16,6 +16,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
+	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
@@ -60,9 +61,13 @@ func recoverQueuedWake(t *testing.T, afterLookup string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if closeErr := db.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	now := time.Now().UTC()
-	if err := db.SetHostJoinCode(ctx, t.Name(), now.Add(time.Hour), 1, ""); err != nil {
+	if err = db.SetHostJoinCode(ctx, t.Name(), now.Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	pub, err := ssh.NewPublicKey(testKey(12).Public())
@@ -70,7 +75,7 @@ func recoverQueuedWake(t *testing.T, afterLookup string) {
 		t.Fatal(err)
 	}
 	host := &domain.Host{Name: "worker", PublicKey: string(ssh.MarshalAuthorizedKey(pub))}
-	if err := db.JoinHost(ctx, t.Name(), host, now); err != nil {
+	if err = db.JoinHost(ctx, t.Name(), host, now); err != nil {
 		t.Fatal(err)
 	}
 	caller := hostcall.NewCaller(db)
@@ -81,6 +86,13 @@ func recoverQueuedWake(t *testing.T, afterLookup string) {
 	machine.basis.Settings.HostReserveMilliCores = 500
 	machine.has(accountVM(accountTeamA, "busy", VMAwake), accountVM(accountTeamA, "shared", VMPaused))
 	a := machine.open()
+	prior, err := a.Begin(accountAsk(link.Team, req.GetRunId(), "prior", wakepool.Wake))
+	if err != nil || prior.Admitted {
+		t.Fatal(prior, err)
+	}
+	if err := a.Failed(prior.Hold); err != nil {
+		t.Fatal(err)
+	}
 	at := now.Add(5 * time.Second)
 	var wait Answer
 	client := &wakeCalls{send: func(call *hostpb.CallRequest) error {
@@ -119,7 +131,7 @@ func recoverQueuedWake(t *testing.T, afterLookup string) {
 		}
 		return nil
 	}}
-	if _, err := caller.Call(ctx, host.ID, client, req); !errors.Is(err, hostcall.ErrUnknown) || wait.Hold.Attempt != 1 {
+	if _, err := caller.Call(ctx, host.ID, client, req); !errors.Is(err, hostcall.ErrUnknown) || wait.Hold.Attempt != 2 {
 		t.Fatal(wait.Hold, err)
 	}
 	first, original := f.Call, wait
@@ -128,14 +140,11 @@ func recoverQueuedWake(t *testing.T, afterLookup string) {
 		if _, err := s.Team(WithLink(ctx, link)); err != nil {
 			t.Fatal(err)
 		}
-		waiting := a.pool.Waiting()
-		if len(waiting) != 1 || waiting[0].Hold != original.Hold {
-			t.Fatal("expected the original waiting attempt")
-		}
-		f.End.Version, f.End.Attempt = 1, waiting[0].Attempt
-		f.End.Reason, f.End.EndedAt = WakeCancelled, now.Add(30*time.Second)
-		r, ok, err := f.end(a, link)
-		if err != nil || !ok || r.Abandoned().Wait != 30*time.Second || r.Key != callID(link.Controller, first) {
+		decision := wakeFixture{Queue: f.Queue}
+		decision.End.Version = 1
+		decision.End.Reason, decision.End.EndedAt = WakeCancelled, now.Add(30*time.Second)
+		r, ok, err := decision.end(a, link)
+		if err != nil || !ok || r.Hold != original.Hold || r.Abandoned().Wait != 30*time.Second || r.Key != callID(link.Controller, first) {
 			t.Fatal("cancel", ok, err)
 		}
 	}
@@ -159,9 +168,9 @@ func recoverQueuedWake(t *testing.T, afterLookup string) {
 		}
 	}
 	restore()
-	unanswered, err := db.OpenHostOps(ctx, host.ID)
-	if err != nil || len(unanswered) != 1 {
-		t.Fatal(len(unanswered), err)
+	unanswered, lookupErr := db.OpenHostOps(ctx, host.ID)
+	if lookupErr != nil || len(unanswered) != 1 {
+		t.Fatal(len(unanswered), lookupErr)
 	}
 	if _, err := caller.Resend(ctx, client, unanswered[0]); err != nil {
 		t.Fatal(err)
