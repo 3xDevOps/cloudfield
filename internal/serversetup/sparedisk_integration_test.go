@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -56,8 +57,17 @@ func TestIntegrationSpareDisk(t *testing.T) {
 				}
 				t.Fatal(err)
 			}
-			if err = unix.Flock(int(dev.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-				t.Fatal(err)
+			// A device probe can briefly hold a shared lock after loop setup.
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				err = unix.Flock(int(dev.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, unix.EWOULDBLOCK) || time.Now().After(deadline) {
+					t.Fatalf("lock %s: %v", dev.Name(), err)
+				}
+				time.Sleep(20 * time.Millisecond)
 			}
 			id := uuid.NewString()
 			if err = formatExclusive(t.Context(), dev, id); err != nil {
