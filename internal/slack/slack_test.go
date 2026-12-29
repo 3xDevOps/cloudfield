@@ -528,9 +528,15 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 		t.Fatalf("context of a notice of no workspace = %q, want the dashboard", l.context)
 	}
 
+	if err := h.svc.Notice(bg, h.ada.ID, push.Notice{Title: "MCP connector", Body: "One MCP connection signed out. Check MCP connectors.", URL: push.ConnectorsLink}); err != nil {
+		t.Fatalf("Connector notice: %v", err)
+	}
+	if l = layoutOf(t, h.slack.posts()[3]); l.context != "<https://box.tail.ts.net/?page=settings&id=connectors|Open in Cloudfield>" {
+		t.Fatalf("connector notice context = %q, want connector settings", l.context)
+	}
 	h.local.setErr(sshd.GrantRefused{Err: errors.New("member removed in this test")})
 	err := h.svc.Notice(bg, h.ada.ID, n)
-	if !errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "member removed in this test") || !strings.Contains(err.Error(), "slack link again") || len(h.slack.posts()) != 3 {
+	if !errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "member removed in this test") || !strings.Contains(err.Error(), "slack link again") || len(h.slack.posts()) != 4 {
 		t.Fatalf("Notice on a link that no longer works = %v, want a Final error to link again and no post", err)
 	}
 	h.local.setErr(errors.New("database is locked in this test"))

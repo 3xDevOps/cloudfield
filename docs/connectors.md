@@ -148,11 +148,17 @@ only [inside Assistant turns](#ask-your-assistant).
 | --- | --- |
 | `read`, always | All connector reads, including other members' visible work. |
 | `write`, **Launch and message** | Launch, message, answer questions, pause, resume, protect, archive, review success, write team notes, change watches and ask your Assistant. |
-| `control`, **Stop and approve** | Decide permissions, stop, close, switch modes, hand off, open or merge pull requests. Both boxes default unchecked. |
+| `control`, **Stop and approve** | Decide permissions, stop, close, switch modes, hand off, push session branches (`run.git.push`), open or merge pull requests. Both boxes default unchecked. |
 | Combined checks | Launch with `permission_prompts: allow` needs control as well as write. Input permissions need control, ordinary input answers write, unmatched requests can require both. Closing a live session outside pending success review requires control. |
 | Never delegated | Member roles, revoking connectors, changing launch defaults and unlisted methods. Use Cloudfield yourself. |
 
+To publish a session branch with a connector added before the consent page named that action,
+select **Reconnect** in **Settings → Connections → MCP connectors** and check
+**Stop and approve** again. Renewing the existing sign-in keeps its original permissions.
+
 ## What it can do
+
+See the [command comparison and helper setup](connector-coverage.md) for the connector equivalent of each `cfd` command.
 
 Most results include a summary and JSON. Treat all returned text as
 data. Agent, teammate and GitHub text usually sits under `untrusted`.
@@ -233,6 +239,25 @@ if history changed. Use `cloudfield_pr_status` for CI.
 
 ### Writes
 
+To publish a live session's work on GitHub, use the same `run_id` throughout.
+For an extra repository, also pass its `repos[].workspace_id` as `repo` on each call.
+
+1. Review the commits with `cloudfield_session_changes`. It returns the
+   checked-out `branch` and full commit ID in `head`. The optional diff can
+   include uncommitted work. Ask the session to commit any changes you want
+   to publish, then review again.
+2. Call `cloudfield_publish_session` with that `branch` and `head` as
+   `expected_head`. It pushes commits only. Check for `pushed: true`.
+3. Call `cloudfield_pr_create` with `title`, `body` and the pushed `head` as
+   `expected_head`. Set `draft: true` for a draft. If creation fails, the
+   push still stands. Check `cloudfield_pr_status` before trying again.
+
+The push requires permission to steer the session and push to the repository.
+It goes to the same branch at the workspace's `origin`, which must have one
+push URL. A connector cannot force-push, choose another destination or push
+to the session base, workspace base or remote default branch. If the branch
+or commit moves, review `cloudfield_session_changes` again.
+
 Use an `idempotency_key` (a unique retry identifier) for each launch,
 message or answer. Save it before sending. After a timeout repeat only
 the same request with the same key. Check state before retrying any
@@ -243,7 +268,7 @@ unkeyed change. A call can finish after the client disconnects.
 | `starting` | After 30 seconds Cloudfield tries a five-second lookup. Poll `cloudfield_get_session` by ID. If missing, repeat with the key and unchanged arguments. If saved defaults changed, pass the original fields explicitly. |
 | `waiting` | No session yet. Inspect `waiting` for the resource limit and expiry. Repeat with the same key to check. Each repeat counts as a write. A cancelled, expired or refused key cannot start a new session. Templates cannot [wait for room](failure-handling.md#a-launch-that-waits-for-room). |
 | No key | A restart can duplicate waiting work. In the same process an identical call can retrieve the wait or its first final result. Matching live launches within 60 seconds can reuse a session. Check workspace, agent, task, mode, model, account, tier, children, repositories, branch, issue and prompt settings. Explicit `permission_prompts` or a saved prompt choice prevents reuse of a recent session. An unresolved Enhanced prompt policy can also prevent reuse. Templates reuse only in-flight launches. |
-| `publish_refusals` | Check each branch, head, bounds, command, `retry_reason` and `untrusted.publish_errors`. Only you can republish from Cloudfield or `cloudfield republish <session-id>` on your computer. |
+| `publish_refusals` | Check each branch, head, bounds, command, `retry_reason` and `untrusted.publish_errors`. Only you can retry saving those branches to Cloudfield. Use the dashboard or `cloudfield republish <session-id>` on your computer. |
 | `untrusted.sandbox_error` | Check the failed start before resuming. For `No space left on device` inspect `disk.bound_bytes` and [disk limits](failure-handling.md#disk-limit-per-session). |
 | `untrusted.conversation_error` | Only you can [restore or replace](enhanced-sessions.md#a-conversation-not-restored) an Enhanced conversation. For a stopped Standard agent try `cloudfield_resume_session` on the recorded conversation unless someone else controls it. |
 
@@ -357,7 +382,7 @@ Filter with `cfd audit --connector ID` or continue with
 | Record | Coverage |
 | --- | --- |
 | Calls | Server logs write method, connector, member, target and result. Durable audit includes connector writes past the rate check, even refused ones, and Assistant writes. `not recorded` can mean interruption after recording intent. Check the target. |
-| Security | Connector creation, revocation, refresh token reuse (`connector.reused`) and related account or device removal (`connector.removed`). Expiry alone leaves no entry. Also check member access, identity, roles, removals, merges, devices, Slack links, workspace permissions, joined machines and Always allow changes. The server records launches that set `permission_prompts` or use `remember_permission_prompts`, including resets. Direct server operations `cfd-server device review` and `cfd-server host remove` bypass this history. |
+| Security | Connector creation, revocation, refresh token reuse (`connector.reused`) and related account or device removal (`connector.removed`). [Expiry](#sign-in-again) appears in **MCP connectors** for 30 days and leaves no audit entry. Also check member access, identity, roles, removals, merges, devices, Slack links, workspace permissions, joined machines and Always allow changes. The server records launches that set `permission_prompts` or use `remember_permission_prompts`, including resets. Direct server operations `cfd-server device review` and `cfd-server host remove` bypass this history. |
 | Sensitive data | Audit entries keep member, source, method, workspace, target IDs and outcome or error code. No tokens, messages, join codes, answers or other parameters. Login changes identify the login. Terminal additions and replacements record at completion. Question actions name the question. Sign-in export records after sealing, import before adding logins. |
 | Source | `connector` includes client and ID. `assistant` marks Assistant calls. `dashboard` means the hosted dashboard. `cli` includes SSH clients, desktop and `cfd gui`. |
 | Visibility | Only you see your personal memory, rule, rule request and setup entries. Otherwise you see yours, super admins see all and workspace admins can see entries for workspaces they own subject to access across all involved repositories. Deleted or inaccessible sessions and notes can hide other members' entries. Absorbed members’ entries keep their IDs. Only super admins see their nonpersonal entries. |
@@ -382,10 +407,40 @@ intact. Removing the client entry alone leaves server access active.
 | Code over a tailnet | No device. Access can outlive the ability to sign in. Find the ID in the audit and revoke explicitly or remove the member. |
 | Edge GitHub sign-in | No device. Unlinking or deleting the authorizing identity cuts access. This login cannot mint device pairing, Slack link or claim codes. |
 
+## Sign in again
+
+Open **Settings → Connections → MCP connectors**. If a connector says
+**Signed out**, select **Sign in again**. Follow the steps for the app
+shown in Settings. Start sign-in from that app. If the address changed, [add the connector
+at the new address](#adding-a-connector-again-at-a-new-address).
+If the page asks for a code, get one in Settings or run `cfd mcp`.
+
+Ask the client “What needs me in Cloudfield?” to check the connection.
+**Dismiss** removes the notice and leaves new connections alone.
+The row disappears after 30 days.
+
+Each successful refresh moves the sign-in deadline 30 days ahead. With
+seven days left, Settings shows the deadline. Use the client before then
+so it can refresh its sign-in. Check that the warning clears.
+Each connection has its own deadline. If you connected the app again,
+check **last used** and choose **Revoke** on the old connection.
+
+Cloudfield also sends the warning and a sign-out notice to your enabled
+push devices and linked Slack account. It waits for quiet hours to end
+and for the dashboard to be idle. A pending sign-out notice does not
+keep the [server awake](server-sleep.md). If it sleeps, delivery waits
+until it wakes. Notices expire after 30 days.
+
+Sign-out notices cover inactivity,
+an administrator revoking your connector and reuse of an old refresh
+token after the one-minute grace period. Revoking your own connector
+does not send a notice.
+
 ## Troubleshooting
 
 | Error or symptom | Recovery |
 | --- | --- |
+| The app asks you to [sign in again](#sign-in-again) | Start the connection from that app. |
 | `connector.code: this server has no edge` or `this server is not connected to its edge` | Have an admin [enable the edge](edge.md#turning-it-on) and check `sudo cfd-server edge status` on the server. |
 | `connector.revoke: no connector` | Check the ID, ownership and whether already revoked. |
 | `needs the control scope` or `needs the write scope` | Review consequences before **Reconnect** and selecting the named scope. For `no connector can` use Cloudfield directly. |
@@ -419,4 +474,4 @@ inputs and results. Paste pairing codes only on the consent page.
 | HTTPS | Terminates at the edge. It processes calls, results and authorization tokens in memory. A compromised relay could use a live token as you. Check [token permissions](security.md#remote-mcp-connectors). |
 | Edge sign-in | Sign-in uses a signed form post bound to the first browser, single-use within five minutes. Keep sign-in and consent in that browser. |
 | Client | HTTPS redirects must return to the client host. Only `https://claude.ai/oauth/claude-code-client-metadata` allows HTTP callbacks on localhost or 127.0.0.1 at a selected port. A local listener still needs the PKCE verifier to redeem a code. |
-| Tokens | OAuth codes last 60 seconds. Access tokens last an hour. Refresh tokens rotate on use. Within 60 seconds, reuse fails with `invalid_grant`. Use the replacement. Reuse a minute or more later before expiry revokes the connector. Reconnect to restore access. |
+| Tokens | OAuth codes last 60 seconds. Access tokens last an hour. Refresh tokens rotate on use. Within 60 seconds, reuse fails with `invalid_grant`. Use the replacement. Reuse a minute or more later before expiry revokes the connector. [Sign in again](#sign-in-again) to restore access. |

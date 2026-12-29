@@ -270,3 +270,105 @@ func TestAStagingLeavesATransferThatStillRuns(t *testing.T) {
 		t.Fatalf("beside the state disk the machine keeps %q", left)
 	}
 }
+
+func TestStagedDiscardAfterRestart(t *testing.T) {
+	for cut, name := range []string{"staged", "state removed", "binding temp removed", "image removed", "pack removed", "claim removed"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+			b := stagedBinding(t, dir, teamA, 2)
+			root, err := p.root(teamA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := b
+			other.Run, other.Create = "run-2", "create-2"
+			c := b.Checkout
+			other.Checkout = &hostpb.CheckoutStage{
+				Branch: "work-2", BaseBranch: c.GetBaseBranch(), Commit: c.GetCommit(), PackDigest: c.GetPackDigest(),
+			}
+			dirs := []string{"var/lib/state"}
+			if err := p.StageState(ctx, b, dirs, bytesImage([]byte("first"))); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.StageState(ctx, other, dirs, bytesImage([]byte("second"))); err != nil {
+				t.Fatal(err)
+			}
+			state := statePath(root, b.Run, b.Generation)
+			tmp := filepath.Join(filepath.Dir(recordPath(root, b.Run)), "."+b.Run+".json.stopped")
+			received := filepath.Join(root, "received")
+			paths := []string{state, tmp}
+			if err := os.MkdirAll(filepath.Dir(tmp), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(tmp, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, folder := range []string{received, filepath.Join(root, "repos")} {
+				if err := os.MkdirAll(folder, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				f, _, err := p.scratch(folder, b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+				paths = append(paths, f.Name())
+			}
+			paths = append(paths, claimPath(root, b.Run))
+			for _, path := range paths[:cut] {
+				if err := os.RemoveAll(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := p.Close(); err != nil {
+				t.Fatal(err)
+			}
+			p = New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+			defer func() { _ = p.Close() }()
+			live, done, liveErr := p.scratch(received, other)
+			if liveErr != nil {
+				t.Fatal(liveErr)
+			}
+			defer done()
+			defer func() { _ = live.Close() }()
+			if cut < len(paths) {
+				claimed, ok, err := readClaim(root, b.Run)
+				if err != nil || !ok || claimed != recordOf(b) {
+					t.Fatalf("claim after restart: %+v, %v", claimed, err)
+				}
+				stale := b
+				stale.Generation--
+				if err := p.Discard(ctx, stale); err == nil {
+					t.Fatal("accepted another generation")
+				}
+				for _, path := range paths[cut:] {
+					if !present(t, path) {
+						t.Fatalf("missing before retry: %s", path)
+					}
+				}
+			}
+			for attempt := range 2 {
+				if err := p.Discard(ctx, b); err != nil {
+					t.Fatal(err)
+				}
+				for _, path := range paths {
+					if present(t, path) {
+						t.Fatalf("discard %d left %s", attempt, path)
+					}
+				}
+				held, ok, err := readClaim(root, other.Run)
+				if err != nil || !ok || held != recordOf(other) || !present(t, live.Name()) {
+					t.Fatalf("other staging after discard %d: %+v, %v", attempt, held, err)
+				}
+				data, err := os.ReadFile(filepath.Join(statePath(root, other.Run, other.Generation), stateDisk))
+				if err != nil || string(data) != "second" {
+					t.Fatalf("other state after discard %d: %q, %v", attempt, data, err)
+				}
+			}
+		})
+	}
+}

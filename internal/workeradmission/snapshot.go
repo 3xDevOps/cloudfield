@@ -11,8 +11,8 @@ import (
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
-// ErrOmitted refuses a controller snapshot that leaves out something an
-// earlier one denied. What both deny stays denied.
+// ErrOmitted means a newer snapshot omitted a prior denial. The controller
+// rejects the snapshot and keeps both prior and newly supplied denials.
 var ErrOmitted = errors.New("the snapshot omits a denial this controller holds")
 
 // SnapshotEvidence is a controller snapshot and the three documents it

@@ -23,6 +23,7 @@ type Budgets interface {
 type Notice struct {
 	Workspace   domain.WorkspaceID
 	Title, Body string
+	URL         string // Dashboard path for a notice with no workspace.
 }
 
 type budgetKey struct {
