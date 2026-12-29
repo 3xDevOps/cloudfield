@@ -185,7 +185,7 @@ func (s *Server) setRunAutoAllow(ctx context.Context, member domain.MemberID, ru
 	if err = s.cfg.Store.SetRunAutoAllow(ctx, row); err != nil {
 		return err
 	}
-	word := "off: its permission requests wait for a person"
+	word := "off in this session's saved settings"
 	if on {
 		word = "on for this session and the sessions under it"
 	}
@@ -492,12 +492,12 @@ func (s *Server) endLostAutoAllow(ctx context.Context, method string) error {
 // request does, in any mode: a Standard session shows none, but can be
 // switched to Enhanced. Reading a session that is not running judges
 // nothing, but publishes the note of an end no look published yet.
-func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string, lostBy string) {
+func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protocol.AutoAllow, off string, lostBy string, temporary *protocol.AllowForNow) {
 	if !run.Status.Live() {
 		if err := scheduler.PublishLostNote(ctx, s.cfg.Store, s.cfg.Bus, run.ID); err != nil {
 			slog.Warn("sshd: publishing the end of the session's Always allow choice", "run", run.ID, "error", err)
 		}
-		return nil, "", ""
+		return nil, "", "", temporary
 	}
 	// A failed note comes with the choice it is about, which is shown; the
 	// next look publishes the note.
@@ -505,17 +505,24 @@ func (s *Server) runAutoAllow(ctx context.Context, run *domain.Run) (on *protoco
 	if err != nil {
 		slog.Warn("sshd: judging the session's Always allow choice for its record", "run", run.ID, "error", err)
 	}
+	if a.Source == domain.AutoAllowSourceForNow {
+		temporary = wireAllowForNow(a.SetBy, a.SetAt, a.ExpiresAt, a.Client)
+		a, err = s.cfg.Store.RunAutoAllow(ctx, run.ID)
+		if err != nil {
+			slog.Warn("sshd: reading saved Always allow choice", "run", run.ID, "error", err)
+		}
+	}
 	if !run.ACP || run.Mode == domain.LaunchHeadless {
-		return nil, "", ""
+		return nil, "", "", temporary
 	}
 	if !a.On {
 		if a.From == domain.AutoAllowSession && a.Source == domain.AutoAllowSourceSteerLost {
 			lostBy = string(a.SetBy)
 		}
-		return nil, a.From, lostBy
+		return nil, a.From, lostBy, temporary
 	}
 	if a.Source == domain.AutoAllowSourceDefault && (s.cfg.Runs == nil || !s.cfg.Runs.DefaultAutoAllowActive(run)) {
-		return nil, "", ""
+		return nil, "", "", temporary
 	}
-	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, "", ""
+	return &protocol.AutoAllow{From: a.From, SetBy: string(a.SetBy), SetAt: a.SetAt.Format(time.RFC3339), Source: a.Source, Client: a.Client}, "", "", temporary
 }

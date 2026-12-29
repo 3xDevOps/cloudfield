@@ -329,7 +329,7 @@ than `offline_access`, the only one the OAuth metadata lists in
 | --- | --- | --- |
 | `read` | Always granted | Every read-only tool |
 | `write` | **Launch and message**, unchecked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
-| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, setting temporary approvals across your sessions, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
 
 Leave both boxes unchecked for read-only access. **Stop and approve** can
 allow a merge into the target branch. Do not rely on a second prompt before a
@@ -357,7 +357,7 @@ refused, whatever the scopes, for a question with pictures, in a group, or
 marked `in_person`: a person answers those on their own signed-in device,
 under Needs you in the Cloudfield dashboard or with `cloudfield answer`
 ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)).
-`run.launch` with `permission_prompts: allow` needs
+`member.allow_for_now` and `run.launch` with `permission_prompts: allow` need
 `control` ([Always allow](local-gateway.md#always-allow)). `run.review` with `complete` needs `control` for a live
 session unless its agent reported success and the session awaits review, since
 completing any other live session ends it. Every other method, such as
@@ -400,6 +400,7 @@ The connector has these tools and no others:
 | `cloudfield_ask_assistant`, `cloudfield_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `cloudfield_watch`, `cloudfield_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `cloudfield_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
+| `cloudfield_allow_for_now` | Check, start or stop [timed approvals](enhanced-sessions.md#allow-tools-for-a-limited-time) for your open and new sessions | `control` |
 | `cloudfield_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
 | `cloudfield_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `cloudfield_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
@@ -931,12 +932,22 @@ request with two allow once or two reject once options, or two options
 sharing an id, is refused. With `always`,
 an allow also turns on [Always allow](local-gateway.md#always-allow) for
 that session and every subsession under it, replacing their own choices
-except one the server ended because its member could no longer steer it; the member-wide setting is not offered to
-a connector. `cloudfield_launch_session` accepts `permission_prompts` in every
+except one the server ended because its member could no longer steer it.
+The saved member-wide setting is unavailable to a connector.
+`cloudfield_launch_session` accepts `permission_prompts` in every
 mode. Omit it to follow the member’s setting. Use `ask` to leave eligible ACP
 tool requests for a person; native agent launch settings stay the same.
 Standard and non-ACP Background have no Cloudfield tool approval layer.
 Explicit `allow` needs the `control` scope. See [launch settings](harnesses.md#modes-and-what-the-session-container-does).
+
+Call `cloudfield_allow_for_now` with `{}` to read the timer, session count,
+pending count and `revision`. Only start a timer when the member explicitly
+asks and confirms. Eligible tools can run even in sessions set to **Ask me**.
+Send `state: "on"`, `confirm: true`, `hours: 1` or `8` and the current
+`revision` as `was`. To stop early, send `state: "off"` with a fresh
+`was`. Requests already waiting still need a person. Use the dashboard
+or CLI to change the server policy.
+
 Any other tool call is cut off
 after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
 even when the server is still working on it (7 seconds for
@@ -1116,7 +1127,8 @@ do not hold:
 - File attachments; send a link or pasted text instead.
 - Web push subscriptions.
 - Cancelling an Enhanced session's turn, setting its options such as effort,
-  deciding a queued message, and "always" answers to permission requests.
+  deciding a queued message, and choosing an agent's own persistent
+  permission option.
 
 Whether you see a prompt before a call depends on the client and its
 settings. Cloudfield shows no confirmation card of its own for these tools,
@@ -1181,7 +1193,8 @@ The server also keeps a durable audit history of:
   `cfd-server device review` on the server is written to the database
   directly and is not recorded
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
-  `member.permission_prompts.set`, an answer that turned it on and a launch with
+  `member.permission_prompts.set`, `member.allow_for_now`, `server.allow_for_now`,
+  an answer that turned it on and a launch with
   `permission_prompts`, however they were made
 - changes to a [joined machine](security.md#who-may-change-a-joined-machine): `host.join_code`, never the
   code, `host.set`, `host.remove`, `host.workspace.set` and

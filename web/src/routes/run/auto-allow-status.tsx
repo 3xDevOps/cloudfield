@@ -6,7 +6,8 @@ import { HowItWorks } from '@/components/ui/collapsible'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestAction } from '@/components/ui/request-choice'
 import { api, type Always } from '@/lib/api'
-import { message } from '@/lib/format'
+import { useIsMobile } from '@/lib/breakpoints'
+import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
 import type { Run } from '@/lib/types'
@@ -14,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { Row } from '@/routes/run/details'
 import { type AlwaysOffer, autoAllowFeature, autoAllowLabel, autoAllowLive, autoAllowSource, followTarget, implicitAllow, memberAlwaysNote, ownChoice, permissionPromptDefaultsFeature, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { sameIdentity, useStore } from '@/store'
+import { useRunAllowForNow } from '@/store/allow-for-now'
 import { useSelf } from '@/store/hooks'
 import { refreshLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
@@ -97,7 +99,7 @@ export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, stacked =
 
 /** Whether the session's details show its permission prompts: while Always allow covers it, or while it is a running Enhanced session that may ask. */
 export function autoAllowShown(run: Run, supported: boolean): boolean {
-  return supported && (!!run.auto_allow || autoAllowLive(run))
+  return supported && (!!run.allow_for_now || !!run.auto_allow || autoAllowLive(run))
 }
 
 function useSetBy(run: Run): string {
@@ -106,6 +108,7 @@ function useSetBy(run: Run): string {
 
 export function AutoAllowStatus({ run }: { run: Run }) {
   useLaunchDefaultsRead()
+  const mobile = useIsMobile()
   const viewer = useStore((s) => s.info?.member.id)
   const upsertRun = useStore((s) => s.upsertRun)
   const defaults = useStore((s) => s.info?.features?.includes(permissionPromptDefaultsFeature))
@@ -151,6 +154,35 @@ export function AutoAllowStatus({ run }: { run: Run }) {
     : follow?.to === 'parent' && (
       <>its parent session has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />; this session does not follow it</>
     )
+  const timer = useRunAllowForNow(run)
+  const chooser = useStore((s) => timer && memberName(s, timer.set_by))
+  if (!timer && run.mode === 'headless') return null
+  if (timer) {
+    const saved = run.mode === 'headless'
+      ? run.prompt_policy === 'allow' ? 'Always allow' : run.prompt_policy === 'ask' ? 'Ask me' : 'its launch setting'
+      : auto ? `${autoAllowLabel(auto)} (${source})` : 'Ask me'
+    return (
+      <Row
+        label="Permission prompts"
+        below={(
+          <>
+            <p>Turned on by {timer.set_by === viewer ? 'you' : chooser} at {clockTime(timer.set_at)} from {timer.client === 'cli' ? 'the CLI' : timer.client === 'connector' ? 'a connector' : 'the dashboard'}.</p>
+            {run.controller_member_id && run.controller_member_id !== timer.set_by && (
+              <p>Requests wait while {run.controller_member_id === viewer ? 'you control' : `${holder} controls`} this session.</p>
+            )}
+            <p className="text-ui-sm text-muted">After it ends, this session returns to {saved}.</p>
+            {timer.set_by === viewer && (
+              <p className="text-ui-sm text-muted">
+                {mobile && 'Close Details and tap Back. '}Open Status and choose Turn off now to end it for all your sessions.
+              </p>
+            )}
+          </>
+        )}
+      >
+        <span className="font-medium">Always allow until {clockTime(timer.expires_at)}</span>
+      </Row>
+    )
+  }
   return (
     <Row
       label="Permission prompts"
@@ -203,6 +235,16 @@ export function AutoAllowBadge({ run }: { run: Run }) {
   const viewer = useStore((s) => s.info?.member.id)
   const setBy = useSetBy(run)
   const auto = run.auto_allow
+  const timer = useRunAllowForNow(run)
+  const chooser = useStore((s) => timer && memberName(s, timer.set_by))
+  if (timer) {
+    const by = timer.set_by === viewer ? 'you' : chooser
+    return (
+      <Badge tone="warning" title={`Turned on by ${by} at ${clockTime(timer.set_at)}. See Permission prompts in Details.`}>
+        <span className="truncate">Always allow until {clockTime(timer.expires_at)}</span>
+      </Badge>
+    )
+  }
   if (!supported || !auto) return null
   const who = auto.set_by === viewer ? 'you' : setBy
   const source = auto.source === 'default' ? 'On by default' : `Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}`

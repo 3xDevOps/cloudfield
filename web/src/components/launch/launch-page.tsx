@@ -41,7 +41,7 @@ import { sendLaunchImages } from '@/routes/run/launch-images'
 import { autoAllowFeature, permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
 import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
-import { message } from '@/lib/format'
+import { clockTime, message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
 import type { AgentLogin, Permission, Run } from '@/lib/types'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
@@ -50,6 +50,7 @@ import { randomID } from '@/lib/utils'
 import { Tip } from '@/routes/run/composer-box'
 
 import { type RootState, sameIdentity, useStore } from '@/store'
+import { useAllowForNowUntil } from '@/store/allow-for-now'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { loadMachines } from '@/store/machines'
@@ -253,6 +254,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     ? ownLogins.filter((item) => item.kind === 'subscription') : undefined)
   const taskMissing = needsTask(mode, task)
   const promptSetting = saved?.permission_prompts
+  const until = useAllowForNowUntil()
   const promptDefaults = features?.includes(permissionPromptDefaultsFeature) ?? false
   const promptsOffered = promptDefaults || (promptSetting && mode === 'acp' && features?.includes(autoAllowFeature))
   const promptSelection = promptsOffered
@@ -735,6 +737,9 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               {launching && press && <PageTrack key={press.began} press={press} task={task.trim()} workspaceID={workspaceID} harness={harness} mode={mode} agent={{ glyph: choice.agent?.glyph ?? harness, name: agentLabel(choice.agent, harness) }} />}
             </div>
             <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
+              {until && mode !== 'tui' && (
+                <Callout tone="warning">Always allow for now overrides Ask me for eligible tools until {clockTime(until)}. Your choice applies afterwards.</Callout>
+              )}
               {offers}
             </div>
             <div data-slot="launch-panel" className="relative rounded-composer border border-seam bg-canvas shadow-field">

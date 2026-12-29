@@ -118,10 +118,10 @@ directory connectors"
    `https://edge.cloudfield.ai/mcp`, no advanced settings.
 2. **Connect**, sign in at the edge and pick the demo server. Read is always
    included. Check that **Launch and message** (`write`) and **Stop and
-   approve** (`control`) both start unchecked. The latter also permits opening
-   and merging pull requests. For the full tool test, check both and select
+   approve** (`control`) both start unchecked. The latter also permits timed approvals and
+   opening and merging pull requests. For the full tool test, check both and select
    **Allow**.
-3. Check the connector shows **Connected** and all 35 tools appear under
+3. Check the connector shows **Connected** and all 36 tools appear under
    **Tool permissions**, read tools without a confirmation prompt.
 4. Run every [example prompt](#the-listing) and each tool at least once
    through **+ → Connectors**. Revoke the connector afterwards (`cfd mcp

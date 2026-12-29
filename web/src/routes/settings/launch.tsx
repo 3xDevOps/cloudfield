@@ -6,12 +6,13 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
-import { errorSentence } from '@/lib/format'
+import { clockTime, errorSentence } from '@/lib/format'
 import type { LaunchDefaultsResult, SavedLaunchDefaults } from '@/lib/types'
 import { autoAllowFeature, implicitAllow, permissionPromptDefaultsFeature, stillAsked } from '@/routes/run/auto-allow'
 import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
+import { useAllowForNowUntil } from '@/store/allow-for-now'
 import { useCapability } from '@/store/hooks'
 import { refreshLaunchDefaults, saveLaunchDefaults, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 
@@ -21,6 +22,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const prompts = result?.permission_prompts
+  const until = useAllowForNowUntil()
   if (!(defaults || features?.includes(autoAllowFeature)) || !prompts) return null
   const on = prompts.state === 'allow'
   const implicit = implicitAllow(prompts, defaults)
@@ -50,7 +52,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
         <>
           <p>{on
             ? `${status}: Cloudfield allows eligible tool requests once each in new Enhanced sessions, and in Background with an adapter.`
-            : 'Off: every tool request sent to Cloudfield waits in Needs you.'}</p>
+            : until ? 'Your saved choice is Ask me.' : 'Off: every tool request sent to Cloudfield waits in Needs you.'}</p>
           {on && !implicit && prompts.sessions > 0 && <p>This covers {sessions}.</p>}
         </>
       ) : on
@@ -58,6 +60,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
         : `Off: agents ask before each tool use that needs permission. Turning it on allows them in your ${sessions} and in every Enhanced session you launch. ${stillAsked}`}
       control={<Switch id="settings-always-allow" checked={on} disabled={busy} onCheckedChange={set} />}
     >
+      {until && <Callout tone="warning">Always allow for now overrides Ask me until {clockTime(until)}. Turn off early in Status.</Callout>}
       {defaults && <HowItWorks><p>An agent&apos;s own settings may still skip asking. {stillAsked}</p></HowItWorks>}
       {defaults && (implicit || !on) && (
         <p className="text-ui-sm text-muted">

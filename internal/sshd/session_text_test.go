@@ -217,7 +217,7 @@ func init() {
 			protocol.MethodRunWake, protocol.MethodRunConversation, protocol.MethodRunInject, protocol.MethodRunCaptureFeedback,
 			protocol.MethodRunInputAnswer, protocol.MethodRunInputRespond, protocol.MethodRunACPCancel, protocol.MethodRunACPSetOption, protocol.MethodRunOptionSet,
 			protocol.MethodRunChildrenAllow, protocol.MethodRunSubscriptionList, protocol.MethodRunHeld,
-			protocol.MethodPermissionPromptsSet, protocol.MethodSyncConflict, protocol.MethodCarryLift, protocol.MethodCarryLiftUndo,
+			protocol.MethodPermissionPromptsSet, protocol.MethodMemberAllowForNow, protocol.MethodServerAllowForNow, protocol.MethodSyncConflict, protocol.MethodCarryLift, protocol.MethodCarryLiftUndo,
 			protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest,
 			protocol.MethodLaunchWaitingList, protocol.MethodLaunchWaitingCancel,
 			protocol.MethodRunRoomList, protocol.MethodRunRoomPost, protocol.MethodRunRoomStatus, protocol.MethodRunRoomDecide,

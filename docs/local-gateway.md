@@ -887,6 +887,24 @@ a change on a session for the choices it removes below it. An answer with
 the audit history. The answered request item in the
 session's history carries `auto: {by, from}`.
 
+With the `allow-for-now` feature, `member.allow_for_now` with `{}` reads
+the caller's [timer](enhanced-sessions.md#allow-tools-for-a-limited-time).
+The result has `active`, `denied` (server policy), `revision`, server time
+`now`, the number of eligible open `sessions` and their `pending` request
+count. An active timer adds `hours`, `set_by`, `set_at`, `expires_at` and
+`client`. Times are RFC 3339. Covered session snapshots carry the last
+four fields in `allow_for_now`. The ordinary `auto_allow` fields describe
+the underlying choice.
+
+For each change pass the latest `revision` as `was`. The dashboard also
+sends `"client":"dashboard"`. These calls return the same result as a
+read. Read again after a conflict or lost response.
+
+| Method | Change |
+| --- | --- |
+| `member.allow_for_now` | `"state":"on"` requires Launch and `"confirm":true`. Set `hours` to 1, 8 (default) or 24. An active timer cannot be extended. `"state":"off"` ends it early. A connector needs `control` even to read and can choose only 1 or 8 hours. |
+| `server.allow_for_now` | Super admin only, unavailable to connectors. Send `"confirm":true` and `"denied":true` to end and block all timers, or `"denied":false` to permit new timers. |
+
 `run.launch` takes an optional `extra_workspace_ids`:
 other workspaces checked out at `/repos/<name>` in the session. An empty id, the primary workspace or a repeated
 id is `-32602`. `server.info` lists the `multi-repo` feature when `run.launch`

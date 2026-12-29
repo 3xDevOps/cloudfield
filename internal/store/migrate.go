@@ -5196,6 +5196,22 @@ ALTER TABLE parked_checkouts ADD COLUMN conversation TEXT;
 `,
 	// v225: a Chat selection in a side question follows the session's read rules.
 	`ALTER TABLE side_questions ADD COLUMN selection TEXT NOT NULL DEFAULT '';`,
+	// v226: temporary tool approvals. Times are absolute UTC nanoseconds.
+	`
+CREATE TABLE allow_for_now_policy (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	denied INTEGER NOT NULL CHECK (denied IN (0,1)),
+	revision TEXT NOT NULL
+);
+INSERT INTO allow_for_now_policy VALUES (1, 0, lower(hex(randomblob(16))));
+CREATE TABLE member_allow_for_now (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	set_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	client TEXT NOT NULL CHECK (client IN ('dashboard','cli','connector')),
+	revision TEXT NOT NULL
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

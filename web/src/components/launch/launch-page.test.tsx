@@ -15,6 +15,7 @@ import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import type { AgentLogin, Host, Run, UsageProvider, UsageWindow } from '@/lib/types'
 import { useStore } from '@/store'
+import { useAllowForNow } from '@/store/allow-for-now'
 import { useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
 import { useLaunchDefaults } from '@/store/launch-defaults'
@@ -1694,6 +1695,22 @@ describe('new run', () => {
     act(() => within(group).getByRole('radio', { name: 'Auto-allow' }).focus())
     expect((await screen.findByRole('tooltip')).textContent).toBe('Allows eligible tool requests once each.')
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(/Allow once for each eligible tool request/)
+  })
+
+  it('warns about the timer but keeps Ask me as the launch choice', async () => {
+    enablePromptDefaults()
+    const info = useStore.getState().info!
+    useStore.setState({ info: { ...info, features: [...info.features!, 'allow-for-now'] } })
+    const now = new Date().toISOString()
+    useAllowForNow.setState({ result: {
+      active: true, denied: false, now, set_at: now, set_by: alice.id, revision: 'current', client: 'dashboard',
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(), sessions: 0, pending: 0,
+    } })
+    await open()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Ask me' }))
+    expect(screen.getByText(/Always allow for now overrides Ask me/)).toBeDefined()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ permission_prompts: 'ask' })))
   })
 
   it('lets the permission prompts take their line, so a switch folded on a narrow line unfolds as it widens', async () => {

@@ -180,6 +180,8 @@ var sweepParams = map[string]any{
 	protocol.MethodPRCheckLog:              protocol.PRCheckLogParams{CheckRunID: 1},
 	protocol.MethodPRDetails:               protocol.PRDetailsParams{},
 	protocol.MethodPRQueue:                 protocol.PRTarget{},
+	protocol.MethodMemberAllowForNow:       protocol.MemberAllowForNowParams{},
+	protocol.MethodServerAllowForNow:       protocol.ServerAllowForNowParams{},
 	protocol.MethodPermissionPromptsSet:    protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAsk, Was: protocol.PermissionPromptsAsk},
 	protocol.MethodPreferenceAdd:           protocol.PreferenceAddParams{Text: "prefer zebu names in tests"},
 	protocol.MethodPreferenceDelete:        protocol.PreferenceDeleteParams{ID: "zebu-preference"},

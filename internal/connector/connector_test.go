@@ -210,6 +210,7 @@ func TestConnectorScopes(t *testing.T) {
 		"cloudfield_launch_session":  {"workspace_id": e.ws.ID, "harness": "claude", "task": "t"},
 		"cloudfield_message_session": {"run_id": "run-1", "message": "m"},
 		"cloudfield_stop_session":    {"run_id": "run-1", "acknowledge": true},
+		"cloudfield_allow_for_now":   {"state": "on", "hours": 8, "confirm": true},
 		"cloudfield_answer":          {"run_id": "run-1", "answer_id": "q-1", "answer": "a"},
 	} {
 		res, err := reader.session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -687,7 +688,7 @@ var (
 	writeTools = []string{"cloudfield_launch_session", "cloudfield_message_session", "cloudfield_answer", "cloudfield_pause_session",
 		"cloudfield_resume_session", "cloudfield_mark_reviewed", "cloudfield_session_lifecycle", "cloudfield_memory_add", "cloudfield_memory_pin",
 		"cloudfield_watch", "cloudfield_unwatch", "cloudfield_ask_assistant", "cloudfield_decide_assistant_card"}
-	controlTools = []string{"cloudfield_decide_approval", "cloudfield_stop_session", "cloudfield_handoff_session",
+	controlTools = []string{"cloudfield_allow_for_now", "cloudfield_decide_approval", "cloudfield_stop_session", "cloudfield_handoff_session",
 		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_switch_session_mode"}
 )
 

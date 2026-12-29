@@ -96,6 +96,7 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodWatchUpdate:         scopeWrite,
 	protocol.MethodWatchDelete:         scopeWrite,
 	protocol.MethodAssistantAsk:        scopeWrite,
+	protocol.MethodMemberAllowForNow:   scopeControl,
 	protocol.MethodRunKill:             scopeControl,
 	protocol.MethodRunClose:            scopeControl,
 	protocol.MethodRunPRCreate:         scopeControl,

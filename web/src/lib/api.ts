@@ -24,6 +24,7 @@ import type {
   ChildSettingsParams,
   LaunchDefaultsResult,
   LaunchDefaultsSetParams,
+  AllowForNowResult,
   PermissionPrompts,
   Connector,
   ConnectorCode,
@@ -905,6 +906,10 @@ export const api = {
   /** `was` is the setting as this client last read it, refused like `runAutoAllowSet`'s. */
   permissionPromptsSet: (state: PermissionPrompts['state'], was: PermissionPrompts['state']) =>
     call<PermissionPrompts>('member.permission_prompts.set', { state, was, client: 'dashboard' }),
+  allowForNow: (change?: { state: 'on'; was: string; hours: 1 | 8 | 24 } | { state: 'off'; was: string }) =>
+    call<AllowForNowResult>('member.allow_for_now', change ? { ...change, client: 'dashboard', ...(change.state === 'on' && { confirm: true }) } : {}),
+  serverAllowForNow: (denied: boolean, was: string) =>
+    call<AllowForNowResult>('server.allow_for_now', { denied, was, confirm: true, client: 'dashboard' }),
   runInputRespond: (runID: string, requestID: string, optionID: string, values?: Record<string, unknown>, always?: Always) =>
     call<RunInputRespondResult>('run.input.respond', {
       run_id: runID,

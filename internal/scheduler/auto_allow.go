@@ -23,6 +23,9 @@ func (s *Scheduler) launchPrompts(ctx context.Context, member domain.MemberID, a
 	choice := opts.PermissionPrompts
 	if opts.PromptParent != "" {
 		parent, err := AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, opts.PromptParent)
+		if err == nil && parent.Source == domain.AutoAllowSourceForNow {
+			parent, err = s.cfg.Store.RunAutoAllow(ctx, opts.PromptParent)
+		}
 		if err != nil {
 			return "", fmt.Errorf("scheduler: read parent permission prompts: %w", err)
 		}
@@ -90,6 +93,10 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 		if err != nil {
 			return err
 		}
+		if r.Mode == domain.LaunchHeadless && choice.Source != domain.AutoAllowSourceForNow {
+			choice = store.AutoAllow{}
+			return nil
+		}
 		why := "on by default"
 		if choice.Source == domain.AutoAllowSourceDefault {
 			if !s.DefaultAutoAllowActive(r) {
@@ -102,6 +109,13 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 				name = m.DisplayName
 			}
 			why = "turned on by " + name
+			if choice.Source == domain.AutoAllowSourceForNow {
+				if !time.Now().Before(choice.ExpiresAt) {
+					choice = store.AutoAllow{}
+					return nil
+				}
+				why += " until " + choice.ExpiresAt.Format(time.RFC3339)
+			}
 		}
 		// No record, no automatic answer.
 		_, err = s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, Payload: events.TimelinePayload{
@@ -109,15 +123,18 @@ func (s *Scheduler) autoAnswer(run domain.RunID, req acphost.Request, cancelled 
 		}})
 		return err
 	}
+	admit := func(controller domain.MemberID) error {
+		return s.cfg.Store.AdmitAutoAnswer(func() error { return decide(controller) })
+	}
 	var err error
 	if s.cfg.Control == nil {
-		err = decide("")
+		err = admit("")
 	} else {
 		err = s.cfg.Control.AdmitSnapshot(string(run), func(holder control.Snapshot, held bool) error {
 			if held {
-				return decide(holder.MemberID)
+				return admit(holder.MemberID)
 			}
-			return decide("")
+			return admit("")
 		})
 	}
 	if err != nil {
@@ -140,7 +157,7 @@ func (s *Scheduler) autoAllowedFor(ctx context.Context, run domain.RunID, contro
 	// The choice and the right to steer were read apart. Unless the very
 	// same choice still stands, an off and a new grant may have crossed,
 	// and no moment had both.
-	if again, err := s.cfg.Store.RunAutoAllow(ctx, run); err != nil || again != choice {
+	if again, err := s.cfg.Store.EffectiveAutoAllow(ctx, run); err != nil || again != choice {
 		return store.AutoAllow{}, err
 	}
 	if controller != "" && controller != choice.SetBy {
@@ -172,7 +189,7 @@ func AutoAllowNow(ctx context.Context, st store.Store, bus events.Bus, run domai
 // choice that changed while its end was being written: a request waits for
 // a person, and a read judges again.
 func judgeAutoAllow(ctx context.Context, st store.Store, bus events.Bus, run domain.RunID) (store.AutoAllow, bool, error) {
-	choice, err := st.RunAutoAllow(ctx, run)
+	choice, err := st.EffectiveAutoAllow(ctx, run)
 	if err != nil {
 		return store.AutoAllow{}, false, err
 	}
