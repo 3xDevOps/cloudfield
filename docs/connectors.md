@@ -1274,13 +1274,13 @@ and runs `cfd mcp revoke <id>`, or removes the member.
 ## Sign in again
 
 Open **Settings → Connections → MCP connectors**. If a connector says
-**Signed out**, select **Sign in again**. Use the address shown there to
-connect from your MCP client. If the address changed, [add the connector
+**Signed out**, select **Sign in again**. Follow the steps for the app
+shown in Settings. Start sign-in from that app. If the address changed, [add the connector
 at the new address](#adding-a-connector-again-at-a-new-address).
 If the page asks for a code, get one in Settings or run `cfd mcp`.
 
 Ask the client “What needs me in Cloudfield?” to check the connection.
-**Remove** dismisses a signed-out row. It leaves new connections alone.
+**Dismiss** removes the notice and leaves new connections alone.
 The row disappears after 30 days.
 
 Each successful refresh moves the sign-in deadline 30 days ahead. With
