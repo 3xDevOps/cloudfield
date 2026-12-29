@@ -681,6 +681,27 @@ func (a *Accounts) Up(h wakepool.Hold) error {
 	return a.save()
 }
 
+// AbandonWake ends a request the team queue cancelled or dropped. The
+// queue supplies its first request time, which may precede Begin. Only
+// the caller that ended the wait receives a measurement.
+func (a *Accounts) AbandonWake(h wakepool.Hold, queued, now time.Time) (wakepool.Abandoned, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e := a.open(h)
+	if e == nil || e.Kind != wakepool.Wake || e.State != stateWaiting {
+		return wakepool.Abandoned{}, false, nil
+	}
+	e.State = stateEnded
+	if err := a.save(); err != nil {
+		e.State = stateWaiting
+		return wakepool.Abandoned{}, false, err
+	}
+	if _, ok := a.pool.CancelWake(h); !ok {
+		return wakepool.Abandoned{}, false, wakepool.ErrStale
+	}
+	return h.Abandoned(queued, now), true, nil
+}
+
 // Failed gives up the attempt h: its wait, or its floor where the session
 // is not up, which wakepool.ErrAwake refuses. A wake's session sleeps here
 // again. A second call changes nothing. An error leaves the floor held.
