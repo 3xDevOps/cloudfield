@@ -432,7 +432,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       ...(permissionOffered ? { permission } : {}),
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(promptsOffered && remembersPrompts && prompts !== undefined ? { remember_permission_prompts: true, client: 'dashboard' as const } : {}),
-      ...(promptSelection && remembersPrompts && !prompts ? { expected_permission_prompts: promptSelection.selected ?? 'auto' } : {}),
+      ...(saved && promptSelection && remembersPrompts && !prompts ? { expected_permission_prompts: promptSelection.selected ?? 'auto' } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
       ...(start && ('number' in start ? { pull_request: start.number, pull_request_repository: start.repository } : {
         from_branch: start.name,

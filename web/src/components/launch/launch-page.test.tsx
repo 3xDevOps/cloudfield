@@ -1812,6 +1812,17 @@ describe('new run', () => {
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(caveat)
   })
 
+  it('leaves the saved choice to the server when the picker could not read it', async () => {
+    savedAsk()
+    vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
+    await open()
+    await screen.findByText(/will use your setting for tool requests/)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith({
+      workspace_id: workspace.id, harness: 'claude', mode: 'acp',
+    }))
+  })
+
   it('can ask for permission prompts even when the member setting could not be read', async () => {
     enablePromptDefaults()
     vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
