@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -285,4 +287,99 @@ func TestDictationRelayRequiresPrivateMutualTLS(t *testing.T) {
 	if _, err := dictation.NewRelay(cfg); err == nil {
 		t.Fatal("accepted a world-readable controller key")
 	}
+}
+
+func TestDictationClipScheduling(t *testing.T) {
+	started := make(chan struct{}, 2)
+	resume := make(chan struct{})
+	relay, err := dictation.NewRelay(relayConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		started <- struct{}{}
+		select {
+		case <-resume:
+			_, _ = io.WriteString(w, `{"text":"ok"}`)
+		case <-r.Context().Done():
+		}
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unblock := sync.OnceFunc(func() { close(resume) })
+	defer unblock()
+	e := newTestEnv(t, func(c *Config) { c.Services.DictationRelay = relay })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	member := e.member.ID
+	signer := newSigner(t)
+	dev := &domain.Device{Member: member, Provider: "github", Subject: "123456789", Credential: edgeproto.DeviceKeyLine(signer.PublicKey()), Status: domain.DeviceRegistered}
+	if err := e.db.BindIdentity(ctx, &domain.Identity{Member: member, Provider: dev.Provider, Subject: dev.Subject}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	id := connIdentity{member: member, device: dev.ID, direct: true}
+	var frames atomic.Int32
+	ctx = context.WithValue(ctx, frameReleaseKey{}, func(int) {
+		frames.Add(1)
+		if reserveRelayClip(member) == nil {
+			releaseRelayClip(member)
+			t.Error("expected an active clip at frame release")
+		}
+	})
+	call := func(c context.Context, identity connIdentity, session string) *protocol.Error {
+		raw, _ := json.Marshal(protocol.DictationTranscribeParams{Provider: "deepgram", Session: session, AudioBase64: testWAV(16000, 1, 4)})
+		_, err := e.srv.dictationTranscribe(context.WithValue(c, connIdentityKey{}, identity), member, raw)
+		return err
+	}
+	denied := func(c context.Context, identity connIdentity) {
+		t.Helper()
+		if err := call(c, identity, "test-001"); err == nil || err.Code != protocol.CodeDenied {
+			t.Fatalf("expected denial, got %v", err)
+		}
+	}
+	connector := id
+	connector.connector = "connector"
+	denied(ctx, connector)
+	denied(context.WithValue(ctx, assistantCallKey{}, true), id)
+	blocked, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan *protocol.Error, 1)
+	go func() { done <- call(blocked, id, "test-002") }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("early return: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	busy := func() {
+		t.Helper()
+		if err := call(ctx, id, "test-003"); err == nil || err.Code != protocol.CodeUnavailable || frames.Load() != 1 {
+			t.Fatalf("expected busy before frame release, got %v, frames %d", err, frames.Load())
+		}
+	}
+	busy()
+	for i := 1; i < maxRelayClips; i++ {
+		other := domain.MemberID(fmt.Sprintf("other-%d", i))
+		if err := reserveRelayClip(other); err != nil {
+			t.Fatal(err)
+		}
+		defer releaseRelayClip(other)
+	}
+	stop()
+	if err := <-done; err == nil {
+		t.Fatal("expected cancellation")
+	}
+	if err := reserveRelayClip("another"); err != nil {
+		t.Fatal(err)
+	}
+	busy()
+	releaseRelayClip("another")
+	unblock()
+	if err := call(ctx, id, "test-004"); err != nil {
+		t.Fatal(err)
+	}
+	expireLease(t, e, signer)
+	denied(ctx, id)
 }

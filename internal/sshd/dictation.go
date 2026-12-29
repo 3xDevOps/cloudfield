@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sync"
 
 	"github.com/cloudfield-ai/cloudfield/internal/dictation"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -80,6 +81,34 @@ func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, p
 	return &dictation.RelayAccount{Subject: dev.Subject, Revision: found.Revision}, nil
 }
 
+// Relay clips share one process budget across connections and servers.
+// Allow the same number of outstanding clips as the local engine and queue.
+const maxRelayClips = 5
+
+var relayClips = struct {
+	sync.Mutex
+	active map[domain.MemberID]bool
+}{active: make(map[domain.MemberID]bool)}
+
+func reserveRelayClip(member domain.MemberID) *protocol.Error {
+	relayClips.Lock()
+	defer relayClips.Unlock()
+	if relayClips.active[member] {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "dictation is busy: you already have a dictation transcribing or queued; wait for it to finish"}
+	}
+	if len(relayClips.active) >= maxRelayClips {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "dictation is busy; try again"}
+	}
+	relayClips.active[member] = true
+	return nil
+}
+
+func releaseRelayClip(member domain.MemberID) {
+	relayClips.Lock()
+	delete(relayClips.active, member)
+	relayClips.Unlock()
+}
+
 func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.DictationTranscribeParams](raw)
 	if perr != nil {
@@ -91,6 +120,12 @@ func (s *Server) dictationTranscribe(ctx context.Context, member domain.MemberID
 	}
 	if limit := base64.StdEncoding.EncodedLen(dictation.MaxWAVBytes); len(p.AudioBase64) > limit {
 		return nil, invalidParams(fmt.Sprintf("audio_base64 is %d bytes; a 120 s 16 kHz mono PCM16 WAV is at most %d in base64", len(p.AudioBase64), limit))
+	}
+	if account != nil {
+		if err := reserveRelayClip(member); err != nil {
+			return nil, err
+		}
+		defer releaseRelayClip(member)
 	}
 	wav, err := base64.StdEncoding.DecodeString(p.AudioBase64)
 	if err != nil {
