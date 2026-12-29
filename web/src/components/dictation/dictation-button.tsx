@@ -32,6 +32,7 @@ type Phase =
   | { kind: 'finishing' }
   | { kind: 'transcribing' }
 
+const finishWord = 'Finish typing the current word to insert your dictation.'
 const waiting = { starting: 'Starting mic…', finishing: 'Finishing…', transcribing: 'Transcribing…' }
 
 /** The box's text with the words so far in place of the selection it had when recording started. */
@@ -445,6 +446,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
       }
       if (recording.provider === 'local' && taskField && pin) {
         while (composing.current || settling.current) {
+          if (words && composing.current) setStatus(finishWord)
           await new Promise<void>((resolve) => { pin.resume = resolve })
           pin.resume = undefined
           if (!allowed(run)) return
@@ -743,7 +745,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
           </span>
           <span aria-hidden>{clock(meter.elapsed)}</span>
         </Button>
-      ) : phase.kind !== 'idle' ? (
+      ) : status === finishWord ? null : phase.kind !== 'idle' ? (
         <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-100')} {...handlers}>
           <Spinner className="text-current" />
           <span aria-hidden>{waiting[phase.kind]}</span>
@@ -784,7 +786,7 @@ function Recorder({ taskValue, textarea, onInsert, onPreview, hints, className, 
           }}
         />
       )}
-      <span role="status" className="sr-only">{status}</span>
+      <span role="status" className={status === finishWord ? 'max-w-48 self-center text-ui-sm' : 'sr-only'}>{status}</span>
       {veil && <DictationVeil {...veil} />}
     </span>
   )

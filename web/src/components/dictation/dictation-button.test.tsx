@@ -751,7 +751,9 @@ describe('DictationButton with live text', () => {
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
   })
 
-  it.each(['before recording', 'during transcription', 'cancel', 'unmount'])('handles local task composition %s', async (when) => {
+  const finishWord = 'Finish typing the current word to insert your dictation.'
+
+  it.each(['before recording', 'during transcription', 'cancel', 'Escape', 'replacement', 'unmount'])('handles local task composition %s', async (when) => {
     useStore.setState({ info: { ...serverInfo, member: alice, features: ['dictation'] } })
     let finish!: (answer: { text: string }) => void
     vi.mocked(api.dictationTranscribe).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
@@ -761,13 +763,25 @@ describe('DictationButton with live text', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
     const stop = await screen.findByRole('button', { name: 'Dictate', pressed: true })
     speak(1)
+    expect(screen.queryByText(finishWord)).toBeNull()
     fireEvent.click(stop)
     await waitFor(() => expect(api.dictationTranscribe).toHaveBeenCalledTimes(1))
     if (when !== 'before recording') fireEvent.compositionStart(box)
     fireEvent.input(box, { target: { value: 'fix 新 bug' }, isComposing: true })
+    expect(screen.queryByText(finishWord)).toBeNull()
     await act(async () => finish({ text: 'hello' }))
+    expect(screen.getByText(finishWord).classList.contains('sr-only')).toBe(false)
     expect(box.value).toBe('fix 新 bug')
     expect(screen.getByTestId('saved').textContent).toBe(box.value)
+    if (when === 'replacement') {
+      view.rerender(<TaskDraft fieldKey={1} />)
+      fireEvent.compositionEnd(box)
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      expect(screen.queryByText(finishWord)).toBeNull()
+      expect(screen.getByTestId('saved').textContent).toBe('fix 新 bug')
+      return
+    }
+    if (when === 'Escape') fireEvent.keyDown(box, { key: 'Escape' })
     if (when === 'unmount') view.unmount()
     if (when === 'cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
     fireEvent.compositionEnd(box)
@@ -776,7 +790,8 @@ describe('DictationButton with live text', () => {
       box.setSelectionRange(7, 7)
     }
     await act(() => vi.advanceTimersByTimeAsync(10))
-    const expected = when === 'cancel' ? 'fix 新規 bug' : when === 'unmount' ? 'fix 新 bug' : 'fix 新規 hello bug'
+    expect(screen.queryByText(finishWord)).toBeNull()
+    const expected = when === 'cancel' || when === 'Escape' ? 'fix 新規 bug' : when === 'unmount' ? 'fix 新 bug' : 'fix 新規 hello bug'
     expect(box.value).toBe(expected)
     if (when !== 'unmount') expect(screen.getByTestId('saved').textContent).toBe(expected)
     expect(getUserMedia).toHaveBeenCalledTimes(1)
@@ -848,6 +863,7 @@ describe('DictationButton with live text', () => {
       expect(api.dictationTranscribe).not.toHaveBeenCalled()
     }
     expect(box.value).toBe('fix hello 新 the bug')
+    expect(await screen.findByText(finishWord)).toBeTruthy()
     box.setSelectionRange(12, 12)
     fireEvent.compositionEnd(box)
     await waitFor(() => expect(box.value).toBe('fix 新 hello again the bug'))
