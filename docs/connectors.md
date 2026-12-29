@@ -187,7 +187,7 @@ characters or past 100 timeline events.
 | `view: "reports"` | Whole summaries and available bodies, newest first. Use for `last_report_cut` or shortened reports. Both views aim for 24,000 characters per page. |
 | `view: "messages"` | Session agent's own messages joined from segments, newest page in chronological order. Tools, thoughts and subsession output split messages. Use default view for attachments. Standard needs earlier recorded conversation. |
 | `partial` | Scans stop after 2,000 items. Follow older pages for the beginning. `unfinished` can mean writing, cancellation or interruption. `lost` means missing stored text cannot be recovered here. |
-| `notice`, `notice_older` | Read these continuations when `notices_after` or `notices_older` appears. A switch to terminal can leave later speech unrecorded. |
+| `notice`, `notice_older` | For `notices_after`, pass `notice` as `more` with the same `run_id`. For `notices_older`, pass `notice_older` instead. A switch to terminal can leave later speech unrecorded. |
 | `cut` | Stored items can stop at 2,000 characters. Pass `more` with the same `run_id` for up to 24,000 more characters until no cut remains. `whole: true` restarts at the beginning. Exclude the added ellipsis. `of` can be unknown. No continuation for 600-character terminal lines in `cut_lines`. |
 
 ### Launch options
@@ -260,7 +260,7 @@ previously merged account's, does not identify it.
 | --- | --- |
 | `accepted`, `write: "pending"` | After ten seconds the call can return while delivery continues for up to six minutes. Repeat with the same key to join it. |
 | `queued` | Check `deliver_after`. The member in control can approve or deny delivery before then. |
-| `sent`, `agent_delivery: "queued"` | For `awaits_conversation`, restore or replace the conversation. For `cause`, wait for the sandbox (`sandbox`) or restart the agent (`agent_not_running`). Do not resend. |
+| `sent`, `agent_delivery: "queued"` | Do not resend. For `awaits_conversation`, restore or replace the conversation. For `cause: "sandbox"`, check `cloudfield_get_session`. Wait if the sandbox is starting. Otherwise use `cloudfield_resume_session`. For `agent_not_running`, restart the agent. |
 | `sent`, `write: "done"` | Handover at `delivered_at` does not prove the agent read it. Check `agent_delivery` for `queued`, `taken` or `delivered`. For queued work check `behind_turn_since` after ten minutes. Where offered, repeat with the same key and `steer: true` to deliver into this turn once. Check `not_delivered` on failure. |
 | `denied` or `cancelled` | Verify the decision before sending again. After protection cancelled it, unprotect deliberately and use a new key. |
 | `not_sent` | Check `untrusted.failure`. For `session_protected`, `unsupported_image`, `steer_denied`, `access_revoked`, `control_changed` or `prompt_not_sent` fix the cause then use a new key. Other reasons including `agent_refused`, `agent_disconnected` and `session_unavailable` can leave delivery unknown. |
@@ -391,8 +391,9 @@ intact. Removing the client entry alone leaves server access active.
 | `needs the control scope` or `needs the write scope` | Review consequences before **Reconnect** and selecting the named scope. For `no connector can` use Cloudfield directly. |
 | `That code is wrong, expired or already used.` | Get one new code. After ten wrong codes per address (IPv6 /64) or 300 server-wide in a minute, wait a minute after guesses stop. |
 | `This server does not accept MCP client metadata from` | Check HTTPS and [supported hosts](#client-compatibility). |
-| `None of your servers can take this connection.` | Read **Not available**. Check connectivity and pending invitations. For a missing server or `Cannot connect as your GitHub account` check the linked account, [link it](teams.md#link-or-merge-sign-ins) or use a server-specific URL with a code. |
-| `already opened in another browser`, expired or reused sign-in, or `The edge put its sign-in in the URL` | Restart from the client in one browser. After server restart allow 30 seconds before retrying. |
+| `None of your servers can take this connection.` | Read **Not available**. Check connectivity and pending invitations. For a missing server, check the linked account, [link it](teams.md#link-or-merge-sign-ins) or use a server-specific URL with a code. |
+| `Cannot connect with your edge sign-in`, `already opened in another browser`, expired or reused sign-in | Restart from the client in one browser. After server restart allow 30 seconds before retrying. |
+| `The edge put its sign-in in the URL` | Ask the operator to update the edge. Until then, use [the server's own URL with a fresh code](#the-universal-url). |
 | `used its 30 write calls` | Wait until the stated time. Each connector regains one call per two seconds up to 30. |
 | `503 this server already has 8 MCP connector requests in progress through the edge` | Wait for `Retry-After`. Up to 16 requests wait 15 seconds. Check [edge monitoring](edge.md#monitoring). |
 | `503 server is not connected to the edge` | Check edge status. After disconnect the edge can hold 16 requests for 30 seconds awaiting return. Silent loss can take 60 seconds to detect. Check writes before reconnecting. |
