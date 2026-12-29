@@ -588,8 +588,7 @@ a child of one, only the owner can authorize an ordinary start. Read
 
 A blocked launch, wake or resume leaves the session open without a
 sandbox. Under **Needs you**, check the **Start request**, reason and
-elapsed time. A `home_links` refusal can include `File: ~/.bashrc`.
-Fix the cause or start a new session.
+elapsed time. Fix the cause or start a new session.
 
 | Choice | Effect |
 | --- | --- |
@@ -1290,6 +1289,14 @@ On a server using the packaged root systemd unit, preview a change with
 `nightly` as needed. Review the changes and repeat with `--yes` to save.
 
 ### Server and client updates
+
+Automatic updates are on by default for standalone CLI releases. If your
+linked server rejects the CLI as too old, the CLI tries to install the server's
+signed release without asking and reruns your command once. If the CLI
+already read standard input, it asks you to run the command again.
+
+To turn this off, run `cloudfield update --auto off` on your computer
+with a default server linked. Check for `automatic updates are off`.
 
 Automatic updates refuse downgrades. To install an older signed release on
 **your computer**, run `cloudfield update --version <tag>`. For the server,
