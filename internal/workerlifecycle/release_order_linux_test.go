@@ -19,6 +19,7 @@ func TestReplacementDuringAndAfterARelease(t *testing.T) {
 		return testNow, nil
 	}
 	held := store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}
+	src := workerrecovery.Session{Team: "tlocal", Run: testRun, Worker: held.Worker, Generation: held.Generation}
 	checkReplacement := func(busy bool) {
 		t.Helper()
 		if f.life.Busy(testRun) != busy {
@@ -26,6 +27,9 @@ func TestReplacementDuringAndAfterARelease(t *testing.T) {
 		}
 		if _, err := f.life.Replace(ctx, testRun); !errors.Is(err, ErrState) || f.asked != 0 {
 			t.Fatalf("Replace = %v, requests = %d; want ErrState and no requests", err, f.asked)
+		}
+		if _, err := f.life.ReplaceExact(ctx, src); !errors.Is(err, ErrState) || f.asked != 0 {
+			t.Fatalf("ReplaceExact = %v, requests = %d", err, f.asked)
 		}
 		f.want(t, held)
 	}

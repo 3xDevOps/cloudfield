@@ -35,6 +35,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
@@ -536,9 +537,10 @@ func TestAParkedSessionIsReplacedOverItsWorkersLinks(t *testing.T) {
 		stages []linkwire.Header
 	)
 
+	src := workerrecovery.Session{Team: workersTeam, Worker: "w0", Run: run, Generation: 1}
 	// Not confirmed: nothing is sent to w1.
 	proof.armed, proof.allow = true, 0
-	if _, err = s.lifecycle.Replace(ctx, run); err == nil {
+	if _, err = s.replaceSession(ctx, 1, src); err == nil {
 		t.Fatal("an unconfirmed replacement went ahead")
 	}
 	if calls, stages = taking.took(); calls != "" || len(stages) != 0 {
@@ -550,9 +552,21 @@ func TestAParkedSessionIsReplacedOverItsWorkersLinks(t *testing.T) {
 
 	// Confirmed: staged, made, not started, held and handed over.
 	proof.armed, proof.allow = true, 99
-	restored, err := s.lifecycle.Replace(ctx, run)
+	loss := s.replace.Loss
+	s.replace.Loss = func(ctx context.Context, create WorkerCreate) (time.Time, error) {
+		s.replace.Loss = loss
+		if _, busyErr := s.replaceSession(ctx, 1, src); !errors.Is(busyErr, workerlifecycle.ErrState) {
+			t.Fatalf("overlapping replacement: %v", busyErr)
+		}
+		return loss(ctx, create)
+	}
+	restored, err := s.replaceSession(ctx, 1, src)
 	if err != nil {
 		t.Fatalf("Replace: %v", err)
+	}
+	asked := len(proof.losses)
+	if _, err = s.replaceSession(ctx, 1, src); !errors.Is(err, workerlifecycle.ErrState) || len(proof.losses) != asked {
+		t.Fatalf("repeat replacement: %v, %d additional loss requests", err, len(proof.losses)-asked)
 	}
 	if restored.Manifest != point.Manifest {
 		t.Fatalf("the replacement was restored from %+v, not the stored point %+v", restored, point)

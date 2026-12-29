@@ -186,6 +186,15 @@ func (l *Lifecycle) CancelRelease(ctx context.Context, run domain.RunID) error {
 // that was kept and whose destination's streams could not be taken: the
 // agent stays held until Route succeeds, and Replace is not called again.
 func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Point, error) {
+	return l.replace(ctx, run, nil)
+}
+
+// ReplaceExact replaces only the placement named by src.
+func (l *Lifecycle) ReplaceExact(ctx context.Context, src workerrecovery.Session) (artifact.Point, error) {
+	return l.replace(ctx, src.Run, &src)
+}
+
+func (l *Lifecycle) replace(ctx context.Context, run domain.RunID, expected *workerrecovery.Session) (artifact.Point, error) {
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
 		return artifact.Point{}, err
@@ -196,6 +205,9 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 		return artifact.Point{}, err
 	}
 	src := workerrecovery.Session{Team: l.cfg.Scope.Team, Worker: p.Worker, Run: run, Generation: p.Generation}
+	if expected != nil && *expected != src {
+		return artifact.Point{}, fmt.Errorf("%w: session %s has a different placement", ErrState, run)
+	}
 	lostAt, err := l.cfg.Lost(ctx, src)
 	if err == nil && lostAt.IsZero() {
 		err = errors.New("the loss has no time")

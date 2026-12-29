@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
@@ -95,6 +96,13 @@ func checkReplacement(scope workerplacement.Scope, run domain.RunID, src replace
 }
 
 var errNoReplacement = errors.New("server: this controller holds no proof that a worker is lost, so it replaces no session")
+
+func (s *workerSessions) replaceSession(ctx context.Context, version int, src workerrecovery.Session) (artifact.Point, error) {
+	if version != 1 || s.replace == nil || s.replace.Loss == nil || s.replace.Prepared == nil || s.replace.Confirm == nil {
+		return artifact.Point{}, errNoReplacement
+	}
+	return s.lifecycle.ReplaceExact(ctx, src)
+}
 
 func createOf(r workerplacement.Reservation) WorkerCreate {
 	return WorkerCreate{Worker: r.Worker, OrderRef: r.OrderRef, Session: r.Request.Session, Generation: r.Request.Generation, CreateID: r.Request.CreateID}

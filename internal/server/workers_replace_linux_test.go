@@ -375,6 +375,9 @@ func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
 		"another team":       {Team: "other", Worker: "w0", Run: run, Generation: 1},
 		"another session":    {Team: workersTeam, Worker: "w0", Run: "run-none", Generation: 1},
 	} {
+		if _, err = s.replaceSession(ctx, 1, other); err == nil || len(proof.losses) != 1 {
+			t.Fatalf("replace %s: %v, %d loss requests", name, err, len(proof.losses))
+		}
 		if _, err = s.lost(ctx, other); err == nil || len(proof.losses) != 1 {
 			t.Fatalf("the loss of %s was asked: %v, %d asks", name, err, len(proof.losses))
 		}
@@ -710,5 +713,35 @@ func TestAReplacementsDisksAreStagedOnce(t *testing.T) {
 	}
 	if err := stage(other, "state", "park"); err != nil || strings.Join(again.steps, " ") != "stage unhold discard stage" {
 		t.Fatalf("after a discard: %v, %q; want the disks staged anew", err, again.steps)
+	}
+}
+
+func TestReplacementRequest(t *testing.T) {
+	c := newLostCase(t)
+	s, ctx := c.e.s, t.Context()
+	selected := c.e.site.selected.Load()
+	if _, err := s.replaceSession(ctx, 1, c.src); !errors.Is(err, errNoReplacement) {
+		t.Fatalf("without authority: %v", err)
+	}
+	p := &replacementProof{}
+	s.replace = p.replace(c.id)
+	s.replace.Confirm = nil
+	if _, err := s.replaceSession(ctx, 1, c.src); !errors.Is(err, errNoReplacement) {
+		t.Fatalf("without confirmation: %v", err)
+	}
+	s.replace = p.replace(c.id)
+	for _, v := range []int{0, 2} {
+		if _, err := s.replaceSession(ctx, v, c.src); err == nil {
+			t.Fatalf("accepted version %d", v)
+		}
+	}
+	if len(p.losses) != 0 {
+		t.Fatalf("unexpected requests: %v", p.losses)
+	}
+	if _, err := s.replaceSession(ctx, 1, c.src); !errors.Is(err, workerlifecycle.ErrNotLost) {
+		t.Fatalf("without loss: %v", err)
+	}
+	if len(p.losses) != 1 || p.losses[0] != createOf(c.made) || c.e.site.selected.Load() != selected {
+		t.Fatalf("loss requests %v, selections %d", p.losses, c.e.site.selected.Load()-selected)
 	}
 }
