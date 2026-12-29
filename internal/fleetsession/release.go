@@ -34,7 +34,8 @@ var errUnreleased = errors.New("this machine did not release the session's VM, w
 // it yet.
 //
 // Nothing in op says who asks. The team, the controller and the epoch are
-// the link's, and op must name all three as they are. The release waits
+// the link's. An earlier epoch of the same controller can only recover
+// an exact confirmation after retirement. The release waits
 // the turn the session's creates take. The machine then holds its lock of
 // the VM from before it reads it until it is gone, as hostvm.Teams.Release
 // does. With that lock held the checks' record is read again, the state
@@ -82,7 +83,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 		return none, err
 	case req.Team != l.Team.String() || req.Controller != l.Controller:
 		return none, fmt.Errorf("%w: the operation is not of this link's team and controller", workerrelease.ErrRefused)
-	case op.Epoch != l.Epoch:
+	case op.Epoch > l.Epoch:
 		return none, fmt.Errorf("%w: the operation is of epoch %d, and this link of %d", workerrelease.ErrRefused, op.Epoch, l.Epoch)
 	}
 	want, mark := workerrelease.Confirmation{ID: op.ID, OperationDigest: digest}, hex.EncodeToString(digest[:])
@@ -92,6 +93,24 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 		return none, err
 	}
 	defer leave()
+
+	if op.Epoch < l.Epoch {
+		if req.Worker != r.sessions.worker.Name() || !r.sessions.worker.Retired(l, run, req.Generation) {
+			return none, workerrelease.ErrRefused
+		}
+		answer, confirmed, err := kept.Confirmed(op)
+		if err != nil || !confirmed {
+			return none, workerrelease.ErrRefused
+		}
+		made, err := r.teams.Made(ctx, run)
+		if err != nil {
+			return none, errUnread
+		}
+		if made != 0 || !r.sessions.worker.Retired(l, run, req.Generation) {
+			return none, workerrelease.ErrRefused
+		}
+		return answer, nil
+	}
 
 	_, removed, err := kept.Confirmed(op)
 	if err != nil {

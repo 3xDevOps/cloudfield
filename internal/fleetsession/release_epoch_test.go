@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -132,4 +133,74 @@ func TestAVMThatNeverBootedIsNotReleasedAtAHigherEpoch(t *testing.T) {
 	r.untouched("never booted")
 	r.residentStill("never booted")
 	r.untouched("never booted, after the order to remove the team")
+}
+
+func TestReleaseConfirmationAfterEpochChange(t *testing.T) {
+	r := newReleasing(t)
+	want := confirmationOf(t, r.op)
+	if _, err := r.service.Release(r.ctx, r.op); err != nil {
+		t.Fatal(err)
+	}
+	r.bind()
+	ctx, _ := r.raised(firstOfA)
+	changed := r.op
+	changed.Wake++
+	future := r.op
+	future.Epoch = 5
+	for _, op := range []workerrelease.Operation{changed, future} {
+		if got, err := r.service.Release(ctx, op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+			t.Fatalf("changed operation: %+v, %v", got, err)
+		}
+	}
+	for range 2 {
+		if got, err := r.service.Release(ctx, r.op); err != nil || got != want {
+			t.Fatalf("confirmation: %+v, %v, want %+v", got, err, want)
+		}
+	}
+	if calls := r.machine.called(); !slices.Equal(calls, []string{"release " + teamA + "-" + releaseRun}) {
+		t.Errorf("machine calls: %v", calls)
+	}
+}
+
+func TestReleaseConfirmationBeforeRetirement(t *testing.T) {
+	r := newReleasing(t)
+	if err := r.kept.Decide(r.op, "vm-of-"+teamA); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.machine.remove(teamA+"-"+releaseRun, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.kept.Removed(r.op); err != nil {
+		t.Fatal(err)
+	}
+	ctx, _ := r.raised(firstOfA)
+	if got, err := r.service.Release(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+		t.Fatalf("confirmation: %+v, %v", got, err)
+	}
+	if !r.records(teamA, 2) || len(r.machine.called()) != 0 {
+		t.Fatal("expected the original record and no machine calls")
+	}
+}
+
+func TestReleaseConfirmationAfterAnotherGeneration(t *testing.T) {
+	r := newReleasing(t)
+	if _, err := r.service.Release(r.ctx, r.op); err != nil {
+		t.Fatal(err)
+	}
+	r.s.Close()
+	if err := r.teams.Close(); err != nil {
+		t.Fatal(err)
+	}
+	state := r.checks()
+	state.Generations[teamA+"/"+releaseRun] = 3
+	store := workercheck.FileStore{Path: filepath.Join(r.dir, "host", "checks.json")}
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	r.bind()
+	ctx, _ := r.raised(firstOfA)
+	if got, err := r.service.Release(ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+		t.Fatalf("confirmation: %+v, %v", got, err)
+	}
 }
