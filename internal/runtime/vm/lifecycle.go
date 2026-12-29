@@ -730,6 +730,15 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	if rec.PauseTiming != nil {
+		rec.PauseTiming = nil
+		if err = e.store(rec); err != nil {
+			return err
+		}
+		if err = syncDir(filepath.Dir(e.recordPath(key))); err != nil {
+			return fmt.Errorf("vm runtime: sync pause of %s: %w", key, err)
+		}
+	}
 	if len(rec.CheckoutDisks) == 0 {
 		e.syncState(ctx, rec)
 		// As in save: a pause that lands is not left behind an error.
@@ -739,6 +748,17 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("vm runtime: pause VM %s: %w", key, err)
+	}
+	generation, _ := ctx.Value(workerGenerationKey{}).(int64)
+	if generation > 0 && generation == rec.WorkerGeneration && rec.session() {
+		rec.PauseTiming = &pauseTiming{Version: 1, Boots: rec.Boots, Wake: rec.WakeCount, Since: time.Now().UnixNano()}
+		// The pause already succeeded. Missing timing leaves it unmeasured.
+		if err = e.store(rec); err == nil {
+			err = syncDir(filepath.Dir(e.recordPath(key)))
+		}
+		if err != nil {
+			slog.Warn("vm runtime: record pause time", "vm", key, "error", err)
+		}
 	}
 	return nil
 }

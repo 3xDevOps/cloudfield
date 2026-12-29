@@ -348,3 +348,60 @@ func (h *Host) List(ctx context.Context) ([]VM, error) {
 	}
 	return vms, nil
 }
+
+type workerGenerationKey struct{}
+
+// WithWorkerGeneration identifies the worker call that creates or pauses a session.
+func WithWorkerGeneration(ctx context.Context, generation int64) context.Context {
+	return context.WithValue(ctx, workerGenerationKey{}, generation)
+}
+
+type pauseTiming struct {
+	Version int    `json:"version"`
+	Boots   int    `json:"boots"`
+	Wake    uint64 `json:"wake"`
+	Since   int64  `json:"since_unix_nano"`
+}
+
+// CheckPause calls check only for a known pause, with Resume excluded.
+// The callback must not reenter the VM. Its result expires on unlock.
+func (h *Host) CheckPause(ctx context.Context, key string, generation int64, check func(time.Time) (bool, error)) (bool, error) {
+	if err := checkKey(key); err != nil {
+		return false, err
+	}
+	e := h.e
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	rec, err := e.requireRunning(ctx, key, "read pause")
+	if err != nil {
+		return false, err
+	}
+	p := rec.PauseTiming
+	if generation <= 0 || rec.WorkerGeneration != generation || !rec.session() || !rec.Booted || rec.Saved {
+		return false, nil
+	}
+	if p == nil || p.Version != 1 || p.Since <= 0 || p.Boots <= 0 || p.Boots != rec.Boots || p.Wake == 0 || p.Wake != rec.WakeCount {
+		return false, nil
+	}
+	if e.rebooted(key) || e.frozen(key) || e.groupFrozen(key) {
+		return false, nil
+	}
+	if len(rec.CheckoutDisks) > 0 {
+		if !rec.Frozen {
+			return false, nil
+		}
+	} else if !e.halted(ctx, key) {
+		return false, nil
+	}
+	since := time.Unix(0, p.Since).UTC()
+	if since.After(time.Now()) {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return check(since)
+}

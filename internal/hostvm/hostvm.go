@@ -538,6 +538,9 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		}
 		s.mu.Unlock()
 		if err == nil {
+			if s.exact && req.GetGeneration() > 0 {
+				ctx = vm.WithWorkerGeneration(ctx, req.GetGeneration())
+			}
 			err = s.engine.Create(ctx, spec)
 			s.mu.Lock()
 			delete(s.making, run)
@@ -567,6 +570,9 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	case "restore":
 		return s.engine.Restore(ctx, run)
 	case "pause":
+		if s.exact && req.GetGeneration() > 0 && s.gens.get(run) == req.GetGeneration() {
+			ctx = vm.WithWorkerGeneration(ctx, req.GetGeneration())
+		}
 		return s.engine.Pause(ctx, run)
 	case "resume":
 		return s.engine.Resume(ctx, run)
@@ -730,4 +736,34 @@ func plainSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 		SecretEnv: h.GetSecretEnv(), CPULimit: h.GetCpuLimit(), MemoryLimitBytes: h.GetMemoryLimitBytes(),
 		PidsLimit: h.GetPidsLimit(), User: h.GetUser(), CreationKey: run, Fingerprint: h.GetFingerprint(),
 	}, nil
+}
+
+type pauseReader interface {
+	CheckPause(context.Context, string, int64, func(time.Time) (bool, error)) (bool, error)
+}
+
+// CheckPause samples the pause while Resume is excluded. The callback must
+// not call back into the VM. A result cannot authorize a later operation.
+func (s *Service) CheckPause(ctx context.Context, run string, generation int64, check func(time.Time) (bool, error)) (bool, error) {
+	reader, ok := s.engine.(pauseReader)
+	if !ok || !s.exact || generation <= 0 {
+		return false, nil
+	}
+	s.mu.Lock()
+	making := s.making[run]
+	before := s.gens.mark(run)
+	s.mu.Unlock()
+	if making {
+		return false, nil
+	}
+	if before.generation != generation {
+		return false, nil
+	}
+	return reader.CheckPause(ctx, run, generation, func(since time.Time) (bool, error) {
+		if since.IsZero() || since.After(time.Now()) || s.gens.mark(run) != before {
+			return false, nil
+		}
+		accepted, err := check(since)
+		return accepted && err == nil && ctx.Err() == nil && s.gens.mark(run) == before, err
+	})
 }

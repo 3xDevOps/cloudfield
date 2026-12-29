@@ -435,6 +435,14 @@ func (e scopedEngine) Pause(ctx context.Context, run string) error {
 	return e.engine.Pause(ctx, e.key(run))
 }
 
+func (e scopedEngine) CheckPause(ctx context.Context, run string, generation int64, check func(time.Time) (bool, error)) (bool, error) {
+	reader, ok := e.engine.(pauseReader)
+	if !ok || !e.fits(run) {
+		return false, nil
+	}
+	return reader.CheckPause(ctx, e.key(run), generation, check)
+}
+
 func (e scopedEngine) Resume(ctx context.Context, run string) error {
 	return e.engine.Resume(ctx, e.key(run))
 }

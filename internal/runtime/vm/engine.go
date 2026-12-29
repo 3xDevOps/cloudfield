@@ -394,6 +394,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 			return "", err
 		}
 	}
+	rec.WorkerGeneration, _ = ctx.Value(workerGenerationKey{}).(int64)
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
 			return "", err
