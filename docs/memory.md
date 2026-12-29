@@ -115,7 +115,7 @@ Open a note for its history. **Map** shows authors. **Next session**
 
 | Command on your computer | Effect |
 | --- | --- |
-| `cfd memory ls` or `cfd memory search WORDS` | Newest 100 or best 10 matching any word. Filter with `--file`, `--kind`, `--all` for replaced notes and `--limit` from 1 to 100. |
+| `cfd memory ls` or `cfd memory search WORDS` | Newest 100 or best 10 matching any word. Filter by `--file` or `--kind`. `--all` includes replaced notes. Set `--limit` to 1–100. `--limit 0` returns up to 10 for either command. |
 | `cfd memory add --kind decision --supersedes ID TEXT` | **Replace…** hides the original from ordinary search. A member can reuse a matching live note. A pin follows the replacement within its scope and owner only. Check the chain with `cfd memory show ID`. |
 | `--pin` and `--me` on add | Pin immediately or set member scope. Check the receipt for pin failure. |
 | `cfd memory brief --member M` | Reading another member's pins in their brief requires the workspace owner or a super admin. |

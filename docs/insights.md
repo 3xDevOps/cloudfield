@@ -6,9 +6,8 @@ sessions for a repository.
 
 ## Understand usage
 
-1. In **Insights**, open **Activity** (bar chart on phones). Check the
-   active workspace. If you have more than one, choose **All workspaces**
-   to combine them.
+1. In **Insights**, open **Activity** (bar chart on phones). If you have
+   more than one workspace, select one or choose **All workspaces**.
 2. Compare **My statistics** with **Team statistics** for the last
    seven days. Choose **By member** to see who owns each share.
 3. Expand **Usage**. Check how many sessions reported cost. If you see
