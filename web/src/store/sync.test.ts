@@ -2745,7 +2745,16 @@ describe('connect', () => {
     const stop = connect(store, client)
     async function reopen() {
       const count = StubSocket.opened.length
-      StubSocket.last().onclose?.({ code: 1006 })
+      const transitions: string[] = []
+      const unsubscribe = store.subscribe((state) => {
+        if (!state.dictationReady) transitions.push(state.connection)
+      })
+      try {
+        StubSocket.last().onclose?.({ code: 1006 })
+      } finally {
+        unsubscribe()
+      }
+      expect(transitions).not.toContain('live')
       expect(store.getState().dictationReady).toBeNull()
       await vi.waitFor(() => expect(StubSocket.opened).toHaveLength(count + 1), { timeout: 3000 })
       StubSocket.last().onopen?.()

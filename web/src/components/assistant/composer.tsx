@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type * as React from 'react'
 import { conflictChoiceID, ContextChips } from '@/components/assistant/context-chips'
 import { DictationButton } from '@/components/dictation/dictation-button'
@@ -63,6 +63,21 @@ export function AssistantComposer({ textarea, running, dock }: {
 }) {
   const draft = useStore((s) => s.assistantDraft)
   const setDraft = useStore((s) => s.setAssistantDraft)
+  const identity = useStore((s) => s.identityKey)
+  const generation = useStore((s) => s.assistantGeneration)
+  const [view, setView] = useState<{ identity: string | null; generation: number; draft: string; body: string }>()
+  const hostedPreview = useMemo(() => {
+    const readDraft = () => {
+      const state = useStore.getState()
+      if (state.identityKey === identity && state.assistantGeneration === generation) return state.assistantDraft
+    }
+    return {
+      readDraft,
+      isCurrent: () => readDraft() === draft,
+      show: (body?: string) => setView(body === undefined ? undefined : { identity, generation, draft, body }),
+    }
+  }, [identity, generation, draft])
+  const preview = view?.draft === draft && view.identity === identity && view.generation === generation ? view.body : undefined
   const coarse = useMediaQuery(coarsePointer)
   const [focused, setFocused] = useState(false)
   const busy = useStore((s) => s.assistantSending)
@@ -178,14 +193,16 @@ export function AssistantComposer({ textarea, running, dock }: {
             ref={textarea}
             aria-label="Message the assistant"
             rows={2}
-            value={draft}
+            value={preview ?? draft}
             readOnly={busy}
             placeholder={running ? 'Queue a prompt for after this turn' : 'Ask Cloudfield'}
             className="min-h-11 resize-none px-1.5 pt-0.5 pb-0 text-prose [field-sizing:content] max-md:[--composer-lines:6.5rem]"
             style={{ maxHeight: 'var(--composer-lines, 10rem)' }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              if (preview === undefined) setDraft(event.target.value)
+            }}
             onPaste={(event) => noteTextOnlyPaste(event, "The Assistant takes text only. Paste images into a session's message box.")}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing || coarse) return
@@ -194,7 +211,7 @@ export function AssistantComposer({ textarea, running, dock }: {
             }}
           />
           <div className="wrap-from-end min-w-0 items-center justify-start gap-0.5">
-            <DictationButton textarea={textarea} onInsert={setDraft} />
+            <DictationButton hostedPreview={hostedPreview} textarea={textarea} onInsert={setDraft} />
             {running && (
               <Button size="sm" variant="secondary" className="mx-1" disabled={stopping} onClick={() => void stop()}>
                 <Square className="fill-current text-state-failed" />

@@ -92,6 +92,48 @@ describe('startLive', () => {
     expect(stream).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['opening first', 'cancel first', 'accepted', 'closed', 'switch'])('orders hosted controls with %s', async (order) => {
+    let open = () => {}
+    let cancel = () => {}
+    let current = true
+    const take = vi.fn(() => new Float32Array(16000))
+    const onText = vi.fn()
+    const onFail = vi.fn()
+    stream.mockImplementation(async (params) => {
+      if (!params.cancel) {
+        await new Promise<void>((resolve) => { open = resolve })
+        if (order === 'closed') throw new Error()
+      } else {
+        if (stream.mock.calls.length === 2) await new Promise<void>((resolve) => { cancel = resolve })
+        if (order !== 'accepted') throw new Error()
+      }
+      return said(params)
+    })
+    const live = startLive({
+      provider: 'deepgram', terms_version: 2, expected_server_id: 'one', expected_member_id: 'alice',
+      take, onText, onFail, canCancel: () => current,
+    })
+    live.cancel()
+    live.cancel()
+    const packet = { ...stream.mock.calls[0][0], seq: 1, cancel: true }
+    expect(stream.mock.calls.slice(1)).toEqual([[packet]])
+    const first = order === 'opening first' ? open : cancel
+    first()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stream).toHaveBeenCalledTimes(2)
+    current = order !== 'switch'
+    if (first === open) cancel()
+    else open()
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(live.finish()).resolves.toBeNull()
+    const follow = order === 'opening first' || order === 'cancel first'
+    expect(stream.mock.calls.slice(1)).toEqual(follow ? [[packet], [packet]] : [[packet]])
+    expect(take).not.toHaveBeenCalled()
+    expect(onText).not.toHaveBeenCalled()
+    expect(onFail).not.toHaveBeenCalled()
+    expect(live.confirmed).toBe('')
+  })
+
   it.each(['reply', 'failure', 'switch'])('cancels hosted audio once during a pending %s', async (outcome) => {
     const mic = microphone()
     const onText = vi.fn()

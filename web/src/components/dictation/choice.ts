@@ -39,9 +39,13 @@ export function readChoice(identity: string | null): Choice | null {
 }
 
 export function saveChoice(identity: string, choice: Choice | null, scoped = false) {
+  writeChoice(identity, choice, scoped)
+}
+
+function writeChoice(identity: string, choice: Choice | null, scoped: boolean, version?: string) {
   const key = choiceKey(identity)
   try {
-    if (choice || scoped) localStorage.setItem(key, JSON.stringify(choice))
+    if (choice || scoped) localStorage.setItem(key, JSON.stringify(choice && version ? { ...choice, version } : choice))
     else localStorage.removeItem(key)
     page.delete(identity)
   } catch {
@@ -53,19 +57,33 @@ export function saveChoice(identity: string, choice: Choice | null, scoped = fal
         // The page choice still applies when storage is unavailable.
       }
     }
-    page.set(identity, choice)
+    // A page alone cannot establish a current destination preference.
+    if (scoped && choice?.provider === 'deepgram') page.set(identity, askAgain)
+    else page.set(identity, choice)
   }
-  window.dispatchEvent(new Event(choiceChanged))
+  notify(key)
 }
 
+function notify(key: string) {
+  window.dispatchEvent(new CustomEvent(choiceChanged, { detail: key }))
+}
+
+const withdrawalKey = (identity: string) => 'cloudfield.dictation-withdrawal.' + identity
+const localHintKey = (identity: string) => 'cloudfield.dictation-local.' + identity
+const pending = new Map<string, string>()
+
 export function watchChoice(identity: string, scope: string | null, refresh: (external: boolean) => void) {
+  const relevant = (key: string | null) => key === null || key === withdrawalKey(identity) ||
+    (!scope && key === localHintKey(identity)) || key === choiceKey(scope ?? identity)
   const storage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== choiceKey(identity) && (!scope || event.key !== choiceKey(scope))) return
+    if (!relevant(event.key)) return
     if (!event.key || event.key === choiceKey(identity)) page.delete(identity)
     if (scope && (!event.key || event.key === choiceKey(scope))) page.delete(scope)
     refresh(true)
   }
-  const changed = () => refresh(false)
+  const changed = (event: Event) => {
+    if (relevant((event as CustomEvent<string>).detail)) refresh(false)
+  }
   window.addEventListener('storage', storage)
   window.addEventListener(choiceChanged, changed)
   return () => {
@@ -88,26 +106,108 @@ function matchesIdentity(identity: string, scope: string) {
   }
 }
 
+const askAgain = { provider: 'deepgram', terms: null } as const
+
+function currentVersion(identity: string) {
+  const fallback = pending.get(identity)
+  if (fallback) return fallback
+  const version = localStorage.getItem(withdrawalKey(identity))
+  if (version !== null && !/^(local|reset):[a-f0-9]{32}$/.test(version)) throw new Error('Unknown preference version')
+  return version ?? undefined
+}
+
 export function selectedChoice(identity: string | null, scope: string | null): Choice | null {
   if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return null
-  const selected = readChoice(scope)
-  if (selected || (scope && page.has(scope))) return selected
-  // A reset belongs to one destination, even if an older preference still exists.
+  if (scope && page.has(scope)) return page.get(scope) ?? null
+  if (pending.has(identity) && !scope) return pending.get(identity)?.startsWith('local:') ? { provider: 'local' } : null
   try {
-    if (scope && localStorage.getItem(choiceKey(scope)) === 'null') return null
+    const version = currentVersion(identity)
+    const fallback = version?.startsWith('local:') ? { provider: 'local' } as const : null
+    if (scope) {
+      const raw = localStorage.getItem(choiceKey(scope))
+      if (raw === 'null') return null
+      const value = JSON.parse(raw ?? 'null')
+      if (value?.provider === 'local') return { provider: 'local' }
+      if (value?.provider === 'deepgram') {
+        if (value.version !== version && !(version === undefined && value.version === 'initial')) return version ? fallback : askAgain
+        return { provider: 'deepgram', terms: Number.isSafeInteger(value.terms) ? value.terms : null }
+      }
+    }
+    if (!scope) {
+      const last = JSON.parse(localStorage.getItem(localHintKey(identity)) ?? 'null')
+      if (last && last.version === version && typeof last.scope === 'string' &&
+        matchesIdentity(identity, last.scope) && readChoice(last.scope)?.provider === 'local') return { provider: 'local' }
+    }
+    const hint = JSON.parse(localStorage.getItem(choiceKey(identity)) ?? 'null')
+    if (hint?.provider === 'deepgram' && hint.version === version) return askAgain
+    if (version) return fallback
+    const legacy = readChoice(identity)
+    return legacy?.provider === 'deepgram' ? askAgain : legacy
   } catch {
-    // A page-only preference can still be available.
+    if (pending.has(identity)) return pending.get(identity)?.startsWith('local:') ? { provider: 'local' } : null
+    return askAgain
   }
-  const legacy = readChoice(identity)
-  return legacy?.provider === 'deepgram' ? { provider: 'deepgram', terms: null } : legacy
+}
+
+// A hint can select Local while the destination is unavailable. It cannot grant hosted use.
+function rememberLocal(identity: string, scope: string | null) {
+  const key = localHintKey(identity)
+  try {
+    if (scope) localStorage.setItem(key, JSON.stringify({ scope, version: currentVersion(identity) }))
+    else localStorage.removeItem(key)
+  } catch {
+    return
+  }
+  notify(key)
+}
+
+function removeHosted(identity: string) {
+  try {
+    const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+    for (const key of keys) {
+      if (!key?.startsWith(choiceKey('')) || !matchesIdentity(identity, key.slice(choiceKey('').length))) continue
+      try {
+        if (JSON.parse(localStorage.getItem(key) ?? 'null')?.provider === 'deepgram') localStorage.removeItem(key)
+      } catch {
+        // Continue with the remaining destinations.
+      }
+    }
+  } catch {
+    // The pending withdrawal still applies on this page.
+  }
 }
 
 export function selectChoice(identity: string, scope: string | null, choice: Choice | null) {
   if (!identity || (scope !== null && !matchesIdentity(identity, scope))) return
-  if (!scope && choice?.provider === 'deepgram') return
-  // An unbound reader must ask again even when local is also available.
-  if (scope && choice?.provider === 'deepgram' && readChoice(identity)?.provider !== 'deepgram') {
-    saveChoice(identity, { provider: 'deepgram', terms: null })
+  if (!scope) {
+    if (choice?.provider === 'deepgram') return
+    const random = crypto.getRandomValues(new Uint8Array(16))
+    const version = (choice ? 'local:' : 'reset:') + Array.from(random, n => n.toString(16).padStart(2, '0')).join('')
+    try {
+      localStorage.setItem(withdrawalKey(identity), version)
+      pending.delete(identity)
+    } catch {
+      pending.set(identity, version)
+      removeHosted(identity)
+    }
+    rememberLocal(identity, null)
+    saveChoice(identity, choice)
+    notify(withdrawalKey(identity))
+    return
   }
-  saveChoice(scope ?? identity, choice, !!scope)
+  if (choice?.provider !== 'deepgram') {
+    saveChoice(scope, choice, true)
+    rememberLocal(identity, choice ? scope : null)
+    return
+  }
+  if (pending.has(identity)) return
+  let version
+  try {
+    version = currentVersion(identity)
+  } catch {
+    return
+  }
+  rememberLocal(identity, null)
+  writeChoice(identity, askAgain, false, version)
+  writeChoice(scope, choice, true, version ?? 'initial')
 }

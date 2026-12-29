@@ -54,7 +54,7 @@ type DictationProps = {
   onInsert: (next: string) => void
   /** An autosaving field can show provisional words separately from its draft. */
   onPreview?: (next: string, confirmedTask?: string) => void
-  hostedPreview?: { isCurrent: () => boolean; show: (body?: string) => void }
+  hostedPreview?: { isCurrent: () => boolean; show: (body?: string) => void; readDraft?: () => string | undefined }
   taskValue?: string
   hints?: string[]
   /** The idle mic's size, to match the tools beside it. */
@@ -238,10 +238,6 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
   }
 
   useLayoutEffect(() => {
-    if (live.current && preview.current && preview.current !== hostedPreview) interrupt(uncertain, '')
-  }, [hostedPreview])
-
-  useLayoutEffect(() => {
     const draft = pinned.current?.composedDraft
     if (draft !== undefined && draft !== taskValue) return interrupt(uncertain)
     if (taskField && live.current && taskValue !== savedTask.current) {
@@ -271,6 +267,22 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
     if (result.error !== undefined) fail(result.error, true, 'Confirmed words were kept. Check the text before sending.')
     else setStatus('Dictation inserted')
   })
+
+  // Check the result of this edit on the next commit, after the field updates.
+  useLayoutEffect(() => {
+    const shown = live.current
+    if (!shown || !preview.current || preview.current === hostedPreview) return
+    // An Assistant edit can copy the displayed text and add a suffix or prefix.
+    // Only rebase an unambiguous copy in the original field and conversation.
+    const edit = preview.current.readDraft?.()
+    if (edit && shown.box === latest.current.textarea.current && shown.box.value === edit &&
+        (edit.startsWith(shown.body) || edit.endsWith(shown.body)) &&
+        edit.indexOf(shown.body) === edit.lastIndexOf(shown.body)) {
+      preview.current.show()
+      preview.current = undefined
+      interrupt(uncertain)
+    } else interrupt(uncertain, '')
+  }, [hostedPreview])
 
   const allowed = (run: number) => {
     const state = useStore.getState()
@@ -336,6 +348,17 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
 
   const beginLive = (box: HTMLTextAreaElement, opened: Capture, target: DictationProvider) => {
     const localInfo = target === 'local' ? useStore.getState().info : null
+    const epoch = useStore.getState().connectionEpoch
+    const canCancel = () => {
+      const state = useStore.getState()
+      if (!identity || !ready || state.identityKey !== identity || state.connectionEpoch !== epoch ||
+          state.connection !== 'live' || state.streamDead || state.unreachable || state.hydrationError ||
+          state.info?.dictation_server_id !== ready.server || state.info?.member?.id !== ready.member ||
+          state.capabilities?.gateway !== ready.caps.gateway ||
+          (state.dictationReady !== null && !currentRead(state))) return false
+      const available = offers(state.info, identity, state.capabilities, ready)
+      return available.hosted && available.streams
+    }
     const sameLocal = () => {
       const state = useStore.getState()
       return identity === state.identityKey && !!state.info && localInfo?.member?.id === state.info.member?.id &&
@@ -358,6 +381,8 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
     stream.current = startLive({
       allowed: () => allowed(run) && !!pinned.current?.streaming,
       sameIdentity: target === 'deepgram' ? sameDestination : sameLocal,
+      canCancel,
+      watchCancel: (check) => useStore.subscribe(check),
       take: () => step(opened.take(target === 'deepgram' ? 'stream' : 'stream-and-keep')),
       ...(target === 'deepgram' ? { provider: target, ...acceptedTarget() } : { hints: hintsNow() }),
       onText: (words) => {
@@ -798,7 +823,7 @@ function Recorder({ hostedPreview, taskValue, textarea, onInsert, onPreview, hin
   if (!hosted && !local && pinned.current?.target !== 'local') return null
   const hint = provider === 'deepgram' ? 'Dictate with Deepgram (US)' : hosted && local && !ask ? 'Dictate on your server' : 'Dictate'
   return (
-    <span ref={mine} data-dictation className="inline-flex shrink-0">
+    <span ref={mine} data-dictation data-dictation-word={status === finishWord ? '' : undefined} className="inline-flex shrink-0">
       {phase.kind !== 'idle' && (
         // On a touch screen the 44 px box is its own room in the row, with the cross at the pill's side.
         <Button

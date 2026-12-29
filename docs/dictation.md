@@ -15,7 +15,10 @@ The text replaces your selection. Clear the selection to keep it.
 
 Your browser remembers your choice for this member and server. You can
 review or reset it in dictation options. The dashboard asks again before
-using a different hosted provider or accepting changed terms.
+using a different hosted provider or accepting changed terms. If you
+choose **Local** or reset your choice while the dashboard can’t identify
+the server, you’ll need to approve hosted dictation again for the same
+signed-in account at that address.
 
 1. On your computer, open **New session** over HTTPS or localhost.
    Look for **Dictate** in the task box. If it's missing, update the
@@ -28,10 +31,17 @@ using a different hosted provider or accepting changed terms.
 You can also hold and release the microphone beside **Send** in a session
 or the Assistant. Dictation never sends by itself. To discard a recording,
 choose **Cancel dictation** or press Escape in the box.
-Canceling can’t recall audio already processed. If hosted dictation
-stops unexpectedly, check the confirmed words in the draft. The
-dashboard drops tentative words and shows the error. Start a new
-recording or type the rest.
+Canceling can’t recall audio already processed.
+
+In a session, hosted live words stay in the active box until you stop
+or the recording is interrupted. Only the words you keep can then be
+shared, according to your draft settings. Tentative and canceled words
+stay out. If you leave the session during local dictation, the composer
+restores the original text and selection.
+
+In the task box, confirmed words are saved as you speak. An interruption
+keeps those words and drops the tentative ones. Canceling restores the
+original task. Check the text before starting another recording.
 
 ## Server requirements
 
@@ -133,14 +143,30 @@ only local transcription.
 
 For local dictation, omit `provider` or send `local`. Omit `terms_version`.
 
-For hosted dictation, check for `dictation.deepgram.versioned` in
-`server.info.features`. Before requesting microphone access, check that
-`server.info.dictation_terms_version` matches the disclosure the client
-can show (currently 2). Ask the member to accept the disclosure on first
-use and again when it changes. A matching version alone grants no consent.
+For hosted dictation, first read current gateway capabilities and fresh
+`server.info` on the same connection. A local gateway must also report
+`dictation_binding` as true. A direct gateway (`gateway=server`) needs
+matching server information and capabilities. Skip hosted dictation for
+unknown gateways, incomplete information or a missing `dictation_server_id`.
 
-Send `provider: "deepgram"` and the accepted integer `terms_version`
-on every hosted request, including stream open, chunks, final and cancel.
+Check for `dictation.deepgram.versioned` in `server.info.features` and
+integer `dictation_terms_version` 2. Before requesting microphone access,
+show the matching disclosure and get explicit acceptance for the selected
+server and member unless they already accepted that version for this pair.
+
+Send all four fields on every hosted clip, stream opening, chunk, final
+and Cancel request.
+
+- Set `provider` to `deepgram`.
+- Send the accepted `terms_version` as the integer 2.
+- Copy `server.info.dictation_server_id` exactly into `expected_server_id`.
+- Copy `member.id` exactly into `expected_member_id`.
+
+These IDs do not authorize requests. Withhold audio and text during a
+switch or incomplete refresh. Never replay hosted audio. If an early
+Cancel is refused and the same opening later succeeds, you may send
+one more Cancel with no audio.
+
 Supply a fresh `session` for a hosted clip, with the same format
 as a stream. Don’t include hints. Neither method switches providers on
 failure or sends audio to Deepgram without an explicit request.
@@ -165,6 +191,7 @@ failure or sends audio to Deepgram without an explicit request.
 
 | Error or prefix | Recovery |
 | --- | --- |
+| `Check the selected server and account before dictating.` | Reload the dashboard and check the server and account. Choose hosted dictation again if asked. |
 | `Microphone: NotAllowedError` | Allow microphone access on HTTPS or localhost. |
 | `dictation is not installed` | Install it in the service's data directory. |
 | `size mismatch` or `checksum mismatch for` | Check the download against the table above. Keep verification enabled. Retry when the archive and installer match. |

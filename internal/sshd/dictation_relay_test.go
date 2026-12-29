@@ -234,20 +234,29 @@ func TestDictationRelay(t *testing.T) {
 			t.Fatalf("%s: %s", method, msg)
 		}
 	}
+	checkSelection := func(method string, params any) {
+		t.Helper()
+		if got := refused(client, method, params, protocol.CodeDenied); got != "Check the selected server and account before dictating." {
+			t.Fatalf("%s selection refusal: %q", method, got)
+		}
+		if got := refused(keyClient, method, params, protocol.CodeDenied); got != "Deepgram dictation requires a current GitHub sign-in and approved membership" {
+			t.Fatalf("%s sign-in refusal: %q", method, got)
+		}
+	}
 	for _, target := range []struct{ server, member string }{
 		{"", ""}, {"", selectedMember}, {selectedServer, ""},
 		{"different", selectedMember}, {selectedServer, "different"},
 	} {
-		refused(client, clip, protocol.DictationTranscribeParams{
+		checkSelection(clip, protocol.DictationTranscribeParams{
 			Provider: "deepgram", TermsVersion: 2, Session: "test-001", AudioBase64: wav,
 			ExpectedServerID: target.server, ExpectedMemberID: target.member,
-		}, protocol.CodeDenied)
+		})
 		for _, action := range []protocol.DictationStreamParams{
 			{}, {Seq: 1, AudioBase64: pcm}, {Seq: 2, Final: true}, {Seq: 2, Cancel: true},
 		} {
 			action.Provider, action.TermsVersion, action.Session = "deepgram", 2, "test-001"
 			action.ExpectedServerID, action.ExpectedMemberID = target.server, target.member
-			refused(client, stream, action, protocol.CodeDenied)
+			checkSelection(stream, action)
 		}
 	}
 	for _, version := range []any{nil, 0, 1, 3, "2", true, 2.5} {

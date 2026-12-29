@@ -70,10 +70,14 @@ func (s *Server) dictationAccount(ctx context.Context, member domain.MemberID, p
 	if termsVersion != protocol.DictationTermsVersion {
 		return nil, invalidParams("unsupported terms_version")
 	}
-	if !matchesDictationChoice(s.dictationServerID(), member, expectedServer, expectedMember) {
-		return nil, dictationDenied()
+	account, perr := s.dictationRelayAccount(ctx, member)
+	if perr != nil {
+		return nil, perr
 	}
-	return s.dictationRelayAccount(ctx, member)
+	if !matchesDictationChoice(s.dictationServerID(), member, expectedServer, expectedMember) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "Check the selected server and account before dictating."}
+	}
+	return account, nil
 }
 
 func dictationDenied() *protocol.Error {

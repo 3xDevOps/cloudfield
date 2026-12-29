@@ -15,7 +15,8 @@
     "dictation_terms_version": 2,
     "dictation_server_id": "abcdefghijklmnopqrstuvwxyz",
     "member": {
-      "id": "fixture-member"
+      "id": "fixture-member",
+      "role": "viewer"
     }
   },
   "clip": {

@@ -902,6 +902,25 @@ div.xterm .xterm-viewport {
   }
 }
 
+/* Give the Launch prompt a line of its own without replacing its live region. */
+@container composer (width < 30em) {
+  [data-slot='launch-box'] [data-slot='composer-tools']:has(> [data-dictation-word]) {
+    flex-wrap: wrap;
+  }
+
+  [data-slot='launch-box'] [data-dictation-word] {
+    display: contents;
+  }
+
+  [data-slot='launch-box'] [data-dictation-word] > [role='status'] {
+    order: -1;
+    flex-basis: 100%;
+    max-width: none;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* Radix sets popper placement inline on the wrapper. */
 [data-radix-popper-content-wrapper]:has(> [data-slot='menu-content'][data-sheet]) {
   inset: auto 0 0 0 !important;

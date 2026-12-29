@@ -5741,13 +5741,19 @@ the features in `server.info` and the methods the gateway forwards.
   `dictation.deepgram`, it must list `dictation.local` for the local option
   to appear. Local [live text](#live-text) also needs `dictation.live` and
   `dictation.stream`.
-- Hosted dictation requires a current member, `dictation.deepgram.versioned`
+- Hosted dictation requires fresh `server.info` and matching capabilities
+  on the current connection. Require `gateway=server` or a local gateway
+  with `dictation_binding` true. Withhold audio and text during switches
+  and incomplete refreshes. Require a nonempty `dictation_server_id`,
+  a current member, `dictation.deepgram.versioned`
   and either `dictation.stream` or `dictation.transcribe`. The numeric
   `dictation_terms_version` in `server.info` must match the disclosure
   shipped with the dashboard (currently 2). The button prefers streaming
-  when the gateway supports it. It sends the accepted `terms_version` on
+  when the gateway supports it. It sends the selected `provider`,
+  `expected_server_id` from `server.info.dictation_server_id`,
+  `expected_member_id` from `member.id` and the accepted integer `terms_version` on
   each hosted clip, stream opening, chunk, final and cancellation. Local
-  requests omit this field.
+  requests omit the expected IDs and terms version.
 
 `choice.ts` stores a preference per member and server in this browser.
 With no saved choice, the button uses local dictation when available.
@@ -5757,10 +5763,14 @@ saved disclosure version with `hostedTerms` and asks again on a mismatch.
 cleared. Saving a preference from **Dictation options** leaves the mic off.
 On a hosted-only server, **Close** leaves the choice cleared after a reset.
 
+Choosing Local or resetting while the server is unidentified requires
+fresh hosted consent for the same signed-in identity at that address.
+
 Both task fields use `useTaskPreview` with `taskValue` and `onPreview`.
 They display the full live transcript and save only confirmed words in
 the original selection. Until the first confirmation the draft stays
-unchanged. Closing or reloading keeps the confirmed text. Explicitly
+unchanged. Interruption, closing or reloading keeps confirmed words
+and drops tentative ones. Explicitly
 canceling the recording restores the original selection and task.
 
 The button and the composer around it share state through `state.ts`, keyed by
@@ -5855,9 +5865,14 @@ Hosted dictation stops when it can no longer identify that range.
 
 Stop sends the remaining samples with `final` and shows "Finishing…".
 The confirmed text replaces the live words. Escape cancels the recording.
-On an interruption the composer keeps confirmed words where it can still
-identify the live range. Hosted dictation sends Cancel immediately and
-ignores late replies. Local dictation waits for the outstanding stream
+In the Assistant and sessions, hosted previews stay in the active field.
+Only retained text enters the draft after Stop or interruption. Keep
+confirmed words only where the live range is still identifiable. Never
+share tentative or canceled words. Leaving a local recording restores
+the composer’s original text and selection. Hosted dictation sends Cancel
+immediately and ignores late text. If Cancel was refused before the same opening succeeded,
+send at most one further empty Cancel. Never replay hosted audio.
+Local dictation waits for the outstanding stream
 request to settle before sending Cancel. In both cases the dashboard
 checks that its member and server identity still match the recording.
 

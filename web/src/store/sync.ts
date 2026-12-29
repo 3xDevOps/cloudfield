@@ -4,7 +4,7 @@ import { api, ApiError, type Api, type ApiErrorData, type TypingSignalParams } f
 import { edgeHost, errorSentence, message } from '@/lib/format'
 import { watchForwards } from '@/lib/ports'
 import { watchPush } from '@/lib/push'
-import { backoff, connectEvents, onWake } from '@/lib/stream'
+import { backoff, connectEvents, onWake, type ConnectionState } from '@/lib/stream'
 import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
 import { redirectRoute } from '@/lib/url-state'
 import { clearLaunchDraft } from '@/components/launch/draft'
@@ -277,11 +277,12 @@ function mergeInfo(before: ServerInfo | null, current: ServerInfo | null, incomi
   return info
 }
 
-function beginDictationRead(store: RootStore) {
+function beginDictationRead(store: RootStore, connection?: ConnectionState) {
   dictationReads.get(store)?.cancel?.()
   const read: { cancel?: () => void } = {}
   dictationReads.set(store, read)
-  store.setState({ dictationReady: null })
+  // Subscribers need the new connection state when deciding whether to cancel a recording.
+  store.setState(connection ? { dictationReady: null, connection } : { dictationReady: null })
   const epoch = store.getState().connectionEpoch
   return () => dictationReads.get(store) === read && store.getState().connectionEpoch === epoch
 }
@@ -1316,9 +1317,8 @@ export function connect(store: RootStore, client: Api = api): () => void {
       },
       onState: (state) => {
         if (signal.aborted) return
-        beginDictationRead(store)
         refreshAfterLoad = state === 'live' && hydrating
-        store.getState().setConnection(state)
+        beginDictationRead(store, state)
         if (
           state === 'offline' &&
           !store.getState().hydrated &&

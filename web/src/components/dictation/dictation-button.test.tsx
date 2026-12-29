@@ -413,6 +413,42 @@ describe('hosted dictation', () => {
     expect(screen.getByTestId('saved').textContent).toBe('fix the bug')
   })
 
+  it.each(['refresh', 'disconnect', 'epoch', 'member', 'server', 'identity', 'revoked', 'reconnect'])(
+    'checks the hosted destination during %s', async (change) => {
+      let open = () => {}
+      stream.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => { open = resolve })
+        return { committed: 'late', tentative: 'words' }
+      })
+      if (change === 'reconnect') stream.mockRejectedValueOnce(new Error())
+      const box = mount()
+      fireEvent.click(mic())
+      start()
+      await waitFor(() => expect(stream).toHaveBeenCalledTimes(1))
+      const before = useStore.getState()
+      expect(box.value).toContain('Listening…')
+      expect(before.assistantDraft).toBe('fix the bug')
+      act(() => {
+        useStore.setState({
+          dictationReady: null,
+          ...(change === 'disconnect' && { connection: 'offline' as const }),
+          ...(change === 'epoch' && { connectionEpoch: before.connectionEpoch + 1 }),
+          ...(change === 'member' && { info: { ...hostedInfo, member: { ...alice, id: 'another' } } }),
+          ...(change === 'server' && { info: { ...hostedInfo, dictation_server_id: 'two' } }),
+          ...(change === 'identity' && { identityKey: null }),
+          ...(change === 'revoked' && { unreachable: 'device-revoked' as const }),
+        })
+        if (change === 'reconnect') useStore.setState({ connection: 'offline' })
+        useStore.setState(before)
+      })
+      await act(async () => { open() })
+      const packet = { ...stream.mock.calls[0][0], seq: 1, cancel: true }
+      expect(stream.mock.calls.slice(1)).toEqual(change === 'refresh' || change === 'reconnect' ? [[packet]] : [])
+      expect(box.value).toBe('fix the bug')
+      expect(track.stop).toHaveBeenCalled()
+    },
+  )
+
   it.each(['track', 'reset', 'method', 'refresh', 'composition', 'version'])('keeps only confirmed words on interruption by %s', async (cause) => {
     stream.mockResolvedValue({ committed: 'small', tentative: 'red' })
     const box = mount()
@@ -422,6 +458,7 @@ describe('hosted dictation', () => {
     await waitFor(() => expect(stream).toHaveBeenCalled())
     act(() => worklet?.port.onmessage?.({ data: new Float32Array(hardwareRate) }))
     await waitFor(() => expect(box.value).toBe('fix small red bug'), { timeout: 2500 })
+    expect(useStore.getState().assistantDraft).toBe('fix the bug')
     act(() => {
       if (cause === 'refresh') useStore.setState({ staleSince: 0 })
       if (cause === 'version') useStore.setState({ info: { ...hostedInfo, dictation_terms_version: 3 } })
@@ -552,7 +589,7 @@ describe('hosted dictation', () => {
     expect(stream.mock.calls[0][0].provider).toBeUndefined()
   })
 
-  it.each(['recording', 'finishing', 'replacement'])('respects the current selection and draft during %s', async (phase) => {
+  it.each(['recording', 'prefix', 'finishing', 'replacement', 'reset'])('respects the current selection and draft during %s', async (phase) => {
     stream.mockImplementation(async ({ seq, cancel }) => {
       if (seq > 1 && !cancel) throw new Error('Stream ended')
       return seq === 1 ? { committed: 'small', tentative: 'red' } : { committed: '', tentative: '' }
@@ -565,16 +602,29 @@ describe('hosted dictation', () => {
     const speak = () => act(() => worklet?.port.onmessage?.({ data: new Float32Array(hardwareRate).fill(0.25) }))
     speak()
     await waitFor(() => expect(box.value).toBe('fix small red bug'), { timeout: 2500 })
-    if (phase === 'replacement') act(() => useStore.getState().setAssistantDraft('another draft'))
-    if (phase !== 'recording') await stop()
+    expect(useStore.getState().assistantDraft).toBe('fix the bug')
+    if (phase === 'finishing') await stop()
     else {
-      act(() => useStore.getState().setAssistantDraft(box.value + '!'))
-      speak()
+      act(() => {
+        if (phase === 'reset') useStore.setState((s) => ({ assistantGeneration: s.assistantGeneration + 1 }))
+        else if (phase === 'replacement') useStore.getState().setAssistantDraft('another draft')
+        else useStore.getState().setAssistantDraft(phase === 'prefix' ? 'now ' + box.value : box.value + '!')
+      })
+      expect(track.stop).toHaveBeenCalled()
+      expect(stream.mock.calls.filter(([packet]) => packet.cancel)).toHaveLength(1)
     }
-    expect((await screen.findByRole('alert', {}, { timeout: 2500 })).textContent).toBe(phase === 'replacement' ? 'Stream ended' : 'Stream endedConfirmed words were kept. Check the text before sending.')
+    const reason = phase === 'finishing' ? 'Stream ended' : 'Check the draft. Words may be missing or unconfirmed.'
+    const kept = phase === 'replacement' || phase === 'reset' ? '' : 'Confirmed words were kept. Check the text before sending.'
+    expect((await screen.findByRole('alert', {}, { timeout: 2500 })).textContent).toBe(reason + kept)
     if (phase === 'replacement') expect(box.value).toBe('another draft')
-    else await waitFor(() => expect([box.value, box.selectionStart, box.selectionEnd]).toEqual([phase === 'finishing' ? 'fix small bug' : 'fix small bug!', 9, 9]))
-    expect(stream.mock.calls.filter(([params]) => !params.cancel)).toHaveLength(3)
+    else if (phase === 'reset') expect(box.value).toBe('fix the bug')
+    else {
+      const text = phase === 'finishing' ? 'fix small bug' : phase === 'prefix' ? 'now fix small bug' : 'fix small bug!'
+      const caret = phase === 'prefix' ? 13 : 9
+      await waitFor(() => expect([box.value, box.selectionStart, box.selectionEnd]).toEqual([text, caret, caret]))
+    }
+    expect(useStore.getState().assistantDraft).toBe(box.value)
+    expect(stream.mock.calls.filter(([params]) => !params.cancel)).toHaveLength(phase === 'finishing' ? 3 : 2)
     expect(api.dictationTranscribe).not.toHaveBeenCalled()
     expect(api.assistantPrompt).not.toHaveBeenCalled()
   })
@@ -891,7 +941,10 @@ describe('DictationButton with live text', () => {
     fireEvent.input(box, { target: { value: 'fix 新 bug' }, isComposing: true })
     expect(screen.queryByText(finishWord)).toBeNull()
     await act(async () => finish({ text: 'hello' }))
-    expect(screen.getByText(finishWord).classList.contains('sr-only')).toBe(false)
+    const prompt = screen.getByText(finishWord)
+    expect(prompt.classList.contains('sr-only')).toBe(false)
+    expect(prompt.getAttribute('role')).toBe('status')
+    expect(prompt.parentElement?.hasAttribute('data-dictation-word')).toBe(true)
     expect(box.value).toBe('fix 新 bug')
     expect(screen.getByTestId('saved').textContent).toBe(box.value)
     if (when === 'replacement') {
