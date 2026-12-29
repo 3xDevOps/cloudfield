@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -45,45 +46,45 @@ func (g guardedRuns) LaunchWithOptions(ctx context.Context, workspace domain.Wor
 	if member != account || opts.RequestedAccount != "" && opts.RequestedAccount != member || len(opts.Fallback.Order) != 0 {
 		return nil, errors.New("templates: only the launcher's own login is available")
 	}
-	if err := sshd.ApplyLaunchPrompts(ctx, g.ssh.Store, member, &opts); err != nil {
-		return nil, err
-	}
 	logins, err := g.ssh.Store.ListAgentLogins(ctx, account, harness)
 	if err != nil {
 		return nil, err
 	}
-	check := func(login domain.LoginID) error {
-		asked := fallback.ModelLaunch{Model: opts.Model, Payer: func() (string, error) {
-			return g.ssh.Runs.LoginPayer(ctx, workspace, member, harness, mode)
-		}}
-		return asked.Check(ctx, g.ssh.Services.Usage, member, domain.Account{Member: member, Login: login}, harness)
+	startLogin := func() (domain.LoginID, error) {
+		return g.ssh.Runs.StartLogin(ctx, workspace, member, account, harness, mode, opts.Permission)
 	}
-	if len(logins) == 0 {
-		if err = check(""); err != nil {
+	var login domain.LoginID
+	if len(logins) != 0 {
+		if login, err = startLogin(); err != nil {
 			return nil, err
 		}
-		return runs.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
 	}
-	login, err := g.ssh.Runs.StartLogin(ctx, workspace, member, account, harness, mode, opts.Permission)
-	if err != nil {
+	asked := fallback.ModelLaunch{Model: opts.Model, Payer: func() (string, error) {
+		return g.ssh.Runs.LoginPayer(ctx, workspace, member, harness, mode)
+	}}
+	if err = asked.Check(ctx, g.ssh.Services.Usage, member, domain.Account{Member: member, Login: login}, harness); err != nil {
 		return nil, err
 	}
-	if err = check(login); err != nil {
-		return nil, err
+	// Usage can take time. Read the current prompt choice and recheck any
+	// selected login under the admission lock, held until the row is stored.
+	if err = g.ssh.AuthorizationMu.LockContext(ctx); err != nil {
+		return nil, fmt.Errorf("templates: waiting for launch admission: %w", err)
 	}
-	// Hold the admission mutex until the row is stored so the selected
-	// login cannot be removed between the check and launch.
-	g.ssh.AuthorizationMu.Lock()
 	unlock := sync.OnceFunc(g.ssh.AuthorizationMu.Unlock)
 	defer unlock()
-	again, err := g.ssh.Runs.StartLogin(ctx, workspace, member, account, harness, mode, opts.Permission)
-	if err != nil {
+	if len(logins) != 0 {
+		again, loginErr := startLogin()
+		if loginErr != nil {
+			return nil, loginErr
+		}
+		if again != login {
+			return nil, errors.New("templates: the selected login changed; launch again")
+		}
+		opts.AccountLogin = login
+	}
+	if err := sshd.ApplyLaunchPrompts(ctx, g.ssh.Store, member, &opts); err != nil {
 		return nil, err
 	}
-	if again != login {
-		return nil, errors.New("templates: the selected login changed; launch again")
-	}
-	opts.AccountLogin = login
 	admitted := opts.Admitted
 	opts.Admitted = func() {
 		unlock()

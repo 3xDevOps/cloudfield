@@ -477,8 +477,15 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		if attempt != nil {
 			requested = time.Unix(0, attempt.promptsRequestedAt)
 		}
-		if err := s.cfg.Store.SetLaunchPrompts(ctx, member, prompts, requested); err != nil {
-			return nil, rpcError(fmt.Errorf("run.launch: session %s started but its permission prompts were not saved for future launches: %w", run.ID, err))
+		// This launch released admission before provisioning. A new pick
+		// must not land between another launch's prompt read and its row.
+		saveErr := s.authorizationMu.LockContext(ctx)
+		if saveErr == nil {
+			saveErr = s.cfg.Store.SetLaunchPrompts(ctx, member, prompts, requested)
+			s.authorizationMu.Unlock()
+		}
+		if saveErr != nil {
+			return nil, rpcError(fmt.Errorf("run.launch: session %s started but its permission prompts were not saved for future launches: %w", run.ID, saveErr))
 		}
 	}
 	res := protocol.RunLaunchResult{Run: s.runSnapshot(ctx, member, run), Replayed: replayed}

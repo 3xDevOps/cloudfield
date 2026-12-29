@@ -125,8 +125,23 @@ func TestRememberLaunchPrompts(t *testing.T) {
 	}
 }
 
+type launchPromptStore struct {
+	store.Store
+	srv *Server
+	t   *testing.T
+}
+
+func (s launchPromptStore) SetLaunchPrompts(ctx context.Context, member domain.MemberID, choice domain.PermissionPrompts, requested time.Time) error {
+	if s.srv.authorizationMu.TryLock() {
+		s.srv.authorizationMu.Unlock()
+		s.t.Error("saved launch choice outside admission")
+	}
+	return s.Store.SetLaunchPrompts(ctx, member, choice, requested)
+}
+
 func TestRememberLaunchPromptsOnlyWhenStarted(t *testing.T) {
 	e := newWaitEnv(t)
+	e.srv.cfg.Store = launchPromptStore{Store: e.srv.cfg.Store, srv: e.srv, t: t}
 	ctx := t.Context()
 	pick := protocol.RunLaunchParams{Task: "test", Client: protocol.ClientDashboard, RememberPermissionPrompts: true, PermissionPrompts: "allow"}
 	if _, perr := e.launch(e.member.ID, pick); perr == nil {
@@ -157,8 +172,11 @@ func TestRememberLaunchPromptsOnlyWhenStarted(t *testing.T) {
 		State: "ask", Was: "allow", Client: protocol.ClientDashboard}); perr != nil {
 		t.Fatal(perr)
 	}
+	if replay, replayErr := e.launch(e.member.ID, pick); replayErr != nil || !replay.Replayed || replay.Run.ID != first.Waiting.ID {
+		t.Fatalf("replayed queued launch = %+v, %v", replay, replayErr)
+	}
 	if got, err := e.db.LaunchPrompts(ctx, e.member.ID); err != nil || got != "" {
-		t.Fatalf("Settings left a launch override = %q, %v", got, err)
+		t.Fatalf("launch override after Settings and replay = %q, %v", got, err)
 	}
 }
 
