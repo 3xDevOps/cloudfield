@@ -246,18 +246,15 @@ Many sessions share the same CI runners.
 - Mark the pull request ready (`gh pr ready <n>`) only when it is done;
   then the merge gate applies.
 - The merge gate, with no review bot to wait for:
-  - An adversarial review by an Opus reviewer with a fresh context that
-    did not write the change (a subagent is enough; give it the pull
-    request, not the author's reasoning). Fix each real finding in this
+  - Get an adversarial review from a fresh-context reviewer who did not
+    write the change. A subagent is enough; give it the pull request,
+    not the author's reasoning. Fix each real finding in this
     pull request, not in a new one, and answer the rest with a reason in
     the pull request description.
-  - A second fresh reviewer from another model family, such as an `omp` or
-    `codex` subsession on an OpenAI model
-    ([docs/teams.md](docs/teams.md#subsessions)), joins round 1 only for a
-    change to concurrency, authorization, stored data, or message or wake
-    delivery, or a diff over about 400 lines. Where no such agent is
-    available, a second fresh Opus reviewer takes its place. Every other
-    pull request has one reviewer.
+  - A second independent reviewer with a fresh context joins round 1
+    for changes to concurrency, authorization, stored data, message or
+    wake delivery, or a diff over about 400 lines. Use a different model
+    family when available. Every other pull request has one reviewer.
   - A finding is real only when it has all three: a failing scenario traced
     in the code or text the pull request changes (the inputs, then the
     wrong outcome); it is inside the pull request's stated goal, or is a
@@ -284,7 +281,7 @@ Many sessions share the same CI runners.
   Then `gh pr merge <n> --squash` puts it in the merge queue, which runs
   the jobs above on the merge result before `main` moves. Never pass
   `--admin`.
-- A UI change also gets one design review: a fresh-context Opus reviewer
+- A UI change also gets one design review: a fresh-context reviewer
   (a subagent is enough) reviews dark-mode screenshots at the affected
   widths as a senior product designer would. Apply or rebut each point,
   then re-shoot the screenshots for the description.
