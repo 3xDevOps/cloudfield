@@ -285,7 +285,7 @@ describe('hosted dictation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save choice' }))
     await waitFor(() => expect(document.activeElement).toBe(options()))
     fireEvent.click(options())
-    fireEvent.click(screen.getByRole('button', { name: 'Reset choice' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset now' }))
     expect(document.activeElement).toBe(screen.getByText('No saved choice'))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     window.dispatchEvent(new StorageEvent('storage', { key: 'cloudfield.ui' }))
