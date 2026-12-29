@@ -2,6 +2,8 @@ package teamlimit
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -107,5 +109,84 @@ func TestSplitBaseline(t *testing.T) {
 	}
 	if _, err := NewSplitPlan(Limits{8000, math.MaxInt64}, Allocation{1, [2]Limits{{500, math.MaxInt64}, {500, 1}}}); err == nil {
 		t.Fatal("memory overflow")
+	}
+}
+
+func TestSplitRestart(t *testing.T) {
+	dir := t.TempDir()
+	j := SplitJournal{filepath.Join(dir, "pair"), "taaaaaaaaaaaa", [2]string{"a", "b"}, Limits{8000, 100}}
+	other := j
+	other.Team = "tbbbbbbbbbbbb"
+	other.Path = filepath.Join(dir, "other")
+	base := Allocation{7, [2]Limits{{500, 90}, {7500, 10}}}
+	for _, journal := range []SplitJournal{j, other} {
+		if err := journal.Start(base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reports := func(a Allocation) [2]SplitReading {
+		return [2]SplitReading{{j.Team, "a", a.Revision, a.Parts[0]}, {j.Team, "b", a.Revision, a.Parts[1]}}
+	}
+	demand := [2]Demand{{Limits{500, 10}, Limits{8000, 10}}, {Limits{500, 10}, Limits{500, 90}}}
+	low, err := j.Advance(reports(base), demand)
+	if err != nil || low.Revision != 8 {
+		t.Fatal(low, err)
+	}
+	restart := SplitJournal{j.Path, j.Team, j.Workers, j.Total}
+	if err := restart.Start(base); err == nil {
+		t.Fatal("replaced pending allocation")
+	}
+	pair := reports(low)
+	revised := pair
+	revised[0].Effective.MemoryBytes++
+	foreign := pair
+	foreign[1].Team = other.Team
+	for _, bad := range [][2]SplitReading{reports(base), {pair[0], {}}, {pair[0], pair[0]}, {pair[0], reports(base)[1]}, revised, foreign} {
+		if _, err := restart.Advance(bad, demand); err == nil {
+			t.Fatal(bad)
+		}
+		if got, err := restart.Pending(); err != nil || got != low {
+			t.Fatal(got, err)
+		}
+	}
+	high, err := restart.Advance(pair, demand)
+	if err != nil || high != (Allocation{9, [2]Limits{{7500, 10}, {500, 90}}}) {
+		t.Fatal(high, err)
+	}
+	if _, err := j.Advance(pair, demand); err == nil {
+		t.Fatal("duplicate release")
+	}
+	if got, err := j.Pending(); err != nil || got != high {
+		t.Fatal(got, err)
+	}
+	if got, err := other.Pending(); err != nil || got != base {
+		t.Fatal(got, err)
+	}
+}
+
+func TestSplitJournalV1(t *testing.T) {
+	j := SplitJournal{filepath.Join(t.TempDir(), "pair"), "taaaaaaaaaaaa", [2]string{"a", "b"}, Limits{8000, 100}}
+	const fixture = `{"Version":1,"Team":"taaaaaaaaaaaa","Workers":["a","b"],"Total":{"CPUMilliCores":8000,"MemoryBytes":100},"Pending":{"Revision":7,"Parts":[{"CPUMilliCores":500,"MemoryBytes":90},{"CPUMilliCores":7500,"MemoryBytes":10}]}}`
+	if _, err := j.Pending(); err == nil {
+		t.Fatal("missing journal")
+	}
+	for _, data := range []string{fixture[:60], fixture} {
+		if err := os.WriteFile(j.Path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := j.Pending()
+		if data != fixture {
+			if err == nil {
+				t.Fatal("accepted truncated record")
+			}
+			continue
+		}
+		if err != nil || got.Revision != 7 {
+			t.Fatal(got, err)
+		}
+	}
+	j.Total.MemoryBytes++
+	if _, err := j.Pending(); err == nil {
+		t.Fatal("changed policy")
 	}
 }

@@ -163,8 +163,14 @@ dispatch. Both workers must confirm that revision and the effective limits,
 even when one part stays unchanged. Reject older writes and conflicting
 writes at the same revision. Retry lost replies with the same allocation.
 If authority, membership or recovery state is uncertain, stop transfers
-until the old grants are fenced. The planner supplies no transport,
-persistence or worker enforcement.
+until the old grants are fenced.
+
+Use `SplitJournal.Start` once on a new path in an existing durable directory.
+After restart, call `Pending` to retry the saved pair. Pass both effective
+readings in worker order to `Advance` before dispatching its result. Stop on
+a storage error or suspected rollback. Never recreate a missing journal
+from partial readings. The planner supplies no transport
+or worker enforcement.
 
 For a later two-host test with enforcement enabled in a test harness,
 use synthetic teams and disable the Assistant. Give one team eight cores
