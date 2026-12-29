@@ -272,6 +272,11 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if !prompts.Valid() {
 		return nil, invalidParams(fmt.Sprintf("permission_prompts must be %q, %q or empty", domain.PermissionPromptsAsk, domain.PermissionPromptsAllow))
 	}
+	if expected := p.ExpectedPermissionPrompts; expected != "" {
+		if prompts != "" || expected != "auto" && !domain.PermissionPrompts(expected).Valid() {
+			return nil, invalidParams(`expected_permission_prompts must be "ask", "allow" or "auto" and requires omitting permission_prompts`)
+		}
+	}
 	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok && (prompts != "" || p.RememberPermissionPrompts) {
 		note.always = true
 	}
@@ -429,7 +434,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 			attempt.refused = refused
 		}
 		if launchErr != nil && wait && attempt == nil && scheduler.IsCapacityRefusal(refused) {
-			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, granted, refused, selected)
+			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, granted, refused, selected, requested)
 			if waitErr != nil {
 				return nil, waitErr
 			}
@@ -470,9 +475,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	}
 	if p.RememberPermissionPrompts && !replayed {
 		if attempt != nil {
-			requested = attempt.intent.CreatedAt
+			requested = time.Unix(0, attempt.promptsRequestedAt)
 		}
-		if err = s.cfg.Store.SetLaunchPrompts(ctx, member, prompts, requested); err != nil {
+		if err := s.cfg.Store.SetLaunchPrompts(ctx, member, prompts, requested); err != nil {
 			return nil, rpcError(fmt.Errorf("run.launch: session %s started but its permission prompts were not saved for future launches: %w", run.ID, err))
 		}
 	}
@@ -587,6 +592,22 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	if !p.RememberPermissionPrompts && opts.PermissionPrompts == "" {
 		if err = ApplyLaunchPrompts(ctx, s.cfg.Store, member, &opts); err != nil {
 			return nil, rpcError(err)
+		}
+	}
+	if p.ExpectedPermissionPrompts != "" {
+		current := string(opts.PermissionPrompts)
+		if current == "" {
+			setting, readErr := s.cfg.Store.MemberAutoAllow(ctx, member)
+			if readErr != nil {
+				return nil, rpcError(readErr)
+			}
+			current = "auto"
+			if setting.SetBy != "" {
+				current = permissionPromptsState(setting)
+			}
+		}
+		if current != p.ExpectedPermissionPrompts {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "run.launch: permission prompts changed. Review the choice in New session and launch again.", Data: json.RawMessage(`{"reason":"permission_prompts_changed"}`)}
 		}
 	}
 	if attempt != nil {

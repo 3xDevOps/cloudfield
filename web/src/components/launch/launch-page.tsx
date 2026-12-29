@@ -99,7 +99,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const pickedExtras = extras.filter((id) => extraOptions.some((item) => item.id === id))
   const extraRepos = reposOffered && pickedExtras.length ? { extra_workspace_ids: pickedExtras } : {}
   const [savedAttempt, setSavedAttempt] = useState(0)
-  const savedRead = useLaunchDefaultsRead(api, savedAttempt)
+  const savedRead = useLaunchDefaultsRead(api, savedAttempt, open)
   const saved = savedRead.result
   const savesDefaults = cap.hasMethod('launch.defaults.set')
   // local: preset while the saved choices could not be read, so a later
@@ -264,6 +264,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const promptsChoice = promptSelection && (
     <PermissionPromptsControl selection={promptSelection} onChange={setPrompts} disabled={launching} />
   )
+  const promptsNote = remembersPrompts && promptSelection && (prompts !== undefined || savedPrompts) && (
+    prompts === null ? 'Launch clears your saved choice. Future sessions use the default.' : <>
+      {prompts === undefined ? 'Saved from an earlier launch.' : <>Launch saves <strong className="font-medium text-text">{promptSelection.label}</strong> for your future sessions on this server.</>}{' '}
+      {promptSelection.selected === 'ask' ? 'Eligible tool requests wait in Needs you.' : 'Cloudfield allows eligible tool requests without asking you.'}
+    </>
+  )
   useWarmBase(open && cap.hasMethod('workspace.mirror.warm') ? workspaceID : '', task)
   const dictating = useDictating()
   useEffect(() => {
@@ -426,6 +432,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       ...(permissionOffered ? { permission } : {}),
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(promptsOffered && remembersPrompts && prompts !== undefined ? { remember_permission_prompts: true, client: 'dashboard' as const } : {}),
+      ...(promptSelection && remembersPrompts && !prompts ? { expected_permission_prompts: promptSelection.selected ?? 'auto' } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
       ...(start && ('number' in start ? { pull_request: start.number, pull_request_repository: start.repository } : {
         from_branch: start.name,
@@ -507,6 +514,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       if (!shown.current || ended.current) toast.error(`Launch failed: ${message(err)}`)
       setLaunching(false)
       setError(message(err))
+      if (err instanceof ApiError && err.data?.reason === 'permission_prompts_changed') setSavedAttempt((n) => n + 1)
       setSetup(setupOutput(err))
       const refusedName = err instanceof ApiError && err.data?.reason === 'invalid_branch_name'
       setBranchRefused(refusedName)
@@ -774,17 +782,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                 }}
                 guardrails={{
                   sandbox: permissionChoice, sandboxTone: permissionTone(permission), prompts: promptsChoice, promptsTone: promptSelection ? promptTone(promptSelection) : 'plain',
-                  subsessions: childRunsChoice, limits: limitsChoice,
+                  promptsNote, subsessions: childRunsChoice, limits: limitsChoice,
                   agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
                 }}
                 choices={[JSON.stringify([workspaceID, selectedStart, extras, machine]), JSON.stringify([harness, model, effort, mode, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
                 onKeyDownCapture={optionKeyDown}
               >
-                {remembersPrompts && promptSelection && prompts !== undefined && (
-                  <p role="status" className="px-3 pb-2 text-ui-sm text-muted">
-                    Launch saves <strong className="font-medium text-text">{promptSelection.label}</strong> for your future sessions on this server.
-                  </p>
-                )}
                 <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
               </LaunchStations>
             </div>

@@ -1,8 +1,10 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,13 +65,16 @@ func TestRememberLaunchPrompts(t *testing.T) {
 		if opts.PermissionPrompts != want || (in.PermissionPrompts == "" && want != "" && opts.PermissionPromptsClient != domain.AutoAllowClientDashboard) {
 			t.Fatalf("launch prompts = %q from %q, want %q", opts.PermissionPrompts, opts.PermissionPromptsClient, want)
 		}
+		if want == "" && !in.RememberPermissionPrompts && opts.PermissionPromptsClient != "" {
+			t.Fatalf("following member setting with a launch client %q", opts.PermissionPromptsClient)
+		}
 	}
 	launch(nil, p, "allow")
 	launch(e.srv.Local(e.member.ID), p, "allow")
 	launch(e.srv.Local(other.ID), p, "")
 	launch(control, p, "allow")
-	launch(write, p, "ask")
-	launch(assistant, p, "ask")
+	launch(write, p, "")
+	launch(assistant, p, "")
 	once := p
 	once.PermissionPrompts = "ask"
 	launch(nil, once, "ask")
@@ -93,6 +98,8 @@ func TestRememberLaunchPrompts(t *testing.T) {
 	once.Client = protocol.ClientDashboard
 	launch(e.srv.Local(e.member.ID), once, "ask")
 	launch(nil, p, "ask")
+	launch(write, p, "ask")
+	launch(assistant, p, "ask")
 	if _, perr := cliCall(t, e, e.member.ID, protocol.MethodRunLaunch, pick); perr != nil {
 		t.Fatal(perr)
 	}
@@ -101,6 +108,21 @@ func TestRememberLaunchPrompts(t *testing.T) {
 	launch(e.srv.Local(e.member.ID), once, "")
 	launch(nil, p, "")
 	check("")
+
+	pick.IdempotencyKey = ""
+	for _, on := range []bool{false, true} {
+		if err := e.db.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: e.member.ID, On: on, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+		launch(e.srv.Local(e.member.ID), pick, "allow")
+		launch(write, p, "")
+		launch(assistant, p, "")
+		launch(control, p, "allow")
+		if got, err := e.db.MemberAutoAllow(ctx, e.member.ID); err != nil || got.SetBy != e.member.ID || got.On != on {
+			t.Fatalf("saved Allow changed the member setting (on=%v): %+v, %v", on, got, err)
+		}
+	}
 }
 
 func TestRememberLaunchPromptsOnlyWhenStarted(t *testing.T) {
@@ -137,5 +159,106 @@ func TestRememberLaunchPromptsOnlyWhenStarted(t *testing.T) {
 	}
 	if got, err := e.db.LaunchPrompts(ctx, e.member.ID); err != nil || got != "" {
 		t.Fatalf("Settings left a launch override = %q, %v", got, err)
+	}
+}
+
+type saveAskDuringCapture struct {
+	*fakeRuns
+	db     *store.DB
+	member domain.MemberID
+}
+
+func (r saveAskDuringCapture) CaptureLaunchBase(ctx context.Context, workspace domain.WorkspaceID, cached string) (domain.LaunchBase, error) {
+	if err := r.db.SetLaunchPrompts(ctx, r.member, domain.PermissionPromptsAsk, time.Now()); err != nil {
+		return domain.LaunchBase{}, err
+	}
+	return r.fakeRuns.CaptureLaunchBase(ctx, workspace, cached)
+}
+
+func TestRememberLaunchPromptsKeepsRequestTimeAcrossRetries(t *testing.T) {
+	e := newWaitEnv(t)
+	ctx := t.Context()
+	e.srv.cfg.Runs = saveAskDuringCapture{e.runs, e.db, e.member.ID}
+	p := protocol.RunLaunchParams{Task: "test", Client: protocol.ClientDashboard, RememberPermissionPrompts: true, PermissionPrompts: "allow", Wait: true, IdempotencyKey: "pick"}
+	first, perr := e.launch(e.member.ID, p)
+	if perr != nil || first.Waiting == nil {
+		t.Fatalf("waiting launch = %+v, %v", first, perr)
+	}
+	id := first.Waiting.ID
+	if again, perr := e.launch(e.member.ID, p); perr != nil || again.Waiting == nil || again.Waiting.ID != id {
+		t.Fatalf("retry of the same request = %+v, %v", again, perr)
+	}
+	queued := e.intent(id).CreatedAt
+	e.srv.startWaitingLaunches(ctx, queued.Add(launchRetryEvery))
+	if in := e.intent(id); in.State != domain.IntentWaiting || in.Attempts != 1 {
+		t.Fatalf("after retry without room = %+v", in)
+	}
+	e.setRoom(true)
+	e.srv.startWaitingLaunches(ctx, queued.Add(2*launchRetryEvery))
+	// Admission precedes saving. The audit entry follows the completed call.
+	eventually(t, "the queued launch to finish", func() bool {
+		entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: e.member.ID, Method: protocol.MethodRunLaunch, Limit: 1})
+		return err == nil && len(entries) == 1 && entries[0].Target == id && entries[0].Code == 0
+	})
+	if got, err := e.db.LaunchPrompts(ctx, e.member.ID); err != nil || got != domain.PermissionPromptsAsk {
+		t.Fatalf("queued launch replaced a newer Ask: %q, %v", got, err)
+	}
+}
+
+func TestRememberLaunchPromptsChecksDisplayedChoiceAtAdmission(t *testing.T) {
+	e := newWaitEnv(t)
+	ctx := t.Context()
+	if err := e.db.SetLaunchPrompts(ctx, e.member.ID, domain.PermissionPromptsAsk, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	p := protocol.RunLaunchParams{Task: "test", ExpectedPermissionPrompts: "ask", Wait: true, IdempotencyKey: "follow"}
+	first, perr := e.launch(e.member.ID, p)
+	if perr != nil || first.Waiting == nil {
+		t.Fatalf("waiting launch = %+v, %v", first, perr)
+	}
+	if err := e.db.SetLaunchPrompts(ctx, e.member.ID, domain.PermissionPromptsAllow, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.setRoom(true)
+	tried := e.launches()
+	p.IdempotencyKey = ""
+	if _, perr = e.launch(e.member.ID, p); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(string(perr.Data), "permission_prompts_changed") {
+		t.Fatalf("stale Ask = %v, want a conflict", perr)
+	}
+	id := first.Waiting.ID
+	e.srv.startWaitingLaunches(ctx, e.intent(id).CreatedAt.Add(launchRetryEvery))
+	if in := e.intent(id); in.State != domain.IntentRefused || !strings.Contains(in.Refusal, "permission prompts changed") || tried != e.launches() {
+		t.Fatalf("stale queued Ask = %+v, want refusal before launch", in)
+	}
+	p.ExpectedPermissionPrompts = "allow"
+	if _, perr = e.launch(e.member.ID, p); perr != nil {
+		t.Fatal(perr)
+	}
+	p.Client, p.RememberPermissionPrompts, p.ExpectedPermissionPrompts = protocol.ClientDashboard, true, "auto"
+	if _, perr = e.launch(e.member.ID, p); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, perr = callJSON(t, e.testEnv, e.member.ID, protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsSetParams{
+		State: "ask", Was: "allow", Client: protocol.ClientDashboard}); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, perr = e.launch(e.member.ID, p); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("reset after a Settings change = %v, want a conflict", perr)
+	}
+}
+
+func TestRememberLaunchPromptsAuditsSaveAndReset(t *testing.T) {
+	e := newWaitEnv(t)
+	e.setRoom(true)
+	for _, choice := range []string{"allow", ""} {
+		p := protocol.RunLaunchParams{Task: "test", Client: protocol.ClientDashboard, RememberPermissionPrompts: true, PermissionPrompts: choice}
+		result, perr := e.launch(e.member.ID, p)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		entries, err := e.db.ListAudit(t.Context(), store.AuditQuery{Member: e.member.ID, Method: protocol.MethodRunLaunch, Limit: 1})
+		if err != nil || len(entries) != 1 || entries[0].Target != result.Run.ID || entries[0].Code != 0 || entries[0].Via != ViaDashboard {
+			t.Fatalf("audit of saved %q for %s = %+v, %v", choice, result.Run.ID, entries, err)
+		}
 	}
 }

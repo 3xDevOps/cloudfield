@@ -181,13 +181,16 @@ that choice for your next independent sessions across workspaces and
 devices, including CLI and [connector launches](connectors.md).
 Reopen **New session** to check the selection. Choose **Auto-allow**
 (**Default** in some modes) and launch to restore the default where offered.
-An untouched picker leaves the saved choice alone.
+An untouched picker leaves the saved choice alone. If the displayed
+choice changes on another device before the session starts, including
+while it waits for room, review the updated choice and launch again.
 
 Each new session keeps its own Ask or Always allow choice. Attached
 subsessions follow their parent. To review requests in a running session,
 choose **Turn off in this session** and check Details. Changing **Settings →
-Launch → Always allow tool requests** replaces your saved launch choice
-and can also affect running sessions.
+Launch → Always allow tool requests** replaces your saved launch choice.
+Turning it off leaves a session's own Always allow in place. Check
+**Details → Permission prompts** to see which choice a session uses.
 
 | Choice | Scope and consequences |
 | --- | --- |

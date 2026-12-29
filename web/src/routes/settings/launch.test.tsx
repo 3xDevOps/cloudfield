@@ -94,8 +94,22 @@ describe('saved launch defaults settings', () => {
     const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts'] }
     show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 }, launch_permission_prompts: 'allow' }, info)
     expect((await screen.findByRole('switch', { name: 'Always allow tool requests' })).getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText(/New session saved/).textContent).toContain('Always allow for future launches')
+    expect(screen.getByText(/New sessions use your saved choice/).textContent).toBe('New sessions use your saved choice, Always allow. Changing this setting replaces it.')
+    expect(screen.getByText(/^Off.*sessions that follow this setting.*waits in Needs you.*Details → Permission prompts/)).toBeDefined()
     expect(screen.queryByText(/every tool request sent to Cloudfield waits/)).toBeNull()
+  })
+
+  it('points to session exceptions after turning off a saved Always allow', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts'] }
+    const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 1 }, launch_permission_prompts: 'allow' }, info)
+    const toggle = await screen.findByRole('switch', { name: 'Always allow tool requests' })
+    expect(screen.getByText(/^On by default.*sessions that follow this setting/)).toBeDefined()
+    expect(screen.getByText(/New sessions use your saved choice/).textContent).toContain('Always allow')
+    vi.mocked(client.permissionPromptsSet).mockResolvedValue({ state: 'ask', sessions: 1 })
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: { state: 'ask', sessions: 1 } })
+    await userEvent.click(toggle)
+    await waitFor(() => expect(screen.queryByText(/New sessions use your saved choice/)).toBeNull())
+    expect(screen.getByText(/^Off.*sessions that follow this setting.*Details → Permission prompts/)).toBeDefined()
   })
 
   it('defaults to allow and offers to include existing sessions and custom commands', async () => {

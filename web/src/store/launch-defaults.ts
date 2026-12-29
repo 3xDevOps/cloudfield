@@ -70,26 +70,26 @@ export function rememberedChoice(name: string, saved: LaunchDefaultsResult | nul
 export interface LaunchDefaultsRead { result: LaunchDefaultsResult | null; error: string | null; fresh: boolean }
 
 /**
- * Reads the saved choices on mount, again after `attempt` changes, and when
+ * Reads the saved choices on open, again after `attempt` changes, and when
  * the signed-in member changes. `fresh` turns true once this mount's read
  * settles, since another device or the assistant may have saved since the
  * cached copy was read.
  */
-export function useLaunchDefaultsRead(client: Api = api, attempt = 0): LaunchDefaultsRead {
+export function useLaunchDefaultsRead(client: Api = api, attempt = 0, open = true): LaunchDefaultsRead {
   const readable = useCapability().hasMethod('launch.defaults.get')
   const identity = useStore((s) => s.identityKey)
   const result = useLaunchDefaults((s) => s.result)
   const error = useLaunchDefaults((s) => s.error)
   const [fresh, setFresh] = useState(false)
   useEffect(() => {
-    if (!readable) return
+    if (!readable || !open) return
     let live = true
     setFresh(false)
     void saving.then(() => {
       if (live) return mountRead(client)
     }).finally(() => { if (live) setFresh(true) })
     return () => { live = false }
-  }, [client, readable, identity, attempt])
+  }, [client, readable, identity, attempt, open])
   return readable ? { result, error, fresh } : { result: null, error: null, fresh: true }
 }
 

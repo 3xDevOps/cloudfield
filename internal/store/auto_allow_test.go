@@ -528,7 +528,7 @@ func TestMergeAutoAllowDefaultAndExplicitAsk(t *testing.T) {
 		if got, err := db.RunAutoAllow(ctx, r.ID); err != nil || got.On || got.Source != want {
 			t.Fatalf("ask=%v after merge = %+v, %v, want %s", ask, got, err, want)
 		}
-		if err = db.SetLaunchPrompts(ctx, survivor.ID, domain.PermissionPromptsAllow, queued); err != nil {
+		if err := db.SetLaunchPrompts(ctx, survivor.ID, domain.PermissionPromptsAllow, queued); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := db.LaunchPrompts(ctx, survivor.ID); err != nil || got != "" {
@@ -551,25 +551,25 @@ func TestAutoAllowChoicesSurviveReopen(t *testing.T) {
 	child := liveACP(t, db, w.ID, m.ID)
 	attachChild(t, db, parent, child)
 	other := liveACP(t, db, w.ID, mustCreateMember(t, db).ID)
-	if err := db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: m.ID, SetAt: time.Now(),
+	if err = db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: m.ID, SetAt: time.Now(),
 		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: parent.ID, On: true, SetBy: m.ID, SetAt: time.Now(),
+	if err = db.SetRunAutoAllow(ctx, AutoAllowRow{RunID: parent.ID, On: true, SetBy: m.ID, SetAt: time.Now(),
 		Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, time.Now()); err != nil {
+	if err = db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Close(); err != nil {
+	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	member, err := db.MemberAutoAllow(ctx, m.ID)
 	if err != nil || member.On || member.SetBy != m.ID {
 		t.Fatalf("member choice = %+v, %v", member, err)

@@ -49,11 +49,10 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
       labelFor="settings-always-allow"
       help={defaults ? (
         <>
-          {launch
-            ? <p>New session saved <strong>{launch === 'ask' ? 'Ask me' : 'Always allow'}</strong> for future launches. Changing this setting replaces that choice.</p>
-            : <p>{on
-            ? `${status}: Cloudfield allows eligible tool requests once each in new Enhanced sessions, and in Background with an adapter.`
-            : 'Off: every tool request sent to Cloudfield waits in Needs you.'}</p>}
+          <p>{on
+            ? `${status}. For sessions that follow this setting, Cloudfield allows eligible tool requests once each in ${implicit ? 'new ' : ''}Enhanced sessions and in Background with an adapter.`
+            : 'Off. In sessions that follow this setting, each tool request sent to Cloudfield waits in Needs you.'} Check Details → Permission prompts for a session’s own choice.</p>
+          {launch && <p>New sessions use your saved choice, <strong>{launch === 'ask' ? 'Ask me' : 'Always allow'}</strong>. Changing this setting replaces it.</p>}
           {on && !implicit && prompts.sessions > 0 && <p>This covers {sessions}.</p>}
         </>
       ) : on

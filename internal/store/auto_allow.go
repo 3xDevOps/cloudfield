@@ -400,7 +400,7 @@ func (d *DB) SetMemberAutoAllow(ctx context.Context, row AutoAllowRow) error {
 		return fmt.Errorf("store: set member auto allow: %w", mapConstraint(err, ErrNotFound))
 	}
 	// An all-sessions choice also decides future launches.
-	if _, err = tx.ExecContext(ctx, setLaunchPrompts, "", n, row.SetBy); err != nil {
+	if _, err := tx.ExecContext(ctx, setLaunchPrompts, "", n, row.SetBy); err != nil {
 		return fmt.Errorf("store: reset launch permission prompts: %w", err)
 	}
 	if row.On {
