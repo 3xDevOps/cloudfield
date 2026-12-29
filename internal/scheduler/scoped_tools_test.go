@@ -131,10 +131,24 @@ func TestScopedToolsExistingLayout(t *testing.T) {
 	if err = os.Rename(dir, dir+"-old"); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Symlink(dir+"-old", dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{Name: "agent"}, EnvironmentPurposeRun); err == nil {
-		t.Fatal("expected the session directory")
+	for _, name := range []string{dir, filepath.Join(dir, "lib")} {
+		target := t.TempDir()
+		if err = os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.BuildEnvironmentPlan(t.Context(), run, ws, member, harness.Profile{Name: "agent"}, EnvironmentPurposeRun); err != nil {
+			t.Fatal(err)
+		}
+		if entries, readErr := os.ReadDir(target); readErr != nil || len(entries) != 0 {
+			t.Fatalf("unexpected install preparation in the existing layout: %v, %v", entries, readErr)
+		}
+		if name == dir {
+			if err = os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

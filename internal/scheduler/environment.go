@@ -525,8 +525,8 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 		}
 		if dir := applyInstallEnvironment(env, home, scopedPaths); dir != "" {
-			if err = prepareScopedNPM(homeMount.HostPath, dir); err != nil {
-				return nil, fmt.Errorf("scheduler: prepare session tools: %w", err)
+			if prepErr := prepareScopedNPM(homeMount.HostPath, dir); prepErr != nil {
+				return nil, fmt.Errorf("scheduler: prepare session tools: %w", prepErr)
 			}
 		}
 	}
@@ -848,7 +848,8 @@ func prepareScopedNPM(home, dir string) error {
 				return statErr
 			}
 			if !entry.IsDir() {
-				return ErrScopedSessions
+				// Replanning must leave the session's own layout alone.
+				return nil
 			}
 			continue
 		}
