@@ -36,7 +36,7 @@ func accounted(t *testing.T, h *lot, teams ...string) (*Accounts, *accountBench)
 func reopened(t *testing.T, h *lot, b *accountBench) *Accounts {
 	t.Helper()
 	a, err := OpenAccounts(AccountParts{
-		Path: b.path, Project: countOnce,
+		Path: b.path, Project: ProjectFloors,
 		Basis: func() (Basis, error) { return b.basis, nil },
 		Share: func(team teamkey.Key) (Share, bool, error) {
 			s, ok := b.shares[team]
@@ -249,7 +249,7 @@ func TestARestartWeighsEachTeamFromAccountsOpenedBeforeItsLimits(t *testing.T) {
 	parts.Loaded = func(records func() []workercheck.Resident) error {
 		opened++
 		a, err := OpenAccounts(AccountParts{
-			Path: b.path, Project: countOnce,
+			Path: b.path, Project: ProjectFloors,
 			Basis: func() (Basis, error) { return b.basis, nil },
 			Share: func(team teamkey.Key) (Share, bool, error) {
 				s, ok := b.shares[team]

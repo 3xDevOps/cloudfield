@@ -18,18 +18,6 @@ const (
 	accountTeamB = teamkey.Key("tbbbbbbbbbbbb")
 )
 
-// countOnce stands in for a machine's projection: a floor not yet up
-// counts as awake for a placement, and no sleeper counts for weight.
-func countOnce(team teamslice.Team, use wakepool.TeamUse) (admission, weight teamslice.Team, err error) {
-	if team.Awake != use.Awake {
-		return admission, weight, errors.New("the machine and the floors count other sessions awake")
-	}
-	admission, weight = team, team
-	admission.Awake += use.InFlight
-	weight.Paused, weight.Stopped = 0, 0
-	return admission, weight, nil
-}
-
 // accountBench is a machine of round figures, with two floors a core.
 type accountBench struct {
 	t      *testing.T
@@ -58,7 +46,7 @@ func newAccountBench(t *testing.T, cores, allowance int64) *accountBench {
 func (b *accountBench) open() *Accounts {
 	b.t.Helper()
 	a, err := OpenAccounts(AccountParts{
-		Path: b.path, Project: countOnce,
+		Path: b.path, Project: ProjectFloors,
 		Basis: func() (Basis, error) { return b.basis, nil },
 		Share: func(team teamkey.Key) (Share, bool, error) {
 			s, ok := b.shares[team]

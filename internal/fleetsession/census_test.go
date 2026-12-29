@@ -128,7 +128,7 @@ func TestStagedDisksCountAsOneSandbox(t *testing.T) {
 			mu.Lock()
 			weighed[team.Key] = max(weighed[team.Key], team.Sandboxes)
 			mu.Unlock()
-			return countOnce(team, use)
+			return ProjectFloors(team, use)
 		},
 		Basis: func() (Basis, error) { return b.basis, nil },
 		Share: func(team teamkey.Key) (Share, bool, error) {

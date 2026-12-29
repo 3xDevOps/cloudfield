@@ -298,15 +298,7 @@ func syntheticParts() workerParts {
 			}
 			return fleetsession.Share{PartMilli: 1000, Revision: basis.Revision}, true, nil
 		},
-		Project: func(team teamslice.Team, use wakepool.TeamUse) (admission, weight teamslice.Team, err error) {
-			if team.Awake != use.Awake {
-				return admission, weight, errors.New("the machine and the floors count other sessions awake")
-			}
-			admission, weight = team, team
-			admission.Awake += use.InFlight
-			weight.Paused, weight.Stopped = 0, 0
-			return admission, weight, nil
-		},
+		Project:   fleetsession.ProjectFloors,
 		Addresses: func() ([]netip.Addr, error) { return syntheticAddresses, nil },
 		Inventory: noInventory{},
 		StateName: "var/lib/state", StateTarget: "/var/lib/state",
@@ -417,11 +409,11 @@ func TestWorkerAttemptsHeldRecoveryOnceBeforeLinksOpen(t *testing.T) {
 // An agent that finished by itself keeps its session's floor until the main
 // server ends it, and nothing else is refused until then.
 func TestASessionWhoseAgentFinishedKeepsItsRoom(t *testing.T) {
-	admission, weight, err := countSessionsOnce(teamslice.Team{Awake: 2, Stopped: 1}, wakepool.TeamUse{Awake: 3, InFlight: 1})
+	admission, weight, err := fleetsession.ProjectFloors(teamslice.Team{Awake: 2, Stopped: 1}, wakepool.TeamUse{Awake: 3, InFlight: 1})
 	if err != nil || admission.Awake != 4 || weight.Awake != 2 || weight.Stopped != 0 {
 		t.Errorf("counted %+v for a placement and %+v for the weight, %v", admission, weight, err)
 	}
-	if _, _, err = countSessionsOnce(teamslice.Team{Awake: 2}, wakepool.TeamUse{Awake: 1}); err == nil {
+	if _, _, err = fleetsession.ProjectFloors(teamslice.Team{Awake: 2}, wakepool.TeamUse{Awake: 1}); err == nil {
 		t.Error("a session awake that holds no floor was counted")
 	}
 }

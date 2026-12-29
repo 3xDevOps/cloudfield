@@ -32,7 +32,6 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
 	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
-	"github.com/cloudfield-ai/cloudfield/internal/wakepool"
 	"github.com/cloudfield-ai/cloudfield/internal/workerdisks"
 )
 
@@ -146,7 +145,7 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 			// More sessions than any machine holds, in thousandths.
 			return fleetsession.Share{PartMilli: 1 << 40, Revision: revision}, true, nil
 		},
-		Project: countSessionsOnce,
+		Project: fleetsession.ProjectFloors,
 		Addresses: func() ([]netip.Addr, error) {
 			server, addrErr := primaryAddrs(context.Background(), dir)
 			if addrErr != nil {
@@ -159,20 +158,6 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 		StateName: hostproto.StateDir, StateTarget: hostproto.StateTarget,
 		Own: true, BrowserImage: browserImageOf(joined.Settings),
 	}, nil
-}
-
-// countSessionsOnce counts each session of a team once: one that starts is
-// in flight at the floors and not yet on the machine, and one that sleeps
-// weighs nothing. One whose agent finished by itself holds its floor until
-// the main server ends it, and has that room until then.
-func countSessionsOnce(team teamslice.Team, use wakepool.TeamUse) (admission, weight teamslice.Team, err error) {
-	if team.Awake > use.Awake {
-		return admission, weight, fmt.Errorf("%d sessions are awake and only %d hold a floor", team.Awake, use.Awake)
-	}
-	admission, weight = team, team
-	admission.Awake = use.Awake + use.InFlight
-	weight.Paused, weight.Stopped = 0, 0
-	return admission, weight, nil
 }
 
 func machineLink(l net.Interface) bool {
