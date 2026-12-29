@@ -123,9 +123,10 @@ gh auth login --hostname github.com --git-protocol https --web \
   --scopes admin:ssh_signing_key
 ```
 
-Use the printed URL and code in your own browser even if `gh` cannot open
-one. Leave the Environment terminal open. In another shell on your
-computer, repeat `cloudfield github connect` and check both output lines.
+Press Enter when `gh` asks. Open the printed URL in your own browser and
+enter the code, even if `gh` cannot open a browser. Wait for `gh` to finish
+and leave the Environment terminal open. In another shell on your computer,
+repeat `cloudfield github connect` and check both output lines.
 
 ## No gh in the environment
 

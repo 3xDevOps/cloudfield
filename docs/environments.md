@@ -51,8 +51,10 @@ For host setup, see [Docker](#docker-inside-sessions) or [VMs](#sessions-in-virt
 
 ### Saved image checks
 
-The old image and unsaved changes survive a failed check. Cloudfield
-removes the rejected image. Sessions can launch while checking.
+If a check fails, Cloudfield keeps your unsaved changes and tries to
+remove the rejected image. The error tells you which image new sessions
+still use, either your last saved image or the standard image.
+Sessions can launch during the check.
 
 | Result | What to do |
 | --- | --- |
@@ -63,11 +65,11 @@ removes the rejected image. Sessions can launch while checking.
 | `has no copy of your saved environment yet` | Wait for background copying or launch on the main machine. Automatic placement skips machines without a copy. Low disk stops new copies. Excluding your sessions prevents copying and removes the copy after its last VM stops using it. |
 
 If the save reports unmappable owners, check the IDs and example paths
-in the error. Cloudfield tries to delete the rejected image. The saved
-image named in the error is the one new sessions still use.
+in the error. VM saves go into Cloudfield's image store. Cloudfield
+checks them by booting a VM.
 
-To check an **existing saved image**, give an admin the full `saved image`
-tag from `cloudfield terminal status`. On the **server host**, the admin
+To check an **existing image saved with Docker**, give an admin the full
+`saved image` tag from `cloudfield terminal status`. On the **server host**, the admin
 can replace `IMAGE` with that tag and run this in Bash. Check for
 `Export checked`. No output from `awk` means it found no unmappable owners.
 
