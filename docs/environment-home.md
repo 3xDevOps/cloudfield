@@ -57,7 +57,7 @@ to the signing agent can sign commits as you.
 On v0.14.0, use [the CLI](#from-the-cli). Only admins can start the
 device flow on that release. Collaborators can [sign in manually](#manual-sign-in).
 
-On newer servers, when you link a server after GitHub sign-in,
+With a newer server and client, when you link a server after GitHub sign-in,
 **Onboarding → Repository** checks your saved GitHub CLI login, even if your
 Environment is stopped. For admins and collaborators without a login, it starts
 the Environment and shows a one-time code. If the saved login fails or lacks
@@ -96,13 +96,13 @@ Cloudfield sets up the GitHub CLI (`gh`) credential helper, Git identity
 and SSH signing (`gpg.format=ssh`, `commit.gpgsign=true`). It creates an
 Ed25519 key if needed and registers the public key. Git uses the server’s
 signing agent through `SSH_AUTH_SOCK`. You can reconnect safely.
-`cloudfield member git` updates your identity.
+`cloudfield member git` shows your identity. Use `--name` or `--email` to change it.
 
 ### GitHub errors
 
 | What happens | Recovery |
 | --- | --- |
-| `github.oauth.start requires the admin role` | On v0.14.0, collaborators use [manual sign-in](#manual-sign-in). |
+| `github.oauth.start requires the admin role` | On v0.14.0, collaborators use [manual sign-in](#manual-sign-in). If you already signed in, check that the Environment is still running. |
 | `scoped sessions cannot use personal GitHub logins` | Follow [GitHub access for scoped sessions](scoped-sessions.md#github-access). |
 | `github: authorization expired after 15 minutes; connect again` | Repeat the command. A pending attempt shows the same code. Ctrl-C cancels. |
 | Missing `ssh-keygen` | Install the OpenSSH client on the [server host](server-admin.md#server-prerequisites) before retrying. |
@@ -124,8 +124,8 @@ gh auth login --hostname github.com --git-protocol https --web \
 ```
 
 Use the printed URL and code in your own browser even if `gh` cannot open
-one. Repeat `cloudfield github connect` on your computer and check both
-output lines.
+one. Leave the Environment terminal open. In another shell on your
+computer, repeat `cloudfield github connect` and check both output lines.
 
 ## No gh in the environment
 
@@ -245,7 +245,7 @@ profile can override the defaults. Paths you set yourself escape cleanup.
 | Pool | What gets removed |
 | --- | --- |
 | Active | Your sessions and environment terminals use separate pools. Carried sessions have one per workspace. Every hour above 20 GiB per member, Cloudfield trims the oldest Go build files across pools. Files with timestamps in the last two hours stay. Low disk removes all older Go build files. Other tools can keep you over budget. |
-| Unused | Hourly and before a disk refusal, Cloudfield removes whole unused pools oldest first after seven days, above 4 GiB per pool or above 16 GiB combined. Open sessions protect the pools they mount. |
+| Unused | The hourly sweep removes unused pools oldest first after seven days, above 4 GiB per pool or above 16 GiB combined. Before refusing work for lack of disk space, Cloudfield can remove any unused pool. Open sessions protect the pools they mount. |
 | Session VM | Each running or sleeping VM holds its own 32 GiB layer over a shared copy. Every ten minutes above half full it trims older Go build entries toward half, or toward 8 GiB near the [session limit](failure-handling.md#disk-limit-per-session). The same two-hour cutoff applies. Removing inherited files need not free host space. |
 | Shared VM copies | A final stop can replace the newest copy. The next boot may rebuild. Cloudfield keeps up to three 20 GiB copies per pool, the newest for seven unused days and older ones while VMs use them. Only one layer at a time survives shutdown for copying. See [VM cache rules](environments.md#sessions-in-virtual-machines). |
 

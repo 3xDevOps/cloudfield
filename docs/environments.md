@@ -62,9 +62,14 @@ removes the rejected image. Sessions can launch while checking.
 | `would not start` in a VM | Check the boot error. Cloudfield tests a shell as the terminal user in an offline VM. The root filesystem freezes for copying (five-minute failsafe). Home and `/tmp` remain writable. Image assembly continues after thaw. |
 | `has no copy of your saved environment yet` | Wait for background copying or launch on the main machine. Automatic placement skips machines without a copy. Low disk stops new copies. Excluding your sessions prevents copying and removes the copy after its last VM stops using it. |
 
-To list unmappable owners in a Docker image, an admin on the **server
-host** can use Bash. Replace `IMAGE` with the tag from the error. No output from `awk` means no such
-owners appeared in the export. Check for `Export checked` too.
+If the save reports unmappable owners, check the IDs and example paths
+in the error. Cloudfield tries to delete the rejected image. The saved
+image named in the error is the one new sessions still use.
+
+To check an **existing saved image**, give an admin the full `saved image`
+tag from `cloudfield terminal status`. On the **server host**, the admin
+can replace `IMAGE` with that tag and run this in Bash. Check for
+`Export checked`. No output from `awk` means it found no unmappable owners.
 
 ```sh
 set -o pipefail
@@ -126,6 +131,10 @@ can write your home, including your sessions, can change it. It runs
 with passwordless sudo beside your logins, outside workspace egress
 control. **Read it before running it.**
 
+To move it to another server, include the recipe in a
+[portable export](privacy.md#portable-export). Import writes the file
+without running it.
+
 1. On **your computer**, run `cloudfield env draft`. Check for
    `wrote ~/.cloudfield/environment.sh`. The command prints the draft to
    stdout and instructions to stderr. It starts a stopped environment and
@@ -186,8 +195,8 @@ check the tool version in a new session.
 
 | Server setting or log | How image selection works |
 | --- | --- |
-| Release image | Use the standard image and digest from the signed release manifest. Check `ghcr.io/cloudfield-ai/cloudfield-standard:<tag>` against the release you installed. |
-| `--standard-image` | A pinned image has no alias or fallback. On the server host use `sudo cloudfield-server config set standard-image IMAGE` with a new tag or digest, then `sudo systemctl restart cloudfield-server`. Check `sudo cloudfield-server config show`. Reused Docker tags require `docker pull IMAGE`. VMs require a new reference. |
+| Release image | The default is `ghcr.io/cloudfield-ai/cloudfield-standard:<tag>` with the installed release tag. |
+| `--standard-image` | Updating the server leaves this setting unchanged. On the server host use `sudo cloudfield-server config set standard-image IMAGE` with a new tag or digest, then `sudo systemctl restart cloudfield-server`. Check `sudo cloudfield-server config show`. Reused Docker tags require `docker pull IMAGE`. VMs require a new reference. |
 
 ## Docker inside sessions
 
