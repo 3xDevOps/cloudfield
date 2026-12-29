@@ -40,6 +40,22 @@ func Missing(why string) Amount { return Amount{Why: why} }
 
 func (a Amount) OK() bool { return a.known }
 
+// Sum adds the known amounts. With none known it is missing for the
+// first one's reason.
+func Sum(amounts ...Amount) Amount {
+	var total float64
+	var known bool
+	for _, a := range amounts {
+		if a.OK() {
+			total, known = total+a.Value, true
+		}
+	}
+	if !known && len(amounts) > 0 {
+		return amounts[0]
+	}
+	return Known(total)
+}
+
 type State string
 
 const (

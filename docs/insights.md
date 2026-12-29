@@ -159,6 +159,8 @@ it. The Activity tab is the 7-day history above; System is live.
   there is killed at. A VM session's browser runs inside its VM, so it is
   in both figures.
 - **History.** CPU, memory, load average, pressure, network and disk I/O.
+- **[Resource map](#resource-map).** Compare CPU, memory and disk use across
+  session VMs. A server administrator must turn this on.
 - **Storage.** The data filesystem, Cloudfield data by category, Docker storage,
   container writable layers, sessions by size (each sandbox against its
   [disk limit](failure-handling.md#disk-limit-per-session), and the
@@ -173,6 +175,45 @@ someone has the System tab open. Admins see every sandbox; members see their
 own, and the rest counts toward **Everything else**. The tab reads `This server
 does not report system stats. Update the server to see them.` when the server
 is too old.
+
+### Resource map
+
+The map is off by default. A server administrator can enable it with
+`sudo cfd-server config set resource-map true`, then
+`sudo systemctl restart cloudfield-server`
+([Server options](server-admin.md#server-options)).
+
+Open **Insights → System → Resource map**. Each tile represents one session
+virtual machine (VM). Choose the resource that sets the tile's size.
+
+- **CPU** shows cores used over about the last minute.
+- **Memory** shows server memory the VM holds. A session asleep in memory
+  still holds it. A session asleep on disk holds none.
+- **Disk** counts the VM's own files and saved memory. It excludes the base
+  shared by checkout disks and data outside session VMs. **Storage** shows
+  the whole filesystem.
+
+Select a tile to see its figures below the map. Select the session name to
+open it. **Held back** means the VM
+[reached its CPU limit or waited for CPU](failure-handling.md#a-session-held-back-for-cpu-or-memory).
+When subsessions share a VM, the list shows each subsession's use once every
+part has a reading. **Shared in the VM** is the remainder, including the
+parent agent unless **Agent** appears separately. The tile shows the split
+when it has room for all the labels.
+
+With a team limit and all readings available, **Free** shows the unused
+share along the right or bottom edge. Without a limit, above it, or with
+missing readings, tile sizes and percentages show shares of measured use.
+
+The map refreshes every 10 seconds while the tab is visible. It leaves
+missing readings out of the total and marks partial totals **At least**.
+The list shows `Not measured yet`, `The last reading failed` or
+`This server does not measure it` (including CPU and memory with
+`session-runtime docker`).
+
+For sessions you cannot open, the server sends only the amounts and, if
+you can see the member, the owner. **Other session VMs** groups spare VMs
+and VMs whose session is gone. Super admins see each spare separately.
 
 ## Limits
 
