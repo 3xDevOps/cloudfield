@@ -86,6 +86,15 @@ func (s Seal) measure(owner Owner, draft string, generation int64) (int64, error
 		draft == "" || draft != s.Draft || generation <= 0 || generation != s.Generation {
 		return 0, errInvalid
 	}
+	return (Inventory{RootMount: s.RootMount, Files: s.Files}).measureFiles()
+}
+
+type Inventory struct {
+	RootMount uint64
+	Files     []SealedFile
+}
+
+func (s Inventory) measureFiles() (int64, error) {
 	paths := make(map[string]bool)
 	files := make(map[uint64]SealedFile)
 	links := make(map[uint64]uint64)
