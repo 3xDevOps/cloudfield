@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -279,6 +280,32 @@ func workerReturn(t *testing.T, adapter, mode string) {
 			}
 		}
 	})
+	verify := func(f native.Frozen) error {
+		if mode != "acp" {
+			return f.Verify(scope, pin, nil)
+		}
+		data, readErr := os.ReadFile(logPath)
+		if readErr != nil {
+			return readErr
+		}
+		return f.Verify(scope, pin, bytes.NewReader(data))
+	}
+	if mode == "acp" {
+		for _, changed := range [][]byte{raw[:bytes.IndexByte(raw, '\n')+1], raw[:len(raw)-1], bytes.Replace(raw, []byte("hi"), []byte("ho"), 1)} {
+			if err = os.WriteFile(logPath, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err = verify(frozen); err == nil {
+				t.Fatal("accepted different controller history")
+			}
+		}
+		if err = os.WriteFile(logPath, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = verify(frozen); err != nil {
+		t.Fatal(err)
+	}
 	for attempt := int32(1); attempt <= 4; attempt++ {
 		err = s.lifecycle.End(ctx, c.run)
 		for name, want := range files {
@@ -326,6 +353,9 @@ func workerReturn(t *testing.T, adapter, mode string) {
 	if err = json.Unmarshal(received[0], &got); err != nil {
 		t.Fatal(err)
 	}
+	if err = verify(got); err != nil {
+		t.Fatal(err)
+	}
 	fresh, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -347,10 +377,6 @@ func workerReturn(t *testing.T, adapter, mode string) {
 	}
 	if mode != "acp" {
 		return
-	}
-	raw, err = os.ReadFile(logPath)
-	if err != nil || sha256.Sum256(raw) != scope.ACPHistory {
-		t.Fatal("controller history mismatch", err)
 	}
 	log, err = acphost.OpenLogReadOnly(logPath)
 	if err != nil {

@@ -1,12 +1,18 @@
 package native
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 )
 
@@ -139,4 +145,84 @@ func checkFrozen(t *testing.T, src *os.Root, s Scope) (Frozen, artifact.Digest) 
 		}
 	}
 	return frozen, pin
+}
+
+func TestFrozenControllerHistory(t *testing.T) {
+	src := home(t)
+	if err := src.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.WriteFile(dir+"/"+name, []byte(history), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "items.jsonl")
+	log, err := acphost.OpenLogWithDurability(logPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"user", "assistant"} {
+		msg := &acphost.Message{Role: role, Text: "text", Complete: true}
+		if err = log.Append(&acphost.Item{Turn: 1, Kind: acphost.KindMessage, Message: msg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := Scope{Run: "run", Team: "team", Worker: "worker", ControllerRevision: 1, Attempt: 1, Generation: 1, Image: artifact.Digest{1}, Adapter: "pi", Schema: 3, Mode: "acp", NativeID: id, CWD: "/workspace", ACPHistory: sha256.Sum256(raw)}
+	frozen, pin, err := Capture(src, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = frozen.Verify(scope, pin, iotest.OneByteReader(bytes.NewReader(raw))); err != nil {
+		t.Fatal(err)
+	}
+	if err = frozen.Verify(scope, pin, nil); err == nil {
+		t.Fatal("accepted missing history")
+	}
+	if err = frozen.Verify(scope, pin, io.MultiReader(bytes.NewReader(raw), iotest.ErrReader(io.ErrUnexpectedEOF))); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("final read error", err)
+	}
+	end := bytes.IndexByte(raw, '\n') + 1
+	for _, changed := range [][]byte{raw[:end], raw[:len(raw)-1], bytes.Replace(raw, []byte("text"), []byte("next"), 1), append(bytes.Clone(raw), '\n')} {
+		if err = frozen.Verify(scope, pin, bytes.NewReader(changed)); err == nil {
+			t.Fatal("accepted changed history")
+		}
+	}
+	for _, changed := range [][]byte{
+		nil, raw[:len(raw)-1], raw[end:], []byte("invalid\n"), bytes.Repeat([]byte("x"), acphost.MaxItemBytes+2),
+		bytes.Replace(raw, []byte(`"seq":2`), []byte(`"seq":2,"_acphost_continues":{"seq":1}`), 1),
+		bytes.Replace(raw, []byte(`"seq":1`), []byte(`"seq":1,"_acphost_checkpoint":{"last":{"seq":1}}`), 1),
+	} {
+		bad := scope
+		bad.ACPHistory = sha256.Sum256(changed)
+		f, p, captureErr := Capture(src, bad)
+		if captureErr != nil {
+			t.Fatal(captureErr)
+		}
+		if err = f.Verify(bad, p, bytes.NewReader(changed)); err == nil {
+			t.Fatal("accepted incomplete record stream")
+		}
+	}
+	for d := range frozen.Objects {
+		delete(frozen.Objects, d)
+	}
+	if err = frozen.Verify(scope, pin, bytes.NewReader(raw)); err == nil {
+		t.Fatal("accepted missing native history")
+	}
+	scope.Mode, scope.ACPHistory = "tui", artifact.Digest{}
+	frozen, pin, err = Capture(src, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = frozen.Verify(scope, pin, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = frozen.Verify(scope, pin, bytes.NewReader(raw)); err == nil {
+		t.Fatal("accepted unexpected history")
+	}
 }
