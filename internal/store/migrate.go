@@ -5202,7 +5202,25 @@ ALTER TABLE parked_checkouts ADD COLUMN conversation TEXT;
 ALTER TABLE members ADD COLUMN launch_prompts TEXT NOT NULL DEFAULT '' CHECK (launch_prompts IN ('', 'ask', 'allow'));
 ALTER TABLE members ADD COLUMN launch_prompts_at INTEGER NOT NULL DEFAULT 0;
 `,
-	// v227: temporary tool approvals. Times are absolute UTC nanoseconds.
+	// v227: each connector's warning follows its current refresh deadline.
+	// A sign-out keeps only what its member sees, for up to 30 days.
+	`
+ALTER TABLE connectors ADD COLUMN notice_push INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE connectors ADD COLUMN notice_sink INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_connectors_expiry ON connectors(refresh_expires_at);
+CREATE TABLE connector_signouts (
+	id            TEXT PRIMARY KEY,
+	member_id     TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	client_name   TEXT NOT NULL,
+	redirect_host TEXT NOT NULL,
+	signed_out_at INTEGER NOT NULL,
+	reason        TEXT NOT NULL CHECK (reason IN ('expired', 'reused', '')),
+	notice_push   INTEGER NOT NULL DEFAULT 0,
+	notice_sink   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_connector_signouts_member ON connector_signouts(member_id);
+`,
+	// v228: temporary tool approvals. Times are absolute UTC nanoseconds.
 	`
 CREATE TABLE allow_for_now_policy (
 	id INTEGER PRIMARY KEY CHECK (id = 1),

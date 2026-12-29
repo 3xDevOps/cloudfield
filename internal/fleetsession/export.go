@@ -100,8 +100,7 @@ type Flattener interface {
 	FlattenCheckout(ctx context.Context, team teamkey.Key, run string, generation int64, create, dst string) (gitengine.FlatDisk, error)
 }
 
-// Exports reads the disks of a controller's VMs for a copy the controller
-// keeps. Nothing carries a call to it yet.
+// Exports reads a controller's VM disks for the worker's export stream.
 type Exports struct {
 	r       *Residents
 	disks   Flattener

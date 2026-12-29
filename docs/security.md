@@ -1776,7 +1776,8 @@ which acts as the session without sending calls through the hosted edge.
   ([workspace access](teams.md#workspace-access)). The optional `write` and
   `control` permissions start unchecked. `write` can start agents, send
   messages and change team memory. `control` can approve requests, stop
-  sessions, transfer control and **open and merge pull requests** where
+  sessions, transfer control, **push session branches** and **open and
+  merge pull requests** where
   repository permissions allow. Text a client reads may influence its next
   action. A connector serves only its scopes' tools, and the
   server checks every call's method against its scopes, a permission decision

@@ -104,7 +104,7 @@ const killRule = " A kill without acknowledge is refused, with what it loses."
 
 var writeOps = []Op{
 	opOf("cloudfield_launch_session", "Launch session", ScopeWrite, false, nextWorkspaces,
-		"Use this when starting an agent on a task or saved template, one call per task; poll cloudfield_get_session."+
+		"Use this when launching a task or template, once per task. Poll cloudfield_get_session."+
 			idempotencyRule+"without one, a repeat within 60s, of a template still starting or a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
@@ -112,26 +112,26 @@ var writeOps = []Op{
 		waiting().offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodLaunchDefaultsGet, protocol.MethodAgentList, protocol.MethodRunList,
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("cloudfield_message_session", "Message session", ScopeWrite, false, nextRuns,
-		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"cloudfield_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+		"Use this when asked to message an agent. This cannot be undone. Waits up to 45s if another member controls it."+
+			idempotencyRule+"pass it to cloudfield_get_session for status. Without it, repeats within 60s send once unless refused.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("cloudfield_answer", "Answer question", ScopeWrite, true, nextAttention,
-		"Use this when answer_with names cloudfield_answer: give option_id (and form values) or a written answer.", answer).hints(true, true).inWake("reason").
+		"Use this when answer_with names cloudfield_answer. Send option_id (and form values) or text.", answer).hints(true, true).inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("cloudfield_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants an awake live session frozen until cloudfield_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays open and paused until cloudfield_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when asked to freeze an awake live session. It keeps its memory. A pause is not use. After 48 idle hours a paused Standard or Enhanced session loses its sandbox. It stays open and paused until cloudfield_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("cloudfield_resume_session", "Resume session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants a paused, ended or no-sandbox session going again (an ended Background one as Standard), "+
+		"Use this when asked to get a paused, ended or no-sandbox session going again (ended Background as Standard), "+
 			"or a Standard session's stopped agent started on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
 	opOf("cloudfield_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
-		"Use this when the user has checked a session's reported success: complete accepts and closes it, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
+		"Use this when the user reviewed reported success. complete accepts and closes, later defers, not-yet means unfinished."+closeRule, markReviewed).
 		enum("action", protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet).hints(true, false).
 		offer(TierConfirmed).behindAccess().hide(Assistant, "all", "run_ids").
 		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview).
-		onConnector(" all takes every own one; warned ones return for run_ids.", protocol.MethodRunReviewFinished),
+		onConnector(" all covers yours. Retry warnings with run_ids.", protocol.MethodRunReviewFinished),
 }
 
 var controlOps = []Op{
@@ -139,11 +139,11 @@ var controlOps = []Op{
 		"Use this when asked to auto-allow tools across owned sessions. Read {} first. Use revision as was. On needs explicit confirmation for 1 or 8 hours.", allowForNow).
 		enum("state", "on", "off").hide(Connector, "client").hints(true, true).calling(protocol.MethodMemberAllowForNow),
 	opOf("cloudfield_decide_approval", "Decide approval", ScopeControl, true, nextAttention,
-		"Use this when the user allows or denies a permission item from cloudfield_needs_attention; an allowed action cannot be taken back. always only when the user asks for it in those words.", decideApproval).
+		"Use this when the user allows or denies a cloudfield_needs_attention permission. Allow is irreversible. always only when the user asks for it in those words.", decideApproval).
 		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("cloudfield_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session ended: its work is committed to its branch and its sandbox removed; cloudfield_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one; with outcome it closes as merged or abandoned."+closeRule+killRule, stopRun).
+		"Use this when asked to end a session. Work is committed to its branch and its sandbox removed. cloudfield_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one. outcome closes as merged or abandoned."+closeRule+killRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }

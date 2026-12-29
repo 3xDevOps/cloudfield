@@ -412,7 +412,7 @@ func grantedScopes(checked []string) []string {
 		}
 	}
 	if slices.Contains(scopes, string(ops.ScopeControl)) {
-		scopes = append(scopes, protocol.ConnectorControlV3)
+		scopes = append(scopes, protocol.ConnectorControlV2, protocol.ConnectorControlV3)
 	}
 	return scopes
 }

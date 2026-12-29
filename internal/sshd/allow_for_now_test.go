@@ -210,7 +210,7 @@ func TestAllowForNowOnlyConfirmedControlConnectorCanEnable(t *testing.T) {
 	p := protocol.MemberAllowForNowParams{State: "on", Was: st.Revision, Hours: new(8), Confirm: true, Client: "dashboard"}
 	for _, c := range []*Local{
 		e.srv.AssistantLocal(e.member.ID), connect(), connect(ConnectorScopeWrite), connect(ConnectorScopeControl),
-		connect(ConnectorScopeControl, "control-v2"), connect(ConnectorScopeWrite, protocol.ConnectorControlV3),
+		connect(ConnectorScopeControl, protocol.ConnectorControlV2), connect(ConnectorScopeWrite, protocol.ConnectorControlV3),
 	} {
 		raw, _ := json.Marshal(p)
 		if _, perr := c.Call(ctx, method, raw); perr == nil || perr.Code != protocol.CodeDenied {

@@ -99,6 +99,7 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodMemberAllowForNow:   scopeControl,
 	protocol.MethodRunKill:             scopeControl,
 	protocol.MethodRunClose:            scopeControl,
+	protocol.MethodRunGitPush:          scopeControl,
 	protocol.MethodRunPRCreate:         scopeControl,
 	protocol.MethodRunPRMerge:          scopeControl,
 	protocol.MethodRunModeSwitch:       scopeControl,
@@ -141,7 +142,8 @@ func connectorScopeRefusal(ctx context.Context, method string) *protocol.Error {
 // scopeRefusal refuses method to connector id unless it holds one of
 // scopes.
 func scopeRefusal(id connIdentity, method string, scopes []string) *protocol.Error {
-	if (!protocol.NeedsControlV3(method) || slices.Contains(id.scopes, protocol.ConnectorControlV3)) &&
+	if (!protocol.NeedsControlV2(method) || slices.Contains(id.scopes, protocol.ConnectorControlV2)) &&
+		(!protocol.NeedsControlV3(method) || slices.Contains(id.scopes, protocol.ConnectorControlV3)) &&
 		slices.ContainsFunc(scopes, func(s string) bool { return slices.Contains(id.scopes, s) }) {
 		return nil
 	}
