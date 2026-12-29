@@ -39,9 +39,9 @@ func TestInventoryTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dir.Close()
-	if got, err := CollectInventory(dir); err != errInvalid || got.RootMount != 0 || got.Files != nil {
-		t.Fatalf("writable tree returned %+v, %v", got, err)
+	defer func() { _ = dir.Close() }()
+	if got, collectErr := CollectInventory(dir); collectErr != errInvalid || got.RootMount != 0 || got.Files != nil {
+		t.Fatalf("writable tree returned %+v, %v", got, collectErr)
 	}
 
 	mount, _, err := entryInfo(dir, ".")
@@ -60,16 +60,16 @@ func TestInventoryTree(t *testing.T) {
 			t.Fatalf("unexpected entry %q", f.Path)
 		}
 		delete(want, f.Path)
-		info, err := os.Stat(filepath.Join(root, f.Path))
-		if err != nil {
-			t.Fatal(err)
+		info, statErr := os.Stat(filepath.Join(root, f.Path))
+		if statErr != nil {
+			t.Fatal(statErr)
 		}
 		st := info.Sys().(*syscall.Stat_t)
 		var ranges []FileRange
 		if f.Path != "empty" {
 			ranges = []FileRange{{0, 3, "data"}}
 		}
-		if f.Mount != mount || f.Device != uint64(st.Dev) || f.Inode != st.Ino || f.Links != links ||
+		if f.Mount != mount || f.Device != statUint64(st.Dev) || f.Inode != st.Ino || f.Links != links ||
 			f.Mode != info.Mode() || f.Size != info.Size() || !slices.Equal(f.Ranges, ranges) {
 			t.Fatalf("unexpected metadata %+v", f)
 		}
@@ -82,7 +82,7 @@ func TestInventoryTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer child.Close()
+	defer func() { _ = child.Close() }()
 	partial := Inventory{RootMount: mount}
 	if err := partial.walk(child, ""); err != nil {
 		t.Fatal(err)

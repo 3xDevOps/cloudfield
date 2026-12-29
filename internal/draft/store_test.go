@@ -58,7 +58,7 @@ func TestDraft(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { db.Close() })
+		t.Cleanup(func() { _ = db.Close() })
 		s, err := New(ctx, db, f)
 		if err != nil {
 			t.Fatal(err)
@@ -261,7 +261,9 @@ func TestDraft(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		got, err := s.Apply(ctx, race)
-		if err == nil && !((got.Status == "pending" && got.Digest == "") || (got.Generation == gen && got.Digest == f.snapshot.Digest)) {
+		pending := got.Status == "pending" && got.Digest == ""
+		published := got.Generation == gen && got.Digest == f.snapshot.Digest
+		if err == nil && !pending && !published {
 			err = errors.New("inconsistent pin")
 		}
 		done <- err

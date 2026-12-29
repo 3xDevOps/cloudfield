@@ -17,9 +17,9 @@ func CollectInventory(root *os.File) (Inventory, error) {
 	if err != nil {
 		return Inventory{}, err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	var stat unix.Statfs_t
-	if err := unix.Fstatfs(int(dir.Fd()), &stat); err != nil {
+	if err = unix.Fstatfs(int(dir.Fd()), &stat); err != nil {
 		return Inventory{}, fmt.Errorf("read root flags: %w", err)
 	}
 	if stat.Flags&unix.ST_RDONLY == 0 {
@@ -120,6 +120,9 @@ func (inv *Inventory) walk(dir *os.File, prefix string) error {
 	return nil
 }
 
+// Linux stat uses different widths for device and link counts across architectures.
+func statUint64[T uint32 | uint64](n T) uint64 { return uint64(n) }
+
 func (inv *Inventory) record(f *os.File, path string) error {
 	fd := int(f.Fd())
 	info, err := f.Stat()
@@ -131,7 +134,7 @@ func (inv *Inventory) record(f *os.File, path string) error {
 	if err != nil {
 		return err
 	}
-	inv.Files = append(inv.Files, SealedFile{Path: path, Mount: inv.RootMount, Device: uint64(st.Dev), Inode: st.Ino, Links: uint64(st.Nlink), Size: st.Size, Mode: info.Mode(), Ranges: ranges})
+	inv.Files = append(inv.Files, SealedFile{Path: path, Mount: inv.RootMount, Device: statUint64(st.Dev), Inode: st.Ino, Links: statUint64(st.Nlink), Size: st.Size, Mode: info.Mode(), Ranges: ranges})
 	return nil
 }
 

@@ -101,7 +101,7 @@ func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAc
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	// Serialize with draft edits before reading the receipt or current fence.
 	if _, err = tx.ExecContext(ctx, "UPDATE draft_points SET sequence=sequence WHERE cluster=? AND 0", t.Cluster); err != nil {
 		return err
@@ -119,7 +119,7 @@ func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAc
 	var got draft.Result
 	if json.Unmarshal(request, &r) != nil || json.Unmarshal(result, &got) != nil || got != want ||
 		r.Version != 1 || r.Owner != t.Owner || r.Draft != t.Draft || r.Operation != t.Operation || r.Action != "edit" || r.Scope != "edit" ||
-		r.Expected != t.Generation-1 || r.Session != string(t.Target.Source.Run) || (editor != r.Session && !(action != retain && editor == "")) {
+		r.Expected != t.Generation-1 || r.Session != string(t.Target.Source.Run) || (editor != r.Session && (action == retain || editor != "")) {
 		return errMismatch
 	}
 	if editor == "" {
@@ -169,9 +169,9 @@ func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAc
 		return tx.Commit()
 	}
 	if action == claimDestination {
-		full, err := json.Marshal(t)
-		if err != nil {
-			return err
+		full, marshalErr := json.Marshal(t)
+		if marshalErr != nil {
+			return marshalErr
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO draft_claims(cluster,team,run,generation,transfer) VALUES(?,?,?,?,?)", t.Cluster, t.Team, r.Session, t.Target.Generation, full); err != nil {
 			return err

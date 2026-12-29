@@ -41,7 +41,7 @@ func TestInterruptedEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err = db.ExecContext(ctx, "CREATE TABLE edits(cluster,team,member,draft,operation TEXT PRIMARY KEY,generation,session)"); err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +55,9 @@ func TestInterruptedEdit(t *testing.T) {
 		if action == "pin" {
 			scope = "launch"
 		}
-		r, err := store.Apply(ctx, draft.Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1, Session: "terminal", Draft: "draft", Operation: op, Scope: scope, Action: action, ArgumentDigest: strings.Repeat("c", 64), Expected: g, Expires: time.Now().Add(time.Hour).Unix()})
-		if err != nil {
-			t.Fatal(err)
+		r, applyErr := store.Apply(ctx, draft.Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1, Session: "terminal", Draft: "draft", Operation: op, Scope: scope, Action: action, ArgumentDigest: strings.Repeat("c", 64), Expected: g, Expires: time.Now().Add(time.Hour).Unix()})
+		if applyErr != nil {
+			t.Fatal(applyErr)
 		}
 		return r
 	}
@@ -70,20 +70,20 @@ func TestInterruptedEdit(t *testing.T) {
 	reserved := workerrecovery.Target{Source: source}
 	current := func(ctx context.Context, tx *sql.Tx, r draft.Request, x Transfer) (int64, workerrecovery.Target, error) {
 		var seq int64
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM edits
+		queryErr := tx.QueryRowContext(ctx, `SELECT 1 FROM edits
  WHERE cluster=? AND team=? AND member=? AND draft=? AND operation=? AND session=? AND generation=?`,
 			r.Cluster, r.Team, r.Member, r.Draft, r.Operation, r.Session, x.Generation).Scan(&seq)
-		return seq, reserved, err
+		return seq, reserved, queryErr
 	}
 	var journal *SQLiteJournal
 	open := func() Adapter {
-		objects, err := artifact.Open(root, owner.Team, [32]byte{1})
-		if err != nil {
-			t.Fatal(err)
+		objects, openErr := artifact.Open(root, owner.Team, [32]byte{1})
+		if openErr != nil {
+			t.Fatal(openErr)
 		}
-		journal, err = NewJournal(ctx, db, owner, objects, current)
-		if err != nil {
-			t.Fatal(err)
+		journal, openErr = NewJournal(ctx, db, owner, objects, current)
+		if openErr != nil {
+			t.Fatal(openErr)
 		}
 		return Adapter{owner, objects, t.TempDir(), journal}
 	}

@@ -73,7 +73,7 @@ func ValidateImport(pin Result, s Snapshot) error {
 }
 
 func (s Snapshot) validate(owner Owner, draft string, generation int64) (int64, error) {
-	total, err := s.Seal.measure(owner, draft, generation)
+	total, err := s.measure(owner, draft, generation)
 	if err == nil && total != s.Total {
 		return 0, errInvalid
 	}

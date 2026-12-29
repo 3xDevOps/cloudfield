@@ -34,7 +34,7 @@ func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, 
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	out, err := s.ApplyTx(ctx, tx, r)
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
@@ -59,7 +59,7 @@ func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, 
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
 	}
-	if err := ValidateImport(out, pub.Snapshot); err != nil {
+	if err = ValidateImport(out, pub.Snapshot); err != nil {
 		return Result{}, vmimage.Disk{}, err
 	}
 	disk := pub.Disk

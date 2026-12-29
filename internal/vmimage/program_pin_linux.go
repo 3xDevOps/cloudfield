@@ -33,17 +33,17 @@ func PinProgramDisk(ctx context.Context, dir, source string, selected, validated
 	scope := sha256.Sum256([]byte(fmt.Sprintf("%q/%q", selected.Team, selected.Member)))
 	name := fmt.Sprintf("v1-%x-%d-%s.raw", scope, selected.Generation, selected.Digest)
 	path := filepath.Join(dir, name)
-	if info, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+	if info, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
 		tmp, err := os.MkdirTemp(filepath.Dir(dir), ".program-")
 		if err != nil {
 			return Disk{}, err
 		}
 		defer func() { _ = os.RemoveAll(tmp) }()
 		staged := filepath.Join(tmp, name)
-		if err := os.Link(source, staged); err != nil {
+		if err = os.Link(source, staged); err != nil {
 			return Disk{}, err
 		}
-		if err := selected.verify(ctx, staged); err != nil {
+		if err = selected.verify(ctx, staged); err != nil {
 			return Disk{}, err
 		}
 		// Publish the name and bytes together without replacing another launch.
@@ -54,8 +54,8 @@ func PinProgramDisk(ctx context.Context, dir, source string, selected, validated
 		if !errors.Is(err, fs.ErrExist) {
 			return Disk{}, fmt.Errorf("vmimage: pin program disk: %w", err)
 		}
-	} else if err != nil {
-		return Disk{}, err
+	} else if statErr != nil {
+		return Disk{}, statErr
 	} else if !info.IsDir() {
 		return Disk{}, errors.New("vmimage: expected a program directory")
 	}

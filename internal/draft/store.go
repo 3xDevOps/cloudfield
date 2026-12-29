@@ -74,7 +74,7 @@ func (s *Store) Apply(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	out, err := s.ApplyTx(ctx, tx, r)
 	if err != nil {
 		return Result{}, err
@@ -195,7 +195,7 @@ func (s *Store) transition(ctx context.Context, tx *sql.Tx, r Request) (Result, 
 				out.Failure = "stale"
 				return out, nil
 			}
-			if err := s.source.AuthorizePrevious(ctx, tx, r); err != nil {
+			if err = s.source.AuthorizePrevious(ctx, tx, r); err != nil {
 				return Result{}, err
 			}
 		} else if published != generation {
@@ -220,9 +220,9 @@ func (s *Store) transition(ctx context.Context, tx *sql.Tx, r Request) (Result, 
 		editor = ""
 		out.Failure = "interrupted"
 		if r.Action == "finish" {
-			snap, err := s.source.Snapshot(ctx, tx, r)
-			if err != nil {
-				return Result{}, err
+			snap, snapshotErr := s.source.Snapshot(ctx, tx, r)
+			if snapshotErr != nil {
+				return Result{}, snapshotErr
 			}
 			out.Total, err = snap.validate(r.Owner, id, generation)
 			switch err {
