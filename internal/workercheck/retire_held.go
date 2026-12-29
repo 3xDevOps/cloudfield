@@ -120,18 +120,59 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		return HeldVM{}, err
 	}
 
+	validAt := func(at time.Time) error {
+		switch {
+		case at.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
+			return fmt.Errorf("%w: machine order", ErrNotYetValid)
+		case !at.Before(o.NotAfter.Time):
+			return fmt.Errorf("%w: machine order", ErrExpired)
+		}
+		return nil
+	}
+	if err = validAt(now); err != nil {
+		return vm, err
+	}
+	clock := w.cfg.InventoryClock
+	if clock == nil {
+		clock = time.Now
+	}
+	check := func() (time.Time, error) {
+		at := clock()
+		if err := validAt(at); err != nil {
+			return at, err
+		}
+		if at.Before(now) {
+			if _, _, _, _, err := w.heldOrder(envelope, w.cfg.Placement(at)); err != nil {
+				return at, err
+			}
+			at = now
+		}
+		if _, _, _, _, err := w.heldOrder(envelope, w.cfg.Placement(at)); err != nil {
+			return at, err
+		}
+		current := clock()
+		if err := validAt(current); err != nil {
+			return current, err
+		}
+		if current.After(at) {
+			at = current
+		}
+		now = at
+		return at, nil
+	}
+
 	// No assignment of the team lands while its VM is put aside.
 	w.policy.Lock()
 	defer w.policy.Unlock()
 	w.mu.Lock()
+	if _, err = check(); err != nil {
+		w.mu.Unlock()
+		return vm, err
+	}
 	done, seen := w.state.Orders[o.OrderID]
 	bound, begun := w.state.Retiring[o.TeamID]
 	mine := begun && bound.OrderID == o.OrderID && bound.Digest == digest
 	switch {
-	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
-		err = fmt.Errorf("%w: machine order", ErrNotYetValid)
-	case !now.Before(o.NotAfter.Time):
-		err = fmt.Errorf("%w: machine order", ErrExpired)
 	case seen && done != digest:
 		err = fmt.Errorf("%w: machine order %s", ErrConflict, o.OrderID)
 	case seen:
@@ -144,7 +185,7 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		if at, err = w.heldAs(o, team, ""); err == nil {
 			bound = HeldRetirement{
 				OrderID: o.OrderID, Digest: digest, Session: o.Session, Generation: o.Generation, CreateID: o.CreateID,
-				Controller: w.state.VMs[at].Controller, Envelope: envelope, BoundAt: now.UTC(),
+				Controller: w.state.VMs[at].Controller, Envelope: envelope,
 			}
 		}
 	}
@@ -162,7 +203,15 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		err = fmt.Errorf("%w: %w", ErrNotRetired, err)
 	}
 	w.mu.Lock()
+	if err == nil {
+		_, err = w.heldAs(o, team, bound.Controller)
+	}
+	var at time.Time
+	if err == nil {
+		at, err = check()
+	}
 	if err == nil && !mine {
+		bound.BoundAt = at.UTC()
 		err = w.update(func(s *State) { put(&s.Retiring, o.TeamID, bound) })
 	}
 	delete(w.retiring, team)
