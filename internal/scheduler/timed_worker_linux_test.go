@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -9,7 +10,7 @@ import (
 )
 
 func TestTimedReleaseKeepsWorkerPlacement(t *testing.T) {
-	for _, phase := range []string{"before deadline", "during proof"} {
+	for _, phase := range []string{"before deadline", "during proof", "before park"} {
 		t.Run(phase, func(t *testing.T) {
 			p := &proofs{}
 			e := timedEnv(t, p)
@@ -37,7 +38,11 @@ func TestTimedReleaseKeepsWorkerPlacement(t *testing.T) {
 				}
 			}
 			want := 0
-			if phase == "during proof" {
+			if phase == "before park" {
+				p.err = &needsPark{error: errors.New("checkout needs an image")}
+				e.sched.images, e.sched.parks = noImages{}, &selectionParks{}
+			}
+			if phase != "before deadline" {
 				p.during = place
 				want = 1
 			} else {
@@ -56,7 +61,7 @@ func TestTimedReleaseKeepsWorkerPlacement(t *testing.T) {
 				t.Fatalf("kept %v, proofs %d, placement %+v, error %v", kept, p.asked(), placement, err)
 			}
 			sc, err := e.sched.readSidecar(run)
-			if err != nil || sc.Ending != nil || phase == "during proof" && sc.Timed.Retry.IsZero() {
+			if err != nil || sc.Ending != nil || want == 1 && sc.Timed.Retry.IsZero() {
 				t.Fatalf("release intent or retry incorrect: %v", err)
 			}
 		})

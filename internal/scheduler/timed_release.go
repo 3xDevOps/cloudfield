@@ -666,38 +666,40 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		// The check that recorded this release asked before it, and a
 		// restart or a change of the settings may lie between.
 		returns := s.returnStill(ctx, entry.runID)
-		// A report can be read or a new instruction delivered while the
-		// sandbox is being saved, without waking the helper.
-		var changed string
-		if t.Rule == timedHelper {
-			r, readErr := s.readTimed(ctx, entry)
-			switch {
-			case readErr != nil:
-				changed = "F2: the helper report could not be checked: " + readErr.Error()
-			case r.remote:
-				changed = timedRemoteHold
-			case r.rule != timedHelper || r.after == 0 || !latest(cmp.Or(r.handed, r.reportedAt), t.Base).Add(r.after).Equal(t.Due):
-				changed = "F2: the helper's release time changed during the check"
-			}
-		} else if row, readErr := s.cfg.Store.GetRun(ctx, entry.runID); readErr != nil {
-			changed = "the session could not be read: " + readErr.Error()
-		} else if elsewhere(row) {
-			changed = timedRemoteHold
-		}
+		// A restart can change either timer. A helper's report can
+		// also be delivered or followed by a new instruction.
+		read, readErr := s.readTimed(ctx, entry)
+		working := s.agentAtWork(entry)
 		s.mu.Lock()
 		if s.runs[entry.runID] != entry || !entry.releasingLocked() {
 			s.mu.Unlock()
 			return false, false
 		}
+		facts := s.timedFactsLocked(entry, read)
+		// This release holds the lifecycle lock and is itself the end
+		// in progress. Its other conditions must still hold at the due time.
+		facts.change = ""
+		due, changed := judgeTimed(facts, t.Due)
 		var need *needsPark
 		park := errors.As(err, &need) && s.images != nil && s.parks != nil && ctx.Err() == nil
 		switch hold = check(); {
 		case hold != "":
 		case err != nil && !park:
 			hold = "F5: " + err.Error()
+		case readErr != nil:
+			hold, wait = "the session could not be read: "+readErr.Error(), timedRecheck
+			if t.Rule == timedHelper {
+				hold = "F2: the helper report could not be checked: " + readErr.Error()
+			}
+		case read.rule != t.Rule || due.IsZero() || !due.Equal(t.Due):
+			hold, wait = "F2: the session changed since its timed release was due", timedRecheck
+			if t.Rule == timedHelper {
+				hold = "F2: the helper's release time changed during the check"
+			}
 		case changed != "":
-			// A delivery moves the deadline without failing the work proof.
 			hold, wait = changed, timedRecheck
+		case working:
+			hold, wait = "F3: the agent's work", timedRecheck
 		case returns != nil:
 			hold = "F6: " + returns.Error()
 		default:
