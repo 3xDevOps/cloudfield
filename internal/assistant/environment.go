@@ -87,7 +87,7 @@ func (s *Service) environmentCard(ctx context.Context, m *member, op environment
 		return nil, nil
 	}
 	origin, entry := m.turn()
-	trusted := m.id == op.Member && entry != "" && origin.Door == Door(origin.Door).Door && origin.Grant == "" && origin.Batch == "" && origin.Client == "" && origin.ConnectorID == "" && len(origin.Scopes) == 0 && !s.outsideRead(ctx, m)
+	trusted := m.id == op.Member && entry != "" && entry != flushEntry && origin.Door == Door(origin.Door).Door && origin.Grant == "" && origin.Batch == "" && origin.Client == "" && origin.ConnectorID == "" && len(origin.Scopes) == 0 && !s.outsideRead(ctx, m)
 	c, err := op.confirmation(trusted, time.Now())
 	if err != nil {
 		return nil, err
