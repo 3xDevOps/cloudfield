@@ -121,8 +121,8 @@ func TestInterruptedEdit(t *testing.T) {
 	lost := errors.New("reply unavailable")
 	stage := func(_ context.Context, dst workerrecovery.Target, d workerrecovery.Restore) error {
 		calls++
-		b, err := io.ReadAll(d.State)
-		if err != nil || string(b) != data || dst != x.Target || d.Point != x.Point || !slices.Equal(d.Dirs, []string{"draft"}) || d.Checkout != nil || d.Park != nil {
+		b, readErr := io.ReadAll(d.State)
+		if readErr != nil || string(b) != data || dst != x.Target || d.Point != x.Point || !slices.Equal(d.Dirs, []string{"draft"}) || d.Checkout != nil || d.Park != nil {
 			t.Fatal("unexpected stage")
 		}
 		if calls == 1 {
