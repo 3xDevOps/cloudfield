@@ -29,7 +29,7 @@ func (s *Service) PushBase(ctx context.Context, run Execution, target PushTarget
 	if strings.TrimSuffix(urls, "\n") != target.Repository {
 		return "", "", "", fmt.Errorf("runrepo: remote %q push destination is not %s: %s", target.Remote, target.Repository, strings.TrimSpace(urls))
 	}
-	out, err = s.git(ctx, run, false, "ls-remote", "--symref", "--", target.Repository, "HEAD", "refs/heads/"+target.HeadBranch)
+	out, err = s.gitAtPushURL(ctx, run, false, target.Repository, []string{"ls-remote", "--symref"}, "HEAD", "refs/heads/"+target.HeadBranch)
 	listed, err := complete(out, err)
 	if err != nil {
 		return "", "", "", err

@@ -20,7 +20,7 @@ out `cfd`.
 | Choose a workspace and agent | `launch_options` | `read` |
 | Start the session | `launch_session` | `write` |
 | Follow it | `get_session`, `changes` | `read` |
-| Answer it | `needs_attention`, then `answer` or `decide_approval` | `write`; `control` for a permission request |
+| Answer it | `needs_attention`, then `answer` or `decide_approval` | `write` for questions, plus `control` for blocking questions outside a `needs-input` report. `control` for permission requests |
 | Review its work | `session_changes`, `session_history` | `read` |
 | Push the reviewed commits | `publish_session` | `control` |
 | Open and merge the pull request | `pr_create`, `pr_status`, `pr_merge` | `control`; `read` for `pr_status` |
@@ -28,7 +28,8 @@ out `cfd`.
 Use the `branch` and full `head` from `session_changes`. Pass them as
 `branch` and `expected_head` to `publish_session`. For an extra repository,
 include the same `repo` on each call. Check the returned commit before
-calling `pr_create`. See [publishing a branch](connectors.md#writes).
+calling `pr_create`. If a pull request is already open, pushing to its
+head branch updates it. See [publishing a branch](connectors.md#writes).
 
 ## Offered
 
@@ -39,7 +40,7 @@ calling `pr_create`. See [publishing a branch](connectors.md#writes).
 | `session switch` | `switch_session_mode` | `control` |
 | `pause` | `pause_session` | `write` |
 | `archive`, `unarchive`, `protect`, `unprotect` | `session_lifecycle` | `write` |
-| `memory ls`, `memory search`, `memory show` | `memory_search` | `read` |
+| `memory show` | `memory_search` | `read` |
 | `memory unpin` | `memory_pin` | `write` |
 | `workspace list` | `list_workspaces` | `read` |
 
@@ -51,7 +52,7 @@ calling `pr_create`. See [publishing a branch](connectors.md#writes).
 | `sessions` | `list_sessions`, `get_session` (`read`) | `--archived`, and lists longer than 100 |
 | `subsessions` | `get_session` (`read`) lists a session's subsessions | Turning subsessions on or off |
 | `message` | `message_session` (`write`) | `--attach` |
-| `answer` | `answer` (`write`), `decide_approval` (`control`) | Questions with pictures, in a group or marked `in_person`: a person answers those on a signed-in device |
+| `answer` | `answer` (`write`, plus `control` for blocking questions outside a `needs-input` report), `decide_approval` (`control`) | A person answers questions with pictures, in a group or marked `in_person` on a signed-in device |
 | `resume`, `reopen` | `resume_session` (`write`) | `--login`, `--on-its-own` |
 | `close` | `stop_session` with `outcome` (`control`), `mark_reviewed` (`write`) | `--outcome completed` unless the session's reported success awaits review |
 | `changes` | `changes` (`read`) | `--follow`: call again with `next_cursor` |
@@ -59,7 +60,8 @@ calling `pr_create`. See [publishing a branch](connectors.md#writes).
 | `messages` | `changes` with `kinds` set to messages (`read`) | Reading a whole thread |
 | `logs` | `session_history` (`read`) | `--follow`, `--console` |
 | `wait` | `watch` (`write`), `get_session` (`read`) | Blocking until the session finishes or needs you |
-| `publish` | `publish_session` and `pr_create` (`control`) | Updating an open pull request: `pr_create` returns it unchanged |
+| `publish` | `publish_session` and `pr_create` (`control`) | Pushing directly to the workspace base branch with `--push-only` |
+| `memory ls`, `memory search` | `memory_search` (`read`) | `--limit` to see more than 10 notes |
 | `memory add`, `memory pin` | `memory_add`, `memory_pin` (`write`) | `--me` |
 | `account` | `launch_options` (`read`) shows your usage | The account list and `--json` |
 | `agent list`, `agent models` | `list_workspaces`, `launch_options` (`read`) | `--refresh` |

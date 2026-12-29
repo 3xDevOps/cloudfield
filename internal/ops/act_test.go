@@ -299,6 +299,11 @@ func TestConnectorPRCreate(t *testing.T) {
 	if _, out = run(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); out["write"] != writePending {
 		t.Fatalf("uncertain creation = %v", out)
 	}
+	f.answers[protocol.MethodRunPRCreate] = returns(protocol.RunPRCreateResult{Error: "branch not found"})
+	if text, _, failed := try(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !failed ||
+		!strings.Contains(text, "branch not found") || !strings.Contains(text, "Reconnect") || !strings.Contains(text, "Stop and approve") {
+		t.Fatalf("missing branch = %q", text)
+	}
 	f.answers[protocol.MethodRunPRStatus] = returns(protocol.RunPRStatusResult{Error: "the checkout is on a detached HEAD at abc, so expected and target cannot default; pass both"})
 	if text, _, failed := try(t, cs, "cloudfield_pr_create", map[string]any{"run_id": "run-1", "title": "Fix login", "body": "b"}); !failed || !strings.Contains(text, "detached HEAD") {
 		t.Fatalf("detached checkout = %q", text)

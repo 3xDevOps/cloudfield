@@ -116,7 +116,7 @@ func prCreate(ctx context.Context, c calls, in prCreateInput) (string, any, erro
 	case res.Error != "":
 		hint := "cloudfield_message_session can ask the session's agent to push it"
 		if c.surface == Connector {
-			hint = "review cloudfield_session_changes and use cloudfield_publish_session"
+			hint = "review cloudfield_session_changes and use cloudfield_publish_session. If that tool is missing, select Reconnect in Settings → Connections → MCP connectors and check Stop and approve"
 		}
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: res.Error + "; if the branch is not pushed, " + hint}
 	case res.PullRequest == nil:

@@ -3,6 +3,7 @@ package runrepo
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/url"
@@ -586,6 +587,18 @@ func validPushRepository(repository string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "ssh") && u.Host != "" && u.RawQuery == "" && u.Fragment == "" && (u.User == nil || u.Scheme == "ssh")
 }
 
+func (s *Service) gitAtPushURL(ctx context.Context, run Execution, mutate bool, repository string, args []string, refs ...string) (CommandOutput, error) {
+	if run.ConnectorPublish {
+		// Git applies the longest matching URL prefix once. Strip a fresh
+		// prefix to use the URL already resolved by remote get-url verbatim.
+		prefix := rand.Text()
+		args = append([]string{"-c", "url..insteadOf=" + prefix, "-c", "url..pushInsteadOf=" + prefix}, args...)
+		repository = prefix + repository
+	}
+	args = append(args, "--", repository)
+	return s.git(ctx, run, mutate, append(args, refs...)...)
+}
+
 func (s *Service) Push(ctx context.Context, run Execution, req PushRequest) (PushResult, error) {
 	result := PushResult{Target: req.Target, Head: req.Expected.Head}
 	if !cleanText(req.Target.Remote, 256) || strings.HasPrefix(req.Target.Remote, "-") || strings.ContainsAny(req.Target.Remote, "/\\:") || !validPushRepository(req.Target.Repository) {
@@ -608,7 +621,8 @@ func (s *Service) Push(ctx context.Context, run Execution, req PushRequest) (Pus
 	// Push the reviewed object ID, never a moving symbolic ref. Use the
 	// captured explicit URL, so a concurrently retargeted remote cannot choose
 	// the destination. Git still enforces non-fast-forward rejection.
-	out, err = s.git(ctx, run, true, "-c", "push.followTags=false", "push", "--porcelain", "--no-force", "--no-mirror", "--recurse-submodules=no", "--", req.Target.Repository, req.Expected.Head+":refs/heads/"+req.Target.HeadBranch)
+	args := []string{"-c", "push.followTags=false", "push", "--porcelain", "--no-force", "--no-mirror", "--recurse-submodules=no"}
+	out, err = s.gitAtPushURL(ctx, run, true, req.Target.Repository, args, req.Expected.Head+":refs/heads/"+req.Target.HeadBranch)
 	result.Output = out
 	result.Pushed = err == nil
 	return result, err

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -38,8 +40,8 @@ func TestConnectorPublishAndCreatePR(t *testing.T) {
 	// branch in a local bare repository.
 	fixture.native = runrepo.New(func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
 		if !slices.Contains(argv, "gh") {
-			if i := slices.Index(argv, origin); i >= 0 {
-				argv[i] = bare
+			for i, arg := range argv {
+				argv[i] = strings.ReplaceAll(arg, origin, bare)
 			}
 			return repoLocalExec(ctx, id, argv, dir)
 		}
@@ -166,10 +168,27 @@ func TestConnectorPublishBranch(t *testing.T) {
 		t.Fatalf("remote branches before publish = %q", got)
 	}
 	repoGit(t, fixture.dir, "remote", "set-url", "--push", "origin", bare)
+	alternate := t.TempDir()
+	repoGit(t, alternate, "clone", "--bare", bare, ".")
+	repoGit(t, fixture.dir, "config", "url."+alternate+".pushInsteadOf", bare)
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, fixture.dir, "config", "core.hooksPath", hooks)
+	refuse(caller, params, protocol.CodeUnavailable)
+	repoGit(t, fixture.dir, "config", "--unset", "core.hooksPath")
 	value, perr := caller.Call(ctx, protocol.MethodRunGitPush, repoParams(t, params))
 	if perr != nil || strings.Contains(string(value), bare) || repoGit(t, bare, "rev-parse", branch) != head {
 		t.Fatalf("publish extra repo = %s, %v", value, perr)
 	}
 	repoGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/"+branch)
 	refuse(caller, params, protocol.CodeDenied)
+	repoGit(t, fixture.dir, "remote", "set-url", "--push", "origin", "reviewed")
+	repoGit(t, fixture.dir, "config", "url."+bare+".insteadOf", "reviewed")
+	repoGit(t, fixture.dir, "config", "url."+alternate+".insteadOf", bare)
+	refuse(caller, params, protocol.CodeDenied)
+	if got := repoGit(t, alternate, "branch", "--format=%(refname:short)"); got != base.Branch {
+		t.Fatalf("alternate branches = %q", got)
+	}
 }

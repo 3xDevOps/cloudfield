@@ -346,6 +346,7 @@ func (s *Server) runGitPush(ctx context.Context, member domain.MemberID, raw jso
 		return nil, rpcError(err)
 	}
 	if id.connector != "" {
+		call.execution.ConnectorPublish = true
 		if perr := s.connectorPushTarget(ctx, call, &p); perr != nil {
 			return nil, perr
 		}
