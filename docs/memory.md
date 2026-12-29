@@ -43,6 +43,7 @@ again without `--me` keeps it personal.
 
 1. Check the scope with `cloudfield memory show --workspace web <id>`.
 2. Run `cloudfield memory pin --workspace web <id>` to keep that scope.
+   For a personal pin, insert `--me` before `<id>`.
    Look for `pinned` and the ID.
 3. Run `cloudfield memory brief --workspace web`. Verify the title under
    `Pinned:`. To remove it from briefs, use

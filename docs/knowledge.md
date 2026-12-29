@@ -10,6 +10,7 @@ and personal information out.
 
 Knowledge starts off in each workspace. Use a server running v0.11.0
 or later. **Do not send this request to v0.10.0, even to turn it off.**
+If you already did, check who can message sessions.
 
 Find the ID in the [CLI listing](teams.md#check-your-workspace).
 Follow the [local gateway sign-in steps](local-gateway.md#running-it)
@@ -19,7 +20,7 @@ Use the [dashboard API](local-gateway.md#post-apiv1method).
 Post JSON to `/api/v1/workspace.settings` with
 `Content-Type: application/json` and `{"workspace_id":"<id>","knowledge":true}`.
 Use the actual ID. To turn it off, set `knowledge` to `false`.
-Always include the setting in the request.
+Always include `knowledge` with the ID to preserve session messaging permissions.
 
 If the server has both `assistant-access` and `assistant-actions` enabled,
 you can ask the Assistant instead. Check the target and setting on the
