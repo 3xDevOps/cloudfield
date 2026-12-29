@@ -25,9 +25,9 @@ type CleanupPreview struct {
 }
 
 type cleanupRevision struct {
-	used, generation int64
-	status           domain.RunStatus
-	manifests        []artifact.Digest
+	used, generation, statusChangedSeq int64
+	status                             domain.RunStatus
+	manifests                          []artifact.Digest
 }
 
 var ErrCleanupUnavailable = errors.New("store: cleanup preview unavailable")
@@ -53,18 +53,24 @@ func (d *DB) ReviewCleanup(ctx context.Context, member domain.MemberID, previous
 		len(selected) == 0 || len(selected) > len(previous.revisions) {
 		return CleanupPreview{}, ErrCleanupUnavailable
 	}
-	include := make(map[domain.RunID]bool, len(selected))
+	include := make(map[domain.RunID]CleanupEvidence, len(selected))
 	for _, id := range selected {
-		if _, found := previous.revisions[id]; !found || include[id] {
+		_, duplicate := include[id]
+		if _, found := previous.revisions[id]; !found || duplicate {
 			return CleanupPreview{}, ErrCleanupUnavailable
 		}
-		include[id] = true
+		include[id] = CleanupEvidence{}
+	}
+	// Read holds and storage references after the caller's checks, which
+	// can take long enough for either to change.
+	for _, id := range selected {
+		if err := ctx.Err(); err != nil {
+			return CleanupPreview{}, err
+		}
+		include[id] = check(id)
 	}
 	current, err := d.PreviewCleanup(ctx, member, int64(len(include)), 0, func(id domain.RunID) CleanupEvidence {
-		if !include[id] {
-			return CleanupEvidence{}
-		}
-		return check(id)
+		return include[id]
 	}, objects)
 	if err != nil {
 		return CleanupPreview{}, err
@@ -74,7 +80,8 @@ func (d *DB) ReviewCleanup(ctx context.Context, member domain.MemberID, previous
 	}
 	for id, rev := range current.revisions {
 		old := previous.revisions[id]
-		if old.used != rev.used || old.generation != rev.generation || old.status != rev.status || !slices.Equal(old.manifests, rev.manifests) {
+		if old.used != rev.used || old.generation != rev.generation || old.status != rev.status ||
+			old.statusChangedSeq != rev.statusChangedSeq || !slices.Equal(old.manifests, rev.manifests) {
 			return CleanupPreview{}, ErrCleanupUnavailable
 		}
 	}
@@ -94,13 +101,14 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 		return CleanupPreview{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(last_used_at, created_at), vm_generation, status FROM visible_runs r
+	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(last_used_at, created_at), vm_generation, status, status_changed_seq FROM visible_runs r
  WHERE member_id=? AND status IN (`+terminalStatuses+`)
  AND protected=0 AND held_for_owner_at IS NULL AND adoption_needed=0
  AND NOT EXISTS (SELECT 1 FROM run_children rc LEFT JOIN visible_runs child ON child.id=rc.run_id
      WHERE rc.parent_run_id=r.id AND rc.detached=0 AND (rc.state IN ('queued','launching')
        OR (rc.state='started' AND child.status NOT IN (`+terminalStatuses+`))))
  AND NOT EXISTS (SELECT 1 FROM run_holds WHERE run_id=r.id)
+ AND NOT EXISTS (SELECT 1 FROM run_publish_refusals WHERE run_id=r.id)
  AND NOT EXISTS (SELECT 1 FROM state_points WHERE run_id=r.id AND kept=1)
  AND NOT EXISTS (SELECT 1 FROM parked_checkouts WHERE run_id=r.id)
  ORDER BY COALESCE(last_used_at,created_at),id`, member)
@@ -113,7 +121,7 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	for rows.Next() {
 		var id domain.RunID
 		var rev cleanupRevision
-		if err = rows.Scan(&id, &rev.used, &rev.generation, &rev.status); err != nil {
+		if err = rows.Scan(&id, &rev.used, &rev.generation, &rev.status, &rev.statusChangedSeq); err != nil {
 			return CleanupPreview{}, err
 		}
 		candidates = append(candidates, id)

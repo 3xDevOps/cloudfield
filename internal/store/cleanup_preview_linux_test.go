@@ -244,3 +244,53 @@ func TestCleanupReview(t *testing.T) {
 	}
 	unavailable(m.ID, p, b.Run)
 }
+
+func TestCleanupReviewStaleEligibility(t *testing.T) {
+	ctx := t.Context()
+	db := openTestDB(t)
+	objects, err := artifact.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, m := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	for range 3 {
+		mustCreateRun(t, db, w.ID, m.ID, domain.RunCompleted)
+	}
+	check := func(domain.RunID) CleanupEvidence { return CleanupEvidence{true, true, true, true, true} }
+	p, err := db.PreviewCleanup(ctx, m.ID, 3, 0, check, objects)
+	if err != nil || !p.TargetMet {
+		t.Fatalf("preview: %+v, %v", p, err)
+	}
+	unpublished, reopened, held := p.Runs[0], p.Runs[1], p.Runs[2]
+	if err := db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: unpublished, Key: unpublished, Workspace: w.ID,
+		Outcome: domain.PublishCheckoutKept, Failure: "unpublished work", UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []domain.RunStatus{domain.RunRunning, domain.RunCompleted} {
+		if _, err := db.UpdateRunStatus(ctx, reopened, status, "", "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for reason, id := range map[string]domain.RunID{"unpublished": unpublished, "reopened": reopened, "held during review": held} {
+		got, err := db.ReviewCleanup(ctx, m.ID, p, []domain.RunID{id}, func(run domain.RunID) CleanupEvidence {
+			if run != id {
+				t.Fatalf("checked an unselected session during %s", reason)
+			}
+			if run == held {
+				now := time.Now()
+				if err := db.HoldRun(ctx, RunHold{Run: run, Source: HoldProvider, At: now},
+					&AuditEntry{At: now, Via: "operator", Method: "operator.hold", Target: string(run), Security: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return check(run)
+		}, objects)
+		if !errors.Is(err, ErrCleanupUnavailable) || len(got.Runs) != 0 {
+			t.Errorf("%s: stale review %+v, %v", reason, got, err)
+		}
+	}
+	fresh, err := db.PreviewCleanup(ctx, m.ID, 3, 0, check, objects)
+	if err != nil || !slices.Equal(fresh.Runs, []domain.RunID{reopened}) {
+		t.Fatalf("fresh preview: %+v, %v", fresh, err)
+	}
+}
