@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { useDictating } from '@/components/dictation/state'
+import { useDictating, useDictationState } from '@/components/dictation/state'
 import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
 import { BranchPicker, useBranchNote } from '@/components/launch/branch-picker'
 import { signedOutNote } from '@/components/launch/agent-picker'
@@ -141,7 +141,19 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const [taken, setTaken] = useState(() => (restored && restored.linear?.url !== offered?.url ? null : offered))
   const [link, setLink] = useState(restored ? restored.linear ?? null : offered)
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
-  const [task, setTask] = useState(restored?.task ?? prefill)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const { active: recording } = useDictationState(textarea)
+  const [task, displayTask] = useState(restored?.task ?? prefill)
+  const latestTask = useRef(task)
+  const savedTask = useRef(task)
+  const setTask = (value: string) => {
+    latestTask.current = value
+    displayTask(value)
+  }
+  // The recorder signals idle synchronously, before React may render its final insertion.
+  useLayoutEffect(() => {
+    if (!recording) savedTask.current = latestTask.current
+  }, [recording, task])
   const [branch, setBranch] = useState(restored?.branch ?? '')
   const [startWorkspace, setStartWorkspace] = useState(restored?.workspace ?? workspaceID)
   const [selectedStart, setSelectedStart] = useState<BranchStart | undefined>(restored?.start)
@@ -287,7 +299,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 
   const current = (): LaunchDraft => ({
     version: 1, id: draftID, workspace: workspaceID, extras,
-    permission, childRuns, limits, harness, mode, model, effort, task,
+    permission, childRuns, limits, harness, mode, model, effort, task: savedTask.current,
     ...(link ? { linear: link } : {}),
     ...(branch ? { branch } : {}),
     ...(machine ? { machine } : {}),
@@ -304,7 +316,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, permission, childRuns, limits, harness, mode, model, effort, task, branch, machine, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
+  }, [identityKey, draftID, open, workspaceID, extras, permission, childRuns, limits, harness, mode, model, effort, task, recording, branch, machine, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
 
   /** Keeps the form as the draft New session opens with. */
   const collapse = () => {
@@ -321,7 +333,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     ended.current = true
     const state = useStore.getState()
     if (state.identityKey !== identityKey) return
-    if (keep && task.trim()) {
+    if (keep && savedTask.current.trim()) {
       const failure = state.closeLaunchDraft(current())
       if (failure) toast.error(`Draft could not be kept in this browser: ${failure}`)
     }
@@ -356,7 +368,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     // Its session has the task while the agent starts.
     const launched = ended.current
     ended.current = true
-    const failure = useStore.getState().restoreClosedLaunchDraft(id, task.trim() && !launched ? current() : null)
+    const failure = useStore.getState().restoreClosedLaunchDraft(id, savedTask.current.trim() && !launched ? current() : null)
     if (failure) toast.error(`Draft could not be saved in this browser: ${failure}`)
   }
 
@@ -742,6 +754,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               <div aria-hidden data-slot="launch-rest" className="pointer-events-none absolute inset-x-1 top-1 h-26" />
               <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
                 <LaunchBox
+                  textarea={textarea}
                   mode={mode}
                   task={task}
                   onTask={setTask}

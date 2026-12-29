@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { useId } from 'react'
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { LaunchImageButton, LaunchImageThumbs, type LaunchImages } from '@/components/launch/launch-images'
@@ -20,9 +20,10 @@ import { maxAttachments } from '@/routes/run/composer-images'
  * Attach, Dictate and `launch` under it. `shared` titles a notice over text handed over from elsewhere, which shows
  * whole until edited. Enter calls `onEnter`, a held one only once; Esc with nothing typed calls `onEscape`.
  */
-export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, status, launch, disabled, onEnter, onEscape }: {
+export function LaunchBox({ textarea, mode, task, onTask, shared, images: offered, chips, status, launch, disabled, onEnter, onEscape }: {
   mode: LaunchMode
   task: string
+  textarea: React.RefObject<HTMLTextAreaElement | null>
   onTask: (task: string) => void
   shared?: string
   images?: LaunchImages
@@ -34,7 +35,6 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
   onEnter: () => void
   onEscape: () => void
 }) {
-  const textarea = useRef<HTMLTextAreaElement>(null)
   const hintID = useId()
   const coarse = useMediaQuery(coarsePointer)
   const characters = [...task].length

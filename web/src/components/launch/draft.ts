@@ -96,7 +96,7 @@ function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
 }
 
 export function saveLaunchDraft(identity: string | null, draft: LaunchDraft | null, persistent = true): string | null {
-  if (!identity || (draft && !persistent)) return null
+  if (!identity || !persistent) return null
   try {
     if (draft) localStorage.setItem(storageKey(identity, false), JSON.stringify(draft))
     else localStorage.removeItem(storageKey(identity, false))
