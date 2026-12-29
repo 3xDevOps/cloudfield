@@ -167,8 +167,12 @@ delivery row. Use `watch.update` with `"relay_to":[]` to stop.
 
 **Omitting `quiet_hours` in `notify.prefs.set` turns quiet hours off.**
 Omitted `push`, `level` and `digest` retain their values. Push defaults
-to on. In **Settings → Notifications**, check the browser time zone and
-subscribed devices. The API returns `destinations.push_devices`.
+to on. In **Settings → Notifications**, check push status. The API returns
+the device count in `destinations.push_devices`.
+
+With **Quiet hours** on, check **Time zone**. For daily digests,
+**Use this browser’s zone** appears only when the saved zone differs
+from the browser’s.
 
 ```json
 {"push":true,"level":"batched","digest":{"at":"09:00","tz":"Europe/Berlin"},
