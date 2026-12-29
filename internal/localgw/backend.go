@@ -26,6 +26,9 @@ import (
 type sshBackend struct {
 	binding        *dictationBinding
 	infoGeneration uint64
+	infoPending    int
+	infoCandidate  *dictationBinding
+	infoInvalid    bool
 	mu             sync.Mutex
 	cfg            cli.Config
 	conn           *cli.Conn
@@ -114,6 +117,9 @@ func (b *sshBackend) Relink(cfg cli.Config, conn *cli.Conn) {
 // swap caches conn, abandoning any dial in progress, and returns the
 // connection it replaced. The caller holds mu.
 func (b *sshBackend) swap(conn *cli.Conn) *cli.Conn {
+	if b.conn != nil && b.infoPending > 0 {
+		b.infoInvalid = true
+	}
 	if b.dialing != nil {
 		b.dialing.cancel()
 		b.dialing = nil
@@ -401,26 +407,22 @@ func roundTrip(ctx context.Context, client *protocol.Client, method string, para
 // failure on one is sent again on a new channel before it counts against
 // the connection. That second send is the call's one replay: when it fails
 // too, the error is final and Call does not send a third.
-func (b *sshBackend) callOnce(ctx context.Context, method string, params json.RawMessage, reuse bool, generation uint64, binding *dictationBinding) (out json.RawMessage, callErr error) {
+func (b *sshBackend) callOnce(ctx context.Context, method string, params json.RawMessage, reuse bool, generation uint64, request *dictationRequest) (out json.RawMessage, callErr error) {
 	conn, cfg, err := b.live(ctx)
+	if method == protocol.MethodServerInfo && generation != 0 {
+		defer func() {
+			var pair dictationPair
+			if callErr == nil && ctx.Err() == nil {
+				pair = infoSelection(out)
+			}
+			b.recordInfo(conn, generation, pair)
+		}()
+	}
 	if err != nil {
 		return nil, err
 	}
 	if perr := checkBinding(method, params, cfg); perr != nil {
 		return nil, perr
-	}
-	if method == protocol.MethodServerInfo {
-		defer func() {
-			if callErr != nil {
-				return
-			}
-			pair := infoSelection(out)
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			if b.conn == conn && generation == b.infoGeneration && pair.server != "" {
-				b.binding = &dictationBinding{conn, pair}
-			}
-		}()
 	}
 	var perr *protocol.Error
 	resent := false
@@ -448,13 +450,13 @@ func (b *sshBackend) callOnce(ctx context.Context, method string, params json.Ra
 		return nil, endToEnd(cfg, err)
 	}
 	var current func() bool
-	if binding != nil {
-		current = func() bool { return b.currentBinding(conn, binding) }
+	if request != nil {
+		current = func() bool { return b.currentBinding(conn, request, true) }
 	}
 	result, answered, err := roundTrip(ctx, client, method, params, current)
 	if answered {
 		b.keepControl(conn, client)
-		if current != nil && !current() {
+		if request != nil && !b.currentBinding(conn, request, false) {
 			return nil, dictationUnavailable()
 		}
 	}
@@ -721,18 +723,22 @@ var noReplay = map[string]bool{
 func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	replaySafe := !strings.HasPrefix(method, "connection.") && !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
 	var generation uint64
-	var binding *dictationBinding
+	var binding *dictationRequest
 	switch method {
 	case protocol.MethodServerInfo:
-		// Invalidate at refresh start, including across transport retries.
 		b.mu.Lock()
-		b.binding = nil
-		b.infoGeneration++
+		if b.infoPending == 0 {
+			b.infoGeneration++
+			b.infoCandidate = nil
+			b.infoInvalid = false
+		}
+		b.infoPending++
 		generation = b.infoGeneration
 		b.mu.Unlock()
+		defer b.finishInfo()
 	case protocol.MethodDictationStream, protocol.MethodDictationTranscribe:
 		var refusal *protocol.Error
-		binding, refusal = b.selectedDictation(params)
+		binding, refusal = b.selectedDictation(method, params)
 		if refusal != nil {
 			return nil, refusal
 		}

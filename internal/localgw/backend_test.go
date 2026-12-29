@@ -398,7 +398,7 @@ func backendWithControl(t *testing.T, reply func(int32, protocol.Request) bool) 
 	return controlWithInfo(t, reply, false)
 }
 
-const sampleInfo = `{"dictation_server_id":"one","member":{"id":"sam"},"dictation_terms_version":2}`
+const sampleInfo = `{"dictation_server_id":"one","member":{"id":"sam","role":"viewer"},"dictation_terms_version":2}`
 
 func refreshDictation(t *testing.T, b Backend) {
 	t.Helper()
@@ -683,32 +683,161 @@ func TestDictationRefreshOrder(t *testing.T) {
 }
 
 func TestDictationPendingReply(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	for _, tc := range []struct {
+		name, info string
+		accept     bool
+	}{
+		{"matching", sampleInfo, true}, {"empty", `{}`, false}, {"member", strings.Replace(sampleInfo, "sam", "lee", 1), false}, {"server", strings.Replace(sampleInfo, "one", "two", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			held, release := make(chan struct{}), make(chan struct{})
+			var reads atomic.Int32
+			b, _, _ := controlWithRefresh(t, func(int32, protocol.Request) bool {
+				close(held)
+				select {
+				case <-release:
+					return true
+				case <-ctx.Done():
+					return false
+				}
+			}, func() string {
+				if reads.Add(1) == 2 {
+					return tc.info
+				}
+				return sampleInfo
+			})
+			refreshDictation(t, b)
+			done := make(chan bool, 1)
+			go func() {
+				out, err := b.Call(ctx, protocol.MethodDictationTranscribe, json.RawMessage(sampleClip))
+				done <- (tc.accept && out != nil && err == nil) || (!tc.accept && out == nil && err != nil)
+			}()
+			select {
+			case <-held:
+			case <-ctx.Done():
+				t.Fatal("clip did not arrive")
+			}
+			refreshDictation(t, b)
+			if !tc.accept {
+				refreshDictation(t, b)
+			}
+			close(release)
+			if !<-done || ctx.Err() != nil {
+				t.Fatal("unexpected reply after refresh")
+			}
+		})
+	}
+}
+
+const sampleCancel = `{"provider":"deepgram","terms_version":2,"expected_server_id":"one","expected_member_id":"sam","session":"sample01","seq":1,"cancel":true}`
+
+func TestDictationRefreshWindow(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
 	held, release := make(chan struct{}), make(chan struct{})
-	b, _, _ := controlWithInfo(t, func(int32, protocol.Request) bool {
-		close(held)
-		select {
-		case <-release:
-			return true
-		case <-ctx.Done():
-			return false
+	var n atomic.Int32
+	b, calls, _ := controlWithRefresh(t, func(_ int32, r protocol.Request) bool {
+		if r.Method != protocol.MethodDictationStream || string(r.Params) != sampleCancel {
+			t.Error("unexpected request")
 		}
-	}, true)
+		return true
+	}, func() string {
+		if n.Add(1) == 2 {
+			close(held)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return strings.Replace(sampleInfo, "sam", "lee", 1)
+		}
+		return sampleInfo
+	})
 	refreshDictation(t, b)
-	done := make(chan bool, 1)
-	go func() {
-		out, err := b.Call(ctx, protocol.MethodDictationTranscribe, json.RawMessage(sampleClip))
-		done <- out == nil && err != nil
-	}()
+	done := make(chan *protocol.Error, 1)
+	go func() { _, err := b.Call(ctx, protocol.MethodServerInfo, nil); done <- err }()
 	select {
 	case <-held:
 	case <-ctx.Done():
-		t.Fatal("clip did not arrive")
+		t.Fatal("refresh timeout")
 	}
+	check := func(raw string, want int32) {
+		t.Helper()
+		out, err := b.Call(ctx, protocol.MethodDictationStream, json.RawMessage(raw))
+		if out != nil || err == nil || err.Message != dictationUnavailable().Message || calls.Load() != want {
+			t.Fatal("unexpected stream outcome")
+		}
+	}
+	for _, field := range []string{`"audio_base64":""`, `"more":false`, `"final":true`, `"hints":[]`, `"other":1`, `"cancel":true`, `"Cancel":true`, `"Seq":1`} {
+		check(strings.TrimSuffix(sampleCancel, "}")+","+field+"}", 0)
+	}
+	check(strings.Replace(sampleCancel, "one", "two", 1), 0)
+	check(sampleClip, 0)
+	check(sampleCancel, 1)
 	refreshDictation(t, b)
+	check(sampleClip, 1)
 	close(release)
-	if !<-done || ctx.Err() != nil {
-		t.Fatal("expected pending reply to be withheld")
+	if err := <-done; err != nil {
+		t.Fatal("refresh failed")
+	}
+	check(sampleCancel, 1)
+	refreshDictation(t, b)
+	if _, err := b.Call(ctx, protocol.MethodDictationStream, json.RawMessage(strings.Replace(sampleCancel, "sam", "lee", 1))); err == nil || err.Code != protocol.CodeUnavailable || err.Message != "Check the selected server and account before dictating." {
+		t.Fatal("unexpected selection message")
+	}
+}
+
+func TestDictationRefreshContinuity(t *testing.T) {
+	for _, info := range []string{`{}`, strings.Replace(sampleInfo, "viewer", "", 1), strings.Replace(sampleInfo, "sam", "lee", 1), strings.Replace(sampleInfo, ":2", ":1", 1)} {
+		var n atomic.Int32
+		b, _, _ := controlWithRefresh(t, func(int32, protocol.Request) bool { return true }, func() string {
+			if n.Add(1) == 2 {
+				return info
+			}
+			return sampleInfo
+		})
+		refreshDictation(t, b)
+		backend := b.(*sshBackend)
+		req, err := backend.selectedDictation(protocol.MethodDictationTranscribe, json.RawMessage(sampleClip))
+		if err != nil {
+			t.Fatal("initial selection")
+		}
+		refreshDictation(t, b)
+		refreshDictation(t, b)
+		if backend.currentBinding(req.binding.conn, req, false) {
+			t.Fatal("unexpected earlier selection")
+		}
+	}
+}
+
+func TestDictationRefreshCancellation(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	held := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	var n atomic.Int32
+	b, calls, _ := controlWithRefresh(t, func(int32, protocol.Request) bool { return true }, func() string {
+		if n.Add(1) == 2 {
+			close(held)
+			<-release
+		}
+		return sampleInfo
+	})
+	refreshDictation(t, b)
+	done := make(chan *protocol.Error, 1)
+	go func() { _, err := b.Call(ctx, protocol.MethodServerInfo, nil); done <- err }()
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal("refresh timeout")
+	}
+	stop()
+	if <-done == nil {
+		t.Fatal("expected interrupted refresh")
+	}
+	if out, err := b.Call(t.Context(), protocol.MethodDictationStream, json.RawMessage(sampleCancel)); out != nil || err == nil || calls.Load() != 0 {
+		t.Fatal("unexpected stream outcome")
 	}
 }
