@@ -81,12 +81,12 @@ const (
 const (
 	TerminalLine        = "Run long commands in a visible, restart-safe terminal: `cloudfield-internal skill terminal`."
 	TerminalCaptureLine = "Long commands and captures: visible, restart-safe terminal (`cloudfield-internal skill terminal`)."
-	BrowserLine         = "Try the session browser first for pages, UI checks and screenshots: `cloudfield-internal skill browser`. Let repo tests launch their own browser."
+	BrowserLine         = "Try the session browser first for pages, UI checks and screenshots: `cloudfield-internal skill browser`. Let repo tests run their own browser."
 	GitLine             = "Commits, pushes and PRs: `cloudfield-internal skill git`."
 	CopyLine            = "Extra working copy: `cloudfield-internal copy --help`."
-	SubsessionLine      = "Prefer local subagents for work and fresh reviews. Large independent tasks: `cloudfield-internal skill subsessions`."
+	SubsessionLine      = "Prefer local subagents for parallel work and fresh reviews. Large independent tasks: `cloudfield-internal skill subsessions`."
 	NoSubsessionLine    = "Subsessions are not available to this session now; `cloudfield-internal subsession options` gives the reason. If the user asks for one, tell them that reason."
-	PeerLine            = "Peers: `cloudfield-internal status --file <path>` or `--search <words>` (cloudfield_status). `--peer <id>` shows last_sent. Coordinate only high-risk or dependent work via cloudfield_send or `cloudfield-internal send`."
+	PeerLine            = "Peers: `cloudfield-internal status --file <path>` or `--search <words>` (cloudfield_status). `--peer <id>` shows last_sent. For high-risk or dependent work only: cloudfield_send or `cloudfield-internal send`."
 	InboxLine           = "Read all mail before success or failure (cloudfield_inbox); also read between steps if `cloudfield-internal skill` says mail is not announced: `cloudfield-internal inbox --help`."
 	// AskOwnerLine appears in the reporting rules only where owner questions work.
 	AskOwnerLine = "Never ask in prose. Ask with a default (cloudfield_ask to owner or `cloudfield-internal ask --owner`) and keep working."

@@ -121,6 +121,9 @@ func TestAskOwnerLineNeedsQuestionsAndWake(t *testing.T) {
 // where its launch held it to a disk limit. The untrusted-mail rule goes
 // with the inbox.
 func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
+	if !strings.Contains(SubsessionLine, "parallel work and fresh reviews") {
+		t.Errorf("the card should distinguish when to delegate: %s", SubsessionLine)
+	}
 	all := []string{protocol.MethodDevTerminalStart, protocol.MethodDevTerminalScreenshot, protocol.MethodDevBrowserOpen, protocol.MethodChildOptions, protocol.MethodChildStart,
 		protocol.MethodCoordSend, protocol.MethodCoordInbox, protocol.MethodMemorySearch}
 	every := []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine}
