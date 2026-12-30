@@ -316,10 +316,15 @@ func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept strin
 		return removeKept(kept)
 	}
 	l, err := acphost.OpenLogReadOnly(kept)
+	if err == nil && (s.cfg.Sandbox || s.cfg.Wake) {
+		if readErr := checkItemPayloads(l); readErr != nil {
+			err = errors.Join(readErr, l.Close())
+		}
+	}
 	switch {
 	case err == nil:
 		return errors.Join(l.Close(), removeKept(kept))
-	case !unparsable(err):
+	case !errors.Is(err, acphost.ErrItemDecode) && !unparsable(err):
 		slog.Warn("assistant: read the ended item log; the next start reads it again", "member", id, "error", err)
 		return nil
 	}

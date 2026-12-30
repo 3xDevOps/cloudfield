@@ -502,6 +502,26 @@ func TestNewConversationOverAnUnreadableLogFinishesOnceCommitted(t *testing.T) {
 // A start after a stop at any step of New conversation over an unreadable
 // log finishes it: the old conversation back before the generation
 // commits, the new one opening with one notice after.
+func TestRestartFinishesDiscardOfADamagedItem(t *testing.T) {
+	w, path := unreadableWorld(t)
+	kept := path + keptSuffix + "0"
+	if err := os.Rename(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte(`{"seq":1,"kind":"message","message":false}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.ResetAssistantSession(t.Context(), "m1"); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(Config{Dir: w.svc.cfg.Dir, Store: w.db, Host: w.host, Sandbox: true})
+	t.Cleanup(func() { _ = svc.Close() })
+	if err := svc.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	toldOnce(t, w, path)
+}
+
 func TestStartFinishesNewConversationOverAnUnreadableLog(t *testing.T) {
 	w, path := unreadableWorld(t)
 	kept := path + keptSuffix + "0"
