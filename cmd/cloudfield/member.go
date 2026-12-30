@@ -132,7 +132,7 @@ func memberLink(args []string) error {
 	github := fs.String("github", "", "the GitHub login to link")
 	email := fs.String("email", "", "the verified primary email of the GitHub account to link")
 	member := fs.String("member", "", "the member to link it to, for a super admin; default your own")
-	reviewer := fs.String("reviewer", "", "the login in the edge's reviewer account file, bound to <member-id> (admins only)")
+	reviewer := fs.String("reviewer", "", "the login in the edge's reviewer account file, bound to <member-id> (super admins only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -151,7 +151,7 @@ func memberLink(args []string) error {
 	if (*github == "") == (*email == "") || fs.NArg() != 0 || *reviewer != "" {
 		return errors.New(named("usage: cloudfield member link --github <login> | --email <address> [--member <member-id>]\n" +
 			"links a GitHub account to your own member, or as a super admin to another's; to join two members you already are, use cloudfield member merge start\n" +
-			"usage: cloudfield member link --reviewer <login> <member-id>\nbinds the edge's reviewer account to a member who is no admin"))
+			"usage: cloudfield member link --reviewer <login> <member-id>\na super admin binds the edge's reviewer account to a member who is no admin"))
 	}
 	params := protocol.MemberIdentityLinkParams{Login: *github, Email: *email, MemberID: *member}
 	return withControl(func(c *protocol.Client) error {
@@ -209,7 +209,7 @@ func memberIdentities(id string) error {
 // stay. tailnet:<login> removes the member's tailnet login instead.
 func memberUnlink(args []string) error {
 	const usage = "usage: cloudfield member unlink <member-id> <provider>:<subject>\n" +
-		"the identity as cloudfield member identities prints it; the member or an admin"
+		"the identity as cloudfield member identities prints it; the member or a super admin"
 	if len(args) != 2 {
 		return errors.New(named(usage))
 	}

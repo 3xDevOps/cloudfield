@@ -137,6 +137,8 @@ absent and prevents creation. You can edit neighboring files.
 
 ## GitHub access
 
+A personal login with `cloudfield github connect` cannot supply credentials to scoped sessions.
+
 Without a broker, a scoped session gets no member Git credentials for
 private fetches or pushes. Cloudfield clears these workspace values and
 other values it recognizes as GitHub, GitLab or Bitbucket tokens. The

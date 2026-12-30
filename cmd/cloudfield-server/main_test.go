@@ -22,6 +22,9 @@ func TestServeHelpNamesCloudfieldVariables(t *testing.T) {
 		t.Fatalf("serve -h: %v, stderr %q", err, stderr.String())
 	}
 	help := stderr.String()
+	if !strings.Contains(help, "a super admin binds it to with cloudfield member link --reviewer") {
+		t.Error("serve -h must name the super admin role for reviewer binding")
+	}
 	for _, name := range []string{"CLOUDFIELD_BROWSER_IMAGE", "CLOUDFIELD_AGENT_DEFINITIONS", "CLOUDFIELD_NO_UPDATE_CHECK", noPicturesEnv} {
 		if !strings.Contains(help, name) {
 			t.Errorf("serve -h does not name %s:\n%s", name, help)

@@ -75,6 +75,9 @@ func githubDeviceConnect(c *protocol.Client, out io.Writer) error {
 	if err := c.Call(protocol.MethodGitHubOAuthStart, struct{}{}, &r); err != nil {
 		var perr *protocol.Error
 		if errors.As(err, &perr) && perr.Code == protocol.CodeDenied {
+			if perr.Message == "github.oauth.start: scoped sessions cannot use personal GitHub logins" {
+				return fmt.Errorf("%w\nSee GitHub access in docs/scoped-sessions.md for repository credentials", err)
+			}
 			return fmt.Errorf(named("%w\nrun this in cloudfield terminal, then cloudfield github connect again:\n  %s"), err, githubLoginCommand)
 		}
 		return err

@@ -32,3 +32,11 @@ func TestMemberLinkForAnotherMemberNeedsAServerThatReadsIt(t *testing.T) {
 		t.Fatalf("member link --member = %q, %v, sent %s; want the link for mem-dana", out, err, link.params())
 	}
 }
+
+func TestMemberSignInHelp(t *testing.T) {
+	for _, run := range []func([]string) error{memberLink, memberUnlink} {
+		if err := run(nil); err == nil || !strings.Contains(err.Error(), "super admin") {
+			t.Errorf("usage = %v", err)
+		}
+	}
+}

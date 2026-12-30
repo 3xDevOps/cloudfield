@@ -119,7 +119,7 @@ func (s *Server) ConnectorAccountGrant(ctx context.Context, account edgeproto.Ac
 	m, err := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject)
 	switch {
 	case errors.Is(err, store.ErrNotFound) && account.Provider == edgeproto.ProviderReviewer:
-		return ConnectorGrant{}, "", fmt.Errorf("%s is bound to no member of %s; an admin binds it with cloudfield member link --reviewer %s <member-id>",
+		return ConnectorGrant{}, "", fmt.Errorf("%s is bound to no member of %s; a super admin binds it with cloudfield member link --reviewer %s <member-id>",
 			accountName(account), cmp.Or(s.cfg.Name, "this server"), account.Subject)
 	case errors.Is(err, store.ErrNotFound):
 		return ConnectorGrant{}, "", fmt.Errorf("%s is not a member of %s; an admin invites it, or a member connects with a code from cloudfield mcp",

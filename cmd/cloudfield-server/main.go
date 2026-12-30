@@ -466,7 +466,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.edgeURL, "edge-url",
 		"edge that signs people in with GitHub and relays SSH for them (empty = off: nobody new can join; cloudfield-server setup and install set "+edgeagent.DefaultURL+")")
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
-		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
+		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member a super admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
 	o.provisioningFile = fs.String("provisioning-file", "",
 		"provisioning file of a server a program made: the server takes its first owner from the signed owner statement in it, "+
