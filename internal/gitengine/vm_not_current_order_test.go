@@ -305,9 +305,7 @@ func TestAFailedAcknowledgementKeepsTheFirstFailureTime(t *testing.T) {
 	_, next := vmDiffs(t, r)
 	w := r.watch(t)
 	first := failVMSnapshot(t, w, next)
-	if err := os.WriteFile(filepath.Join(r.store(t), filepath.FromSlash(snapshotPublishedRef)+".lock"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, filepath.Join(r.store(t), filepath.FromSlash(snapshotPublishedRef)+".lock", "busy"))
 	_, data := r.reportedSnapshot(t)
 	for range 2 {
 		if err := w.record(data); err == nil {

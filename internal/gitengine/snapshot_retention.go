@@ -29,8 +29,27 @@ const snapshotInflightUpstreamRef = "refs/cloudfield/inflight/upstream"
 // the tree's history ref, so a replay after a dropped publish still knows.
 const snapshotInflightFreshRef = "refs/cloudfield/inflight/fresh"
 
+// Snapshot writers hold the run lock. A lock left by a killed Git
+// belongs to an earlier operation in this private store.
+func clearSnapshotLocks(store string, names ...string) error {
+	for _, name := range names {
+		path := filepath.Join(store, name+".lock")
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode().IsRegular() {
+			err = os.Remove(path)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: clear stale lock: %w", err)
+		}
+	}
+	return nil
+}
+
 func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checkout, store string) error {
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return err
+	}
+	if err := clearSnapshotLocks(store, "refs/cloudfield/base", snapshotPublishedRef); err != nil {
 		return err
 	}
 	if _, err := e.scratchObjects(ctx, store, checkout, run); err != nil {
@@ -132,6 +151,9 @@ func (e *Engine) retainRecordedSnapshotTrees(ctx context.Context, workspace doma
 // Content-addressed refs retain every captured tree without duplicate refs for
 // unchanged captures or reverts. Older timestamp-named refs remain valid.
 func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) (fresh bool, err error) {
+	if err := clearSnapshotLocks(store, "refs/cloudfield/latest", snapshotHistoryRoot+tree); err != nil {
+		return false, err
+	}
 	had, err := e.refExists(ctx, store, snapshotHistoryRoot+tree)
 	if err != nil {
 		return false, err
