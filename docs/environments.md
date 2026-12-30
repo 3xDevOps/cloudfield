@@ -1137,6 +1137,8 @@ one-off file in one session, upload it in that session's **Files**.
 
 ### Egress control
 
+Run `cloudfield help workspace env egress` to see the available actions.
+
 Off by default. When the workspace's owner or a super admin turns it on, the workspace's new sessions reach only
 the hosts on its list, which starts as the hosts agents need (below):
 

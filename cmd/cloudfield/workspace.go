@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
@@ -31,6 +32,7 @@ func init() {
 			"cloudfield workspace env unset [--workspace <name>] <NAME>...\n" +
 			"cloudfield workspace env import [--workspace <name>] [--plain] <file|->\n" +
 			"cloudfield workspace env script [--workspace <name>] [--file <path|->|--clear]\n" +
+			strings.ReplaceAll(strings.TrimPrefix(workspaceEnvEgressUsage, "usage: "), "   or: ", "") + "\n" +
 			"cloudfield workspace mirror status [--workspace <name>]\n" +
 			"cloudfield workspace mirror configure --source <url> [--workspace <name>] [--branch <branch>]\n" +
 			"    [--auth public|deploy-key|github] [--github-account-id <id>] [--known-hosts-file <path>]\n" +
