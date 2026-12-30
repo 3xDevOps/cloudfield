@@ -851,3 +851,31 @@ func TestInjectCleanExitedCompleted(t *testing.T) {
 		t.Fatalf("Inject completed = %v, want ErrNoSession", err)
 	}
 }
+
+func TestKillAndDeleteWaitForSleepingSessionRecovery(t *testing.T) {
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "sleep before restart")
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := e.sched.readSidecar(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	sc.AsleepSince = &now
+	sc.AsleepSaved = true
+	if err := e.sched.writeSidecar(sc); err != nil {
+		t.Fatal(err)
+	}
+	s := e.newScheduler(t, e.rt, newFakePTY())
+	t.Cleanup(func() { _ = s.Close() })
+	for _, end := range []func(context.Context, domain.RunID, domain.MemberID) error{s.Kill, s.DeleteRun} {
+		if err := end(t.Context(), run.ID, e.member.ID); err == nil || !strings.Contains(err.Error(), "recovering") {
+			t.Fatalf("end before recovery = %v", err)
+		}
+		if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status.Terminal() {
+			t.Fatalf("sleeping session after refused end = %+v, %v", row, err)
+		}
+	}
+}
