@@ -360,8 +360,9 @@ Spec == Init /\ [][Next]_vars
 WokenMailWasHanded ==
   (cpc = "none" /\ turn = 0) => (woken \cap unread) \subseteq (prompted \cup ReadInTurn)
 
-\* docs/enhanced-sessions.md: "The count starts again, and unread mail wakes
-\* the session again". Once the refusals ended and no inbox call, turn or
+\* docs/enhanced-sessions.md#a-conversation-the-provider-keeps-refusing
+\* and MailOwedAgain in internal/coord/acp_wake.go.
+\* Once the refusals ended and no inbox call, turn or
 \* wake is in flight, no unread message whose latest prompt's turn was
 \* refused before that end is still marked woken, unless read in a turn.
 RefusedMailIsOwedAgain ==

@@ -842,8 +842,9 @@ native integration file (Claude Code, pi, OMP and OpenCode), attaches Codex
 to its app-server, or is woken by a typed line (Copilot CLI, Gemini CLI and
 Cursor CLI), and a status without `protected: true`.
 `CLOUDFIELD_ROLE_CARD=1` tells hooks and the bridge not to repeat the
-card. Enhanced sessions set it on the bridge even on the first-message route;
-`CLOUDFIELD_ROLE_CARD` is empty in the container's own environment.
+card. Standard sets it in the launch environment when it passes instructions
+directly to the agent. Enhanced sets it on the MCP bridge even on the
+first-message route and leaves it unset in the container environment.
 
 Where the instructions go:
 
@@ -863,7 +864,11 @@ Where the instructions go:
   short brief when the launch carries the card; see
   [mcp-bridge.md](mcp-bridge.md#registration).
 
-Each launch attempt records where its instructions went as a `note` entry in
+With coordination enabled, Standard records the instruction route during
+provisioning. Enhanced records it after opening the first conversation,
+once the agent has negotiated the route. Restoring a conversation or
+choosing a new one in that session adds no new route note.
+Look for a `note` in
 `cloudfield timeline --workspace <workspace>`: `session instructions: system prompt`,
 `developer instructions` (Standard Codex), `instructions file`, `first message`,
 or `SessionStart hook and MCP server instructions` (Standard with no route
@@ -2586,7 +2591,7 @@ stopped and queued ones cancelled, and so is a subsession that already reported
 its result. Under a parent that completed but is not yet accepted, such a
 subsession stays under the parent and closes with it. A subsession that
 reported its result stays open until its parent or a person ends it. After
-48 hours without use its sandbox is released like any session's
+48 hours without use by default, Cloudfield releases its dedicated sandbox
 ([Idle release](failure-handling.md#idle-release)), and its parent's mail
 starts a new one as any mail does
 ([Delivery, acknowledgement, and retries](#delivery-acknowledgement-and-retries)).
