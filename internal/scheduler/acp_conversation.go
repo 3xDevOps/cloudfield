@@ -10,6 +10,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // notRestored reports an open that failed because the agent did not restore
@@ -112,14 +113,17 @@ func (d *acpDriver) claimBrief(run domain.RunID, sess *acphost.Session) (string,
 // whether it did: while the run's conversation waits for a person's choice,
 // or behind prompts parked then that the agent does not have yet.
 func (d *acpDriver) park(ctx context.Context, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) bool {
-	return d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, prompt: prompt, steer: steer, delivered: delivered}, func() bool {
+	return d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, prompt: prompt, steer: steer, delivered: delivered}, func() string {
 		if !d.s.conversationWaits(run.ID) {
-			return false
+			return ""
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		r := d.runs[run.ID]
-		return r == nil || r.session == nil
+		if r == nil || r.session == nil {
+			return store.CauseConversationNotOpen
+		}
+		return ""
 	})
 }
 

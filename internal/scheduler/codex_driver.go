@@ -19,6 +19,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 const (
@@ -117,7 +118,7 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 		return "", fmt.Errorf("%w: the session has no live sandbox", ptyhost.ErrNoSession)
 	}
 	held := parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}
-	if d.s.park(held, func() bool { return d.s.agentNotRunning(run.ID) }) {
+	if d.s.parkForAgent(held) {
 		return acphost.OutcomeQueued, nil
 	}
 	wait, cancel := context.WithTimeout(ctx, acpSteerTimeout)
@@ -134,7 +135,7 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 		thread, err := client.Conversation(read)
 		cancelRead()
 		if errors.Is(err, codexapp.ErrNoneLoaded) {
-			d.s.park(held, func() bool { return true })
+			d.s.park(held, func() string { return store.CauseSandbox })
 			d.s.unpark(run.ID)
 			return acphost.OutcomeQueued, nil
 		}

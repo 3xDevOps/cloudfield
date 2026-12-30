@@ -46,19 +46,29 @@ type parkedPrompt struct {
 // is not open, or behind prompts parked then that the agent does not have
 // yet. The prompt reaches the agent after them; p.delivered then gets what
 // became of it. shut must not take the hold's lock.
-func (s *Scheduler) park(p parkedPrompt, shut func() bool) bool {
+func (s *Scheduler) park(p parkedPrompt, shut func() string) bool {
 	s.parkedMu.Lock()
 	defer s.parkedMu.Unlock()
 	q := s.parked[p.run.ID]
 	if q == nil {
-		if !shut() {
+		cause := shut()
+		if cause == "" {
 			return false
 		}
-		q = &parked{cause: s.awaits(p.run.ID)}
+		q = &parked{cause: cause}
 		s.parked[p.run.ID] = q
 	}
 	q.prompts = append(q.prompts, p)
 	return true
+}
+
+func (s *Scheduler) parkForAgent(p parkedPrompt) bool {
+	return s.park(p, func() string {
+		if s.agentNotRunning(p.run.ID) {
+			return store.CauseAgentNotRunning
+		}
+		return ""
+	})
 }
 
 // UseHoldChanged has f told which messages people sent a run the hold let
@@ -424,7 +434,7 @@ func (s *Scheduler) typeOrHold(ctx context.Context, p parkedPrompt) (string, err
 		return "", fmt.Errorf("%w: the session has no live sandbox", ptyhost.ErrNoSession)
 	}
 	for {
-		if s.park(p, func() bool { return s.agentNotRunning(p.run.ID) }) {
+		if s.parkForAgent(p) {
 			return acphost.OutcomeQueued, nil
 		}
 		// The room delivers it under the session's control admission.

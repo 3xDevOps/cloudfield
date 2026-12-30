@@ -170,3 +170,17 @@ func TestTakeBackBehindDrainingHold(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestParkKeepsTheCauseThatAdmittedTheMessage(t *testing.T) {
+	run := &domain.Run{ID: "run"}
+	entry := &supervised{launchMode: domain.LaunchTUI, conversationErr: "stopped"}
+	s := &Scheduler{runs: map[domain.RunID]*supervised{run.ID: entry}, parked: make(map[domain.RunID]*parked)}
+	s.park(parkedPrompt{run: run, prompt: domain.AgentPrompt{MessageID: "first"}}, func() string {
+		cause := s.awaits(run.ID)
+		entry.conversationErr = ""
+		return cause
+	})
+	if got := s.Awaiting(run.ID, "first"); got != store.CauseAgentNotRunning {
+		t.Fatalf("held after resume for %q", got)
+	}
+}

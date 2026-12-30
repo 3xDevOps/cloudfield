@@ -18,6 +18,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func (s *Scheduler) Kill(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
@@ -1385,7 +1386,7 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	// A Codex message held before a restart, and credited then, is held
 	// again until the wait that began at the agent's start ends.
 	if collab.Redelivered(ctx) && s.codexWaits(run) {
-		s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return true })
+		s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}, func() string { return store.CauseSandbox })
 		s.unpark(run)
 		return acphost.OutcomeQueued, nil
 	}
@@ -1425,7 +1426,7 @@ func (s *Scheduler) holdPrompt(ctx context.Context, entry *supervised, actor dom
 	}
 	s.cfg.Git.SnapshotNow(ctx, r.ID)
 	p := parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}
-	if !s.park(p, func() bool { return s.awaits(r.ID) != "" }) {
+	if !s.park(p, func() string { return s.awaits(r.ID) }) {
 		return false, nil
 	}
 	if !collab.Redelivered(ctx) {
