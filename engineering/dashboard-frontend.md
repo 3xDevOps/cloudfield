@@ -7007,7 +7007,8 @@ typed without one, because the server accepts absolute `http(s)` URLs and
 `about:blank` only: `localhost`, `*.localhost`, an IPv4 literal or a bracketed
 IPv6 literal becomes `http://`, any other host `https://`, and an address
 that already has a scheme is sent as typed. There is no search fallback and
-no history. Focus selects the whole address. What is being typed is kept
+no history. Focus selects the whole address. In a toolbar narrower than 380px
+the field leaves `http://` out until it has focus, so the port stays in view. What is being typed is kept
 until it is submitted, dropped with Escape, or the page moves on while the
 field is not focused. Enter navigates the selected page, or opens the first
 one. Enter pressed while another action is still in flight runs when that

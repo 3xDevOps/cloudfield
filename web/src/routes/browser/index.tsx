@@ -809,6 +809,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       opening.current = true
       try { await openPage(opensHere, true) }
       finally { opening.current = false }
+      // An address field nobody has typed in gives way to the page's address.
+      if (document.activeElement === address.current && address.current?.value === '') address.current.blur()
     }, 'load')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opensHere, pending])
@@ -862,7 +864,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const missingSite = local && page && isRunLocal(page.url) && ports?.forwards && !site
   const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError }
     : missingSite ? { tone: 'info' as const, text: 'This site is not forwarded. Check Ports, then reload when it is available.' }
-      : blockedHost && blockedHost !== hushed ? { tone: 'info' as const, text: `Parts of this page come from ${blockedHost}, which a preview on this computer does not load.`, serverURL: page!.url } : null)
+      : blockedHost && blockedHost !== hushed ? { tone: 'info' as const, text: `Blocked here: ${blockedHost}. Parts of this page may be missing.`, serverURL: page!.url } : null)
   const ViewportIcon = chosen?.Icon ?? MonitorSmartphone
   const viewportItems = (
     <MenuRadioGroup value={chosen ? preset : 'fit'} onValueChange={(value) => void choosePreset(value)}>
@@ -955,8 +957,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             <MenuSeparator />
             <MenuLabel>Page runs on</MenuLabel>
             <MenuRadioGroup value={local ? 'desktop' : 'server'} onValueChange={(value) => { if (value === 'desktop') shareHere(); else if (local) toServer() }}>
-              <MenuRadioItem value="desktop" disabled={!local && (!!other || !!pending)}>This computer</MenuRadioItem>
-              <MenuRadioItem value="server" disabled={!!pending}>Server browser</MenuRadioItem>
+              <MenuRadioItem value="desktop" description="Quick; opens this session’s own sites" disabled={!local && (!!other || !!pending)}>This computer</MenuRadioItem>
+              <MenuRadioItem value="server" description="Slower; opens any site" disabled={!!pending}>Server browser</MenuRadioItem>
             </MenuRadioGroup>
           </>}
           {lease && <MenuItem icon={<Undo2 />} onSelect={() => void release()}>Release control</MenuItem>}
@@ -1027,8 +1029,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     <div ref={paneRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {shownNotice && (
         <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('flex shrink-0 animate-fade-in items-start gap-2 border-b border-seam py-1.5 pr-1.5 pl-2.5 text-ui-sm text-text motion-reduce:animate-none', shownNotice.tone === 'failed' && 'bg-state-failed/(--tone-wash)')}>
-          {shownNotice.tone === 'failed' ? <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span> : <span className="flex h-lh shrink-0 items-center"><Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
-          <span className="min-w-0 flex-1 break-words py-px">{shownNotice.text}</span>
+          {shownNotice.tone === 'failed' ? <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span> : <span className={cn('flex h-lh shrink-0 items-center', shownNotice.serverURL && 'mt-1.25')}><Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
+          <span className={cn('min-w-0 flex-1 break-words', shownNotice.serverURL ? 'py-1.25' : 'py-px')}>{shownNotice.text}</span>
           {shownNotice.serverURL && <Button variant="secondary" size="sm" onClick={() => toServer(shownNotice.serverURL)}>Open in the server browser</Button>}
           {(notice || shownNotice.serverURL) && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => { if (notice) setNotice(null); else if (blockedHost) setHushed(blockedHost) }}><X /></Button>}
         </div>
