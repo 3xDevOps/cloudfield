@@ -37,7 +37,7 @@ let socket = null
 let stopped = false
 let attempt = 0
 let reconnectTimer = null
-let gateway = { origin: '', token: '' }
+let gateway = { origin: '', token: '', controller: new AbortController() }
 let openRun = () => {}
 let openLink = () => {}
 let selfID = null
@@ -96,7 +96,7 @@ function start(addr, url, onOpen, onLink) {
   seqs.clear()
 
   const parsed = new URL(url)
-  gateway = { origin: parsed.origin, token: parsed.searchParams.get('token') || '' }
+  gateway = { controller: new AbortController(), origin: parsed.origin, token: parsed.searchParams.get('token') || '' }
   if (typeof globalThis.WebSocket !== 'function') {
     // Older Electron main processes have no WHATWG WebSocket, and adding an
     // npm dependency just for notifications is not worth it.
@@ -110,6 +110,7 @@ function start(addr, url, onOpen, onLink) {
 
 function connect(wsURL) {
   if (stopped) return
+  const from = gateway
   const ws = new globalThis.WebSocket(wsURL)
   socket = ws
 
@@ -122,6 +123,7 @@ function connect(wsURL) {
   }
 
   ws.onmessage = (msg) => {
+    if (stopped || from !== gateway) return
     let ev
     try {
       ev = JSON.parse(msg.data)
@@ -148,7 +150,7 @@ function connect(wsURL) {
       const queue = ev.type === 'assistant.cards' ? queueCards : queueMentions
       void (async () => {
         try {
-          if ((ev.payload || {}).member_id === (await memberID())) queue()
+          if ((ev.payload || {}).member_id === (await memberID()) && from === gateway && !stopped) queue()
         } catch (err) {
           console.log(`notify: cannot tell who this member is: ${err.message}`)
         }
@@ -163,6 +165,7 @@ function connect(wsURL) {
   }
 
   ws.onclose = () => {
+    if (stopped || from !== gateway) return
     if (socket === ws) socket = null
     // With replay:false the set only reflects what this socket observed; a
     // gap makes it a lie, and the SPA is the source of truth for standing
@@ -191,10 +194,15 @@ function scheduleReconnect(wsURL) {
   }, delay)
 }
 
+function readSignal() {
+  return AbortSignal.any([gateway.controller.signal, AbortSignal.timeout(10000)])
+}
+
 async function memberID() {
   if (selfID) return selfID
   const current = gateway
   const res = await fetch(`${gateway.origin}/api/v1/server.info`, {
+    signal: readSignal(),
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
     body: '{}',
@@ -284,6 +292,7 @@ async function gatewayCall(method, params) {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
     body: JSON.stringify(params),
+    signal: method === 'assistant.confirm' ? undefined : readSignal(),
   })
   const body = await res.json().catch(() => null)
   if (!res.ok) throw new Error(body?.error?.message || `${method}: ${res.status}`)
@@ -293,7 +302,9 @@ async function gatewayCall(method, params) {
 // queueCards syncs the member's cards after any sync already running, so
 // an older read never lands over a newer one.
 function queueCards() {
-  cardsSync = cardsSync.then(syncCards, syncCards)
+  const from = gateway
+  const sync = () => from === gateway && !stopped && syncCards()
+  cardsSync = cardsSync.then(sync, sync)
 }
 
 // syncCards shows each pending card with Review, which opens it, and
@@ -308,6 +319,7 @@ async function syncCards() {
   try {
     status = await gatewayCall('assistant.status', {})
     // Pending cards replay on connect, even before the dashboard loads.
+    if (since !== cleared) return
     if (status.confirmations?.length) await memberID()
   } catch (err) {
     console.log(`notify: assistant cards: ${err.message}`)
@@ -375,14 +387,17 @@ async function decline(card) {
 }
 
 function queueMentions() {
-  mentionsSync = mentionsSync.then(syncMentions, syncMentions)
+  const from = gateway
+  const sync = () => from === gateway && !stopped && syncMentions()
+  mentionsSync = mentionsSync.then(sync, sync)
 }
 
 // recheckMentions reads the mentions again after any read already running, if
 // one is shown then: its session may be archived or gone.
 function recheckMentions() {
+  const from = gateway
   const check = () => {
-    if (mentionsShown.size > 0) queueMentions()
+    if (from === gateway && mentionsShown.size > 0) queueMentions()
   }
   void mentionsSync.then(check, check)
 }
@@ -398,6 +413,7 @@ async function syncMentions() {
   let members = []
   try {
     mentions = (await gatewayCall('attention.list', {})).mentions || []
+    if (stopped || gateway !== from) return
     if (mentions.some((m) => !mentionsShown.has(mentionKey(m)))) members = (await gatewayCall('member.list', {})).members
   } catch (err) {
     console.log(`notify: mentions: ${err.message}`)
@@ -845,6 +861,9 @@ function showUpdate({ key, title, body }, onClick) {
 }
 
 function stop() {
+  gateway.controller.abort()
+  cardsSync = Promise.resolve()
+  mentionsSync = Promise.resolve()
   stopped = true
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
