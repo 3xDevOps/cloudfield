@@ -27,6 +27,9 @@ type sizeRuntime struct {
 	*memoryRuntime
 	sizeMu sync.Mutex
 	limits map[runtime.ID]int64
+	// After Main exits, Git serves the checkout until the VM powers off.
+	poweredOff runtime.ID
+	captures   []int64
 	// failStartAt fails the start of a VM whose limit it is.
 	failStartAt int64
 	// failSet fails every change of a limit, and failSetTo, when not zero,
@@ -73,9 +76,20 @@ func (r *sizeRuntime) MemoryLimit(_ context.Context, id runtime.ID) (int64, erro
 // HostMemory is the limit and 1 GiB around it.
 func (r *sizeRuntime) HostMemory(limit int64) int64 { return limit + 1<<30 }
 
-func (r *sizeRuntime) SetMemoryLimit(ctx context.Context, id runtime.ID, bytes int64) error {
+func (r *sizeRuntime) FinishSizeStop(ctx context.Context, id runtime.ID) error {
 	info, err := r.Inspect(ctx, id)
 	if err != nil {
+		return err
+	}
+	if !info.Exited || r.isSaved(id) {
+		return errors.New("the VM is not stopped")
+	}
+	r.set(func() { r.poweredOff = id })
+	return nil
+}
+
+func (r *sizeRuntime) SetMemoryLimit(ctx context.Context, id runtime.ID, bytes int64) error {
+	if err := r.FinishSizeStop(ctx, id); err != nil {
 		return err
 	}
 	r.sizeMu.Lock()
@@ -86,9 +100,6 @@ func (r *sizeRuntime) SetMemoryLimit(ctx context.Context, id runtime.ID, bytes i
 	if bytes == r.failSetTo {
 		return errors.New("the record could not be written")
 	}
-	if !info.Exited || r.isSaved(id) {
-		return errors.New("the VM is not stopped")
-	}
 	r.limits[id] = bytes
 	return nil
 }
@@ -97,6 +108,9 @@ func (r *sizeRuntime) Start(ctx context.Context, id runtime.ID) error {
 	r.sizeMu.Lock()
 	limit, ok := r.limits[id]
 	fail := ok && limit == r.failStartAt
+	if !fail && r.poweredOff == id {
+		r.poweredOff = ""
+	}
 	r.sizeMu.Unlock()
 	if fail {
 		return fmt.Errorf("start the VM with %d bytes of memory: cannot allocate memory", limit)
@@ -453,7 +467,7 @@ func TestAServerRestartUndoesASizeChangeLeftHalfDone(t *testing.T) {
 // launch size. The size is returned once.
 func TestAStopAboveTheSavedLimitEndsAnAgentsSize(t *testing.T) {
 	t.Parallel()
-	e, sr, c := sizeEnv(t, sleepsAtOnce)
+	e, sr, c := sizeEnv(t, sleepsAtOnce, sizeStateObjects(t))
 	ctx := t.Context()
 	sr.roomy()
 	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
@@ -477,6 +491,7 @@ func TestAStopAboveTheSavedLimitEndsAnAgentsSize(t *testing.T) {
 	if sr.saveCount() != 0 {
 		t.Fatalf("%d saves of a VM above the saved limit", sr.saveCount())
 	}
+	sr.checkSizeCaptures(t, sizeBase, 32<<30)
 	if limit, _ := sr.MemoryLimit(ctx, cid); limit != sizeBase {
 		t.Fatalf("the stopped VM's limit = %d, want its launch memory", limit)
 	}

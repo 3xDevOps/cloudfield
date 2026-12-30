@@ -3,6 +3,8 @@ package vm
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -48,6 +50,43 @@ func TestOnlyAStoppedVMTakesANewMemoryLimit(t *testing.T) {
 	}
 	if err := h.engine.setMemoryLimit(t.Context(), "run-a", 0); err == nil {
 		t.Fatal("a memory limit of 0 was taken")
+	}
+}
+
+func TestFinishSizeStopMakesTheStateDiskReadableBeforeResize(t *testing.T) {
+	h := newHarness(t)
+	h.lingering("run-a")
+	rt := &Runtime{vms: h.engine}
+	original := mustLoad(t, h.engine, "run-a")
+	if err := os.WriteFile(original.State.Path, []byte("state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	visited := false
+	visit := func(disk *os.File, wake uint64, clean bool) error {
+		visited = true
+		if disk == nil || wake != original.WakeCount || !clean {
+			t.Fatalf("state disk %v at wake %d, clean=%t", disk, wake, clean)
+		}
+		if data, err := io.ReadAll(disk); err != nil || string(data) != "state" {
+			t.Fatalf("stopped state = %q, %v", data, err)
+		}
+		return nil
+	}
+	ctx := t.Context()
+	if err := rt.WithStoppedState(ctx, "vm-run-a", visit); err == nil || visited {
+		t.Fatal("read the state disk while the VM still served its checkout")
+	}
+	if err := rt.FinishSizeStop(ctx, "vm-run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WithStoppedState(ctx, "vm-run-a", visit); err != nil || !visited {
+		t.Fatalf("read after shutdown: visited=%t, err=%v", visited, err)
+	}
+	if rec := mustLoad(t, h.engine, "run-a"); rec.MemoryMiB != original.MemoryMiB || rec.SwapMiB != original.SwapMiB {
+		t.Fatal("finishing the stop changed the memory or swap limit")
+	}
+	if err := rt.SetMemoryLimit(ctx, "vm-run-a", 4<<30); err != nil {
+		t.Fatal(err)
 	}
 }
 
