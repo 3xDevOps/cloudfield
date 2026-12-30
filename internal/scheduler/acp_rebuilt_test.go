@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -138,5 +140,28 @@ func TestRedeliveredMessagesCarryTheNewSandboxLineOnce(t *testing.T) {
 	}
 	if got := agentsGot(rt, "at 0123456789ab."); got != 1 {
 		t.Fatalf("sandbox line sent %d times, want once", got)
+	}
+}
+
+func TestPendingSandboxLineStopsAtMissingMessage(t *testing.T) {
+	const notice = `{"seq":1,"kind":"notice","notice":{"title":"New sandbox","description":"This session now runs in a new sandbox."}}`
+	for name, record := range map[string]string{
+		"absent": `{"seq":2,"kind":"message"}`,
+		"null":   `{"seq":2,"kind":"message","message":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "run.items.jsonl")
+			if err := os.WriteFile(path, []byte(notice+"\n"+record+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			log, err := acphost.OpenLogReadOnly(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer log.Close()
+			if line, err := pendingSandboxLine(log, false, nil); err != nil || line != "" {
+				t.Fatalf("pending sandbox line = %q, %v; want no line", line, err)
+			}
+		})
 	}
 }

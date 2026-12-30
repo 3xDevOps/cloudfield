@@ -207,6 +207,8 @@ func pendingSandboxLine(log *acphost.Log, adopted bool, delivered []string) (str
 				interrupted = it.Turn
 			case it.Kind == acphost.KindTurnStart:
 				interrupted = 0
+			case it.Kind == acphost.KindMessage && it.Message == nil:
+				return "", nil
 			case it.Kind == acphost.KindMessage && it.Message.Role == "user" && it.Message.ParentID == "":
 				// A prompt is logged before dispatch. The keeper confirms which tags reached it.
 				if interrupted != 0 && interrupted == it.Turn && it.Message.PromptTag != "" && !slices.Contains(delivered, it.Message.PromptTag) {
