@@ -176,6 +176,7 @@ func TestMeasureRefusesARelaySwitchingProtocols(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
+	closed := make(chan error, 1)
 	go func() {
 		c, aerr := ln.Accept()
 		if aerr != nil {
@@ -184,7 +185,8 @@ func TestMeasureRefusesARelaySwitchingProtocols(t *testing.T) {
 		defer c.Close() //nolint:errcheck // test server
 		_, _ = http.ReadRequest(bufio.NewReader(c))
 		_, _ = io.WriteString(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-		_, _ = io.Copy(io.Discard, c)
+		_, err := io.Copy(io.Discard, c)
+		closed <- err
 	}()
 	key, _, _ := ed25519.GenerateKey(nil)
 	a := newAgent(t, answering(t, key, after(0), nil), t.TempDir(), nil)
@@ -199,6 +201,14 @@ func TestMeasureRefusesARelaySwitchingProtocols(t *testing.T) {
 		}
 	case <-time.After(waitFor):
 		t.Fatal("the measurement still waits on the switched connection")
+	}
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("reading switched connection to EOF: %v", err)
+		}
+	case <-time.After(waitFor):
+		t.Fatal("relay did not see EOF after the measurement")
 	}
 }
 
