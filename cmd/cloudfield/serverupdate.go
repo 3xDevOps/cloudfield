@@ -130,6 +130,9 @@ func serverUpdate(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !opts.yes && (opts.auto == protocol.AutoUpdateAvailable || opts.when == protocol.ServerUpdateNow) && !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errors.New(named("cloudfield server update: stdin is not a terminal, pass --yes to confirm"))
+	}
 	switch {
 	case opts.auto != "":
 		return serverUpdateAuto(opts)
@@ -148,8 +151,8 @@ func serverUpdate(args []string) error {
 // under working sessions within one poll, so on a terminal it says what
 // that interrupts and asks first, as an update applied now does.
 func serverUpdateAuto(opts serverUpdateOptions) error {
-	if opts.auto == protocol.AutoUpdateAvailable && !opts.yes && term.IsTerminal(int(os.Stdout.Fd())) {
-		ok, err := confirmAutoUpdateAvailable(stdin, os.Stdout)
+	if opts.auto == protocol.AutoUpdateAvailable && !opts.yes {
+		ok, err := confirmAutoUpdateAvailable(stdin, os.Stderr)
 		if err != nil {
 			return err
 		}
@@ -382,8 +385,8 @@ func serverUpdateNow(opts serverUpdateOptions) error {
 		return err
 	}
 
-	if !opts.yes && term.IsTerminal(int(os.Stdout.Fd())) {
-		ok, cerr := confirmServerUpdateNow(stdin, os.Stdout, opts.version, len(rl.Runs))
+	if !opts.yes {
+		ok, cerr := confirmServerUpdateNow(stdin, os.Stderr, opts.version, len(rl.Runs))
 		if cerr != nil {
 			return cerr
 		}
