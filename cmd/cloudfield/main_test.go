@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/cloudfield-ai/cloudfield/internal/cli"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/testhome"
 )
 
@@ -371,4 +372,14 @@ func (r *blockingReadCloser) Read([]byte) (int, error) {
 func (r *blockingReadCloser) Close() error {
 	close(r.closed)
 	return r.closeErr
+}
+
+func TestUpgradeRefusalNamesLocalCommand(t *testing.T) {
+	err := protocol.SelfUpgradeRequired("v1", "v2", "v2", protocol.UpdateCommand)
+	var out bytes.Buffer
+	printError(&out, err)
+	t.Log(out.String())
+	if !strings.Contains(out.String(), "`"+cli.SelfCommand()+" update`") {
+		t.Fatal(out.String())
+	}
 }
