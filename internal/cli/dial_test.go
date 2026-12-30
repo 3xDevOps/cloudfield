@@ -112,7 +112,7 @@ func TestDialAnnouncesNewlyPinnedHostKey(t *testing.T) {
 
 	got := stderr()
 	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
-	for _, want := range []string{listener.Addr().String(), fingerprint, knownHosts} {
+	for _, want := range []string{SelfCommand() + ": trusting new host", listener.Addr().String(), fingerprint, knownHosts} {
 		if !strings.Contains(got, want) {
 			t.Errorf("stderr = %q, want it to mention %q", got, want)
 		}
