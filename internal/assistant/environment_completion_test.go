@@ -132,13 +132,13 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 				return source.finishInstall(ctx, tx, st, op.reservation(), r)
 			}
 			if finish.Action == "finish" {
-				objects, err := artifact.OpenLocal(t.TempDir())
-				must(err)
+				objects, publishErr := artifact.OpenLocal(t.TempDir())
+				must(publishErr)
 				unavailable := func(context.Context, *sql.Tx, draft.Request, draftterminal.Transfer) (int64, workerrecovery.Target, error) {
 					return 0, workerrecovery.Target{}, ErrInstallDenied
 				}
-				pub, err := installs.Publisher(ctx, op.reservation(), objects, unavailable, &installPublications{environmentSource: source, finish: finish})
-				must(err)
+				pub, publishErr := installs.Publisher(ctx, op.reservation(), objects, unavailable, &installPublications{environmentSource: source, finish: finish})
+				must(publishErr)
 				complete = pub.Complete
 			}
 			reject := func(step *sql.Tx, r draft.Request) {

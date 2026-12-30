@@ -38,6 +38,7 @@ type environmentResult struct {
 	Status                        string
 	Generation, UncompressedBytes int64
 	Digest, Failure               string
+	InterruptedBy                 InstallAuthority `json:",omitzero"`
 }
 
 var (

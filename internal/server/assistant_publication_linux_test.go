@@ -51,6 +51,9 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 		Operation: "launch", Action: "pin", Scope: "launch", Expected: 1, ArgumentDigest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	launch := draftterminal.Launch{Edit: draftterminal.Edit{Owner: owner, Draft: pin.Draft, Generation: 1, Operation: "install-proposal"}, Pin: pin, Dir: filepath.Join(dir, "pin")}
 	control := InstallController{Cluster: owner.Cluster,
+		AuthorizeInterrupt: func(context.Context, *sql.Tx, draft.Request, draft.Request) (assistant.InterruptGrant, error) {
+			return assistant.InterruptGrant{}, errInstallScope
+		},
 		Observe: func(_ context.Context, _ *sql.Tx, _ domain.MemberID) (InstallWitness, error) { return witness, nil },
 		Reserve: func(context.Context, *sql.Tx, assistant.InstallJob) error {
 			t.Fatal("reserved without approval")
@@ -86,10 +89,10 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 	}
 	check := func(allowed bool) {
 		t.Helper()
-		digest, err := cfg.Workers.Environment(ctx, "run", "image")
+		digest, launchErr := cfg.Workers.Environment(ctx, "run", "image")
 		var missing *WorkerPublicationError
-		if err == nil || digest != "" || (errors.As(err, &missing) && missing.Result.Failure == "missing") != allowed {
-			t.Fatalf("launch allowed=%t, got %v", allowed, err)
+		if launchErr == nil || digest != "" || (errors.As(launchErr, &missing) && missing.Result.Failure == "missing") != allowed {
+			t.Fatalf("launch allowed=%t, got %v", allowed, launchErr)
 		}
 	}
 	check(true)

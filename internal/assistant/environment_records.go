@@ -164,7 +164,8 @@ func (r environmentRecords) outcome(ctx context.Context, tx *sql.Tx, actor domai
 	if err != nil {
 		return environmentResult{}, err
 	}
-	if !live.Granted || live.InstallAuthority != op.InstallAuthority || live.OutsideRead {
+	if !live.Granted || live.OutsideRead || live.Member != op.Member || live.Cluster != op.Cluster ||
+		live.Team != op.Team || live.Session != op.Session {
 		return environmentResult{}, ErrInstallDenied
 	}
 	terms, err := json.Marshal(op)
@@ -178,10 +179,23 @@ func (r environmentRecords) outcome(ctx context.Context, tx *sql.Tx, actor domai
 		return environmentResult{}, err
 	}
 	if raw == nil {
+		if live.InstallAuthority != op.InstallAuthority {
+			return environmentResult{}, ErrInstallDenied
+		}
 		return environmentResult{}, errEnvironmentPending
 	}
 	var out environmentResult
 	if json.Unmarshal(raw, &out) != nil || !out.validFor(op) {
+		return environmentResult{}, ErrInstallDenied
+	}
+	authority := op.InstallAuthority
+	if out.InterruptedBy != (InstallAuthority{}) {
+		if out.Status != "failed" || out.Failure != "interrupted" {
+			return environmentResult{}, ErrInstallDenied
+		}
+		authority = out.InterruptedBy
+	}
+	if live.InstallAuthority != authority {
 		return environmentResult{}, ErrInstallDenied
 	}
 	return out, nil

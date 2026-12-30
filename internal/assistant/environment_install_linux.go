@@ -158,6 +158,11 @@ func (i *EnvironmentInstalls) Card(ctx context.Context, actor domain.MemberID, i
 	return i.records.memberCard(ctx, i.db, actor, id)
 }
 
+func (i *EnvironmentInstalls) clearRecent(ctx context.Context, actor domain.MemberID) error {
+	_, err := i.db.ExecContext(ctx, "DELETE FROM install_recent WHERE member=?", actor)
+	return err
+}
+
 // Cards shows this member's active installs and the newest closed card.
 // Authorization is checked in the same snapshot as the list.
 func (i *EnvironmentInstalls) Cards(ctx context.Context, actor domain.MemberID) ([]protocol.AssistantConfirmation, error) {

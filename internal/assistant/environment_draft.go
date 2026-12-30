@@ -103,13 +103,13 @@ func (op environmentOperation) reservation() draftterminal.Edit {
 // The decision authorized one queued edit. Recheck the claim and its
 // original receipt in the journal or completion transaction. The turn and
 // decision window can end while the worker is running.
-func (s environmentSource) committedEdit(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (environmentOperation, error) {
+func claimedEdit(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit, interrupt bool) (environmentOperation, error) {
 	var raw, request, result []byte
 	var created int64
 	err := tx.QueryRowContext(ctx, `SELECT payload,created_ns,request,o.result FROM install_jobs j
  JOIN install_cards USING(id) JOIN draft_operations o ON o.operation=j.id
- WHERE id=? AND generation=? AND claimed=1 AND decision=1 AND revoked=0 AND failure='' AND terms=payload`,
-		edit.Operation, edit.Generation).Scan(&raw, &created, &request, &result)
+ WHERE id=? AND generation=? AND claimed=1 AND decision=1 AND (revoked=0 OR ?) AND failure='' AND terms=payload`,
+		edit.Operation, edit.Generation, interrupt).Scan(&raw, &created, &request, &result)
 	if err != nil {
 		return environmentOperation{}, err
 	}
@@ -125,6 +125,14 @@ func (s environmentSource) committedEdit(ctx context.Context, tx *sql.Tx, edit d
 	card, err := op.confirmation(true, time.Unix(0, created))
 	if err != nil || string(card.Params) != string(raw) {
 		return environmentOperation{}, ErrInstallDenied
+	}
+	return op, nil
+}
+
+func (s environmentSource) committedEdit(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (environmentOperation, error) {
+	op, err := claimedEdit(ctx, tx, edit, false)
+	if err != nil {
+		return environmentOperation{}, err
 	}
 	live, err := s.approvals.current(ctx, tx, op.Member)
 	if err != nil {

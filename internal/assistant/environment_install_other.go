@@ -19,3 +19,5 @@ func (*EnvironmentInstalls) Cards(context.Context, domain.MemberID) ([]protocol.
 func (*Service) confirmInstall(context.Context, *member, string, bool) error {
 	return ErrNoConfirmation
 }
+
+func (*EnvironmentInstalls) clearRecent(context.Context, domain.MemberID) error { return nil }

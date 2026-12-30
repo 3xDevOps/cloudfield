@@ -378,7 +378,11 @@ func (s *Service) openCards(ctx context.Context, id domain.MemberID) ([]protocol
 	if s.cfg.Sandbox && s.cfg.Installs != nil {
 		cards, err := s.cfg.Installs.Cards(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("assistant: list environment installs: %w", err)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			slog.Warn("assistant: environment install cards unavailable", "member", id)
+			return out, nil
 		}
 		out = append(out, cards...)
 	}
@@ -924,4 +928,14 @@ func (s *Service) spawn(f func()) bool {
 	}
 	s.wg.Go(f)
 	return true
+}
+
+// A member's next turn or reset retires the displayed result. The durable
+// receipt remains available to the editor for delivery retries.
+func (s *Service) clearRecentInstall(ctx context.Context, id domain.MemberID) {
+	if s.cfg.Sandbox && s.cfg.Installs != nil {
+		if err := s.cfg.Installs.clearRecent(ctx, id); err != nil {
+			slog.Warn("assistant: could not retire the previous install result", "member", id)
+		}
+	}
 }

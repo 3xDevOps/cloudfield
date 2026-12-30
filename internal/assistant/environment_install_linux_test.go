@@ -51,8 +51,8 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	propose := func() (*protocol.AssistantConfirmation, error) {
 		return s.RequestInstall(ctx, m.id, request)
 	}
-	if card, err := propose(); err != nil || card != nil || reads != 0 {
-		t.Fatal("session-only install used persistent state", err)
+	if card, localErr := propose(); localErr != nil || card != nil || reads != 0 {
+		t.Fatal("session-only install used persistent state", localErr)
 	}
 	request.Persistent = true
 	s.cfg.Installs = nil
@@ -62,8 +62,8 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	s.cfg.Installs = installs
 	deny := func() {
 		t.Helper()
-		if _, err := propose(); !errors.Is(err, ErrInstallDenied) {
-			t.Fatal("accepted an untrusted turn", err)
+		if _, turnErr := propose(); !errors.Is(turnErr, ErrInstallDenied) {
+			t.Fatal("accepted an untrusted turn", turnErr)
 		}
 	}
 	s.cfg.Sandbox = false
@@ -87,14 +87,14 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	live.Granted = false
 	deny()
 	live.Granted = true
-	if cards, err := installs.Cards(ctx, m.id); err != nil || len(cards) != 0 {
-		t.Fatal("unexpected persistent state", err)
+	if cards, listErr := installs.Cards(ctx, m.id); listErr != nil || len(cards) != 0 {
+		t.Fatal("unexpected persistent state", listErr)
 	}
 	issue := func() string {
 		t.Helper()
-		card, err := propose()
-		if err != nil {
-			t.Fatal(err)
+		card, issueErr := propose()
+		if issueErr != nil {
+			t.Fatal(issueErr)
 		}
 		var op environmentOperation
 		if !strings.HasPrefix(card.ID, InstallCardPrefix) || card.State != protocol.AssistantCardPending ||
@@ -126,8 +126,8 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 		t.Fatal("expired decision")
 	}
 	installs.records.now = time.Now
-	if out, err := installs.Decide(ctx, m.id, id, false); err != nil || out != (draft.Result{}) {
-		t.Fatal("decline", err)
+	if out, declineErr := installs.Decide(ctx, m.id, id, false); declineErr != nil || out != (draft.Result{}) {
+		t.Fatal("decline", declineErr)
 	}
 	if _, err = installs.Decide(ctx, m.id, id, true); err == nil {
 		t.Fatal("replaced a decline")
@@ -139,15 +139,15 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	if _, err = installs.Decide(ctx, m.id, id, true); err == nil {
 		t.Fatal("missing job")
 	}
-	if card, err := installs.Card(ctx, m.id, id); err != nil || card.State != protocol.AssistantCardPending {
-		t.Fatal("decision survived rollback", err)
+	if card, cardErr := installs.Card(ctx, m.id, id); cardErr != nil || card.State != protocol.AssistantCardPending {
+		t.Fatal("decision survived rollback", cardErr)
 	}
 	if _, err = db.Exec("DROP TRIGGER unavailable"); err != nil {
 		t.Fatal(err)
 	}
 	s.cfg.Sandbox = false
-	if cards, err := s.openCards(ctx, m.id); err != nil || len(cards) != 0 {
-		t.Fatal("install visible without sandbox", err)
+	if cards, listErr := s.openCards(ctx, m.id); listErr != nil || len(cards) != 0 {
+		t.Fatal("install visible without sandbox", listErr)
 	}
 	if err = s.Confirm(ctx, m.id, id, true); !errors.Is(err, ErrNoConfirmation) {
 		t.Fatal("approved without sandbox", err)
@@ -173,8 +173,8 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 		t.Fatal("duplicate approval")
 	}
 	stale := issue()
-	if out, err := installs.Decide(ctx, m.id, stale, true); err != nil || out.Failure != "stale" {
-		t.Fatal("expected a stale revision", err)
+	if out, staleErr := installs.Decide(ctx, m.id, stale, true); staleErr != nil || out.Failure != "stale" {
+		t.Fatal("expected a stale revision", staleErr)
 	}
 	pending := issue()
 	cards, err := s.openCards(ctx, m.id)
@@ -185,6 +185,15 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	}
 	if cards, err = s.openCards(ctx, "other"); err != nil || len(cards) != 0 {
 		t.Fatal("exposed another member's result", err)
+	}
+	if _, err = s.enqueue(ctx, m, "next", "next", nil, Door(live.Door), ""); err != nil {
+		t.Fatal(err)
+	}
+	if cards, err = s.openCards(ctx, m.id); err != nil || len(cards) != 2 || cards[0].ID != id {
+		t.Fatal("next turn must keep only active cards", err)
+	}
+	if card, readErr := installs.Card(ctx, m.id, stale); readErr != nil || card.State != protocol.AssistantCardFailed {
+		t.Fatal("stored result was lost", readErr)
 	}
 	live.Granted = false
 	if cards, err = installs.Cards(ctx, m.id); err != nil || len(cards) != 0 {

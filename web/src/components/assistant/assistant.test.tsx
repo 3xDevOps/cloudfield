@@ -827,6 +827,23 @@ describe('the auto-approval suggestion', () => {
   const title = 'Skip approval cards for the assistant?'
   const conversation = () => [item('turn_start', 1), say(1, 'user', 'Stop the flaky session'), item('turn_end', 1, { stop_reason: 'end_turn' })]
 
+  it('keeps a completed Environment install visible without blocking the conversation', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const install = environmentInstallCard()
+    const show = (changes: Partial<AssistantConfirmation>) =>
+      assistantSocket().send({ status: status({ suggest_auto_approve: true, confirmations: [{ ...install, ...changes }] }) })
+    show({ state: 'succeeded', environment_result: { status: 'published' } })
+    const result = await within(aside).findByText('Published for future sessions. Existing sessions stay unchanged.')
+    expect(result.closest('[data-slot="card-dock"]')).not.toBeNull()
+    expect(within(aside).getByRole('button', { name: 'Launch a session to …' })).toBeDefined()
+    assistantSocket().items(...conversation())
+    await within(aside).findByRole('group', { name: title })
+    show({ state: 'running' })
+    await within(aside).findByText('Approved. Installing in the draft…')
+    expect(within(aside).queryByRole('group', { name: title })).toBeNull()
+  })
+
   it('shows only while the assistant is idle with a conversation and nothing waiting', async () => {
     const aside = await openPanel()
     acpOpen()

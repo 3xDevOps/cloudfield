@@ -1255,6 +1255,7 @@ func (s *Service) reset(ctx context.Context, id domain.MemberID, unreadableOnly 
 	if err != nil {
 		return protocol.AssistantStatus{}, false, err
 	}
+	s.clearRecentInstall(ctx, id)
 	// The new conversation is committed: what fails from here is the
 	// server's to log, not the person's to retry.
 	if err = s.cfg.Host.MeasureAssistantDisk(id); err != nil {

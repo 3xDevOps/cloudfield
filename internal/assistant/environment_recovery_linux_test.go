@@ -86,29 +86,29 @@ func TestEnvironmentRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	reserve := func(ctx context.Context, tx *sql.Tx, job InstallJob) error {
-		_, err := tx.ExecContext(ctx, "INSERT INTO worker_reservations VALUES(?)", job.Edit.Operation)
-		return err
+		_, insertErr := tx.ExecContext(ctx, "INSERT INTO worker_reservations VALUES(?)", job.Edit.Operation)
+		return insertErr
 	}
 	wrong := op.reservation()
 	wrong.Member = "other"
-	if job, err := installs.Reserve(ctx, wrong, reserve); err == nil || job != (InstallJob{}) {
+	if job, wrongErr := installs.Reserve(ctx, wrong, reserve); wrongErr == nil || job != (InstallJob{}) {
 		t.Fatal("pickup for another member")
 	}
 	changeEditor := func(ctx context.Context, tx *sql.Tx, job InstallJob) error {
-		if err := reserve(ctx, tx, job); err != nil {
-			return err
+		if reserveErr := reserve(ctx, tx, job); reserveErr != nil {
+			return reserveErr
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE drafts SET editor='other'")
-		return err
+		_, changeErr := tx.ExecContext(ctx, "UPDATE drafts SET editor='other'")
+		return changeErr
 	}
-	if job, err := installs.Reserve(ctx, op.reservation(), changeEditor); err == nil || job != (InstallJob{}) {
+	if job, changedErr := installs.Reserve(ctx, op.reservation(), changeEditor); changedErr == nil || job != (InstallJob{}) {
 		t.Fatal("pickup for a replaced editor")
 	}
 	job, err := installs.Reserve(ctx, op.reservation(), reserve)
 	if err != nil || job.Edit != op.edit() || job.Package != op.Package || job.Version != op.Version || job.Digest != op.Digest {
 		t.Fatal("worker did not receive the exact approved job", err)
 	}
-	if duplicate, err := installs.Reserve(ctx, op.reservation(), reserve); err == nil || duplicate != (InstallJob{}) {
+	if duplicate, duplicateErr := installs.Reserve(ctx, op.reservation(), reserve); duplicateErr == nil || duplicate != (InstallJob{}) {
 		t.Fatal("duplicate reservation")
 	}
 	owner := op.edit().Owner
@@ -146,7 +146,7 @@ func TestEnvironmentRecovery(t *testing.T) {
 	launch := draftterminal.Launch{Edit: x.Edit, Finish: finish, Pin: pin, Dir: filepath.Join(t.TempDir(), "program")}
 	reject := func(l draftterminal.Launch) {
 		t.Helper()
-		if _, disk, err := pub.Pin(ctx, l, evidence.image); err == nil || disk.Path != "" {
+		if _, disk, pinErr := pub.Pin(ctx, l, evidence.image); pinErr == nil || disk.Path != "" {
 			t.Fatal("unexpected publication")
 		}
 	}
@@ -183,18 +183,18 @@ func TestEnvironmentRecovery(t *testing.T) {
 	}
 	live.PermissionRevision--
 	for _, q := range []string{"UPDATE install_cards SET revoked=1", "UPDATE install_jobs SET payload=X'00'", "UPDATE install_jobs SET generation=2", "UPDATE install_cards SET claimed=0"} {
-		check, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
+		check, txErr := db.BeginTx(ctx, nil)
+		if txErr != nil {
+			t.Fatal(txErr)
 		}
-		if _, err = check.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
+		if _, txErr = check.ExecContext(ctx, q); txErr != nil {
+			t.Fatal(txErr)
 		}
 		if _, checkErr := source.committedEdit(ctx, check, op.reservation()); checkErr == nil {
 			t.Fatal("accepted changed record")
 		}
-		if err = check.Rollback(); err != nil {
-			t.Fatal(err)
+		if txErr = check.Rollback(); txErr != nil {
+			t.Fatal(txErr)
 		}
 	}
 	if err = journal.Claim(ctx, x); err != nil {

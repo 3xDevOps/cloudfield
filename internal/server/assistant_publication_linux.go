@@ -36,12 +36,13 @@ type InstallLaunch struct {
 // editor in tx and deduplicate the operation before any work is issued.
 // Current and Source independently authorize the capture and each launch.
 type InstallController struct {
-	Cluster string
-	Observe func(context.Context, *sql.Tx, domain.MemberID) (InstallWitness, error)
-	Reserve func(context.Context, *sql.Tx, assistant.InstallJob) error
-	Current draftterminal.Current
-	Source  draftterminal.Publications
-	Resolve func(context.Context, string, string) (InstallLaunch, error)
+	Cluster            string
+	Observe            func(context.Context, *sql.Tx, domain.MemberID) (InstallWitness, error)
+	Reserve            func(context.Context, *sql.Tx, assistant.InstallJob) error
+	AuthorizeInterrupt assistant.AuthorizeInterrupt
+	Current            draftterminal.Current
+	Source             draftterminal.Publications
+	Resolve            func(context.Context, string, string) (InstallLaunch, error)
 }
 
 type installations struct {
@@ -79,7 +80,7 @@ func (i *installations) access(ctx context.Context, tx *sql.Tx, member domain.Me
 
 func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, objects *artifact.Folder) (*installations, error) {
 	if !cfg.AssistantSandbox || !cfg.DurableCommits || objects == nil || cfg.Workers == nil || cfg.Workers.Joined ||
-		c.Cluster == "" || c.Observe == nil || c.Reserve == nil || c.Current == nil || c.Source == nil || c.Resolve == nil {
+		c.Cluster == "" || c.Observe == nil || c.Reserve == nil || c.AuthorizeInterrupt == nil || c.Current == nil || c.Source == nil || c.Resolve == nil {
 		return nil, errInstallScope
 	}
 	workers := *cfg.Workers
@@ -180,4 +181,18 @@ func (s *Server) ReserveInstall(ctx context.Context, edit draftterminal.Edit) (a
 		return assistant.InstallJob{}, nil, err
 	}
 	return job, p.Journal, nil
+}
+
+// InterruptInstall retires a failed edit only after the controller fences
+// the former editor. This path never supplies a publication.
+func (s *Server) InterruptInstall(ctx context.Context, edit draftterminal.Edit, stop draft.Request) (draft.Result, error) {
+	i := s.installs
+	if i == nil || edit.Cluster != i.controller.Cluster || edit.Team != i.team || stop.Owner != edit.Owner {
+		return draft.Result{}, errInstallScope
+	}
+	result, err := i.installs.Interrupt(ctx, edit, stop, i.controller.AuthorizeInterrupt)
+	if err == nil && !result.Replayed {
+		s.assistant.InstallChanged(domain.MemberID(edit.Member))
+	}
+	return result, err
 }
