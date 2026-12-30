@@ -30,7 +30,7 @@ type agentInput struct {
 	// steer deliver, and promptTurn is the turn that prompt starts, for a
 	// writer that records them.
 	promptTag, steerTag string
-	stopSteerDeadline   func() bool
+	finishSteerWrite    func()
 	promptTurn          int64
 	// written is Config.OnPromptWritten.
 	written func(turn int64, err error)
@@ -69,9 +69,9 @@ func (in *agentInput) Write(p []byte) (int, error) {
 		turn, in.promptTurn = in.promptTurn, 0
 	case method == methodSteering:
 		tag, in.steerTag = in.steerTag, ""
-		if in.stopSteerDeadline != nil {
-			defer in.stopSteerDeadline()
-			in.stopSteerDeadline = nil
+		if in.finishSteerWrite != nil {
+			defer in.finishSteerWrite()
+			in.finishSteerWrite = nil
 		}
 	}
 	in.mu.Unlock()

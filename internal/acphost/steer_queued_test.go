@@ -494,11 +494,14 @@ type blockedKeeper struct {
 }
 
 func (w blockedKeeper) Write(p []byte) (int, error) {
-	close(w.writing)
+	select {
+	case w.writing <- struct{}{}:
+	default:
+	}
 	return w.Conn.Write(p)
 }
 func (w blockedKeeper) WriteTagged(p []byte, tag string, turn int64) (int, error) {
-	return w.Conn.Write(p)
+	return w.Write(p)
 }
 func (w blockedKeeper) Handled(uint64) {}
 func (w blockedKeeper) AbortWrite()    { _ = w.Close() }
@@ -508,7 +511,7 @@ func TestSteerDeadlineIncludesEarlierWrite(t *testing.T) {
 	defer far.Close()
 	out, in := io.Pipe()
 	defer out.Close()
-	w := blockedKeeper{near, make(chan struct{})}
+	w := blockedKeeper{near, make(chan struct{}, 1)}
 	c := &Conn{w: &agentInput{WriteCloser: w, output: in}}
 	c.rpc = acp.NewConnection(nil, c.w, out)
 	c.sessionID.Store("session")
@@ -526,4 +529,32 @@ func TestSteerDeadlineIncludesEarlierWrite(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("steer still waits behind the earlier write")
 	}
+}
+
+func TestConcurrentSteerCannotCancelEarlierWrite(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	out, in := io.Pipe()
+	defer out.Close()
+	w := blockedKeeper{near, make(chan struct{}, 1)}
+	c := &Conn{w: &agentInput{WriteCloser: w, output: in}}
+	c.rpc = acp.NewConnection(nil, c.w, out)
+	c.sessionID.Store("session")
+	first, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { _, err := c.steer(first, nil, "waiting"); done <- err }()
+	<-w.writing
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := c.steer(ctx, nil, "now"); !errors.Is(err, context.DeadlineExceeded) || first.Err() != nil {
+		t.Errorf("second steer = %v, first context = %v", err, first.Err())
+	}
+	if err := far.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Error(err)
+	} else if _, err := far.Read(make([]byte, 1)); err != nil {
+		t.Errorf("earlier write interrupted by second steer: %v", err)
+	}
+	stop()
+	<-done
 }
