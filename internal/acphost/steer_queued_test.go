@@ -508,9 +508,9 @@ func (w blockedKeeper) AbortWrite()    { _ = w.Close() }
 
 func TestSteerDeadlineIncludesEarlierWrite(t *testing.T) {
 	near, far := net.Pipe()
-	defer far.Close()
+	defer func() { _ = far.Close() }()
 	out, in := io.Pipe()
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	w := blockedKeeper{near, make(chan struct{}, 1)}
 	c := &Conn{w: &agentInput{WriteCloser: w, output: in}}
 	c.rpc = acp.NewConnection(nil, c.w, out)
@@ -533,9 +533,9 @@ func TestSteerDeadlineIncludesEarlierWrite(t *testing.T) {
 
 func TestConcurrentSteerCannotCancelEarlierWrite(t *testing.T) {
 	near, far := net.Pipe()
-	defer far.Close()
+	defer func() { _ = far.Close() }()
 	out, in := io.Pipe()
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	w := blockedKeeper{near, make(chan struct{}, 1)}
 	c := &Conn{w: &agentInput{WriteCloser: w, output: in}}
 	c.rpc = acp.NewConnection(nil, c.w, out)
