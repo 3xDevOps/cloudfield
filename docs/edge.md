@@ -178,7 +178,7 @@ tests the whole path.
 | `did not prove`, `did not sign its control messages` or `unreadable` | Have the operator check signing. Only for a verified damaged record, `edge trust` with confirmation clears that key's `signs.json`, even for the same key. This permits weaker connections until proof returns. Recheck the fingerprint and proof. If the pin changes during confirmation, start over. |
 | `signing not recorded` | Check edge storage and reconnect. On the edge host check `SIGNS` in [servers list](#operator-commands). Before recording, unsigned connections can still work. |
 | Restored an old server backup | Check `key proof`. A backup from before first proof permits unproved connections until proof returns. |
-| `unsigned; signed since` | Check signing on the server. Only the edge operator can allow unsigned connections again with [`servers accept-unsigned`](#operator-commands). Removing and reclaiming cannot bypass signed claims. |
+| `unsigned; signed since` | Update the server again. Only the edge operator can allow unsigned connections again with [`servers accept-unsigned`](#operator-commands). Removing and reclaiming cannot bypass signed claims. |
 
 ### Server id and claiming
 
@@ -883,7 +883,8 @@ known connection's side. Remove a compromised key immediately even
 if handshakes fail. Otherwise on the relay host in `/opt/cloudfield-edge`
 set `CLOUDFIELD_EDGE_PUBLIC_KEY` to two different base64 keys separated
 by one comma without whitespace.
-Put the current edge key first.
+Put the current edge key first. Before rolling a relay back to a release
+that accepts only one key, keep just the current key in that setting.
 
 Restarting cuts relay connections. Run `sudo docker compose up -d --wait`.
 Check `/v1/relay` lists both fingerprints. Once `/v1/edge` shows the
@@ -948,6 +949,8 @@ for every pair. Check certificate expiry separately.
 
 To wake a [sleeping server](server-sleep.md), provide a local program
 on the edge host. Set `CLOUDFIELD_EDGE_WAKE_SOCKET` to its Unix socket.
+Allow the `cloudfield-edge` user to connect. The systemd service has a
+private `/tmp`, so keep the socket elsewhere.
 Restarting drops connections. Run `sudo systemctl restart cloudfield-edge`.
 Linking changes the default server. On a test computer connect through
 the edge with `cfd link '<server-id>'`.
@@ -1175,15 +1178,25 @@ If it fails, stop the container. Move the failed `data` directory and
 #### When an update stops
 
 Read the error in `sudo journalctl -u cloudfield-edge-update`.
+When a step below calls for a different digest, [verify it](#verifying-an-image)
+and set it in `/opt/cloudfield-edge/.env`. Compose never pulls the image.
+Before restarting, replace the placeholder and run
+
+```sh
+sudo docker pull ghcr.io/cloudfield-ai/cloudfield-edge@'sha256:<index-digest>'
+```
+
+After any required restore, run `sudo docker compose up -d --wait cloudfield-edge`
+in `/opt/cloudfield-edge` and check the edge.
 
 | Error or state | Action |
 | --- | --- |
 | `CLOUDFIELD_EDGE_UPDATE_RELAY_URL is not set`, `jq not found` or `cosign not found` | Complete [the installation](#installing-the-updater). |
 | Exit 3, `held` | Nothing changed. Complete each step in the `hold:` lines, then run `sudo cloudfield-edge-update --manual-steps-done`. If only `--check` has reported the hold, run `sudo cloudfield-edge-update` once first to record it. If the command is refused, first upgrade by hand to the release the reason names. |
-| `pin the edge to the index digest` | `.env` holds a platform digest. Set the index digest from the error and redeploy. |
+| `pin the edge to the index digest` | `.env` holds a platform digest. Use the index digest from the error. |
 | `no valid promotion attestation` | Check the channel and [install the current updater](#installing-the-updater), then retry `--check`. `nothing changed` means the new release was refused. If the error still says `do not run it`, the running digest is unverified. Replace it with a [verified one](#verifying-an-image). |
 | `refusing to upgrade` after changing channel | The new channel is behind the running build. Wait for it to catch up. |
-| `state is broken` | The rollback failed too. Set a trusted digest in `/opt/cloudfield-edge/.env`. Restore a backup first if that release's `schema --json` shows `supported` below `compat_floor`. Run `sudo docker compose up -d --wait cloudfield-edge` there and check the edge. Only then delete `/var/lib/cloudfield-edge-update/state`. |
+| `state is broken` | The rollback failed too. Set a trusted digest in `/opt/cloudfield-edge/.env`. Restore a backup first if that release's `schema --json` shows `supported` below `compat_floor`. Only after the edge is healthy, delete `/var/lib/cloudfield-edge-update/state`. |
 | `state is empty or has no valid state= line` | Check that the edge is healthy, then delete that file. |
 | `skipping` a digest that failed before | Fix the cause. Delete its line from `/var/lib/cloudfield-edge-update/failed` to retry. |
 | `is not signed by a trusted release key` for a saved manifest | Delete that release's `.json` and `.json.sig` in `/var/lib/cloudfield-edge-update/releases/`. The next run downloads them again. |
