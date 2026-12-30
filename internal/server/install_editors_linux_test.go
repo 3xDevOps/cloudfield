@@ -29,7 +29,8 @@ type editorSite struct {
 	target                       workerrecovery.Target
 	stale, lose, checkpoint      bool
 	holds, runs, removes, stages int
-	placed                       bool
+	placed, canRelease, released bool
+	releaseCalls                 int
 }
 
 func makeEditor(t *testing.T, clean bool) (*editorSite, draftterminal.Edit) {
@@ -49,10 +50,10 @@ func attachEditor(t *testing.T, s *Server, job assistant.InstallJob, clean bool)
 }
 
 func (w *editorSite) ReserveEditor(_ context.Context, job assistant.InstallJob) (EditorRoute, error) {
+	w.holds++
 	if job != w.job {
 		return EditorRoute{}, errInstallScope
 	}
-	w.holds++
 	w.placed = true
 	return w.route, nil
 }
@@ -61,6 +62,22 @@ func (w *editorSite) editorPlacement(job assistant.InstallJob) (bool, error) {
 		return false, errInstallScope
 	}
 	return w.placed, nil
+}
+func (w *editorSite) releaseEditorHold(_ context.Context, job assistant.InstallJob) error {
+	w.releaseCalls++
+	if job != w.job || !w.placed {
+		return errInstallScope
+	}
+	if !w.canRelease {
+		return context.DeadlineExceeded
+	}
+	if !w.released {
+		w.released = true
+		if w.lose {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	return nil
 }
 func (w *editorSite) CheckEditor(_ context.Context, tx *sql.Tx, job assistant.InstallJob, r EditorRoute, x draftterminal.Transfer) (int64, error) {
 	if tx == nil || job != w.job || r != w.route || w.stale {
@@ -77,6 +94,7 @@ func (w *editorSite) CheckEditor(_ context.Context, tx *sql.Tx, job assistant.In
 	return 5, nil
 }
 func (w *editorSite) RunEditor(ctx context.Context, job assistant.InstallJob, r EditorRoute) (artifact.Point, io.ReadCloser, error) {
+	w.runs++
 	tx, err := w.s.installs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return artifact.Point{}, nil, err
@@ -99,11 +117,11 @@ func (w *editorSite) RunEditor(ctx context.Context, job assistant.InstallJob, r 
 			return artifact.Point{}, nil, err
 		}
 	}
-	w.runs++
 	return w.point, io.NopCloser(strings.NewReader("disk")), nil
 }
 
 func (w *editorSite) RemoveEditor(ctx context.Context, job assistant.InstallJob, r EditorRoute) error {
+	w.removes++
 	tx, err := w.s.installs.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -113,7 +131,6 @@ func (w *editorSite) RemoveEditor(ctx context.Context, job assistant.InstallJob,
 	if err != nil || got != r || r.Sequence != 5 || r.Point.Manifest == (artifact.Digest{}) {
 		return errInstallScope
 	}
-	w.removes++
 	if w.lose {
 		return io.ErrUnexpectedEOF
 	}
@@ -126,15 +143,25 @@ func (w *editorSite) ReserveRecoveryEditor(_ context.Context, job assistant.Inst
 	return w.target, nil
 }
 func (w *editorSite) StageEditor(_ context.Context, target workerrecovery.Target, restore workerrecovery.Restore) error {
+	w.stages++
 	raw, err := io.ReadAll(restore.State)
 	if err != nil || w.target != target || string(raw) != "disk" {
 		return errInstallScope
 	}
-	w.stages++
 	return nil
 }
 
-func (w *editorSite) checkExpiry(t *testing.T, e draftterminal.Edit, editor string, queued bool) {
+func (w *editorSite) holdBeforeExpiry(t *testing.T, e draftterminal.Edit) {
+	t.Helper()
+	w.stale = true
+	if err := w.s.RunInstallEditors(t.Context()); err == nil || w.holds != 1 || !w.placed {
+		t.Fatal("expected a hold only", err)
+	}
+	w.holds, w.stale = 0, false
+	w.checkExpiry(t, e, w.job.Edit.Session, true, 0)
+}
+
+func (w *editorSite) checkExpiry(t *testing.T, e draftterminal.Edit, editor string, queued bool, releases int) {
 	t.Helper()
 	var got string
 	var marked bool
@@ -143,13 +170,21 @@ func (w *editorSite) checkExpiry(t *testing.T, e draftterminal.Edit, editor stri
 	if err != nil || got != editor || marked != queued {
 		t.Fatalf("editor %q, queued %v, error %v", got, marked, err)
 	}
-	if w.holds != 0 || w.runs != 0 || w.removes != 0 || w.stages != 0 {
-		t.Fatalf("holds %d runs %d removals %d stages %d", w.holds, w.runs, w.removes, w.stages)
+	if w.releaseCalls != releases || w.holds != 0 || w.runs != 0 || w.removes != 0 || w.stages != 0 {
+		t.Fatalf("releases %d (want %d) holds %d runs %d removals %d stages %d", w.releaseCalls, releases, w.holds, w.runs, w.removes, w.stages)
 	}
 }
 
 func TestEditorExpiry(t *testing.T) {
+	t.Run("unplaced", func(t *testing.T) { testEditorExpiry(t, false) })
+	t.Run("held", func(t *testing.T) { testEditorExpiry(t, true) })
+}
+
+func testEditorExpiry(t *testing.T, held bool) {
 	w, e := makeEditor(t, true)
+	if held {
+		w.holdBeforeExpiry(t, e)
+	}
 	i := w.s.installs
 	if _, err := i.db.ExecContext(t.Context(), `CREATE TRIGGER fail_recent BEFORE INSERT ON install_recent
  BEGIN SELECT RAISE(ABORT, 'recent write failed'); END`); err != nil {
@@ -165,19 +200,37 @@ func TestEditorExpiry(t *testing.T) {
 				t.Fatalf("want one %s card without a result, got %v, error %v", state, cards, err)
 			}
 		}
+		releases := 0
+		if held {
+			if err := w.s.RunInstallEditors(ctx); !errors.Is(err, context.DeadlineExceeded) || w.released {
+				t.Fatal("expected unavailable holder", err)
+			}
+			w.checkExpiry(t, e, w.job.Edit.Session, true, 1)
+			checkCard(protocol.AssistantCardRunning)
+			w.canRelease, w.lose = true, true
+			if err := w.s.RunInstallEditors(ctx); !errors.Is(err, io.ErrUnexpectedEOF) || !w.released {
+				t.Fatal("expected lost release reply", err)
+			}
+			w.checkExpiry(t, e, w.job.Edit.Session, true, 2)
+			checkCard(protocol.AssistantCardRunning)
+			releases = 3
+		}
 		if err := w.s.RunInstallEditors(ctx); err == nil || !strings.Contains(err.Error(), "recent write failed") {
 			t.Fatal("expected expiry rollback", err)
 		}
-		w.checkExpiry(t, e, w.job.Edit.Session, true)
+		w.checkExpiry(t, e, w.job.Edit.Session, true, releases)
 		checkCard(protocol.AssistantCardRunning)
 		if _, err := i.db.ExecContext(ctx, "DROP TRIGGER fail_recent"); err != nil {
 			t.Fatal(err)
+		}
+		if held {
+			releases++
 		}
 		for range 2 {
 			if err := w.s.RunInstallEditors(ctx); err != nil {
 				t.Fatal(err)
 			}
-			w.checkExpiry(t, e, "", false)
+			w.checkExpiry(t, e, "", false, releases)
 			checkCard(protocol.AssistantCardExpired)
 			if pending, err := i.installs.Pending(ctx); err != nil || len(pending) != 0 {
 				t.Fatal("expired edit still queued", err)
@@ -186,13 +239,34 @@ func TestEditorExpiry(t *testing.T) {
 	})
 }
 
+func TestEditorExpiryRechecksGrant(t *testing.T) {
+	w, e := makeEditor(t, true)
+	w.holdBeforeExpiry(t, e)
+	w.canRelease = true
+	i := w.s.installs
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		time.Sleep(time.Until(time.Unix(w.job.Edit.Expires, 0)))
+		var revoked bool
+		err := i.installs.ExpireQueued(ctx, e, i.checkQueuedEditor, func(ctx context.Context, job assistant.InstallJob) error {
+			if err := w.releaseEditorHold(ctx, job); err != nil {
+				return err
+			}
+			_, err := i.db.ExecContext(ctx, "UPDATE install_grants SET revoked=1")
+			revoked = err == nil
+			return err
+		})
+		if err == nil || !revoked {
+			t.Fatal("expected the changed grant to block expiry", err)
+		}
+		w.checkExpiry(t, e, w.job.Edit.Session, true, 1)
+	})
+}
+
 func TestEditorPlacementRetry(t *testing.T) {
 	w, e := makeEditor(t, true)
-	w.stale = true
-	if err := w.s.RunInstallEditors(t.Context()); err == nil || w.holds != 1 || w.runs != 0 {
-		t.Fatal("expected a hold only", err)
-	}
-	w.holds, w.placed, w.stale = 0, false, false
+	w.holdBeforeExpiry(t, e)
+	w.placed = false
 	if err := w.s.RunInstallEditors(t.Context()); err == nil {
 		t.Fatal("expected to wait for the original placement")
 	}
@@ -201,18 +275,20 @@ func TestEditorPlacementRetry(t *testing.T) {
 		if err := w.s.RunInstallEditors(t.Context()); err == nil {
 			t.Fatal("expected to keep the pending job")
 		}
-		w.checkExpiry(t, e, w.job.Edit.Session, true)
+		w.checkExpiry(t, e, w.job.Edit.Session, true, 0)
 	})
 }
 
 func TestEditorExpiryRequiresProof(t *testing.T) {
 	for name, change := range map[string]string{
 		"missing":     "DELETE FROM install_queue",
+		"unmarked":    "UPDATE install_queue SET placing=0",
 		"generation":  "UPDATE install_queue SET generation=generation+1",
 		"payload":     "UPDATE install_queue SET payload=X''",
 		"receipt":     "UPDATE draft_operations SET result=X''",
 		"revoked":     "UPDATE install_grants SET revoked=1",
 		"reservation": "INSERT INTO install_reservations SELECT operation,request FROM draft_operations",
+		"dispatch":    "INSERT INTO install_editors(operation,route,job,session,generation) SELECT 'other',X'',X'',editor,generation FROM drafts",
 		"capture":     "INSERT INTO editor_captures(operation,evidence) SELECT id,X'' FROM install_jobs",
 		"lost route":  "DELETE FROM install_editors",
 	} {
@@ -223,6 +299,8 @@ func TestEditorExpiryRequiresProof(t *testing.T) {
 					t.Fatal(err)
 				}
 				w.holds = 0
+			} else {
+				w.holdBeforeExpiry(t, e)
 			}
 			if _, err := w.s.installs.db.ExecContext(t.Context(), change); err != nil {
 				t.Fatal(err)
@@ -233,7 +311,7 @@ func TestEditorExpiryRequiresProof(t *testing.T) {
 				if err := w.s.RunInstallEditors(ctx); err == nil {
 					t.Fatal("expected the draft to remain busy")
 				}
-				w.checkExpiry(t, e, w.job.Edit.Session, name != "missing" && name != "lost route")
+				w.checkExpiry(t, e, w.job.Edit.Session, name != "missing" && name != "lost route", 0)
 				if pending, err := w.s.installs.installs.Pending(ctx); err != nil || len(pending) != 1 || pending[0] != e {
 					t.Fatal("lost pending edit", err)
 				}
@@ -262,8 +340,8 @@ func TestEditorReconcile(t *testing.T) {
 			t.Fatal("reconcile", err)
 		}
 	}
-	if w.holds != 2 || w.runs != 1 || w.removes != 2 {
-		t.Fatalf("holds %d runs %d removals %d", w.holds, w.runs, w.removes)
+	if w.holds != 2 || w.runs != 1 || w.removes != 2 || w.releaseCalls != 0 {
+		t.Fatalf("holds %d runs %d removals %d releases %d", w.holds, w.runs, w.removes, w.releaseCalls)
 	}
 	r := w.job.Edit
 	r.Action, r.Operation, r.Expected = "finish", "complete", e.Generation

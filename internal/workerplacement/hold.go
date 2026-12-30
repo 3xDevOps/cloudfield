@@ -68,6 +68,20 @@ type Releaser interface {
 	Release(ctx context.Context, r HoldRequest) error
 }
 
+// Editor holds have a separate release path that Abandon must never call.
+type editorReleaser interface {
+	releaseEditorHold(context.Context, HoldRequest) error
+}
+
+type editorHoldService struct {
+	Service
+	release string
+}
+
+func (s editorHoldService) releaseEditorHold(ctx context.Context, r HoldRequest) error {
+	return s.post(ctx, s.release, r, nil)
+}
+
 // Holding returns s taking holds at hold and their finalizations at
 // finalize, paths as At reads one, on the same pinned connection.
 func (s Service) Holding(hold, finalize string) (Service, error) {

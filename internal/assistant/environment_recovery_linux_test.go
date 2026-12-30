@@ -73,12 +73,12 @@ func TestEnvironmentQueueRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	cancel := func(context.Context, *sql.Tx, InstallJob) error { calls++; return nil }
-	if err = installs.ExpireQueued(ctx, op.reservation(), cancel); !errors.Is(err, ErrInstallDenied) || calls != 0 {
+	check := func(context.Context, *sql.Tx, InstallJob, bool) error { calls++; return nil }
+	if err = installs.ExpireQueued(ctx, op.reservation(), check, nil); !errors.Is(err, ErrInstallDenied) || calls != 0 {
 		t.Fatal("early expiry", err)
 	}
 	installs.records.now = func() time.Time { return time.Unix(op.Expires, 0) }
-	if err = installs.ExpireQueued(ctx, op.reservation(), cancel); err != nil || calls != 1 {
+	if err = installs.ExpireQueued(ctx, op.reservation(), check, nil); err != nil || calls != 1 {
 		t.Fatal("expiry", err)
 	}
 	if err = db.Close(); err != nil {
@@ -95,7 +95,7 @@ func TestEnvironmentQueueRestart(t *testing.T) {
 	if card, readErr := installs.Card(ctx, op.Member, op.ID); readErr != nil || card.State != protocol.AssistantCardExpired || card.EnvironmentResult != nil {
 		t.Fatal("lost expiry", readErr)
 	}
-	if _, err = installs.Reserve(ctx, op.reservation(), cancel); err == nil || calls != 1 {
+	if _, err = installs.Reserve(ctx, op.reservation(), func(context.Context, *sql.Tx, InstallJob) error { calls++; return nil }); err == nil || calls != 1 {
 		t.Fatal("reserved a finished edit", err)
 	}
 	if _, err = installs.Decide(ctx, op.Member, op.ID, true); err == nil {
@@ -194,10 +194,10 @@ func TestEnvironmentRecovery(t *testing.T) {
 	if duplicate, duplicateErr := installs.Reserve(ctx, op.reservation(), reserve); duplicateErr == nil || duplicate != (InstallJob{}) {
 		t.Fatal("duplicate reservation")
 	}
-	if err = late.ExpireQueued(ctx, op.reservation(), func(context.Context, *sql.Tx, InstallJob) error {
+	if err = late.ExpireQueued(ctx, op.reservation(), func(context.Context, *sql.Tx, InstallJob, bool) error {
 		t.Fatal("cancelled a committed reservation")
 		return nil
-	}); err == nil {
+	}, nil); err == nil {
 		t.Fatal("expired a committed reservation")
 	}
 	owner := op.edit().Owner

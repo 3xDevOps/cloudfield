@@ -290,24 +290,25 @@ func (i *EnvironmentInstalls) MarkPlacing(ctx context.Context, tx *sql.Tx, edit 
  RETURNING id`, edit.Operation, edit.Generation, recorded, edit.Operation).Scan(&id)
 }
 
-func (i *EnvironmentInstalls) takeQueued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit, reserve bool) (InstallJob, error) {
+func (i *EnvironmentInstalls) takeQueued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, bool, error) {
 	job, err := i.Pickup(ctx, tx, edit)
 	if err != nil {
-		return InstallJob{}, err
+		return InstallJob{}, false, err
 	}
-	var id string
+	var placing bool
 	if err = tx.QueryRowContext(ctx, `DELETE FROM install_queue
- WHERE id=? AND generation=? AND (placing=0 OR ?) AND payload=(SELECT payload FROM install_jobs WHERE id=? AND result IS NULL)
- RETURNING id`, edit.Operation, edit.Generation, reserve, edit.Operation).Scan(&id); err != nil {
-		return InstallJob{}, err
+ WHERE id=? AND generation=? AND payload=(SELECT payload FROM install_jobs WHERE id=? AND result IS NULL)
+ RETURNING placing`, edit.Operation, edit.Generation, edit.Operation).Scan(&placing); err != nil {
+		return InstallJob{}, false, err
 	}
-	return job, nil
+	return job, placing, nil
 }
 
 // ExpireQueued retires only an edit that never reached a worker. A placement
 // hold may exist outside the journal. Its cancellation must be safe to retry.
-func (i *EnvironmentInstalls) ExpireQueued(ctx context.Context, edit draftterminal.Edit, cancelHold func(context.Context, *sql.Tx, InstallJob) error) error {
-	if cancelHold == nil {
+func (i *EnvironmentInstalls) ExpireQueued(ctx context.Context, edit draftterminal.Edit,
+	check func(context.Context, *sql.Tx, InstallJob, bool) error, release func(context.Context, InstallJob) error) error {
+	if check == nil {
 		return ErrInstallDenied
 	}
 	tx, err := i.db.BeginTx(ctx, nil)
@@ -315,15 +316,43 @@ func (i *EnvironmentInstalls) ExpireQueued(ctx context.Context, edit drafttermin
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.takeQueued(ctx, tx, edit, false)
+	job, placing, err := i.takeQueued(ctx, tx, edit)
 	if err != nil {
 		return err
 	}
 	if job.Edit.Expires > i.records.now().Unix() {
 		return ErrInstallDenied
 	}
-	if err = cancelHold(ctx, tx, job); err != nil {
+	if err = check(ctx, tx, job, placing); err != nil {
 		return err
+	}
+	if placing {
+		if release == nil {
+			return ErrInstallDenied
+		}
+		// Return the hold outside the database lock. Consume the marker
+		// only if the same job and grant still own it after the reply.
+		if err = tx.Rollback(); err != nil {
+			return err
+		}
+		if err = release(ctx, job); err != nil {
+			return err
+		}
+		next, beginErr := i.db.BeginTx(ctx, nil)
+		if beginErr != nil {
+			return beginErr
+		}
+		tx = next
+		current, marked, readErr := i.takeQueued(ctx, tx, edit)
+		if readErr != nil {
+			return readErr
+		}
+		if !marked || current != job {
+			return ErrInstallDenied
+		}
+		if err = check(ctx, tx, current, marked); err != nil {
+			return err
+		}
 	}
 	op, err := (environmentSource{i.records}).committedEdit(ctx, tx, edit)
 	if err != nil {
@@ -356,7 +385,7 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 		return InstallJob{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.takeQueued(ctx, tx, edit, true)
+	job, _, err := i.takeQueued(ctx, tx, edit)
 	if err != nil {
 		return InstallJob{}, err
 	}

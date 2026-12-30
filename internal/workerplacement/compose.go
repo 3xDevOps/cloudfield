@@ -30,12 +30,15 @@ type Parts[C workeradmission.Calls] struct {
 	Certificate tls.Certificate
 	Path        string
 	// GetClientCertificate overrides Certificate for every selection,
-	// hold and finalization. Calls may overlap.
+	// hold, finalization and release. Calls may overlap.
 	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	// HoldPath and FinalizePath are where the service takes holds and
 	// their finalizations. Both are empty unless the caller sets them,
 	// and every create's window then opens at its selection.
 	HoldPath, FinalizePath string
+	// ReleaseHoldPath optionally lets the same service release editor
+	// holds. It requires both HoldPath and FinalizePath.
+	ReleaseHoldPath string
 	// Selector and Holder, set together, take the place of the service
 	// reached over the network: a server that keeps its own machines
 	// reserves on them itself. Every check of a selection stays.
@@ -69,6 +72,9 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 		Scope: parts.Scope, Key: parts.Key, Reservations: parts.Reservations, check: parts.Check,
 		Limits: parts.Limits, Unused: parts.Unused, Called: parts.Called, Now: parts.Now,
 	}
+	if parts.ReleaseHoldPath != "" && (parts.Selector != nil || parts.Holder != nil) {
+		return nil, errors.New("worker placement: ReleaseHoldPath cannot be combined with a direct Selector or Holder")
+	}
 	if parts.Selector != nil {
 		cfg.Selector, cfg.Holder = parts.Selector, parts.Holder
 		return New(Admitted(cfg, parts.Links))
@@ -78,11 +84,21 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 		return nil, err
 	}
 	cfg.Selector = service
-	if parts.HoldPath != "" || parts.FinalizePath != "" {
+	if parts.HoldPath != "" || parts.FinalizePath != "" || parts.ReleaseHoldPath != "" {
 		if service, err = service.Holding(parts.HoldPath, parts.FinalizePath); err != nil {
 			return nil, err
 		}
 		cfg.Holder = service
+	}
+	if parts.ReleaseHoldPath != "" {
+		if err = servicePath(parts.ReleaseHoldPath); err != nil {
+			return nil, err
+		}
+		switch parts.ReleaseHoldPath {
+		case parts.Path, parts.HoldPath, parts.FinalizePath:
+			return nil, errors.New("worker placement: releasing an editor hold needs a separate path")
+		}
+		cfg.Holder = editorHoldService{Service: service, release: service.base + parts.ReleaseHoldPath}
 	}
 	return New(Admitted(cfg, parts.Links))
 }

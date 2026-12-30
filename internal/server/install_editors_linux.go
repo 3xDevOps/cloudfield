@@ -25,6 +25,7 @@ func NewWorkerInstallController(cluster, team string, grants *InstallGrants) (*I
 type installWorkers interface {
 	EditorWorkers
 	editorPlacement(assistant.InstallJob) (bool, error)
+	releaseEditorHold(context.Context, assistant.InstallJob) error
 	ReserveRecoveryEditor(context.Context, assistant.InstallJob, workerrecovery.Session) (workerrecovery.Target, error)
 }
 
@@ -35,7 +36,7 @@ func (i *installations) bindEditors(workers installWorkers, dir string) {
 
 var errEditorExpired = errors.New("editor approval expired")
 
-func (i *installations) cancelEditorHold(ctx context.Context, tx *sql.Tx, job assistant.InstallJob) error {
+func (i *installations) checkQueuedEditor(ctx context.Context, tx *sql.Tx, job assistant.InstallJob, placing bool) error {
 	r := job.Edit
 	var conflict bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM install_reservations WHERE operation=?)
@@ -51,10 +52,29 @@ func (i *installations) cancelEditorHold(ctx context.Context, tx *sql.Tx, job as
 	if err != nil {
 		return err
 	}
-	if recorded {
+	if recorded != placing {
 		return errInstallScope
 	}
 	return nil
+}
+
+func (s *Server) releaseEditorHold(ctx context.Context, job assistant.InstallJob) error {
+	w, err := s.editorWorkers()
+	if err != nil {
+		return err
+	}
+	spec, err := w.editorSpec(job)
+	if err != nil {
+		return err
+	}
+	r, ok, err := w.placer.Reservation(job.Edit.Session, 1)
+	if err != nil {
+		return err
+	}
+	if !ok || job.Edit.Cluster != s.installs.cluster {
+		return errInstallScope
+	}
+	return w.placer.ReleaseEditorHold(ctx, editorWant(job.Edit.Session, w.class, 1, r.Request.EndBy.Time), spec)
 }
 
 func (s *Server) editorPlacement(job assistant.InstallJob) (bool, error) {
@@ -82,7 +102,7 @@ func (i *installations) holdEditor(ctx context.Context, edit draftterminal.Edit)
 		if err = tx.Rollback(); err != nil {
 			return nil, err
 		}
-		if err = i.installs.ExpireQueued(ctx, edit, i.cancelEditorHold); err != nil {
+		if err = i.installs.ExpireQueued(ctx, edit, i.checkQueuedEditor, i.editors.releaseEditorHold); err != nil {
 			return nil, err
 		}
 		i.server.assistant.InstallChanged(domain.MemberID(edit.Member))
