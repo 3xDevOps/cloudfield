@@ -544,8 +544,11 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		return nil, errors.New("sign-ins on workers need the selection service's hold and finalize paths")
 	}
 	if cfg.LaunchEnvironment != nil || cfg.CheckEnvironment != nil {
-		if cfg.Joined || cfg.Environment == nil || cfg.LaunchEnvironment == nil || cfg.CheckEnvironment == nil ||
-			(cfg.Holder == nil && (cfg.HoldPath == "" || cfg.FinalizePath == "")) {
+		held := cfg.HoldPath != "" && cfg.FinalizePath != ""
+		if cfg.Selector != nil {
+			held = cfg.Holder != nil
+		}
+		if cfg.Joined || !held || cfg.Environment == nil || cfg.LaunchEnvironment == nil || cfg.CheckEnvironment == nil {
 			return nil, errors.New("shared worker environments need a held selection, an image resolver and launch checks")
 		}
 	}

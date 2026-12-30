@@ -758,6 +758,19 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 		t.Fatal("sign-ins on workers started with nowhere to hold one")
 	}
 	signing.HoldPath, signing.FinalizePath = "/test/hold", "/test/finalize"
+	publishing := signing
+	publishing.Environment = func(context.Context, string, string) (string, error) { return "", nil }
+	publishing.LaunchEnvironment = func(context.Context, workerplacement.Reservation, string, string) (WorkerEnvironment, error) {
+		return WorkerEnvironment{}, nil
+	}
+	if _, err = startWorkerSessions(publishing, dir, site.policy, db, objects, git, homes); err == nil {
+		t.Fatal("environment selection started with no dispatch check")
+	}
+	publishing.CheckEnvironment = func(context.Context, workerplacement.Reservation) error { return nil }
+	publishing.Selector = &signInBed{t: t}
+	if _, err = startWorkerSessions(publishing, dir, site.policy, db, objects, git, homes); err == nil {
+		t.Fatal("explicit selector started without its holder")
+	}
 	with, err := startWorkerSessions(signing, dir, site.policy, db, objects, git, homes)
 	if err != nil {
 		t.Fatal(err)
