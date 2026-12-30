@@ -131,7 +131,9 @@ type AssistantConfirmation struct {
 	// stores the rule id only; the words are read when it is served.
 	AskedBy *AssistantAskedBy `json:"asked_by,omitempty"`
 	// State is one of the AssistantCard states; a card is listed while it
-	// is pending, approved or running. DecidedAt is when it left pending.
+	// is pending, approved or running. The latest Environment result also
+	// stays until the member's next prompt or reset. DecidedAt is when
+	// the card left pending.
 	State     string    `json:"state,omitempty"`
 	DecidedAt time.Time `json:"decided_at,omitzero"`
 	// EnvironmentResult records a refused edit or a completed install job.

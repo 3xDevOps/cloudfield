@@ -121,6 +121,14 @@ func TestCleanupPreviewSharedRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview(sizes[first.Manifest] + sizes[first.Disk])
+	// A draft can hold the same block independently of its editor's session.
+	if _, err = db.db.ExecContext(ctx, "CREATE TABLE draft_points(point BLOB NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.db.ExecContext(ctx, `INSERT INTO draft_points VALUES (json_object('Point',json_object('Manifest',hex(?))))`, other.Manifest[:]); err != nil {
+		t.Fatal(err)
+	}
+	preview(sizes[first.Manifest])
 	if err = db.KeepStatePoints(ctx, first.Run, first.Manifest); err != nil {
 		t.Fatal(err)
 	}

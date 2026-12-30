@@ -136,7 +136,8 @@ draft and revision on the card. **Approve once** allows that change. If
 validation passes, Cloudfield automatically publishes the draft for future
 sessions. Existing sessions stay unchanged. Wait for **Published for future
 sessions** on the card. If the change fails, review the draft in Environment.
-Choose **Decline** to skip the install.
+Choose **Decline** to skip the install. The latest result stays on the card
+until you send your next prompt or start a new conversation.
 
 ## See what it did
 

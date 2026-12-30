@@ -15,14 +15,18 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-type environmentAuthority struct {
+// InstallCardPrefix distinguishes one-time installs from general action cards.
+const InstallCardPrefix = "install-"
+
+// InstallAuthority identifies the editor and the live grants for one member.
+type InstallAuthority struct {
 	Cluster, Team, Session                                     string
 	Member                                                     domain.MemberID
 	ControllerRevision, MembershipRevision, PermissionRevision int64
 }
 
 type environmentOperation struct {
-	environmentAuthority
+	InstallAuthority
 	Draft, ID, Action, Package, Version, Digest, ArgumentDigest string
 	Generation                                                  int64
 	Expires                                                     int64
@@ -34,10 +38,12 @@ type environmentResult struct {
 	Status                        string
 	Generation, UncompressedBytes int64
 	Digest, Failure               string
+	InterruptedBy                 InstallAuthority `json:",omitzero"`
 }
 
 var (
-	errEnvironmentDenied  = errors.New("environment operation denied")
+	// ErrInstallDenied hides unavailable installs from a member's card list.
+	ErrInstallDenied      = errors.New("environment operation denied")
 	errEnvironmentPending = errors.New("environment outcome pending")
 	environmentDigest     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	environmentArgument   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,127}$`)
@@ -56,17 +62,17 @@ func (op environmentOperation) argumentDigest() string {
 func (op environmentOperation) validate(trustedTurn bool, now time.Time) error {
 	for _, id := range []string{op.Cluster, op.Team, string(op.Member), op.Session, op.Draft, op.ID} {
 		if id == "" || !utf8.ValidString(id) {
-			return errEnvironmentDenied
+			return ErrInstallDenied
 		}
 	}
 	if !trustedTurn || now.IsZero() || op.Expires <= now.Unix() ||
 		op.ControllerRevision <= 0 || op.MembershipRevision <= 0 || op.PermissionRevision <= 0 ||
 		op.Generation < 0 || op.Generation == math.MaxInt64 || op.Action != "install" ||
 		!environmentArgument.MatchString(op.Package) || !environmentArgument.MatchString(op.Version) {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	if !environmentDigest.MatchString(op.Digest) || op.ArgumentDigest != op.argumentDigest() {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	return nil
 }
@@ -89,11 +95,17 @@ func (s *Service) environmentCard(ctx context.Context, m *member, op environment
 	if !persistent {
 		return nil, nil
 	}
-	origin, entry := m.turn()
-	trusted := m.id == op.Member && entry != "" && entry != flushEntry && origin.Door == Door(origin.Door).Door && origin.Grant == "" && origin.Batch == "" && origin.Client == "" && origin.ConnectorID == "" && len(origin.Scopes) == 0 && !s.outsideRead(ctx, m)
+	m.mu.Lock()
+	origin, entry := m.origin, m.running
+	isolated := !m.removing && !m.replacing.Load() && !m.connectorShell && (m.sess == nil || !m.sess.connector)
+	m.mu.Unlock()
+	trusted := isolated && m.id == op.Member && entry != "" && entry != flushEntry &&
+		origin.Door == Door(origin.Door).Door && origin.Grant == "" && origin.Batch == "" &&
+		origin.Client == "" && origin.ConnectorID == "" && len(origin.Scopes) == 0 && !s.outsideRead(ctx, m)
 	c, err := op.confirmation(trusted, time.Now())
 	if err != nil {
 		return nil, err
 	}
+	c.Origin = origin.AssistantOrigin
 	return &Card{AssistantConfirmation: *c, Origin: origin}, nil
 }

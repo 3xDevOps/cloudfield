@@ -183,6 +183,9 @@ type Config struct {
 	// assistant-wake options, read once at start.
 	AssistantSandbox bool
 	AssistantWake    bool
+	// Installs connects isolated Assistant approvals to worker publications.
+	// A nil controller leaves both paths off.
+	Installs *InstallController
 	// CoordinationDisabled turns the conflict coordination kill switch off.
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
@@ -339,6 +342,7 @@ const (
 
 // Server is the assembled Cloudfield server.
 type Server struct {
+	installs  *installations
 	db        *store.DB
 	prefs     *preference.Service
 	log       *events.SQLiteLog
@@ -570,6 +574,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			}
 		} else if !noMachine {
 			slog.Warn("server: " + off)
+		}
+	}
+	if cfg.Installs != nil {
+		if s.installs, err = cfg.Installs.prepare(ctx, s, &cfg, stateObjects); err != nil {
+			return nil, fmt.Errorf("server: prepare Environment publication: %w", err)
 		}
 	}
 	if cfg.Workers != nil {
@@ -1071,6 +1080,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.MemberRules = s.db
 	if cfg.AssistantMemory {
 		assistantCfg.MemoryStore = memory
+	}
+	if s.installs != nil {
+		assistantCfg.Installs = s.installs.installs
 	}
 	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant

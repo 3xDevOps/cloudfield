@@ -14,6 +14,7 @@ import (
 // image for a session. Stage must recheck launch authority and stage the
 // program disk on the selected worker, idempotently for the exact pin.
 type WorkerPublication struct {
+	afterPin    func()
 	Publisher   draftterminal.Publisher
 	Launch      draftterminal.Launch
 	ImageDigest string
@@ -46,6 +47,9 @@ func (w *WorkerSessions) PublishOnLaunch(resolve func(context.Context, string, s
 		out, disk, err := p.Publisher.Pin(ctx, p.Launch, p.ImageDigest)
 		if err != nil {
 			return "", err
+		}
+		if p.afterPin != nil && (out.Status == "pinned" || out.Status == "failed") {
+			p.afterPin()
 		}
 		if out.Status != "pinned" || disk.Path == "" {
 			return "", &WorkerPublicationError{Result: out}

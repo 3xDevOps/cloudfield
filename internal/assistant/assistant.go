@@ -105,6 +105,8 @@ type Config struct {
 	// assistant-wake options.
 	Sandbox bool
 	Wake    bool
+	// Installs enables one-time Environment proposals for isolated turns.
+	Installs *EnvironmentInstalls
 	// BriefCounts adds to the brief's counts by name: handled, prepared
 	// or at_limit.
 	BriefCounts map[string][]BriefCount
@@ -1253,6 +1255,7 @@ func (s *Service) reset(ctx context.Context, id domain.MemberID, unreadableOnly 
 	if err != nil {
 		return protocol.AssistantStatus{}, false, err
 	}
+	s.clearRecentInstall(ctx, id)
 	// The new conversation is committed: what fails from here is the
 	// server's to log, not the person's to retry.
 	if err = s.cfg.Host.MeasureAssistantDisk(id); err != nil {

@@ -172,6 +172,9 @@ func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view
 		return Entry{}, fmt.Errorf("assistant: %w", err)
 	}
 	if created {
+		if origin.Door == Door(origin.Door).Door && origin.Grant == "" && origin.Batch == "" {
+			s.clearRecentInstall(ctx, m.id)
+		}
 		m.notify()
 	}
 	return entryOf(held)
