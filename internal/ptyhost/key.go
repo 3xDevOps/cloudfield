@@ -49,6 +49,14 @@ func (k SessionKey) Run() (domain.RunID, bool) {
 	return domain.RunID(k), true
 }
 
+// RunShell returns the run and tab when k is a shell tab inside a run
+// container.
+func (k SessionKey) RunShell() (run domain.RunID, tab string, ok bool) {
+	rest, ok := strings.CutPrefix(string(k), "run-shell:")
+	id, tab, cut := strings.Cut(rest, ":")
+	return domain.RunID(id), tab, ok && cut
+}
+
 // seedsReplay reports whether a restarted session should replay the prior
 // transcript tail: agent runs and member terminals survive restarts, while
 // a run-shell tab or a sign-in is always a fresh process whose old

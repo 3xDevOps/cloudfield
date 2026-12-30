@@ -431,7 +431,11 @@ func unitMemoryMiB(rec *record) int64 {
 	if rec.Kind == vmkind.Rescue {
 		return rescueUnitMiB
 	}
-	return guestMiB(rec.MemoryMiB) + unitOverheadMiB
+	limit := rec.MemoryMiB
+	if rec.Growth != nil {
+		limit = max(limit, rec.Growth.TargetMiB)
+	}
+	return guestMiB(limit) + unitOverheadMiB
 }
 
 // swapBytes is the swap file of a VM whose session's limit is limitMiB: a
@@ -509,6 +513,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 		return err
 	}
 	rec.Saved = false
+	rec.Growth = nil
 	for i, m := range rec.Mounts {
 		if m.Kind == "" && e.cfg.PinnedLogin != nil && e.cfg.PinnedLogin(m) {
 			rec.Mounts[i].Kind = runtime.MountPinned
@@ -641,7 +646,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	rec.Helpers = (e.cfg.Helpers || rec.Helpers) && rec.session()
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
-		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
+		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(cmp.Or(rec.SwapMiB, rec.MemoryMiB), rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
 		Helpers: rec.Helpers,
 	}
 	if rec.Browser.Path != "" {

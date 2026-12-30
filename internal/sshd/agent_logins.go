@@ -31,6 +31,7 @@ func init() {
 	registerMethod(protocol.MethodAgentLoginRemove, (*Server).agentLoginRemove)
 	registerMethod(protocol.MethodAgentLoginOrder, (*Server).agentLoginOrder)
 	registerMethod(protocol.MethodAgentLoginAutomatic, (*Server).agentLoginAutomatic)
+	registerMethod(protocol.MethodAgentLoginUseAtLimit, (*Server).agentLoginUseAtLimit)
 }
 
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
@@ -155,6 +156,13 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	for _, l := range logins {
 		wire := s.agentLoginWire(l)
 		if wire.Kind == memberhome.LoginSubscription && p.Agent == "claude" {
+			if signInsInPerson(ctx) && !s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, l.ID.Added()) {
+				on, err := s.cfg.Store.AgentLoginUseAtLimit(ctx, member, p.Agent, l.ID)
+				if err != nil {
+					return nil, rpcError(err)
+				}
+				wire.UseAtLimit = &on
+			}
 			if refusals := fallback.ModelRefusals(loginAccount(member, l.ID)); len(refusals) > 0 {
 				wire.ModelRefusals = make(map[string]protocol.ModelRefusal, len(refusals))
 				for model, refusal := range refusals {
@@ -552,6 +560,54 @@ func (s *Server) agentLoginAutomatic(ctx context.Context, member domain.MemberID
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("you have no login %q", p.LoginID)}
 		}
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	return struct{}{}, nil
+}
+
+func (s *Server) agentLoginUseAtLimit(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	const method = protocol.MethodAgentLoginUseAtLimit
+	if perr := paysInPerson(ctx, method); perr != nil {
+		return nil, perr
+	}
+	if !signInsInPerson(ctx) {
+		return nil, denied(method + ": only you can change this setting in the Cloudfield dashboard")
+	}
+	p, perr := decodeLaunchParams[protocol.AgentLoginUseAtLimitParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.Agent != "claude" || p.LoginID == "" || p.UseAtLimit == nil {
+		return nil, invalidParams(method + " requires agent claude, login_id and use_at_limit (true or false)")
+	}
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	if signIns := s.cfg.LoginSignIns; signIns != nil {
+		defer signIns.LockLogins(member)()
+	}
+	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
+	if perr != nil {
+		return nil, perr
+	}
+	login := domain.AgentLogin{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin}
+	if domain.LoginID(p.LoginID) != domain.DefaultLogin {
+		login, perr = addedLogin(logins, p.LoginID)
+		if perr != nil {
+			return nil, perr
+		}
+	}
+	if s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, login.ID.Added()) {
+		return nil, denied("subscription login unavailable: set by your operator")
+	}
+	identity, err := s.loginIdentity(login)
+	if identity.Kind != memberhome.LoginSubscription {
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		return nil, invalidParams("use_at_limit requires a Claude subscription login")
+	}
+	if err := s.cfg.Store.SetAgentLoginUseAtLimit(ctx, member, p.Agent, login.ID, *p.UseAtLimit); err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)

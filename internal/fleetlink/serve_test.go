@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostprobe"
@@ -1196,4 +1197,44 @@ func TestOneProcessServesAMachine(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "another process serves this machine") {
 		t.Fatalf("a second Serve = %v", err)
 	}
+}
+
+func TestStatusCensusRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		released := false
+		w := worker{dataDir: dir, joined: &Joined{Settings: fleet.Settings{Profile: "own", BuildSHA256: testBuild}}, opts: Options{
+			Machine:  testMachine(t, dir, time.Millisecond),
+			Released: func() error { released = true; return nil },
+			VMs: func(ctx context.Context) (int, error) {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("missing census deadline")
+				}
+				<-ctx.Done()
+				return 0, nil
+			},
+		}}
+		start := time.Now()
+		if s := w.assess(t.Context()); s.State != fleet.StateRefused || time.Since(start) != reportInterval {
+			t.Fatalf("assessment after %s = %+v", time.Since(start), s)
+		}
+		if _, err := StartDrain(dir, Drain{Since: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start = time.Now()
+		if s := w.assess(ctx); s.State != fleet.StateDraining || released || time.Since(start) != time.Second {
+			t.Fatalf("drain after %s = %+v, released %t", time.Since(start), s, released)
+		}
+		parent, stop := context.WithCancel(t.Context())
+		stop()
+		if s := w.assess(parent); s.State != fleet.StateDraining || released || len(s.Failures) != 1 || !strings.Contains(s.Failures[0].Detail, context.Canceled.Error()) {
+			t.Fatalf("canceled drain = %+v, released %t", s, released)
+		}
+		w.opts.VMs = func(context.Context) (int, error) { return 0, nil }
+		if s := w.assess(t.Context()); s.State != fleet.StateDrained || !released {
+			t.Fatalf("retry = %+v, released %t", s, released)
+		}
+	})
 }

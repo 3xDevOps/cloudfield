@@ -257,7 +257,7 @@ func (s *Scheduler) replaceConsole(member domain.MemberID, agent string, login d
 		return asked, nil
 	}
 	switch recorded.Kind {
-	case memberhome.LoginConsole:
+	case memberhome.LoginConsole, memberhome.LoginAPIKey:
 		return true, nil
 	case memberhome.LoginSubscription:
 		if asked {
@@ -751,8 +751,8 @@ func (s *Scheduler) RunningLoginSignIn(member domain.MemberID, agent string) *pr
 }
 
 // settleLoginSignIn adds the login the sign-in saved, or replaces the login
-// it signs in again. It refuses a Console API key, a login that never
-// signed in and one of an account the member already has another login of.
+// it signs in again. It refuses a login that never signed in
+// and one of an account the member already has another login of.
 func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (domain.AgentLogin, error) {
 	if sign.signsInDefault() {
 		return s.settleDefaultSignIn(sign)
@@ -767,11 +767,8 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	if sign.agent == "codex" {
 		return s.settleCodex(ctx, sign, identity)
 	}
-	switch identity.Kind {
-	case "":
+	if identity.Kind == "" {
 		return domain.AgentLogin{}, errors.New("the sign-in ended before Claude Code saved a login; nothing was added")
-	case memberhome.LoginAPIKey:
-		return domain.AgentLogin{}, errors.New("the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Keep the key as your default login or as a workspace secret (docs/harnesses.md#use-an-api-key); nothing was added")
 	}
 	defer s.LockLogins(sign.member)()
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, sign.member, sign.agent)

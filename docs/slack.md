@@ -113,11 +113,17 @@ sign-in export and import notices there.
 
 ## What it sends
 
-Quiet hours do not delay Slack messages.
+Slack skips mentions and requests to [change a session’s size](failure-handling.md#needs-you).
+Review size changes in **Needs you** or open the card from a web push
+notification.
+
+Quiet hours do not delay session or budget messages. [Connector expiry
+and sign-out notices](connectors.md#sign-in-again) wait until quiet hours
+end and your dashboards are idle.
 
 | Event | Direct message |
 | --- | --- |
-| [Session needs you](networking.md#notifications) | After a minute away from all dashboards, you get the title (or first task line), need, available buttons and dashboard link if served (`web-port`). No mention alerts. Temporary failures retry each minute while needed. |
+| [Session needs you](networking.md#notifications) | After a minute away from all dashboards, you get the title (or first task line), need, available buttons and dashboard link if served (`web-port`). Temporary failures retry each minute while needed. |
 | Need changes | One message per session updates in place. New needs also arrive in its thread. Look for `Nothing needs you now.` when clear. After unlink or handoff, stale requests say `This message no longer follows the session.` |
 | Budget warning or cap | Separate notice with workspace link when available, to linked super admins and the workspace owner if an admin. |
 | Link ends | Before unlink, replacement, device revocation (`cfd device revoke`), loss of its edge account (`cfd member unlink` or edge deletion), member removal or merge into a member with a link, the bot tries to send the reason, time, source and lost notices. |

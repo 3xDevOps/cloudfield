@@ -25,7 +25,7 @@ func serveReleases(t *testing.T, handler http.HandlerFunc) {
 	t.Cleanup(func() { desktopReleases = old })
 }
 
-func TestPrebuiltDesktopOnlyDownloadsForAWindowsRelease(t *testing.T) {
+func TestPrebuiltDesktopSkipsDownload(t *testing.T) {
 	serveReleases(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected download of %s", r.URL.Path)
 		http.NotFound(w, r)
@@ -35,7 +35,7 @@ func TestPrebuiltDesktopOnlyDownloadsForAWindowsRelease(t *testing.T) {
 		source               bool
 		prebuilt             bool
 	}{
-		{name: "linux release", goos: "linux", tag: "v1.2.3"},
+		{name: "linux source", goos: "linux", tag: "v1.2.3", source: true},
 		{name: "windows --source", goos: "windows", tag: "v1.2.3", source: true},
 		{name: "windows dev build", goos: "windows", tag: "dev"},
 		{name: "windows describe build", goos: "windows", tag: "v1.2.3-4-gabcdef0"},

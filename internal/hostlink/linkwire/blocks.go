@@ -62,6 +62,15 @@ func (s *fileSection) SkipHole(n int64) bool {
 // bytes of a block that is all zero or whose digest is have's at the same
 // place. A hole of its file is not read.
 func SendBlocks(w io.Writer, source io.Reader, size int64, have []artifact.Digest) error {
+	return sendBlocks(w, source, size, have, nil)
+}
+
+// SendCheckoutBlocks waits for the controller between batches when next is set.
+func SendCheckoutBlocks(w io.Writer, source io.Reader, size int64, next io.ByteReader) error {
+	return sendBlocks(w, source, size, nil, next)
+}
+
+func sendBlocks(w io.Writer, source io.Reader, size int64, have []artifact.Digest, next io.ByteReader) error {
 	if section, ok := source.(*io.SectionReader); ok {
 		if outer, base, _ := section.Outer(); outer != nil {
 			if file, isFile := outer.(*os.File); isFile {
@@ -78,6 +87,15 @@ func SendBlocks(w io.Writer, source io.Reader, size int64, have []artifact.Diges
 	buf := make([]byte, artifact.BlockSize)
 	var packed []byte
 	for i := 0; size > 0; i++ {
+		if next != nil && i > 0 && i%checkoutBatch == 0 {
+			b, err := next.ReadByte()
+			if err != nil {
+				return fmt.Errorf("wait for checkout block %d: %w", i, err)
+			}
+			if b != exportNext {
+				return fmt.Errorf("expected a request for checkout block %d, got %#x", i, b)
+			}
+		}
 		block := buf[:min(size, artifact.BlockSize)]
 		if holes != nil && holes.SkipHole(int64(len(block))) {
 			size -= int64(len(block))
@@ -125,6 +143,7 @@ type Blocks struct {
 	have []artifact.Digest
 	kept func(artifact.Digest) ([]byte, error)
 	next int
+	more io.Writer
 	// rest is what is still to be given of a kept or zero block, and sent
 	// what is still to be read from r of one that was sent.
 	rest []byte
@@ -135,6 +154,15 @@ type Blocks struct {
 
 func NewBlocks(r io.Reader, size int64, have []artifact.Digest, kept func(artifact.Digest) ([]byte, error)) *Blocks {
 	return &Blocks{r: r, left: size, have: have, kept: kept}
+}
+
+// NewCheckoutBlocks requests each subsequent batch when batches were agreed.
+func NewCheckoutBlocks(ch io.ReadWriter, size int64, batches bool) *Blocks {
+	b := NewBlocks(ch, size, nil, nil)
+	if batches {
+		b.more = ch
+	}
+	return b
 }
 
 func (b *Blocks) Read(p []byte) (int, error) {
@@ -192,6 +220,11 @@ func (b *Blocks) WriteFile(f *os.File, take func(n uint64) error) error {
 
 func (b *Blocks) open() error {
 	size, i := min(b.left, artifact.BlockSize), b.next
+	if b.more != nil && i > 0 && i%checkoutBatch == 0 {
+		if _, err := b.more.Write([]byte{exportNext}); err != nil {
+			return fmt.Errorf("request checkout block %d: %w", i, err)
+		}
+	}
 	var kind [1]byte
 	if _, err := io.ReadFull(b.r, kind[:]); err != nil {
 		return fmt.Errorf("read block %d: %w", i, errors.Join(io.ErrUnexpectedEOF, err))

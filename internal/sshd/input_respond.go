@@ -53,6 +53,15 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 		}
 		return protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}, nil
 	}
+	if strings.HasPrefix(p.RequestID, domain.SizeRequestPrefix) {
+		if p.Always != "" {
+			return nil, invalidParams("always does not apply to a request to change a session's size, which is asked every time")
+		}
+		if perr = s.decideSize(ctx, member, domain.RunID(p.RunID), p.RequestID, p.OptionID); perr != nil {
+			return nil, perr
+		}
+		return protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}, nil
+	}
 	run, perr := s.acpRun(ctx, p.RunID)
 	if perr != nil {
 		return nil, perr

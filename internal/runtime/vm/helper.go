@@ -28,6 +28,7 @@ type helper interface {
 	// call.
 	StopHelperProcess(ctx context.Context, ref guest.HelperRef, id string) error
 	Stats(context.Context) (guest.Stats, error)
+	SessionMemory(ctx context.Context, from, target uint64) (guest.SessionMemory, error)
 	SyncClock(context.Context, time.Time) error
 	PowerOff(context.Context) error
 	Freeze(ctx context.Context, id string, timeout time.Duration) error

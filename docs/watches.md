@@ -67,7 +67,7 @@ A merged or closed PR read also updates the session.
 | Message or response | What to do |
 | --- | --- |
 | `no usable GitHub login in your Cloudfield home` | Run `cloudfield github connect` on your computer. Check for automatic recovery. |
-| `is not reachable with your GitHub login` | A 301 or consecutive non-rate-limit 404 or 403 responses spanning at least 15 seconds stop automatic PR polling. Restore access, then pause and resume the PR watch in **Settings → Watches**. Check that `last_check_at` advances. Creating the same watch again can return the stopped one. A session watch keeps retrying the PR. |
+| `is not reachable with your GitHub login` | A 301 stops polling. Create a new watch under the new repository name. Consecutive non-rate-limit 404 or 403 responses spanning at least 15 seconds also stop polling. Restore access, then pause and resume the PR watch in **Settings → Watches**. Check that `last_check_at` advances. Creating the same watch again can return the stopped one. A session watch keeps retrying the PR. |
 | Checks, statuses or reviews return 403 | Grant read access for Checks, Commit statuses and Pull requests. For `X-GitHub-SSO`, authorize the token for the organization. These errors retry. |
 | `GitHub rate limit, retrying at` | Wait until the displayed time. |
 
@@ -182,7 +182,7 @@ from the browser’s.
 Use an IANA zone. Empty digest zone means UTC. `Local` is refused.
 Quiet hours hold session and watch pushes through restarts. Changes apply
 to held pushes. At the end they go first in one digest marked `Overnight:`.
-In-app notices, desktop notices and Slack messages continue.
+In-app and desktop notices continue, as do [Slack session messages](slack.md#what-it-sends).
 
 ### Notification levels
 

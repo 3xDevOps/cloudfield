@@ -89,5 +89,5 @@ func (s *Scheduler) StartRunExec(ctx context.Context, id domain.RunID, p control
 	if err != nil {
 		return nil, err
 	}
-	return s.keepAwake(id, started), nil
+	return s.keepAwake(id, p.MemberID, started), nil
 }
