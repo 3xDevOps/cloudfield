@@ -356,9 +356,10 @@ appended, attempts rollback on a failed start and refuses an older schema.
 refusing to downgrade: this database is at schema N and <tag> only knows schema M; it could not open it
 ```
 
-To move from a numbered release to an older numbered release, a super
-admin runs `cfd server update --version "$tag" --allow-downgrade` from
-the client. The same database check applies.
+To downgrade from a numbered release, a super admin sets `tag` to the
+older release **on the client** and runs
+`cfd server update --version "${tag:?set tag}" --allow-downgrade`.
+The same database check applies.
 
 If the release cannot read the migrated database, stop the service and
 preserve the current data separately. Restoring loses changes since the
