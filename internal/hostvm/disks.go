@@ -502,7 +502,7 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 		return runtime.Spec{}, nil, err
 	}
 	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, h.GetCheckouts()[0].GetTarget()
-	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b, spec.Sudo)...)
+	spec.Mounts = sessionMounts(b, spec.Sudo)
 	if h.GetCache() {
 		// The engine names a VM's pool of caches by this path alone, and
 		// one that is not published adds nothing to it: the cache starts
@@ -510,7 +510,18 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: b.cache, ContainerPath: runtime.SessionCache, Kind: runtime.MountCache})
 		spec.CacheUnpublished = true
 	}
+	// The guest binds in order. A shared worker's fixed state directory
+	// must follow every home share that would cover it.
+	stateAt := 0
+	if !s.stateDirs {
+		for i, share := range h.GetHome() {
+			if under(b.StateTarget, share.GetTarget()) {
+				stateAt = len(spec.Mounts) + len(h.GetSockets()) + i + 1
+			}
+		}
+	}
 	spec.Mounts = append(spec.Mounts, b.withStateDirs(h)...)
+	spec.Mounts = slices.Insert(spec.Mounts, stateAt, runtime.Mount{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState})
 	return spec, b.environment, spec.Validate()
 }
 

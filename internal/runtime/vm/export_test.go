@@ -466,11 +466,11 @@ type quiescedLinkCut struct {
 	cut context.CancelFunc
 }
 
-func (g quiescedLinkCut) PowerOff(ctx context.Context) error {
+func (g quiescedLinkCut) PowerOffWithState(ctx context.Context) error {
 	// The guest accepted power-off and finishes it even if the link stops
 	// waiting for the reply while the disks sync.
 	g.cut()
-	if err := g.helper.PowerOff(context.WithoutCancel(ctx)); err != nil {
+	if err := g.helper.PowerOffWithState(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -545,6 +545,9 @@ func TestExportQuiesced(t *testing.T) {
 	g.syncErr = denied
 	refuse(1)
 	g.syncErr = nil
+	g.stateFreezeErr = errors.ErrUnsupported
+	refuse(1)
+	g.stateFreezeErr = nil
 	h.units.mu.Lock()
 	h.units.stopHangs = true
 	h.units.mu.Unlock()

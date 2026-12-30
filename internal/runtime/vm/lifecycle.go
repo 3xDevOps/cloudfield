@@ -329,7 +329,11 @@ func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
 		if rec.Cache.Path != "" {
 			rec.CacheUse = e.cacheUse(offCtx, rec.Key)
 		}
-		err = h.PowerOff(offCtx)
+		if rec.Kind == vmkind.Terminal && rec.Instance != "" {
+			err = h.PowerOffWithState(offCtx)
+		} else {
+			err = h.PowerOff(offCtx)
+		}
 		offCancel()
 	}
 	e.forgetHelper(rec.Key)

@@ -656,7 +656,8 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 		UnitActive: v.UnitActive, Frozen: v.Frozen, Boots: int32(v.Boots), ExitCode: int32(v.ExitCode), Paused: v.Paused,
 		Booting: v.Booting, Image: v.Image, Fingerprint: v.Fingerprint, MountTargets: v.MountTargets,
 	}
-	if kind, _ := vmkind.WorkerSandbox(v.Key); s.stateDirs || s.draft != nil && kind == vmkind.Terminal {
+	kind, _ := vmkind.WorkerSandbox(v.Key)
+	if s.stateDirs || s.environments.resolve != nil && runPattern.MatchString(v.Key) || s.draft != nil && kind == vmkind.Terminal {
 		st.Wake = v.WakeCount
 	}
 	st.Holds = s.held(v.Key)

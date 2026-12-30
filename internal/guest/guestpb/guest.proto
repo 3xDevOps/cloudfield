@@ -133,6 +133,9 @@ service Guest {
   // SessionMemory reads the session cgroup's limit and the memory Linux
   // has online. Only a VM booted with a ceiling accepts this call.
   rpc SessionMemory(SessionMemoryRequest) returns (SessionMemoryReply);
+  // Hold the state filesystem frozen through power-off. A guest without
+  // this call must stay up when its caller needs a clean state disk.
+  rpc PowerOffWithState(PowerOffRequest) returns (PowerOffReply);
 }
 
 message InfoRequest {}

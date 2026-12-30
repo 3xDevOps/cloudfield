@@ -2,10 +2,12 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
@@ -51,6 +53,52 @@ func freezeRoot(frozen bool) error {
 		req = fiFreeze
 	}
 	return unix.IoctlSetInt(int(root.Fd()), req, 0)
+}
+
+// Sync alone leaves a mounted ext4 journal needing recovery. Freeze only
+// the dedicated state device and leave it frozen through power-off.
+func freezeStateDisk(mounts []guest.Mount) error {
+	_, dev, err := diskBySerial(string(guest.VolumeState))
+	if err != nil {
+		return err
+	}
+	root, err := os.Open(stateRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	fd := int(root.Fd())
+	var st unix.Stat_t
+	if err = unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Dev != dev {
+		return errors.New("unexpected state device")
+	}
+	found := false
+	for _, m := range mounts {
+		if m.Volume != guest.VolumeState {
+			continue
+		}
+		src, statErr := shareStat(stateRoot, m.Source)
+		if statErr != nil {
+			return statErr
+		}
+		if err = unix.Stat(m.Target, &st); err != nil {
+			return err
+		}
+		if src.Dev != dev || st.Dev != dev || st.Ino != src.Ino {
+			return errors.New("unexpected state mount")
+		}
+		found = true
+	}
+	if !found {
+		return errors.New("missing state mount")
+	}
+	if err = unix.Syncfs(fd); err != nil {
+		return err
+	}
+	return unix.IoctlSetInt(fd, fiFreeze, 0)
 }
 
 func (f *freezer) freeze(id string, timeout time.Duration) error {

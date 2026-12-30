@@ -740,10 +740,11 @@ type fakeHelper struct {
 	clock    time.Time
 	clockErr error
 	// bootHangs makes Boot wait for its context, as a dead guest does.
-	bootHangs bool
-	syncErr   error
-	syncs     int
-	flushes   int
+	bootHangs      bool
+	syncErr        error
+	stateFreezeErr error
+	syncs          int
+	flushes        int
 	// onSync, when set, runs during each Sync.
 	onSync func()
 	// free is what a Sync asked for the free frames returns, and asked the
@@ -1017,6 +1018,13 @@ func (g *fakeHelper) PowerOff(ctx context.Context) error {
 		return errors.New("fake: the guest is off")
 	}
 	return g.units.Stop(ctx, unitName(g.key))
+}
+
+func (g *fakeHelper) PowerOffWithState(ctx context.Context) error {
+	if g.stateFreezeErr != nil {
+		return g.stateFreezeErr
+	}
+	return g.PowerOff(ctx)
 }
 
 // Sync returns the free frames the test set, when asked for them.

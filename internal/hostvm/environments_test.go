@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -157,5 +158,38 @@ func TestWorkerEnvironmentKeepsStateApart(t *testing.T) {
 				t.Fatalf("unexpected state mount %+v", got)
 			}
 		})
+	}
+}
+
+func TestWorkerEnvironmentMountsCodexStateAfterHome(t *testing.T) {
+	const run, home = "run-codex", "/home/cloudfield"
+	f := newDisksFixture(t)
+	disks := f.bound(run)
+	disks.bound.StateTarget = home + "/.codex/vm-sqlite"
+	f.teams.BindStreams(&fakeStreams{})
+	if err := f.teams.BindWorkerEnvironment("/opt/agent", func(context.Context, Binding, string) (string, string, error) {
+		dir := filepath.Join(disks.bound.State, "environment")
+		return filepath.Join(dir, "base.raw"), filepath.Join(dir, "program.raw"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	spec := streamSpec(run)
+	spec.Home = []*hostpb.HomeShare{{Target: home}, {Target: home + "/.codex", Overlay: true}}
+	spec.ImageDigest = strings.Repeat("ab", 32)
+	if reply := f.create(Stated(t.Context(), "create-1"), run, spec); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatal(reply)
+	}
+	mounts := f.engine.specs[0].Mounts
+	overlay := slices.IndexFunc(mounts, func(m runtime.Mount) bool {
+		return m.Kind == runtime.MountRemoteOverlay && m.ContainerPath == home+"/.codex"
+	})
+	state := runtime.Mount{HostPath: disks.bound.State, Subpath: "0", ContainerPath: disks.bound.StateTarget, Kind: runtime.MountState}
+	if overlay < 0 || slices.Index(mounts, state) <= overlay {
+		t.Fatalf("expected the worker state disk after the Codex home, got %+v", mounts)
+	}
+	f.engine.vms[f.engine.specs[0].CreationKey].WakeCount = 4
+	list, err := f.teams.Sessions(t.Context(), map[string]int64{run: 1})
+	if err != nil || len(list) != 1 || list[0].GetWake() != 4 || list[0].GetGeneration() != 1 {
+		t.Fatalf("worker session listing: %v, %v", list, err)
 	}
 }
