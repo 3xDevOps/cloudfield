@@ -943,3 +943,27 @@ func TestASandboxAlreadyOverTheLimitSleepsAsAnyOther(t *testing.T) {
 		t.Fatalf("sandbox disk %+v; want no allowance", d)
 	}
 }
+
+func TestWakeKeepsMemoryWhenTheNetworkPreventedLoadingIt(t *testing.T) {
+	e, _, sr := newSaveEnv(t, true)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	cid := e.cid(t, run.ID)
+	sr.saveMu.Lock()
+	sr.restoreErr = fmt.Errorf("network unavailable: %w", runtime.ErrNotLoaded)
+	sr.saveMu.Unlock()
+	err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID)
+	if !errors.Is(err, runtime.ErrNotLoaded) || !sr.isSaved(cid) {
+		t.Fatalf("wake = %v, saved = %v", err, sr.isSaved(cid))
+	}
+	sr.saveMu.Lock()
+	sr.restoreErr = nil
+	sr.saveMu.Unlock()
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sr.isSaved(cid) || e.sched.Sleep(run.ID).AsleepSince != nil {
+		t.Fatal("the retry did not restore the session")
+	}
+}

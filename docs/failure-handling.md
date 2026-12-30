@@ -2632,6 +2632,10 @@ and a start from disk after a failed restore took 5 seconds. The Chat view
 and the session's terminal say
 `Cloudfield had saved this session to disk and restored it`.
 
+If network setup fails before the VM loads its saved memory, the wake
+returns `its saved state was not loaded` and the network error. Fix the
+host network and select **Resume** to retry with the same saved memory.
+
 When the saved state cannot be restored, because the server now runs
 another Cloud Hypervisor or guest kernel, or the file is gone or damaged,
 the session starts again from its disk and processes that were running
