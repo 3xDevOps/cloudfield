@@ -193,7 +193,7 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 	if err != nil {
 		return err
 	}
-	ch, err := on.OpenGuest(ctx, []byte(linkwire.StageStream))
+	ch, closed, err := on.OpenCopyControl(ctx, []byte(linkwire.StageStream))
 	if err != nil {
 		return err
 	}
@@ -222,7 +222,7 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 		_ = ch.Close()
 	}()
 
-	copies := on.Copies(w.r.Scope, ch)
+	copies := on.Copies(w.r.Scope, ch, closed)
 	h.Copy = copies != nil && len(bodies) > 0
 	err = linkwire.WriteHeader(ch, h)
 	if h.Copy {

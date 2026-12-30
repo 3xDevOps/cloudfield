@@ -449,7 +449,7 @@ func TestWorkerCopyRendezvous(t *testing.T) {
 		defer cancel()
 		opened := make(chan error, 1)
 		go func() {
-			_, openErr := h.openCopy(ctx, io.Discard)
+			_, openErr := h.openCopy(ctx, io.Discard, nil)
 			opened <- openErr
 		}()
 		synctest.Wait()
@@ -461,7 +461,7 @@ func TestWorkerCopyRendezvous(t *testing.T) {
 		if openErr := <-opened; openErr != nil {
 			t.Fatalf("next image: %v", openErr)
 		}
-		if _, openErr := h.openCopy(ctx, io.Discard); !errors.Is(openErr, context.DeadlineExceeded) || ctx.Err() == nil {
+		if _, openErr := h.openCopy(ctx, io.Discard, nil); !errors.Is(openErr, context.DeadlineExceeded) || ctx.Err() == nil {
 			t.Fatalf("image budget: %v, context %v", openErr, ctx.Err())
 		}
 	})

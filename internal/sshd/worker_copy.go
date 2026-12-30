@@ -21,30 +21,42 @@ type copyMatch struct {
 }
 
 type pendingCopy struct {
-	owner *HostConn
-	ctx   context.Context
-	ready chan linkwire.CopyStream
+	owner  *HostConn
+	ctx    context.Context
+	ready  chan linkwire.CopyStream
+	closed <-chan struct{}
+}
+
+// OpenCopyControl also signals when the worker ends just this stage or
+// export, even while its admitted connection stays up.
+func (h *HostConn) OpenCopyControl(ctx context.Context, extra []byte) (ssh.Channel, <-chan struct{}, error) {
+	if !h.Current() {
+		return nil, nil, ErrHostNotLinked
+	}
+	closed := make(chan struct{})
+	ch, err := openGuestStream(ctx, h.c.sconn, extra, closed)
+	return ch, closed, err
 }
 
 // Copies is bound to the stage or export stream opened on h after its
 // admission check. Only that stream conveys the single-use rendezvous.
-func (h *HostConn) Copies(scope workeradmission.Scope, control io.Writer) *linkwire.Copies {
+func (h *HostConn) Copies(scope workeradmission.Scope, control io.Writer, closed <-chan struct{}) *linkwire.Copies {
 	if h.worker == nil || h.s.cfg.WorkersAreHosts || h.s.cfg.WorkerCopies == nil {
 		return nil
 	}
 	return &linkwire.Copies{Config: h.s.cfg.WorkerCopies, Team: scope.Team, Epoch: scope.Epoch,
 		Open: func(ctx context.Context) (linkwire.CopyStream, error) {
-			return h.openCopy(ctx, control)
+			return h.openCopy(ctx, control, closed)
 		}}
 }
 
-func (h *HostConn) openCopy(ctx context.Context, control io.Writer) (linkwire.CopyStream, error) {
+func (h *HostConn) openCopy(ctx context.Context, control io.Writer, closed <-chan struct{}) (linkwire.CopyStream, error) {
 	if !h.Current() || h.worker.client() == nil {
 		return linkwire.CopyStream{}, ErrHostNotLinked
 	}
 	match := copyMatch{peer: sha256.Sum256(h.PeerKey())}
 	_, _ = rand.Read(match.nonce[:])
-	wait := &pendingCopy{owner: h, ctx: ctx, ready: make(chan linkwire.CopyStream)}
+	wait := &pendingCopy{owner: h, ctx: ctx, ready: make(chan linkwire.CopyStream), closed: closed}
 	h.s.workerCopies.Store(match, wait)
 	defer h.s.workerCopies.Delete(match)
 	if _, err := control.Write(match.nonce[:]); err != nil {
@@ -57,6 +69,8 @@ func (h *HostConn) openCopy(ctx context.Context, control io.Writer) (linkwire.Co
 		return stream, nil
 	case <-ctx.Done():
 		return linkwire.CopyStream{}, ctx.Err()
+	case <-closed:
+		return linkwire.CopyStream{}, io.ErrUnexpectedEOF
 	case <-h.worker.gone:
 		return linkwire.CopyStream{}, ErrHostNotLinked
 	}
@@ -94,6 +108,8 @@ func (s *Server) serveWorkerCopy(ctx context.Context, conn *HostConn, nc ssh.New
 	case wait.ready <- stream:
 	case <-wait.ctx.Done():
 		return
+	case <-wait.closed:
+		return
 	case <-wait.owner.worker.gone:
 		return
 	case <-ctx.Done():
@@ -102,6 +118,7 @@ func (s *Server) serveWorkerCopy(ctx context.Context, conn *HostConn, nc ssh.New
 	select {
 	case <-done:
 	case <-wait.ctx.Done():
+	case <-wait.closed:
 	case <-wait.owner.worker.gone:
 	case <-ctx.Done():
 	}

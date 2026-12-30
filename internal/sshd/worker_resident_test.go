@@ -260,6 +260,12 @@ func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), h
 			c := dial(ch)
 			open := c.Open
 			c.Open = func(ctx context.Context) (linkwire.CopyStream, error) {
+				if copies.stop.Load() {
+					if _, readErr := io.CopyN(io.Discard, ch, 32); readErr != nil {
+						return linkwire.CopyStream{}, readErr
+					}
+					return linkwire.CopyStream{}, io.ErrUnexpectedEOF
+				}
 				s, openErr := open(ctx)
 				if openErr == nil {
 					s.Conn = measuredCopy{s.Conn, &copies.bytes}

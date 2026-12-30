@@ -25,6 +25,7 @@ import (
 )
 
 type bedCopies struct {
+	stop               atomic.Bool
 	bytes              atomic.Int64
 	controller, worker *linkwire.CopyConfig
 	dial, other        func(io.Reader) *linkwire.Copies
@@ -145,7 +146,7 @@ func TestWorkerCopyAndControl(t *testing.T) {
 	defer func() { _ = read.Close() }()
 	opened := make(chan linkwire.CopyStream, 1)
 	go func() {
-		stream, openErr := link.Conn.Copies(b.scope, write).Open(ctx)
+		stream, openErr := link.Conn.Copies(b.scope, write, nil).Open(ctx)
 		_ = write.CloseWithError(openErr)
 		opened <- stream
 	}()
@@ -199,5 +200,38 @@ func TestWorkerCopyAndControl(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("copy outlived its link")
+	}
+}
+
+func TestWorkerCopyControlEnd(t *testing.T) {
+	b := newCopyBed(t)
+	defer func() { _ = b.client.Close() }()
+	b.copies.stop.Store(true)
+	dst := workerrecovery.Target{Source: workerrecovery.Session{Team: b.scope.Team, Worker: "w0", Run: "run-1", Generation: 1}, Worker: b.row.Worker, Generation: 2}
+	send := func(context.Context) (*hostpb.CallReply, error) { return nil, errors.New("unexpected create") }
+	w, err := (sshd.Replacement{Links: b.links, Scope: b.scope, Order: b.row, Dst: dst, Create: "create-2", Pack: []byte("pack"),
+		SendCreate: send, SendFirstBoot: send, Checkout: &hostpb.CheckoutStage{}, Check: func(context.Context) error { return nil }}).Worker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := workerlink.Resident{Links: b.links, Scope: b.scope, Worker: b.row.Worker, Budgets: linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute}}
+	req := fleetsession.ExportRequest{Run: "run-1", Generation: 2, CreateID: "create-2", Epoch: 3, Kind: fleetsession.ExportStopped}
+	check := func(ctx context.Context, action string, stepErr error) {
+		t.Helper()
+		if stepErr == nil || ctx.Err() != nil {
+			t.Errorf("%s: copy ended with %v, context %v", action, stepErr, ctx.Err())
+		}
+	}
+	stage, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	check(stage, "stage", w.Fresh(stage, dst))
+	stop()
+	export, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	check(export, "export", r.Export(export, req, func(e fleetsession.Export) error {
+		_, readErr := io.Copy(io.Discard, e.State)
+		return readErr
+	}))
+	cancel()
+	if _, err = r.List(t.Context()); err != nil {
+		t.Fatalf("control after copy: %v", err)
 	}
 }

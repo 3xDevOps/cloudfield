@@ -145,7 +145,7 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 	if len(ask) > linkwire.ExportMaxAsk {
 		return fmt.Errorf("an export request of %d bytes is over %d", len(ask), linkwire.ExportMaxAsk)
 	}
-	raw, err := link.Conn.OpenGuest(ctx, ask)
+	raw, closed, err := link.Conn.OpenCopyControl(ctx, ask)
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 	if err = json.Unmarshal(head, &h); err != nil {
 		return fmt.Errorf("read the export's header: %w", err)
 	}
-	copies := link.Conn.Copies(x.Scope, ch)
+	copies := link.Conn.Copies(x.Scope, ch, closed)
 	// Every bound is checked before a byte of an image is asked for.
 	parked := req.Kind == fleetsession.ExportParked
 	switch {

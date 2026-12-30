@@ -61,6 +61,7 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		if h.Copy {
 			body, err = b.copies.dial(ch).Receive(context.Background(), h.StageImage([...]string{"state", "park", "pack"}[i]))
 			if err != nil {
+				_ = linkwire.WriteLine(ch, linkwire.Refused)
 				return
 			}
 		} else if h.Blocks != 0 && i < 2 {
