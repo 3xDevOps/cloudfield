@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
@@ -18,6 +19,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
@@ -64,7 +66,7 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	identity := InstallIdentity{Cluster: owner.Cluster, Team: owner.Team, Member: member.ID, Subject: binding.Subject, Binding: *binding.After, WriterGeneration: 2}
 	expires := time.Now().Add(time.Hour)
 	editor := InstallEditorGrant{InstallAuthority: assistant.InstallAuthority{Cluster: owner.Cluster, Team: owner.Team, Member: member.ID,
-		Session: "editor", ControllerRevision: identity.WriterGeneration, MembershipRevision: binding.Sequence, PermissionRevision: 3}, Expires: expires.Unix()}
+		Session: "editor", ControllerRevision: identity.WriterGeneration, MembershipRevision: binding.Sequence, PermissionRevision: 3}, Expires: expires.Add(time.Hour).Unix()}
 	pin := draft.Request{Owner: owner, Version: 1, ControllerRevision: editor.ControllerRevision, MembershipRevision: binding.Sequence, AuthorizationRevision: 4,
 		Session: string(run.ID), Draft: "draft", Operation: "launch", Action: "pin", Scope: "launch", Expected: 1, ArgumentDigest: sum("launch"), Expires: expires.Unix()}
 	edit := draftterminal.Edit{Owner: owner, Draft: pin.Draft, Generation: 1, Operation: "install-example"}
@@ -92,19 +94,28 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	must(err)
 	objects, err := artifact.Open(filepath.Join(dir, "objects"), owner.Team, [32]byte{1})
 	must(err)
-	controller := sha256.Sum256([]byte("controller"))
+	site := newWorkerSite(t)
 	spec, err := workerplacement.SpecSum(&hostpb.HostSpec{Image: launch.Image, ImageDigest: launch.ImageDigest, CpuLimit: 1, MemoryLimitBytes: 1 << 30})
 	must(err)
-	chosen := workerplacement.Reservation{Revision: 2, Operator: workersOperator, Worker: "w1", Seq: 5, OrderRef: workersRef, Spec: spec,
+	chosen := workerplacement.Reservation{Operator: workersOperator, Worker: "w1", Seq: 5, OrderRef: workersRef, Spec: spec,
 		Held: true, HoldID: sum("hold"), Admit: 1, Create: workerplacement.Call{ID: "create0000000001", Seq: 2}, Boot: workerplacement.Call{ID: "boot000000000001", Seq: 3},
-		Request: workerplacement.Request{Version: placementv1.Version, Cell: workersCell, Team: owner.Team, Controller: placementv1.ControllerName(controller[:]), Epoch: 2,
-			Session: pin.Session, Generation: 7, Kind: "session", Class: "standard", CreateID: "selected00000001", EndBy: signed.At(expires),
+		Request: workerplacement.Request{Version: placementv1.Version, Cell: workersCell, Team: owner.Team, Controller: site.placing.Controller, Epoch: site.cfg.Epoch,
+			Session: pin.Session, Generation: 7, Kind: "session", Class: "standard", CreateID: "selected00000001", EndBy: signed.At(expires.Add(2 * time.Hour)),
 			Shape: placementv1.Shape{CPUMillis: 1000, MemoryBytes: 1 << 30}}}
 	live := chosen
+	var revision int64
+	save := func() {
+		t.Helper()
+		revision++
+		live.Revision = revision
+		must(site.records.Save(live))
+	}
+	save()
 	start := func() (*Server, *WorkerSessions) {
 		t.Helper()
 		s := &Server{db: db, assistant: assistant.New(assistant.Config{Sandbox: true, Store: db})}
-		cfg := Config{DurableCommits: true, AssistantSandbox: true, Workers: &WorkerSessions{Operator: workersOperator, Cell: workersCell, Team: owner.Team, Epoch: 2,
+		cfg := Config{DurableCommits: true, AssistantSandbox: true, Workers: &WorkerSessions{Operator: workersOperator, Cell: workersCell, Team: owner.Team, Epoch: site.cfg.Epoch,
+			SignIns: revoke == "launch", HoldPath: "/test/hold", FinalizePath: "/test/finalize",
 			Environment: func(ctx context.Context, run, image string) (string, error) {
 				r, selected, err := s.InstallPin(ctx, run, image)
 				if err == nil && r != pin {
@@ -118,8 +129,10 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		if cfg.Workers.LaunchEnvironment == nil || cfg.Workers.CheckEnvironment == nil {
 			t.Fatal("missing selected worker resolver")
 		}
-		s.installs.reservation = func(session string, generation int64) (workerplacement.Reservation, bool, error) {
-			return live, session == live.Request.Session && generation == live.Request.Generation, nil
+		active := &workerSessions{workers: &workers[*sshd.HostConn]{placer: site.placer}}
+		s.workers = active
+		if cfg.Workers.SignIns {
+			s.workers = newSignInWorkers(active, owner.Team, dir)
 		}
 		return s, cfg.Workers
 	}
@@ -165,7 +178,6 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	}
 	imagePath := source.imagePath
 	source.imagePath = ""
-	live = workerplacement.Reservation{}
 	digest, err := workers.Environment(ctx, pin.Session, launch.Image)
 	must(err)
 	if digest != launch.ImageDigest {
@@ -180,7 +192,6 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	db = reopened
 	s, workers = start()
 	defer s.assistant.BeginClose()
-	live = chosen
 	deny("missing raw image", launch.Image, digest)
 	source.imagePath = filepath.Join(dir, "another")
 	must(os.WriteFile(source.imagePath, []byte("other raw image"), 0400))
@@ -215,6 +226,7 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	}
 	must(workers.CheckEnvironment(ctx, chosen))
 	live.Worker = "w2"
+	save()
 	if got.Check(ctx) == nil {
 		t.Fatal("kept staging after the reservation moved")
 	}
@@ -223,26 +235,46 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		t.Fatal("reused selection on another worker")
 	}
 	live = chosen
+	save()
 	must(got.Check(ctx))
-	live.Revision++
 	live.Request.IssuedAt = signed.At(time.Now().Add(-time.Hour))
 	live.Request.CreateBy = signed.At(time.Now().Add(-time.Minute))
+	save()
 	if workers.CheckEnvironment(ctx, live) == nil {
 		t.Fatal("allowed expired create")
 	}
 	live.Create.State = hostcall.StatusDone
 	live.Closed = true
+	save()
 	must(workers.CheckEnvironment(ctx, live))
 	if got.Check(ctx) == nil {
 		t.Fatal("reopened staging after create")
 	}
 	live = chosen
+	save()
 	exec("UPDATE draft_programs SET digest=?", sum("other"))
 	if workers.CheckEnvironment(ctx, live) == nil {
 		t.Fatal("dispatched another version")
 	}
 	exec("UPDATE draft_programs SET digest=?", disk.Digest)
 	must(workers.CheckEnvironment(ctx, live))
+	if revoke == "edit" {
+		synctest.Test(t, func(t *testing.T) {
+			observe := s.installs.grants.Observe
+			defer func() { s.installs.grants.Observe = observe }()
+			calls := 0
+			s.installs.grants.Observe = func(ctx context.Context, member domain.MemberID) (InstallIdentity, error) {
+				calls++
+				if calls == 2 {
+					time.Sleep(time.Until(time.Unix(pin.Expires, 0)))
+				}
+				return observe(ctx, member)
+			}
+			if workers.CheckEnvironment(t.Context(), chosen) == nil || calls != 2 {
+				t.Fatal("expected launch expiry during the last observation", calls)
+			}
+		})
+	}
 	if revoke == "launch" {
 		must(s.RevokeInstallGrant(ctx, revoke, pin.Session, pin.AuthorizationRevision))
 	} else {

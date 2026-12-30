@@ -47,7 +47,7 @@ func (i *installations) selection(ctx context.Context, run string) (installSelec
 	if err != nil {
 		return installSelection{}, err
 	}
-	return p, tx.Commit()
+	return p, p.commit(tx)
 }
 
 func (i *installations) readSelection(ctx context.Context, tx *sql.Tx, run string) (installSelection, error) {
@@ -86,7 +86,14 @@ func (i *installations) currentDestination(r workerplacement.Reservation, stage 
 		!vmimage.ValidDigest(r.OrderRef) || !vmimage.ValidDigest(r.Spec) {
 		return errInstallScope
 	}
-	live, ok, err := i.reservation(q.Session, q.Generation)
+	active, _ := i.server.workers.(*workerSessions)
+	if wrapped, ok := i.server.workers.(signInWorkers); ok {
+		active = wrapped.workerSessions
+	}
+	if active == nil || active.workers == nil || active.placer == nil || active.joined {
+		return errInstallScope
+	}
+	live, ok, err := active.placer.Reservation(q.Session, q.Generation)
 	if err != nil {
 		return err
 	}
@@ -134,7 +141,20 @@ func (i *installations) destination(ctx context.Context, r workerplacement.Reser
 	if err = tx.QueryRowContext(ctx, "SELECT 1 FROM install_destinations WHERE session=? AND generation=? AND selection=?", args...).Scan(&n); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return p.commit(tx)
+}
+
+func (p installSelection) commit(tx *sql.Tx) error {
+	if p.Grant.Launch.Pin.Expires <= time.Now().Unix() {
+		return errInstallScope
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if p.Grant.Launch.Pin.Expires <= time.Now().Unix() {
+		return errInstallScope
+	}
+	return nil
 }
 
 func (i *installations) checkEnvironment(ctx context.Context, r workerplacement.Reservation) error {

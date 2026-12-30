@@ -12,16 +12,14 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
-	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 )
 
 type installations struct {
 	InstallController
-	server      *Server
-	db          *sql.DB
-	objects     *artifact.Folder
-	installs    *assistant.EnvironmentInstalls
-	reservation func(string, int64) (workerplacement.Reservation, bool, error)
+	server   *Server
+	db       *sql.DB
+	objects  *artifact.Folder
+	installs *assistant.EnvironmentInstalls
 }
 
 var errInstallScope = errors.New("Environment publication unavailable")
@@ -34,13 +32,6 @@ func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, 
 	}
 	workers := *cfg.Workers
 	i := &installations{InstallController: c, server: s, objects: objects}
-	i.reservation = func(session string, generation int64) (workerplacement.Reservation, bool, error) {
-		active, ok := s.workers.(*workerSessions)
-		if !ok || active == nil || active.workers == nil || active.placer == nil || active.joined {
-			return workerplacement.Reservation{}, false, errInstallScope
-		}
-		return active.placer.Reservation(session, generation)
-	}
 	workers.LaunchEnvironment = i.launchEnvironment
 	workers.CheckEnvironment = i.checkEnvironment
 	if err := workers.PublishOnLaunch(i.resolve); err != nil {
