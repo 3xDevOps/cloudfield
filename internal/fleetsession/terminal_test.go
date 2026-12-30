@@ -105,23 +105,23 @@ func TestTerminalDestroyRequiresTheSameStoppedExport(t *testing.T) {
 		t.Fatalf("disabled worker = %v", reply)
 	}
 	y := &terminalYard{yard: h.yard, disk: filepath.Join(h.dir, "teams", teamA, "draft", "disk")}
-	if err := os.MkdirAll(filepath.Dir(y.disk), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(y.disk), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(y.disk, []byte(data), 0o600); err != nil {
+	if err = os.WriteFile(y.disk, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	open := func() {
 		teams := hostvm.NewTeams(y, &lists{}, &group{}, func() scheduler.MachineStatus { return h.room }, h.dir, h.s.Team, func(string) (func(), error) { return func() {}, nil })
 		t.Cleanup(func() { _ = teams.Close() })
 		teams.BindDisks(y)
-		if err := teams.BindWorkerSandboxes(req.Spec.Image, func(_ context.Context, b hostvm.Binding) (string, error) {
+		if bindErr := teams.BindWorkerSandboxes(req.Spec.Image, func(_ context.Context, b hostvm.Binding) (string, error) {
 			if b.Run != name || b.Generation != 2 || b.Create != orderCreate || b.Team.String() != teamA {
 				t.Fatalf("draft binding = %+v", b)
 			}
 			return filepath.Dir(y.disk), nil
-		}); err != nil {
-			t.Fatal(err)
+		}); bindErr != nil {
+			t.Fatal(bindErr)
 		}
 		h.teams, h.service = teams, h.s.Residents(teams)
 		h.service.now = func() time.Time { return h.clock }

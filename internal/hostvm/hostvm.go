@@ -172,14 +172,16 @@ func (s *Service) Close() error { return s.runner.Close() }
 func (s *Service) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	run := req.GetRunId()
 	kind, sandbox := vmkind.WorkerSandbox(run)
-	if !runPattern.MatchString(run) && !(s.exact && (vmkind.IsSignIn(run) || sandbox && s.draft != nil)) {
+	teamVM := s.exact && (vmkind.IsSignIn(run) || sandbox && s.draft != nil)
+	if !runPattern.MatchString(run) && !teamVM {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: fmt.Sprintf("no session %q", req.GetRunId())}, nil
 	}
 	if sandbox {
 		_, first := ctx.Value(firstBootKey{}).(firstBoot)
 		op := req.GetOp()
-		if op != "" && op != "admit" && op != "create" && !(op == "boot" && first) &&
-			!(kind == vmkind.Terminal && (op == "pause" || op == "resume" || op == "stop")) {
+		start := op == "" || op == "admit" || op == "create" || op == "boot" && first
+		edit := kind == vmkind.Terminal && (op == "pause" || op == "resume" || op == "stop")
+		if !start && !edit {
 			return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: "this sandbox does not take that call"}, nil
 		}
 	}

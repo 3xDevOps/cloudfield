@@ -109,7 +109,8 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	}
 	h = named
 	var copies *linkwire.Copies
-	if h.Op != linkwire.OpDiscard && !(h.Op == linkwire.OpDraft && h.State == nil) && (h.Copy != (dial != nil) || h.Copy && h.Blocks != 0) {
+	noTransfer := h.Op == linkwire.OpDiscard || h.Op == linkwire.OpDraft && h.State == nil
+	if !noTransfer && (h.Copy != (dial != nil) || h.Copy && h.Blocks != 0) {
 		answer(h.Op, errors.New("unexpected stage transport"))
 		return
 	}

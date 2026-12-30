@@ -323,9 +323,9 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 				if entry.end.Timed == nil || entry.end.Timed.Rule != timedHelper {
 					t.Fatal("release did not use the subsession rule")
 				}
-				raw, err := os.ReadFile(f.s.sidecarPath(run))
-				if err != nil {
-					t.Fatal(err)
+				raw, readErr := os.ReadFile(f.s.sidecarPath(run))
+				if readErr != nil {
+					t.Fatal(readErr)
 				}
 				if err = InspectTimedWorker(raw, row.WorkspaceID, f.intent, f.at); err != nil {
 					t.Fatal(err)

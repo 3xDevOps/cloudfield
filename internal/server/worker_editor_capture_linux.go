@@ -159,9 +159,9 @@ func (i *installations) rememberCapture(ctx context.Context, job assistant.Insta
 // RemoveEditor uses the same operation on a retry, including when the
 // worker has already retired the admission and only its removal mark remains.
 func (s *Server) RemoveEditor(ctx context.Context, job assistant.InstallJob, route EditorRoute) error {
-	w, err := s.editorWorkers()
-	if err != nil {
-		return err
+	w, workerErr := s.editorWorkers()
+	if workerErr != nil {
+		return workerErr
 	}
 	i := s.installs
 	current := func(tx *sql.Tx) (editorCapture, bool, error) {
@@ -183,7 +183,7 @@ func (s *Server) RemoveEditor(ctx context.Context, job assistant.InstallJob, rou
 		return e, removed, nil
 	}
 	defer i.objects.Hold()()
-	if err = i.objects.CheckState(ctx, route.Point); err != nil {
+	if err := i.objects.CheckState(ctx, route.Point); err != nil {
 		return err
 	}
 	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

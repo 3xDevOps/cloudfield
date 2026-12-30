@@ -288,7 +288,7 @@ func releaseOverLink(t *testing.T, paused bool) {
 			t.Fatalf("pending release did not match the live request: %v", err)
 		}
 		for _, path := range []string{"workers/reservations/*.json", fmt.Sprintf("artifacts/*/%x", sha256.Sum256([]byte(state))), fmt.Sprintf("artifacts/*/%x", sha256.Sum256([]byte(checkout)))} {
-			files, err := filepath.Glob(filepath.Join(c.e.dir, path))
+			files, globErr := filepath.Glob(filepath.Join(c.e.dir, path))
 			if strings.HasPrefix(path, "workers/") {
 				var matched []string
 				for _, file := range files {
@@ -303,18 +303,18 @@ func releaseOverLink(t *testing.T, paused bool) {
 				}
 				files = matched
 			}
-			if err != nil || len(files) != 1 {
-				t.Fatalf("locate %s: %v", path, err)
+			if globErr != nil || len(files) != 1 {
+				t.Fatalf("locate %s: %v", path, globErr)
 			}
 			name := files[0]
-			raw, err := os.ReadFile(name)
-			if err != nil {
-				t.Fatal(err)
+			raw, readErr := os.ReadFile(name)
+			if readErr != nil {
+				t.Fatal(readErr)
 			}
 			if err = os.WriteFile(name, append(raw, 0), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := InspectRelease(ctx, c.e.dir, pending.OperationID); err == nil || got != (releasev1.Capture{}) {
+			if got, inspectErr := InspectRelease(ctx, c.e.dir, pending.OperationID); inspectErr == nil || got != (releasev1.Capture{}) {
 				t.Fatalf("accepted a damaged %s", path)
 			}
 			if err = os.WriteFile(name, raw, 0o600); err != nil {

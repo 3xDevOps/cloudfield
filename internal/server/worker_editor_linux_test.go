@@ -98,11 +98,11 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 		if current != job {
 			return errInstallScope
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO install_reservations(operation,request) VALUES(?,?)", card.ID, encode(job.Edit)); err != nil {
-			return err
+		if _, reserveErr := tx.ExecContext(ctx, "INSERT INTO install_reservations(operation,request) VALUES(?,?)", card.ID, encode(job.Edit)); reserveErr != nil {
+			return reserveErr
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO install_editors(operation,job,route,session,generation) VALUES(?,?,?,?,?)", card.ID, encode(job), encode(route), route.Session, route.Generation)
-		return err
+		_, insertErr := tx.ExecContext(ctx, "INSERT INTO install_editors(operation,job,route,session,generation) VALUES(?,?,?,?,?)", card.ID, encode(job), encode(route), route.Session, route.Generation)
+		return insertErr
 	})
 	must(err)
 	// The link takes the stage, create and boot but lists no running VM.
@@ -121,15 +121,15 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 	id := artifact.Digest(sha256.Sum256(block))
 	must(i.objects.Put(ctx, id, block))
 	journal, err := draftterminal.NewJournal(ctx, i.db, edit.Owner, i.objects, func(ctx context.Context, tx *sql.Tx, _ draft.Request, tr draftterminal.Transfer) (int64, workerrecovery.Target, error) {
-		seq, err := s.CheckEditor(ctx, tx, job, route, tr)
-		return seq, tr.Target, err
+		seq, checkErr := s.CheckEditor(ctx, tx, job, route, tr)
+		return seq, tr.Target, checkErr
 	})
 	must(err)
 	retain := func(e editorCapture) artifact.Point {
 		t.Helper()
-		p := e.Point
-		_, err := i.rememberCapture(ctx, job, route, e)
-		must(err)
+		point := e.Point
+		_, captureErr := i.rememberCapture(ctx, job, route, e)
+		must(captureErr)
 		raw := encode(struct {
 			artifact.Capture
 			Kind   string            `json:"kind"`
@@ -137,11 +137,11 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 			Blocks []artifact.Digest `json:"blocks"`
 			Size   int64             `json:"size"`
 			Disk   artifact.Digest   `json:"disk"`
-		}{p.Capture, "state", []string{"draft"}, slices.Repeat([]artifact.Digest{id}, vm.DraftDiskBytes/artifact.BlockSize), p.Size, p.Disk})
-		p.Manifest = sha256.Sum256(raw)
-		must(i.objects.Put(ctx, p.Manifest, raw))
-		must(journal.Retain(ctx, draftterminal.Transfer{Version: 1, Edit: edit, Target: workerrecovery.Target{Source: src}, Point: p}))
-		return p
+		}{point.Capture, "state", []string{"draft"}, slices.Repeat([]artifact.Digest{id}, vm.DraftDiskBytes/artifact.BlockSize), point.Size, point.Disk})
+		point.Manifest = sha256.Sum256(raw)
+		must(i.objects.Put(ctx, point.Manifest, raw))
+		must(journal.Retain(ctx, draftterminal.Transfer{Version: 1, Edit: edit, Target: workerrecovery.Target{Source: src}, Point: point}))
+		return point
 	}
 	checkpoint := e
 	checkpoint.Sequence++
@@ -166,8 +166,8 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 	p = retain(e)
 	route.Point, route.Sequence = p, e.Sequence
 	inspect := func() (EditorStop, error) {
-		tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		must(err)
+		tx, beginErr := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		must(beginErr)
 		defer func() { _ = tx.Rollback() }()
 		return InspectEditorStop(ctx, tx, job.Edit)
 	}
