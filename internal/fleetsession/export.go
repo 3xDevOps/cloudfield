@@ -33,6 +33,9 @@ const (
 	// ExportParked is the state disk of a stopped VM and the session's
 	// own checkout, its only one, as one flattened image.
 	ExportParked
+	// ExportQuiesced finishes a paused session without running its
+	// writers again and reads the same disks as ExportParked.
+	ExportQuiesced
 )
 
 // ExportRequest names the one VM a controller asks this machine to read.
@@ -48,7 +51,8 @@ type ExportRequest struct {
 	Epoch int64
 	Kind  ExportKind
 	// Finish, when not zero, is the wake of the VM at which its
-	// controller's work on the session's checkout was done. For
+	// controller's work on the session's checkout was done. It is
+	// required for ExportQuiesced, which powers off a paused VM. For
 	// ExportStopped and ExportParked a VM at exactly that wake that
 	// exited, and whose unit stays up for that work, is then powered off
 	// before it is read; a VM at another wake is refused, and so is a
@@ -83,7 +87,7 @@ type Export struct {
 	Known func(blocks []artifact.Digest, read func(artifact.Digest) ([]byte, error))
 	// Checkout is the session's checkout as one flattened image of
 	// CheckoutSize bytes with digest CheckoutDigest, for ExportParked
-	// alone.
+	// and ExportQuiesced.
 	Checkout       io.Reader
 	CheckoutSize   int64
 	CheckoutDigest artifact.Digest
@@ -116,6 +120,14 @@ func (r *Residents) Exports(disks Flattener, scratch string) (*Exports, error) {
 		return nil, errors.New("fleet sessions: an export needs the machine's disks and a scratch directory")
 	}
 	return &Exports{r: r, disks: disks, scratch: scratch}, nil
+}
+
+// BindFrozenRelease lets this worker check a parked image again under
+// the VM's removal lock, using the disks that produced the export.
+func (x *Exports) BindFrozenRelease() {
+	x.r.mu.Lock()
+	defer x.r.mu.Unlock()
+	x.r.frozen = x
 }
 
 // errUnexported stands for the machine's own reason, which names its
@@ -156,9 +168,9 @@ func (x *Exports) Export(ctx context.Context, req ExportRequest, take func(Expor
 	}
 	run := string(req.Run)
 	switch {
-	case take == nil || req.Generation < 1 || req.CreateID == "" || req.Kind < ExportLive || req.Kind > ExportParked:
+	case take == nil || req.Generation < 1 || req.CreateID == "" || req.Kind < ExportLive || req.Kind > ExportQuiesced:
 		return fmt.Errorf("%w: the request names no generation, create or kind of export", ErrExportRefused)
-	case req.Finish != 0 && req.Kind != ExportStopped && req.Kind != ExportParked:
+	case req.Finish != 0 && req.Kind < ExportStopped:
 		return fmt.Errorf("%w: only a stopped VM is finished for its export", ErrExportRefused)
 	case req.Epoch != l.Epoch:
 		return fmt.Errorf("%w: the request is of epoch %d, and this link of %d", ErrExportRefused, req.Epoch, l.Epoch)
@@ -179,7 +191,20 @@ func (x *Exports) Export(ctx context.Context, req ExportRequest, take func(Expor
 		answer = x.stopped(ctx, l, req, e, take)
 		return nil
 	}
-	if req.Finish == 0 {
+	if req.Kind == ExportQuiesced {
+		r.mu.Lock()
+		enabled := r.frozen == x
+		r.mu.Unlock()
+		if !enabled || req.Finish == 0 {
+			return ErrExportRefused
+		}
+		err = r.teams.ExportQuiesced(ctx, run, req.Generation, req.Finish, func(e hostvm.Exported) error {
+			if len(e.Checkouts) != 1 || e.Checkouts[0] != run {
+				return ErrExportRefused
+			}
+			return x.recorded(l, req)
+		}, visit)
+	} else if req.Finish == 0 {
 		err = r.teams.ExportStopped(ctx, run, req.Generation, visit)
 	} else {
 		// Read again with the machine's lock of the VM held, before the
@@ -212,7 +237,6 @@ func (x *Exports) recorded(l *workercheck.Link, req ExportRequest) error {
 // stopped gives take the stopped VM the machine holds as e, with the
 // machine's lock of that VM held.
 func (x *Exports) stopped(ctx context.Context, l *workercheck.Link, req ExportRequest, e hostvm.Exported, take func(Export) error) error {
-	run := string(req.Run)
 	// Read again with the lock held, as a release does.
 	if err := x.recorded(l, req); err != nil {
 		return err
@@ -225,13 +249,19 @@ func (x *Exports) stopped(ctx context.Context, l *workercheck.Link, req ExportRe
 	switch {
 	case !inv.Booted || !inv.Stopped || inv.Wake == 0:
 		return fmt.Errorf("%w: the VM is not one that booted, is stopped and has a stored wake", ErrExportRefused)
-	case req.Kind == ExportParked && (len(inv.Checkouts) != 1 || inv.Checkouts[0] != req.Run):
+	case req.Kind != ExportStopped && (len(inv.Checkouts) != 1 || inv.Checkouts[0] != req.Run):
 		return fmt.Errorf("%w: the VM does not have the session's own checkout alone", ErrExportRefused)
 	}
 	out.Clean = e.Clean
 	if req.Kind == ExportStopped {
 		return take(out)
 	}
+	return x.checkout(ctx, l, req, out, take)
+}
+
+// checkout is called with the stopped VM locked for export or removal.
+func (x *Exports) checkout(ctx context.Context, l *workercheck.Link, req ExportRequest, out Export, take func(Export) error) error {
+	run := string(req.Run)
 	dir, err := os.MkdirTemp(x.scratch, "export-")
 	if err != nil {
 		slog.Warn("fleet sessions: no scratch for a checkout's image", "team", l.Team, "session", run, "error", err)

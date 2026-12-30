@@ -77,6 +77,8 @@ type workerParts struct {
 	// Own is set on a machine that belongs to one team: its fleet service
 	// is that team's server, which is asked again soon after it refused.
 	Own bool
+	// FrozenRelease enables release against a parked image on a shared worker.
+	FrozenRelease bool
 	// BrowserImage is vm.Config's. Without it no session here has a browser.
 	BrowserImage string
 	// Images are fetched and built ahead of the first session that asks for
@@ -495,6 +497,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	exports, err := residents.Exports(disks, exporting)
 	if err != nil {
 		return err
+	}
+	if !parts.Own && parts.FrozenRelease {
+		exports.BindFrozenRelease()
 	}
 	sender, err := sessions.Inventory(parts.Inventory)
 	if err != nil {

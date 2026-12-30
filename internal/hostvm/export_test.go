@@ -358,3 +358,76 @@ func TestExportFinishedPowersOffOnlyTheExitedVMOfItsOwnGenerationAndWake(t *test
 		t.Fatal(err)
 	}
 }
+
+type quiescingEngine struct{ *exportingEngine }
+
+func (e quiescingEngine) ExportQuiesced(_ context.Context, key string, wake uint64, allow func(vm.Held) error, visit func(vm.Exported) error) error {
+	_, out, err := e.read(key)
+	if err != nil {
+		return err
+	}
+	if out.Wake != wake {
+		return errors.New("different wake")
+	}
+	if e.before != nil {
+		e.before()
+	}
+	if err := allow(out.Held); err != nil {
+		return err
+	}
+	out.Stopped, out.Clean = true, true
+	e.poweredOff = append(e.poweredOff, key)
+	return visit(out)
+}
+
+func TestExportQuiescedByTeam(t *testing.T) {
+	f, e := newExportFixture(t)
+	f.start(teamA, "image/a:1")
+	f.start(teamB, "image/b:1")
+	e.mu.Lock()
+	e.vms[keyA].WakeCount = 4
+	e.mu.Unlock()
+	ctx := onLink(t, teamA)
+	allows, visits := 0, 0
+	allow := func(out Exported) error {
+		allows++
+		if out.Stopped || out.Wake != 4 || out.State != nil || out.Checkouts[0] != "run-1" {
+			t.Fatal(out)
+		}
+		return nil
+	}
+	visit := func(out Exported) error {
+		visits++
+		if !out.Stopped || !out.Clean || out.Wake != 4 || out.Checkouts[0] != "run-1" {
+			t.Fatal(out)
+		}
+		return nil
+	}
+	if err := f.teams.ExportQuiesced(ctx, "run-1", 1, 4, allow, visit); err == nil {
+		t.Fatal("unexpected engine")
+	}
+	f.over(quiescingEngine{e}, nil)
+	for _, gen := range []int64{0, 2} {
+		if err := f.teams.ExportQuiesced(ctx, "run-1", gen, 4, allow, visit); err == nil {
+			t.Fatal(gen)
+		}
+	}
+	if err := f.teams.ExportQuiesced(onLink(t, teamB), "run-1", 1, 4, allow, visit); err == nil {
+		t.Fatal("unexpected wake")
+	}
+	s, _, err := f.teams.team(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.before = func() { s.mu.Lock(); defer s.mu.Unlock(); s.making["run-1"] = true }
+	if err := f.teams.ExportQuiesced(ctx, "run-1", 1, 4, allow, visit); err == nil || allows != 0 || visits != 0 {
+		t.Fatal(err, allows, visits)
+	}
+	s.mu.Lock()
+	delete(s.making, "run-1")
+	s.mu.Unlock()
+	e.before = nil
+	if err := f.teams.ExportQuiesced(ctx, "run-1", 1, 4, allow, visit); err != nil || allows != 1 || visits != 1 || !slices.Equal(e.poweredOff, []string{keyA}) {
+		t.Fatal(err, allows, visits)
+	}
+}

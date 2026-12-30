@@ -16,7 +16,7 @@ import (
 )
 
 // Stored is what storing one stopped sandbox whole, and asking its worker
-// to remove it, takes beside the session. Every field is set.
+// to remove it, takes beside the session. Only Approve is optional.
 type Stored struct {
 	// ID tells the operation from every other. The controller chooses it
 	// once for the sandbox, keeps it, and gives it again on every retry.
@@ -44,7 +44,13 @@ type Stored struct {
 	// Send carries the operation on the link the caller authenticated,
 	// whose epoch is the session's.
 	Send workerrelease.Send
+	// Approve is set only for a release from a paused guest. It commits
+	// the work staged at that wake and returns the operation digest its
+	// durable decision names. On retry it rechecks that decision.
+	Approve Approval
 }
+
+type Approval func(context.Context, workerrelease.Operation, artifact.Point, artifact.Park) (artifact.Digest, error)
 
 // Release stores s's stopped sandbox, state disk and checkout, and has its
 // worker remove it: it returns the worker's confirmation once r.Kept
@@ -59,8 +65,8 @@ type Stored struct {
 // and sent: the worker reads the sandbox again for it and refuses one
 // that woke or changed since.
 //
-// A release that keeps no operation yet goes on only where the session's
-// newest kept point is of this generation and of r.Wake, the wake its
+// Unless Approve is set, a release without a kept operation needs the session's
+// newest kept point to be of this generation and of r.Wake, the wake its
 // worker held when that point was read. It is read with the session held,
 // before the worker is reached. A retry checks both committed
 // references and their bytes again before sending the kept operation.
@@ -98,12 +104,19 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	// session's newest point was read from: the worker held that wake when
 	// the point was taken, and the caller says its work was done at it.
 	// The point says nothing of that work, which only the caller knows.
-	points, err := p.Records.StatePoints(ctx, s.Run)
-	if err != nil {
-		return none, fmt.Errorf("workerpoint: read the points of session %s: %w", s.Run, err)
-	}
-	if len(points) == 0 || points[0].Run != s.Run || points[0].Generation != s.Generation || points[0].Wake != r.Wake {
-		return none, errors.New("workerpoint: the session's newest point is not of the wake its checkout's work was done at")
+	kind := fleetsession.ExportParked
+	if r.Approve != nil {
+		// The VM powers off under the export lock. Both images come
+		// from that one read, after the guest staged the Git work.
+		kind = fleetsession.ExportQuiesced
+	} else {
+		points, err := p.Records.StatePoints(ctx, s.Run)
+		if err != nil {
+			return none, fmt.Errorf("workerpoint: read the points of session %s: %w", s.Run, err)
+		}
+		if len(points) == 0 || points[0].Run != s.Run || points[0].Generation != s.Generation || points[0].Wake != r.Wake {
+			return none, errors.New("workerpoint: the session's newest point is not of the wake its checkout's work was done at")
+		}
 	}
 
 	worker, err := p.Reach(ctx, s.Worker)
@@ -115,13 +128,14 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 		request   workerrelease.Request
 		inventory workerrelease.Inventory
 	)
-	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: fleetsession.ExportParked, Finish: r.Wake}
+	op := workerrelease.Operation{ID: r.ID, Epoch: s.Epoch, Wake: r.Wake}
+	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: kind, Finish: r.Wake}
 	err = worker.Export(ctx, req, func(e fleetsession.Export) error {
 		if answered {
 			return errors.New("workerpoint: the worker answered an export twice")
 		}
 		answered = true
-		snapshot, images, refusal := p.Parked(s, e, r.At, r.Readable)
+		snapshot, images, refusal := p.parked(s, e, r.At, r.Readable, kind)
 		if refusal != nil {
 			return refusal
 		}
@@ -130,6 +144,9 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 		}
 		var captureErr error
 		request, captureErr = workercapture.Capture(ctx, r.DB, r.Objects, r.Admitted, snapshot, images)
+		if r.Approve != nil {
+			op.Frozen = &workerrelease.Frozen{Instance: e.Instance, Checkout: e.CheckoutDigest}
+		}
 		inventory = e.Inventory
 		return captureErr
 	})
@@ -139,13 +156,12 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	if err != nil {
 		return none, err
 	}
-	bound, err := workerrelease.InventoryDigest(inventory)
+	op.Request = request
+	op.InventoryDigest, err = op.BindInventory(inventory)
 	if err != nil {
 		return none, fmt.Errorf("workerpoint: %w", err)
 	}
-	return r.Kept.Deliver(ctx, workerrelease.Operation{
-		ID: r.ID, Epoch: s.Epoch, Wake: inventory.Wake, InventoryDigest: bound, Request: request,
-	}, inventory, r.sendVerified)
+	return r.Kept.Deliver(ctx, op, inventory, r.sendVerified)
 }
 
 // Resume goes on with the release kept under r.ID, where one is kept, and
@@ -181,6 +197,9 @@ func (r Stored) resume(ctx context.Context, s Session) (workerrelease.Confirmati
 	// carries it, and a confirmed one before its confirmation is answered.
 	mine := func(op workerrelease.Operation) bool {
 		q := op.Request
+		if (op.Frozen != nil) != (r.Approve != nil) || op.Frozen != nil && (op.Epoch != s.Epoch || len(q.Receipts) == 0 || !q.Receipts[0].At.Equal(r.At)) {
+			return false
+		}
 		return op.Wake == r.Wake && q.Run == s.Run && q.Generation == s.Generation && q.Worker == s.Worker && q.Team == s.Team && q.CreateID == s.CreateID
 	}
 	other := errors.New("workerpoint: the operation kept under this ID is of another sandbox or another wake")
@@ -214,5 +233,47 @@ func (r Stored) sendVerified(ctx context.Context, op workerrelease.Operation) (w
 	if err := workercapture.VerifyStored(ctx, r.DB, r.Objects, op); err != nil {
 		return workerrelease.Confirmation{}, err
 	}
+	if op.Frozen != nil {
+		if err := r.authorize(ctx, op); err != nil {
+			return workerrelease.Confirmation{}, err
+		}
+	}
 	return r.Send(ctx, op)
+}
+
+func (r Stored) authorize(ctx context.Context, op workerrelease.Operation) error {
+	want, err := workerrelease.OperationDigest(op)
+	if err != nil {
+		return err
+	}
+	point, park, err := workercapture.Stored(ctx, r.DB, op)
+	if err != nil {
+		return err
+	}
+	if r.Approve == nil || !point.At.Equal(r.At) {
+		return errors.New("workerpoint: no matching stopped release")
+	}
+	got, err := r.Approve(ctx, op, point, park)
+	if err != nil {
+		return err
+	}
+	if current, err := workerrelease.OperationDigest(op); err != nil || current != want || got != want {
+		return errors.New("workerpoint: the decision does not cover this release")
+	}
+	receipts, err := r.DB.CapturedWork(ctx, point.Run)
+	if err != nil {
+		return err
+	}
+	if len(receipts) != 3 {
+		return errors.New("workerpoint: missing checkout work or state receipt")
+	}
+	for _, receipt := range receipts {
+		if !receipt.At.Equal(point.At) || receipt.Kind == "state" && receipt.Manifest != point.Manifest {
+			return errors.New("workerpoint: work and state are not of one capture")
+		}
+	}
+	if err = artifact.VerifyDelete(point.Run, point.Generation, point.Wake, point.Disk, []domain.RunID{point.Run}, receipts); err != nil {
+		return err
+	}
+	return workercapture.VerifyStored(ctx, r.DB, r.Objects, op)
 }

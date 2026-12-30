@@ -161,7 +161,7 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 		return fmt.Errorf("read the export's header: %w", err)
 	}
 	// Every bound is checked before a byte of an image is asked for.
-	parked := req.Kind == fleetsession.ExportParked
+	parked := req.Kind == fleetsession.ExportParked || req.Kind == fleetsession.ExportQuiesced
 	switch {
 	case h.Kind != int(req.Kind):
 		err = errors.New("the header is of another kind of export")
