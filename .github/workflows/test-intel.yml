@@ -1,0 +1,90 @@
+name: Diagnostic Intel desktop
+on:
+  push:
+    branches: [cloudfield/intel-diagnostic]
+permissions:
+  contents: read
+jobs:
+  desktop-unix:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: darwin, arch: amd64, runner: macos-15-intel}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: source
+          persist-credentials: false
+      # A promoted release can predate the ZIP extraction test and smoke script.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: tools
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+      - name: Package and open the desktop app
+        working-directory: source/desktop
+        shell: bash
+        env:
+          VERSION: v0.15.0-nightly.16
+          ASSET: cloudfield-desktop-${{ matrix.os }}-${{ matrix.arch }}.zip
+        run: |
+          python3 --version
+          python3 -u - <<'PY'
+          import subprocess,sys
+          try:
+              subprocess.run([sys.executable, "-c", "import faulthandler,runpy;faulthandler.dump_traceback_later(8);runpy.run_path('../scripts/diagnostic-old.py')"], timeout=17)
+          except subprocess.TimeoutExpired:
+              pass
+          PY
+          npm ci --no-audit --no-fund
+          npm pkg set version="${VERSION#v}" cloudfieldCliVersion="$VERSION"
+          node node_modules/electron-builder/cli.js --dir --publish never
+          launch=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cd dist/mac*/Cloudfield.app
+            codesign --verify --deep --strict .
+            exe=Contents/MacOS/Cloudfield
+          else
+            cd dist/linux*-unpacked
+            exe=cloudfield-desktop
+            launch=(xvfb-run -a)
+          fi
+          zip -qry "$GITHUB_WORKSPACE/$ASSET" .
+          cd "$GITHUB_WORKSPACE"
+          export CLOUDFIELD_TEST_DESKTOP_ZIP="$PWD/$ASSET"
+          go -C tools test ./internal/localops -run '^TestReleaseDesktopZip$' -count=1
+          cd "$ASSET.app"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --verify --deep --strict .
+            codesign -dv . 2>&1 | grep 'Signature=adhoc'
+            xattr -r . > "$RUNNER_TEMP/attributes"
+            ! grep com.apple.quarantine "$RUNNER_TEMP/attributes" || exit 1
+          fi
+          export CLOUDFIELD_BIN="$RUNNER_TEMP/cloudfield"
+          cp "$GITHUB_WORKSPACE/tools/scripts/desktop-smoke.py" "$CLOUDFIELD_BIN"
+          sed -i '' '2i\
+          import faulthandler; faulthandler.dump_traceback_later(8)
+          ' "$CLOUDFIELD_BIN"
+          chmod +x "$CLOUDFIELD_BIN"
+          "${launch[@]}" "./$exe" --no-sandbox --user-data-dir="$RUNNER_TEMP/profile" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for _ in {1..60}; do
+            kill -0 "$pid"
+            if test -f "$RUNNER_TEMP/opened"; then exit 0; fi
+            sleep 1
+          done
+          exit 1

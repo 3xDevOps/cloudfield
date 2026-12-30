@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 import json
 import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import TCPServer
 
 
 class Gateway(BaseHTTPRequestHandler):
@@ -15,7 +16,7 @@ class Gateway(BaseHTTPRequestHandler):
             (Path(os.environ["RUNNER_TEMP"]) / "opened").touch()
 
 
-server = HTTPServer(("127.0.0.1", 0), Gateway)
-addr = f"127.0.0.1:{server.server_port}"
+server = TCPServer(("127.0.0.1", 0), Gateway)
+addr = f"127.0.0.1:{server.server_address[1]}"
 print(json.dumps({"addr": addr, "url": f"http://{addr}/smoke"}), flush=True)
 server.serve_forever()
