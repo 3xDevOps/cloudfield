@@ -146,7 +146,7 @@ func TestClaimCodeForAnAdminRecoversThatAdmin(t *testing.T) {
 	if err := e.store.CreateMember(ctx, pending); err != nil {
 		t.Fatal(err)
 	}
-	if banner, err := claim(pending.ID, octo); err == nil || !strings.Contains(banner, "is pending") {
+	if banner, err := claim(pending.ID, octo); err == nil || !strings.Contains(banner, "is pending. Claim the server with an already admitted admin first") {
 		t.Fatalf("recovery for a pending admin = %v, banner %q", err, banner)
 	}
 	if banner, err := claim(bob.ID, octo); err == nil || !strings.Contains(banner, "is collaborator, not an admin") {

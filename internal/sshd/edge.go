@@ -685,7 +685,7 @@ func (s *Server) recoverAdmin(ctx context.Context, ids store.IdentityStore, admi
 	if m.Pending {
 		return nil, refusal(fmt.Errorf("sshd: claim for pending member %s", admin),
 			&edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: fmt.Sprintf(
-				"member %s is pending; link their account first with sudo %s member link %s --github <login>", admin, selfupdate.ServerCommand(), admin)})
+				"member %s is pending. Claim the server with an already admitted admin first. Then run sudo %s member link %s --github <login> and have the pending member sign in through the link", admin, selfupdate.ServerCommand(), admin)})
 	}
 	if device != "" {
 		if derr := s.checkConnIdentity(ctx, connIdentity{member: admin, device: device}); errors.As(derr, new(GrantRefused)) {

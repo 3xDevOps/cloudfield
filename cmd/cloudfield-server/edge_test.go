@@ -191,7 +191,7 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	state := edgeagent.OpenState(dir)
 	var out bytes.Buffer
 	for id, want := range map[domain.MemberID]string{
-		pending.ID: "is pending",
+		pending.ID: "is pending. Claim the server with an already admitted admin first",
 		viewer.ID:  "is viewer; console recovery restores an admin",
 		"nobody":   "no member nobody; the admins are: " + string(admin.ID) + " (Ada)",
 		"": "the server has members, so a claim without --admin would be refused; name the admin to connect: cloudfield-server edge claim-code --admin <member id>; " +

@@ -452,7 +452,7 @@ func recoveryAdmin(dataDir string, id domain.MemberID) (*domain.Member, error) {
 		return nil, fmt.Errorf("--admin: member %s (%s) is %s; console recovery restores an admin and never raises a role", m.DisplayName, id, m.Role)
 	}
 	if m.Pending {
-		return nil, fmt.Errorf("--admin: member %s is pending; link their account first with sudo %s member link %s --github <login>", id, selfupdate.ServerCommand(), id)
+		return nil, fmt.Errorf("--admin: member %s is pending. Claim the server with an already admitted admin first. Then run sudo %s member link %s --github <login> and have the pending member sign in through the link", id, selfupdate.ServerCommand(), id)
 	}
 	return m, nil
 }
