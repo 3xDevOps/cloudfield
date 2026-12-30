@@ -145,6 +145,28 @@ func (w *replacementWorker) Stage(ctx context.Context, dst workerrecovery.Target
 	return w.exchange(ctx, h, bodies...)
 }
 
+// StageDraft stages a private state disk without a checkout or Git pack.
+func (r Replacement) StageDraft(ctx context.Context, disks *workerrecovery.Restore) error {
+	dst := r.Dst
+	if r.Links == nil || r.Check == nil || dst.Worker != r.Order.Worker || dst.Source.Team != r.Scope.Team {
+		return errors.New("invalid draft destination")
+	}
+	h := linkwire.Header{Op: linkwire.OpDraft, Run: string(dst.Source.Run), Generation: dst.Generation, Create: r.Create}
+	var bodies []stageBody
+	if disks != nil {
+		if disks.State == nil || disks.Park != nil || disks.Checkout != nil || !slices.Equal(disks.Dirs, []string{"draft"}) ||
+			disks.Point.Run != dst.Source.Run || disks.Point.Generation != dst.Source.Generation || dst.Generation <= dst.Source.Generation {
+			return errors.New("invalid draft state")
+		}
+		h.State = linkwire.ImageOf(disks.Point.Size, disks.Point.Disk)
+		bodies = []stageBody{{data: disks.State, size: disks.Point.Size}}
+	}
+	if err := h.Check(); err != nil {
+		return err
+	}
+	return (&replacementWorker{r: r}).exchange(ctx, h, bodies...)
+}
+
 func (w *replacementWorker) Fresh(ctx context.Context, dst workerrecovery.Target) error {
 	h, err := w.header(linkwire.OpFresh, dst)
 	if err != nil {
@@ -226,27 +248,31 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 	copies := on.Copies(w.r.Scope, ch, closed)
 	h.Copy = copies != nil && len(bodies) > 0
 	err = linkwire.WriteHeader(ch, h)
-	if err == nil && h.Op == linkwire.OpEnvironment {
+	checked := h.Op == linkwire.OpEnvironment || h.Op == linkwire.OpDraft
+	if err == nil && checked {
 		answer, readErr := linkwire.ReadLine(ch)
 		if readErr != nil {
-			return fmt.Errorf("read the worker's environment admission: %w", readErr)
+			return fmt.Errorf("read the worker's %s admission: %w", h.Op, readErr)
 		}
 		if answer != linkwire.Ready {
-			return errors.New("the worker refused the environment transfer")
+			return fmt.Errorf("the worker refused the %s transfer", h.Op)
 		}
 	}
 	for i, body := range bodies {
 		if err != nil {
 			break
 		}
-		if h.Copy || h.Op == linkwire.OpEnvironment {
+		if h.Copy || checked {
 			if err = w.still(ctx, on); err != nil {
 				return err
 			}
 		}
 		if !h.Copy {
-			if h.Op == linkwire.OpEnvironment {
-				image := [...]*linkwire.Image{h.Base, h.Program}[i]
+			if checked {
+				image := h.State
+				if h.Op == linkwire.OpEnvironment {
+					image = [...]*linkwire.Image{h.Base, h.Program}[i]
+				}
 				digest, sumErr := image.Sum()
 				if sumErr != nil {
 					return sumErr
@@ -299,7 +325,7 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 	case answer != linkwire.Taken:
 		return fmt.Errorf("the worker did not keep %s of %s generation %d", h.Op, h.Run, h.Generation)
 	}
-	if h.Op == linkwire.OpEnvironment {
+	if checked {
 		return w.still(ctx, on)
 	}
 	return nil

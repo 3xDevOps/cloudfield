@@ -112,6 +112,32 @@ var signInName = regexp.MustCompile(`^[0-9a-z]{32}$`)
 // sign-in on a worker. No session has such a name: a run ID has a dash.
 func IsSignIn(name string) bool { return signInName.MatchString(name) }
 
+var sandboxID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// WorkerSandbox identifies a worker terminal or Assistant by its opaque
+// name. The signed create must separately authorize the same kind.
+func WorkerSandbox(name string) (Kind, bool) {
+	for _, kind := range [...]Kind{Terminal, Assistant} {
+		row, _ := Of(kind)
+		if id, ok := strings.CutPrefix(name, row.NamePrefix); ok && sandboxID.MatchString(id) {
+			return kind, true
+		}
+	}
+	return "", false
+}
+
+// WorkerAttempt is the kind of a VM removed after one attempt or on
+// expiry. A terminal needs a retained checkpoint before removal.
+func WorkerAttempt(name string) Kind {
+	if IsSignIn(name) {
+		return SignIn
+	}
+	if kind, _ := WorkerSandbox(name); kind == Assistant {
+		return Assistant
+	}
+	return ""
+}
+
 // ByCreationKey returns the row whose prefix starts key, and the name of
 // the VM made for key. No two prefixes start the same key, and a session's
 // key has none.

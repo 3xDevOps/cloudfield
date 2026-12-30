@@ -97,6 +97,7 @@ type Service struct {
 	// stateDirs is what BindStateDirs set as the service was made.
 	stateDirs    bool
 	environments environmentConfig
+	draft        *workerSandboxes
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
@@ -169,9 +170,20 @@ func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
 func (s *Service) Close() error { return s.runner.Close() }
 
 func (s *Service) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	// Only a team's service, whose calls are exact, has sign-ins.
-	if run := req.GetRunId(); !runPattern.MatchString(run) && (!s.exact || !vmkind.IsSignIn(run)) {
+	run := req.GetRunId()
+	kind, sandbox := vmkind.WorkerSandbox(run)
+	teamVM := s.exact && (vmkind.IsSignIn(run) || sandbox && s.draft != nil)
+	if !runPattern.MatchString(run) && !teamVM {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: fmt.Sprintf("no session %q", req.GetRunId())}, nil
+	}
+	if sandbox {
+		_, first := ctx.Value(firstBootKey{}).(firstBoot)
+		op := req.GetOp()
+		start := op == "" || op == "admit" || op == "create" || op == "boot" && first
+		edit := kind == vmkind.Terminal && (op == "pause" || op == "resume" || op == "stop")
+		if !start && !edit {
+			return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: "this sandbox does not take that call"}, nil
+		}
 	}
 	return s.runner.Call(ctx, req), nil
 }
@@ -644,7 +656,8 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 		UnitActive: v.UnitActive, Frozen: v.Frozen, Boots: int32(v.Boots), ExitCode: int32(v.ExitCode), Paused: v.Paused,
 		Booting: v.Booting, Image: v.Image, Fingerprint: v.Fingerprint, MountTargets: v.MountTargets,
 	}
-	if s.stateDirs {
+	kind, _ := vmkind.WorkerSandbox(v.Key)
+	if s.stateDirs || s.environments.resolve != nil && runPattern.MatchString(v.Key) || s.draft != nil && kind == vmkind.Terminal {
 		st.Wake = v.WakeCount
 	}
 	st.Holds = s.held(v.Key)

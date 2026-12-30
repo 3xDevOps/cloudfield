@@ -65,7 +65,7 @@ var keyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 type record struct {
 	Key string `json:"key"`
 	// Instance is a random name this VM alone has, fixed when it is made,
-	// for a VM made on disks of its own (OnOwnDisks). No other VM has one.
+	// for a VM made on disks of its own, including a worker terminal.
 	Instance string `json:"instance,omitempty"`
 	// Kind is the vmkind the VM was made as; empty in a record written
 	// before VMs kept it.
@@ -182,6 +182,8 @@ type record struct {
 	ExitedAt time.Time `json:"exited_at,omitzero"`
 	// Lost distinguishes a VM that vanished from a Main that exited 255.
 	Lost bool `json:"lost,omitempty"`
+	// A job may trap SIGTERM and exit zero. Its interrupted draft stays partial.
+	DraftInterrupted bool `json:"draft_interrupted,omitempty"`
 
 	// remote is the VM this describes when it runs on another machine. No
 	// such record is stored.

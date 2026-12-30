@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // Exported is a VM made on disks of its own as ExportStopped and
@@ -145,7 +146,11 @@ func (h *Host) export(ctx context.Context, key string, finish *finished, visit f
 	if held.State != nil {
 		defer func() { _ = held.State.Close() }()
 	}
-	return visit(Exported{Held: held, Clean: held.Stopped && rec.CacheSynced})
+	clean := held.Stopped && rec.CacheSynced
+	if rec.Kind == vmkind.Terminal {
+		clean = clean && rec.ExitCode == 0 && !rec.Lost && !rec.DraftInterrupted
+	}
+	return visit(Exported{Held: held, Clean: clean})
 }
 
 // Neither stop nor shutDown is suitable here: they can thaw a unit, run
@@ -185,7 +190,7 @@ func (e *engine) powerOffQuiesced(ctx context.Context, rec *record, instance str
 	// Once the guest accepts shutdown a lost link must not prevent us
 	// from recording the outcome. Keep the caller's deadline.
 	off, cancelOff := withCallerDeadline(ctx, helperCallTimeout)
-	err = h.PowerOff(off)
+	err = h.PowerOffWithState(off)
 	cancelOff()
 	if err != nil {
 		return fmt.Errorf("vm runtime: power off VM %s: %w", key, err)
@@ -290,6 +295,8 @@ func (h *Host) CloneState(ctx context.Context, key string, frozen bool) (Exporte
 	disk := held.State
 	if disk == nil || held.Wake == 0 {
 		err = fmt.Errorf("vm runtime: VM %s has no state disk at a stored wake", key)
+	} else if rec.Kind == vmkind.Terminal && !frozen {
+		err = errors.New("vm runtime: a draft checkpoint requires a paused terminal")
 	} else if frozen {
 		err = e.flushFrozen(ctx, rec)
 	} else {
@@ -315,6 +322,13 @@ func (e *engine) flushFrozen(ctx context.Context, rec *record) error {
 		return fmt.Errorf("vm runtime: VM %s: the session is not frozen with a guest that answers", rec.Key)
 	}
 	h, err := e.helper(rec.Key)
+	if err == nil && rec.Kind == vmkind.Terminal {
+		// Pause records Frozen before the request. After an interrupted
+		// pause the guest must still confirm the freeze before capture.
+		freezeCtx, cancel := context.WithTimeout(ctx, sessionFreezeTimeout)
+		err = h.FreezeSession(freezeCtx, true)
+		cancel()
+	}
 	if err == nil {
 		flushCtx, cancel := context.WithTimeout(ctx, syncTimeout)
 		err = h.Flush(flushCtx)

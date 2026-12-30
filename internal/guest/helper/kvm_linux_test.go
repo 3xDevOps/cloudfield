@@ -103,7 +103,7 @@ func TestKVMHelper(t *testing.T) {
 		t.Skip("needs root")
 	}
 	virtiofsd := "/usr/libexec/virtiofsd"
-	for _, tool := range []string{"cloud-hypervisor", virtiofsd, "qemu-img", "mkfs.ext4"} {
+	for _, tool := range []string{"cloud-hypervisor", virtiofsd, "qemu-img", "mkfs.ext4", "debugfs"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("needs %s", tool)
 		}
@@ -129,6 +129,10 @@ func TestKVMHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := store.NewDataDisk(ctx, filepath.Join(dir, "data.raw"), 4<<30, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.NewDataDisk(ctx, filepath.Join(dir, "state.raw"), 1<<30, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +169,7 @@ func TestKVMHelper(t *testing.T) {
 			{Volume: guest.VolumeShare, Source: "run-cloudfield", Target: "/run/cloudfield", ReadOnly: true},
 			{Volume: guest.VolumeShare, Source: "bin/cloudfield-internal", Target: "/usr/local/bin/cloudfield-internal", ReadOnly: true},
 			{Volume: guest.VolumeData, Source: "tmp", Target: "/tmp"},
+			{Volume: guest.VolumeState, Source: "0", Target: "/home/cloudfield/.codex/vm-sqlite"},
 		},
 		Sockets: []guest.Socket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}, {Port: 1026, Path: "/run/cloudfield-signing/agent.sock"}},
 	}
@@ -185,7 +190,7 @@ func TestKVMHelper(t *testing.T) {
 	}
 	serial := filepath.Join(dir, "serial.log")
 	vm := exec.CommandContext(ctx, "cloud-hypervisor", "--kernel", kernel, "--cmdline", cmdline,
-		"--disk", diskArg(helperDisk, "helper"), diskArg(root, "root"), diskArg(data, "data"),
+		"--disk", diskArg(helperDisk, "helper"), diskArg(root, "root"), diskArg(data, "data"), diskArg(state, "state"),
 		"--cpus", "boot=2", "--memory", "size=1G,shared=on", "--fs", "tag="+guest.ShareTag+",socket="+fsSocket,
 		"--vsock", "cid=3,socket="+vsockPath, "--net", "ip=10.203.9.1,mask=255.255.255.0",
 		"--serial", "file="+serial, "--console", "off")
@@ -380,11 +385,14 @@ func TestKVMHelper(t *testing.T) {
 		t.Errorf("stats after an out-of-memory kill: %+v, %v", stats, err)
 	}
 
+	if out, code := run("state", "", "/bin/sh", "-c", "printf final > /home/cloudfield/.codex/vm-sqlite/turn"); code != 0 {
+		t.Fatalf("write state: exit %d: %s", code, out)
+	}
 	run("signal", "", "/bin/sh", "-c", "kill -USR1 1")
 	if code, err := client.Process(guest.MainID).Wait(ctx); err != nil || code != 128+10 {
 		t.Errorf("SIGUSR1 to PID 1 must end the main process: %d, %v", code, err)
 	}
-	if err := client.PowerOff(ctx); err != nil {
+	if err := client.PowerOffWithState(ctx); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -393,7 +401,15 @@ func TestKVMHelper(t *testing.T) {
 			t.Errorf("cloud-hypervisor: %v", err)
 		}
 	case <-time.After(30 * time.Second):
-		t.Error("the VM did not power off")
+		t.Fatal("the VM did not power off")
+	}
+	// Read the original bytes without mounting the disk or replaying its journal.
+	statsOut, statsErr := exec.CommandContext(ctx, "debugfs", "-R", "stats", state.Path).Output()
+	if statsErr != nil || !strings.Contains(strings.Join(strings.Fields(string(statsOut)), " "), "Filesystem state: clean") || strings.Contains(string(statsOut), "needs_recovery") {
+		t.Fatalf("state disk after power-off: %v, %s", statsErr, statsOut)
+	}
+	if got, readErr := exec.CommandContext(ctx, "debugfs", "-R", "cat /0/turn", state.Path).Output(); readErr != nil || string(got) != "final" {
+		t.Fatalf("read final state: %v, %q", readErr, got)
 	}
 }
 

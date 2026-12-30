@@ -746,9 +746,12 @@ func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
 
 type environmentHosts struct {
 	*builtHosts
-	digests  map[string]string
-	defaults func(string, string, string) ([]string, string, error)
+	digests    map[string]string
+	defaults   func(string, string, string) ([]string, string, error)
+	emptyState bool
 }
+
+func (h environmentHosts) EmptyStateDisk() bool { return h.emptyState }
 
 func (h environmentHosts) EnvironmentDefaults(_ context.Context, run, image, digest string) ([]string, string, error) {
 	if h.defaults == nil {
@@ -766,6 +769,68 @@ func (h environmentHosts) Environment(_ context.Context, run, image string) (str
 		return "", errors.New("no copy yet")
 	}
 	return digest, nil
+}
+
+func TestSelectedWorkerStateDisk(t *testing.T) {
+	const state, database = "/var/lib/state", "/home/agent/.codex/vm-sqlite"
+	digest := strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		name, target, digest string
+		enabled              bool
+		mounts               []runtime.Mount
+		checkout             string
+		accept               bool
+	}{
+		{name: "no agent state", target: state, digest: digest, enabled: true, accept: true},
+		{name: "disabled", target: state, digest: digest},
+		{name: "no selection", target: state, enabled: true},
+		{name: "invalid digest", target: state, enabled: true, digest: "invalid"},
+		{name: "a login", target: "/home/agent/.claude", digest: digest, enabled: true},
+		{name: "a database", target: database, digest: digest, enabled: true},
+		{name: "over checkout", target: state, digest: digest, enabled: true, checkout: state + "/repo"},
+		{name: "inside a share", target: state, digest: digest, enabled: true, mounts: []runtime.Mount{{ContainerPath: "/var/lib"}}},
+		{name: "a seed", target: state, digest: digest, enabled: true, mounts: []runtime.Mount{{Kind: runtime.MountSeed, ContainerPath: "/home/agent/settings"}}},
+		{name: "one database", target: database, digest: digest, accept: true, mounts: []runtime.Mount{{Kind: runtime.MountState, ContainerPath: database, Subpath: "0"}}},
+		{name: "wrong target", target: state, digest: digest, enabled: true, mounts: []runtime.Mount{{Kind: runtime.MountState, ContainerPath: database, Subpath: "0"}}},
+		{name: "wrong subpath", target: database, digest: digest, mounts: []runtime.Mount{{Kind: runtime.MountState, ContainerPath: database, Subpath: "1"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := stagedSessionSpec(t)
+			spec.Mounts = append(spec.Mounts[:2:2], spec.Mounts[3:]...)
+			for _, mount := range tc.mounts {
+				mount.HostPath = t.TempDir()
+				spec.Mounts = append(spec.Mounts, mount)
+			}
+			if tc.checkout != "" {
+				spec.WorktreeMountPath = tc.checkout
+			}
+			hosts := environmentHosts{builtHosts: newStagerHosts(), emptyState: tc.enabled}
+			hosts.target = tc.target
+			if tc.digest != "" {
+				hosts.digests = map[string]string{spec.Image: tc.digest}
+			}
+			rt := stagedRuntime(t, hosts)
+			id, err := rt.Create(t.Context(), spec)
+			if !tc.accept {
+				if err == nil || hosts.checkouts != 0 || len(hosts.sent()) != 0 {
+					t.Fatalf("unexpected staging: %d checkouts, calls %v, err %v", hosts.checkouts, hosts.sent(), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := hosts.specs[0]
+			if !got.GetStateDisk() || len(got.GetStateDirs()) != 0 || len(got.GetHome()) != 0 {
+				t.Fatal("expected the worker's own disk without extra mounts")
+			}
+			layout, _ := rt.Layout(id)
+			replacement, err := rt.PrepareReplacement(t.Context(), spec, 3, layout)
+			if err != nil || !proto.Equal(replacement.Spec, got) {
+				t.Fatalf("replacement changed the layout, err %v", err)
+			}
+		})
+	}
 }
 
 // A saved environment is named to its machine by its digest, and a session

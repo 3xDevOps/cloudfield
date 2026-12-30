@@ -84,6 +84,8 @@ type workerParts struct {
 	// ProgramTarget enables staged environments on a shared worker.
 	// Only the worker sets the mount point in the guest.
 	ProgramTarget string
+	// SandboxImage enables isolated member editors and Assistants on a shared worker.
+	SandboxImage string
 	// BrowserImage is vm.Config's. Without it no session here has a browser.
 	BrowserImage string
 	// Images are fetched and built ahead of the first session that asks for
@@ -450,6 +452,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	defer func() { err = errors.Join(err, teams.Close()) }()
 	defer sessions.Close()
 	teams.BindDisks(disks)
+	if !parts.Own && parts.SandboxImage != "" {
+		if err = teams.BindWorkerSandboxes(parts.SandboxImage, disks.Draft); err != nil {
+			return err
+		}
+	}
 	if !parts.Own && parts.ProgramTarget != "" {
 		if err = teams.BindWorkerEnvironment(parts.ProgramTarget, disks.Environment); err != nil {
 			return err
@@ -541,6 +548,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if !parts.Own && parts.ProgramTarget != "" {
 		stage.Environment = disks.StageEnvironment
 	}
+	if !parts.Own && parts.SandboxImage != "" {
+		stage.Draft = disks.StageDraft
+	}
 	connect := workerConnect(dir, sessions, apart, teamend.Streams{
 		Residents: residents,
 		Stage:     stage,
@@ -557,7 +567,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	return serveWithWorkerFence(ctx, sessions.KeepFence, feed, func(serving context.Context) error {
 		defer parts.startJobs(serving, engine,
 			func(ctx context.Context) { copyEnvironments(ctx, dir, joined, images) },
-			residents.EndSignIns,
+			residents.EndAttempts,
 			func(ctx context.Context) { sessions.KeepLinks(ctx, connect, refused) },
 			func(ctx context.Context) { sendInventory(ctx, dir, sender) },
 			func(ctx context.Context) { fetchImages(ctx, images, parts.Images, parts.Fetched) },

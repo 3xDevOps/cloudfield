@@ -15,6 +15,12 @@ import (
 
 var errWorkerEnvironment = errors.New("worker environment selection unavailable")
 
+type sandboxCheckKey struct{}
+
+func withSandboxCheck(ctx context.Context, check func(context.Context, workerplacement.Reservation) error) context.Context {
+	return context.WithValue(ctx, sandboxCheckKey{}, check)
+}
+
 // First boot has no spec. A restart with publication disabled must still
 // honor the requirement recorded when the create was reserved.
 func (cfg WorkerSessions) environmentDispatch() func(context.Context, workerplacement.Reservation) error {
@@ -23,6 +29,13 @@ func (cfg WorkerSessions) environmentDispatch() func(context.Context, workerplac
 	}
 	check := cfg.CheckEnvironment
 	return func(ctx context.Context, r workerplacement.Reservation) error {
+		if kind, ok := vmkind.WorkerSandbox(r.Request.Session); ok || r.Request.Kind == string(vmkind.Assistant) || r.Request.Kind == string(vmkind.Terminal) {
+			live, _ := ctx.Value(sandboxCheckKey{}).(func(context.Context, workerplacement.Reservation) error)
+			if !ok || cfg.SandboxImage == "" || live == nil || r.Request.Kind != string(kind) || !r.Held || r.HoldID == "" || r.ImageDigest != "" {
+				return errWorkerEnvironment
+			}
+			return live(ctx, r)
+		}
 		if r.Request.Kind == string(vmkind.SignIn) || (check == nil && r.ImageDigest == "") {
 			return nil
 		}

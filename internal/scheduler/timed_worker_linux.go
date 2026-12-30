@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -10,9 +12,32 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
+
+// InspectTimedWorker checks the persisted removal decision against the
+// committed capture, without starting supervision or resuming the release.
+func InspectTimedWorker(raw []byte, workspace domain.WorkspaceID, intent store.WorkerCaptureIntent, at time.Time) error {
+	var sc sidecar
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		return fmt.Errorf("scheduler: decode release sidecar: %w", err)
+	}
+	b, err := json.Marshal(sc)
+	end := sc.Ending
+	if err != nil || !bytes.Equal(raw, b) || sc.RunID != string(intent.Run) || sc.WorkspaceID != string(workspace) ||
+		sc.ContainerID == "" || sc.TerminalMember != "" || sc.AsleepSince == nil || sc.AsleepSince.IsZero() ||
+		end == nil || end.Kind != endKindReleasing || !end.WorkerStopping || end.Step != protocol.SandboxStepRemove || end.Timed == nil {
+		return errors.New("scheduler: no matching worker removal decision")
+	}
+	t := end.Timed
+	if t.Worker == nil || t.Worker.Intent != intent || !t.Worker.At.Equal(at) ||
+		t.Sandbox != sandboxInstance(&supervised{containerID: runtime.ID(sc.ContainerID)}) || !t.Asleep.Equal(*sc.AsleepSince) {
+		return errors.New("scheduler: the removal decision is of another worker capture")
+	}
+	return nil
+}
 
 type timedWorkerReleaser interface {
 	TimedReleaseEnabled() bool

@@ -60,6 +60,7 @@ type linkEnd struct {
 	mu sync.Mutex
 	// calls is each call taken: "create", "boot" or its op.
 	calls      []string
+	replies    map[string]string
 	loseAnswer string
 	failPause  bool
 	// stages is the header of each stage stream that was committed, and
@@ -100,6 +101,10 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if call == "" && l.replies != nil {
+		state, ok := l.replies[req.GetOpId()]
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: state, Repeat: ok}, nil
+	}
 	l.calls = append(l.calls, call)
 	if l.loseAnswer == call {
 		l.loseAnswer = ""
@@ -198,7 +203,7 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	if h.Op == linkwire.OpEnvironment && linkwire.WriteLine(ch, linkwire.Ready) != nil {
+	if (h.Op == linkwire.OpEnvironment || h.Op == linkwire.OpDraft) && linkwire.WriteLine(ch, linkwire.Ready) != nil {
 		return
 	}
 	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack, h.Base, h.Program} {

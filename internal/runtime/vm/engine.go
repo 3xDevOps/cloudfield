@@ -65,7 +65,9 @@ const (
 	sessionDataDiskBytes = 16 << 30
 	dataDiskBytes        = 32 << 30
 	stateDiskBytes       = 1 << 30
-	minMemoryMiB         = 256
+	// DraftDiskBytes is the size of the private ext4 disk of a worker terminal.
+	DraftDiskBytes = 64 << 30
+	minMemoryMiB   = 256
 	// unitStopTimeout outlasts the unit's TimeoutStopSec, after which systemd
 	// kills what is left.
 	unitStopTimeout = 30 * time.Second
@@ -291,6 +293,7 @@ type options struct {
 	// OwnDisks refuses a VM any checkout of which it would share from this
 	// machine's files, or no checkout at all: each is on a disk of its own.
 	OwnDisks    bool
+	Draft       bool
 	Environment *WorkerEnvironment
 }
 
@@ -379,7 +382,11 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		return "", fmt.Errorf("vm runtime: create %s: its checkout has no disk of its own", key)
 	}
 	runtime.Step(ctx, "checkout_disk")
-	state, err := e.stateDisk(ctx, spec.Mounts)
+	stateBytes := int64(stateDiskBytes)
+	if opts.Draft {
+		stateBytes = DraftDiskBytes
+	}
+	state, err := e.stateDisk(ctx, spec.Mounts, stateBytes)
 	if err != nil {
 		return "", err
 	}
@@ -395,7 +402,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
 	}
 	// Only a VM on disks of its own is one Release removes.
-	if opts.OwnDisks {
+	if opts.OwnDisks || opts.Draft {
 		if rec.Instance, err = newInstance(); err != nil {
 			return "", err
 		}
@@ -729,7 +736,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 // stateDisk is the session's disk in the directory its state mounts name,
 // made empty for its first VM; a VM that replaces that one, as an account
 // move does, finds it as the last one left it.
-func (e *engine) stateDisk(ctx context.Context, mounts []runtime.Mount) (vmimage.Disk, error) {
+func (e *engine) stateDisk(ctx context.Context, mounts []runtime.Mount, size int64) (vmimage.Disk, error) {
 	i := slices.IndexFunc(mounts, func(m runtime.Mount) bool { return m.Kind == runtime.MountState })
 	if i < 0 {
 		return vmimage.Disk{}, nil
@@ -746,7 +753,7 @@ func (e *engine) stateDisk(ctx context.Context, mounts []runtime.Mount) (vmimage
 		return vmimage.Disk{}, fmt.Errorf("vm runtime: state disk: %w", err)
 	}
 	// The session's users get every block.
-	d, err := e.cfg.Images.NewDataDisk(ctx, path, stateDiskBytes, 0)
+	d, err := e.cfg.Images.NewDataDisk(ctx, path, size, 0)
 	if err != nil {
 		return vmimage.Disk{}, fmt.Errorf("vm runtime: state disk: %w", err)
 	}

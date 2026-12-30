@@ -142,10 +142,15 @@ type record struct {
 	Target      string `json:"target"`
 	UID         uint32 `json:"uid"`
 	GID         uint32 `json:"gid"`
+	DraftDigest string `json:"draft_digest,omitempty"`
+	DraftFile   string `json:"draft_file,omitempty"`
 }
 
 func recordOf(b hostvm.Binding) record {
 	c := b.Checkout
+	if c == nil {
+		return record{Team: b.Team.String(), Run: b.Run, Generation: b.Generation, Create: b.Create}
+	}
 	return record{
 		Team: b.Team.String(), Run: b.Run, CheckoutKey: checkoutKey(b.Team, b.Run), Generation: b.Generation, Create: b.Create,
 		PackDigest: c.GetPackDigest(), Commit: c.GetCommit(), Branch: c.GetBranch(), BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(),
@@ -236,12 +241,19 @@ func (p *Provider) git(team teamkey.Key) (*gitengine.Engine, string, error) {
 // load is the record of team's binding of run, which fails when there is
 // none.
 func (p *Provider) load(team teamkey.Key, run string) (record, string, error) {
+	if !runPattern.MatchString(run) {
+		return record{}, "", fmt.Errorf("worker disks: %q is not a session ID", run)
+	}
+	return p.readBinding(team, run)
+}
+
+func (p *Provider) readBinding(team teamkey.Key, run string) (record, string, error) {
 	root, err := p.root(team)
 	if err != nil {
 		return record{}, "", err
 	}
-	if !runPattern.MatchString(run) {
-		return record{}, "", fmt.Errorf("worker disks: %q is not a session ID", run)
+	if !runPattern.MatchString(run) && !draftRun(run) {
+		return record{}, "", errors.New("worker disks: invalid disk owner")
 	}
 	raw, err := os.ReadFile(recordPath(root, run))
 	if err != nil {

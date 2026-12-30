@@ -14,6 +14,8 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // StatementKey and FirstBootKey are metadata of one Host.Call. A call with
@@ -61,6 +63,7 @@ const (
 	OpFresh       = "fresh"
 	OpDiscard     = "discard"
 	OpEnvironment = "environment"
+	OpDraft       = "draft"
 )
 
 // EnvironmentMaxImage bounds each raw disk by the VM root size.
@@ -115,6 +118,15 @@ func (h Header) Check() error {
 	}
 	ok := false
 	switch h.Op {
+	case OpDraft:
+		kind, _ := vmkind.WorkerSandbox(h.Run)
+		ok = kind == vmkind.Terminal && h.Generation > 0 && h.Create != "" &&
+			len(h.Checkout) == 0 && len(h.Dirs) == 0 && h.Park == nil && h.Pack == nil &&
+			h.Blocks == 0 && (h.State == nil) == (h.Generation == 1) && (!h.Copy || h.State != nil)
+		if h.State != nil {
+			digest, err := h.State.Sum()
+			ok = ok && err == nil && digest != [sha256.Size]byte{} && h.State.Digest == hex.EncodeToString(digest[:])
+		}
 	case OpStage:
 		ok = h.State != nil && (h.Park == nil) == (h.Pack == nil)
 	case OpFresh:
@@ -176,7 +188,7 @@ func ReadHeader(r io.Reader) (Header, error) {
 	if err := dec.Decode(&h); err != nil {
 		return Header{}, err
 	}
-	if h.Op == OpEnvironment && len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
+	if (h.Op == OpEnvironment || h.Op == OpDraft) && len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
 		return Header{}, errors.New("unexpected data after a stage header")
 	}
 	return h, h.Check()

@@ -14,6 +14,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
@@ -167,7 +168,10 @@ func (x *Exports) Export(ctx context.Context, req ExportRequest, take func(Expor
 		return refused(err)
 	}
 	run := string(req.Run)
+	kind, sandbox := vmkind.WorkerSandbox(run)
 	switch {
+	case sandbox && (kind != vmkind.Terminal || req.Kind != ExportFrozen && req.Kind != ExportStopped):
+		return ErrExportRefused
 	case take == nil || req.Generation < 1 || req.CreateID == "" || req.Kind < ExportLive || req.Kind > ExportQuiesced:
 		return fmt.Errorf("%w: the request names no generation, create or kind of export", ErrExportRefused)
 	case req.Finish != 0 && req.Kind < ExportStopped:
@@ -227,6 +231,8 @@ func (x *Exports) recorded(l *workercheck.Link, req ExportRequest) error {
 		return fmt.Errorf("%w: no such session", ErrExportRefused)
 	case err != nil:
 		return refused(err)
+	case !x.r.authorizedSandbox(l, record):
+		return ErrExportRefused
 	case record.Team != l.Team.String() || record.Controller != l.Controller || record.Session != string(req.Run) ||
 		record.Generation != req.Generation || record.Grant != req.CreateID || record.Admission.CreateID != req.CreateID:
 		return fmt.Errorf("%w: the session's record on this machine is not of the generation and create the request names", ErrExportRefused)
@@ -327,6 +333,13 @@ func (x *Exports) read(l *workercheck.Link, req ExportRequest, e hostvm.Exported
 		return Export{}, errUnexported
 	}
 	out := Export{Kind: req.Kind, Inventory: inv, Instance: e.Instance, Size: info.Size(), State: io.NewSectionReader(e.State, 0, info.Size())}
-	out.StateName, out.StateTarget = x.disks.State()
+	if kind, ok := vmkind.WorkerSandbox(string(req.Run)); ok {
+		if kind != vmkind.Terminal || len(inv.Checkouts) != 0 || req.Kind == ExportFrozen && !e.Frozen {
+			return Export{}, ErrExportRefused
+		}
+		out.StateName, out.StateTarget = "draft", "/draft"
+	} else {
+		out.StateName, out.StateTarget = x.disks.State()
+	}
 	return out, nil
 }

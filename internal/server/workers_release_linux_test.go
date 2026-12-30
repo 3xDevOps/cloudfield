@@ -5,7 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +23,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
@@ -269,6 +273,53 @@ func releaseOverLink(t *testing.T, paused bool) {
 	for n := 1; n <= 3; n++ {
 		if err = end(); err == nil || n == 2 && !errors.Is(err, unavailable) || len(checks) != n || releases.Load() != 0 {
 			t.Fatalf("confirmation %d: %v, %d checks, %d releases", n, err, len(checks), releases.Load())
+		}
+	}
+	pending := checks[0]
+	pending.Challenge = [32]byte{}
+	got, err := InspectRelease(ctx, c.e.dir, pending.OperationID)
+	if paused {
+		// This link fixture has no scheduler to persist the removal decision.
+		if !errors.Is(err, os.ErrNotExist) || got != (releasev1.Capture{}) {
+			t.Fatalf("timed release without its sidecar: %v", err)
+		}
+	} else {
+		if err != nil || got != pending {
+			t.Fatalf("pending release did not match the live request: %v", err)
+		}
+		for _, path := range []string{"workers/reservations/*.json", fmt.Sprintf("artifacts/*/%x", sha256.Sum256([]byte(state))), fmt.Sprintf("artifacts/*/%x", sha256.Sum256([]byte(checkout)))} {
+			files, globErr := filepath.Glob(filepath.Join(c.e.dir, path))
+			if strings.HasPrefix(path, "workers/") {
+				var matched []string
+				for _, file := range files {
+					b, readErr := os.ReadFile(file)
+					saved, inspectErr := workerplacement.InspectReservation(filepath.Base(file), b)
+					if readErr != nil || inspectErr != nil {
+						t.Fatal(errors.Join(readErr, inspectErr))
+					}
+					if saved.Request.CreateID == pending.CreateID {
+						matched = append(matched, file)
+					}
+				}
+				files = matched
+			}
+			if globErr != nil || len(files) != 1 {
+				t.Fatalf("locate %s: %v", path, globErr)
+			}
+			name := files[0]
+			raw, readErr := os.ReadFile(name)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if err = os.WriteFile(name, append(raw, 0), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, inspectErr := InspectRelease(ctx, c.e.dir, pending.OperationID); inspectErr == nil || got != (releasev1.Capture{}) {
+				t.Fatalf("accepted a damaged %s", path)
+			}
+			if err = os.WriteFile(name, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err = end(); !errors.Is(err, workerrelease.ErrUnconfirmed) || releases.Load() != 1 || len(checks) != 4 {

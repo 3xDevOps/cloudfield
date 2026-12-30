@@ -589,6 +589,14 @@ func (c *Client) PowerOff(ctx context.Context) error {
 	return nil
 }
 
+// PowerOffWithState leaves the state filesystem frozen until the VM stops.
+func (c *Client) PowerOffWithState(ctx context.Context) error {
+	if _, err := c.api.PowerOffWithState(ctx, &guestpb.PowerOffRequest{}); err != nil {
+		return fmt.Errorf("guest: power off with a frozen state disk: %w", err)
+	}
+	return nil
+}
+
 // Freeze flushes the VM's root filesystem and holds every write to it until
 // Thaw of the same id, or until timeout, when the helper thaws it by itself.
 func (c *Client) Freeze(ctx context.Context, id string, timeout time.Duration) error {

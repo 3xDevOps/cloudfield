@@ -1750,6 +1750,12 @@ mid-save never leaves the VM unwritable, and a copy that outlasted the
 deadline can tell. A second `Freeze` moves the deadline. `PowerOff` thaws
 first, since its sync would wait on a frozen filesystem.
 
+For a paused worker export or an editor draft, `PowerOffWithState`
+syncs the disks, checks each state mount against the state device and
+freezes that filesystem until shutdown. The worker waits for the reply
+and for the VM to stop before reporting a clean disk. An older guest
+cannot confirm this operation.
+
 ## Checkouts
 
 A session's checkout and each of its extra repositories live on a disk of
