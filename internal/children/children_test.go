@@ -2575,3 +2575,35 @@ func TestASubsessionThatCannotBeTriedTakesNoPlaceInTheStartOrder(t *testing.T) {
 		t.Fatalf("StartOrder(%q) was given %v; want only %s, which can be tried: %s waits on its parent's limit", queue, ordered, waits.RunID, blocked.RunID)
 	}
 }
+
+func TestCloseWaitsForDispatchedLaunch(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	waiting, release := make(chan struct{}), make(chan struct{})
+	h.runs.spare, h.runs.missed = "run-spare", true
+	h.runs.awaitGone = func() { close(waiting); <-release }
+	h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	if err := h.svc.Start(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		close(release)
+		_ = h.svc.Close()
+		t.Fatal("launch never reached AwaitSpare")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- h.svc.Close() }()
+	select {
+	case <-closed:
+		close(release)
+		t.Fatal("Close returned during AwaitSpare")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+}

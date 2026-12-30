@@ -169,6 +169,7 @@ type Service struct {
 	settingsMu sync.Mutex
 	cancel     context.CancelFunc
 	done       chan struct{}
+	launches   sync.WaitGroup
 }
 
 func New(cfg Config) (*Service, error) {
@@ -252,6 +253,7 @@ func (s *Service) Close() error {
 	if cancel != nil {
 		cancel()
 		<-done
+		s.launches.Wait()
 	}
 	return nil
 }
