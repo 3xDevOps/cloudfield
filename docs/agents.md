@@ -30,7 +30,8 @@ Run `cloudfield status` on the user's computer. Check the linked server
 and the next missing step. Stop and hand it off if it starts with
 `an admin runs:`, `a human runs:`, `a human runs in a terminal:` or
 `a super admin links your GitHub account:`.
-Use `cloudfield status --json` for structured output.
+Also hand off any `agent login` command. Codex device sign-in can appear
+without a prefix. Use `cloudfield status --json` for structured output.
 For a self-hosted relay, confirm [the sign-in address](teams.md#another-edge).
 
 A workspace is a repository on the server. Each session runs a coding agent
@@ -202,8 +203,8 @@ Have the human run `cloudfield invite --github <login> --role <role> --workspace
 in their own terminal and send the private link directly to the teammate.
 An invited account can usually join from **Your servers** after GitHub
 sign-in. In a terminal, use the server ID for an account invitation or the
-full link if needed. On Windows, for a full link use the native executable
-shown in the usage error from `cloudfield link` with no arguments.
+full link if needed. On Windows, run `cloudfield.exe link '<invite link>'`
+in PowerShell for a full link.
 The `.cmd` shims can split links at `&` or expand `%`.
 The teammate runs
 `cloudfield login`, then `cloudfield link <server id>` or
