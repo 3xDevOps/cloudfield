@@ -57,14 +57,13 @@ If the relay is disconnected, [check the connection](edge.md#checking-the-connec
 On your Mac or Linux computer, run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
-"$HOME/.local/bin/cloudfield" gui
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
 ```
 
-Leave the terminal open. [Sign in and claim the server](quickstart.md#3-connect-to-the-server).
+In the app, [Sign in and claim the server](quickstart.md#3-connect-to-the-server).
 Keep the claim link private. The first person to use it owns the server.
 
-In a second terminal on your computer, run
+In a terminal on your computer, run
 
 ```sh
 "$HOME/.local/bin/cloudfield" status
