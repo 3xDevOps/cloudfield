@@ -1234,7 +1234,10 @@ your permissions, and it uses the account you signed it in to.
 - The [same-account check](assistant.md#same-account-as-your-sessions) reads
   your environment's login read-only and sends only its Claude access token
   to the profile endpoint. It is information only and gates nothing.
-- Reading runs and pausing or resuming them happen at once. Launching,
+- Reading runs and pausing your own open session happen at once.
+  Resuming it also takes effect immediately if its sandbox is still available.
+  [Approve a card](assistant.md#what-it-can-do) to pause or resume another
+  member’s session or to resume a session that needs a sandbox. Launching,
   messaging or stopping a session and saving your environment wait for you to
   approve a card. An unanswered card expires after 10 minutes, or 24 hours
   when a connector turn raised it. In a connector turn, auto-approval never

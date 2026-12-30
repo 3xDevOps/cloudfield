@@ -1135,13 +1135,13 @@ change only in Cloudfield.
 Your [approval rules and auto-approval](assistant.md#auto-approval) apply to
 connector turns as to dashboard turns, within the connector's scopes: a
 method the connector was not granted always shows a card, decided in Cloudfield.
-A call that never shows a card, such as a pause, runs only under a scope
+A call that never shows a card, such as pausing your own open session, runs only under a scope
 the connector holds, so a connector turn cannot save a preference.
 The server reads the connector's scopes when each prompt is sent and each
 call is checked, not when the prompt was queued: once you revoke the
 connector, its waiting prompts fail with `assistant: ChatGPT connector <id>:
 it was revoked`, its turn's calls no longer pass without a card, and its
-calls that never show one, such as a pause, fail.
+calls that never show one, such as pausing your own open session, fail.
 
 The assistant not being signed in fails the call with `assistant: no agent is
 ready; ...`, and a full queue with the queue's own error. The MCP Tasks

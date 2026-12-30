@@ -277,7 +277,7 @@ the agent's models.
 
 The server starts nothing for a member who turned it off and keeps no
 sandbox ready. `assistant.start`, `assistant.prompt`, a sign-in for the
-assistant and a connector's `assistant.ask` fail with `the assistant is off: turn on
+assistant and a connector's `assistant.ask` with a new prompt fail with `the assistant is off: turn on
 Settings → Assistant → Use the Assistant to use it`.
 
 Turning it off removes its sandboxes first (the one it runs in, the ready
