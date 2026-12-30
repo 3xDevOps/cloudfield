@@ -1275,11 +1275,16 @@ with `checksums.txt` before you use it.
 Updaters verify the manifest signature with built-in keys, match the tag
 and check each download’s size and SHA-256. Generate Ed25519 pairs offline.
 Store the base64-encoded 32-byte seed only in the corresponding GitHub
-environment (`release` or `nightly`). Keep it out of logs, shell history and
+environment (`release` or `nightly`). Use the secret name in
+`.github/workflows/release.yml` or `.github/workflows/nightly.yml`,
+respectively. Keep it out of logs, shell history and
 agent sessions. Put the base64-encoded 32-byte public key in `releaseKeys`
 or `nightlyKeys` in `internal/selfupdate/keys.go`. Nightly keys can verify
-only nightly documents. Keep signing separate from builds and protect
-release tags, workflows and environment approvals.
+only nightly documents. Treat nightly signing and release write access
+as administrative access to machines following that channel. Protect
+release tags, workflows, reruns and environment approvals. The Android
+build uses the app keystore while running the selected commit’s Gradle
+build, including on nightlies. Review build changes before signing.
 
 Before rotating either key, ship a bridge release that trusts both keys.
 Older installations must first run `cloudfield update --version <bridge-tag>`
@@ -1293,8 +1298,10 @@ Each channel has a signed pointer (`nightly.json`, `beta.json` or
 and matches the pointer’s tag, commit, build, hotfix and database schema
 against the signed manifest. Releases sort by build, then hotfix.
 
-`channel pointer <name> names <release>, below <release> seen before`
-means the pointer went backwards. A frozen pointer can also delay security
+`channel pointer <name> names build <n>, below build <m> seen before`
+means the pointer went backwards. Nothing was installed. Retry later or
+[install a specific release](#release-signing) by tag.
+A frozen pointer can also delay security
 fixes. Check **Last published** under **Settings → Server → Release channel**.
 A super admin can switch channels there. Connected apps and the CLI follow
 the server's channel.
