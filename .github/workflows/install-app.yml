@@ -43,7 +43,11 @@ jobs:
           else
             entry="$HOME/.local/share/applications/cloudfield-desktop.desktop"
             test -f "$entry"
-            xvfb-run -a bash -ec 'gio launch "$1"; sleep 10; pgrep -f "^$HOME/.local/share/.*/desktop/cloudfield-desktop"' _ "$entry"
+            xvfb-run -a bash -es -- "$entry" <<'EOF'
+          gio launch "$1"
+          sleep 10
+          pgrep -f "^$HOME/.local/share/.*/desktop/cloudfield-desktop"
+          EOF
           fi
           sh "$RUNNER_TEMP/install"
           if CLOUDFIELD_VERSION=v0.0.0-missing sh "$RUNNER_TEMP/install"; then exit 1; fi
