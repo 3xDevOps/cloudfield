@@ -657,7 +657,7 @@ order below and no others, no white space, and times in UTC to the second
 (`2026-12-18T06:00:00Z`). A document in any other form is refused: one with a
 line break in its base64url, or a time written with another offset, such as
 `+01:00`, among them. Clocks may differ by 30 seconds. With
-[`operator-first-owner`](install.md#confirm-the-first-owner) enabled,
+[`operator-first-owner`](server-admin.md#confirm-the-first-owner) enabled,
 the server must record the first member at or after `issued_at` and before
 `not_after` on its own clock. The 30-second tolerance does not apply to
 that write.
@@ -678,7 +678,7 @@ then holds in every cell of its operator. The file may carry a
 
 #### Signed team limits
 
-To set [team limits](install.md#operator-managed-servers) in the same
+To set [team limits](server-admin.md#operator-managed-servers) in the same
 file, add a `limits_document` string and a root-signed certificate with
 purpose `limits` and an empty `cell_id`. This key applies across cells.
 Keep the identity certificate for the owner statement.
@@ -707,7 +707,7 @@ To rotate the limits key, replace its certificate and sign the document
 with the new key. Keep the same `seq` only for an identical payload.
 The server checks the previous document with its original certificate
 under the configured anchor, even if it was stopped during rotation.
-Check `signed_seq` on the [operator socket](install.md#operator-managed-servers).
+Check `signed_seq` on the [operator socket](server-admin.md#operator-managed-servers).
 The server keeps the last accepted limits across restarts and reports
 `stale` after expiry. If `unsupported` is true, upgrade the server to read
 the new document. Existing sessions continue. New starts report
@@ -1795,7 +1795,7 @@ cloudfield-edge: data directory /var/lib/cloudfield-edge (uid 0, gid 0, mode 075
 #### Verifying an image
 
 Before you run a new digest, ask the edge you already run whether a release signed
-it ([Verified releases](install.md#verified-releases)) and whether the upgrade
+it ([Verified releases](client-install.md#verified-releases)) and whether the upgrade
 needs manual steps. `--from-digest` is the index digest the edge runs: the build
 number of the running release comes from `--from`'s signed manifest, which must
 name that digest. `--from-manifest <file>` reads a saved copy of that manifest,

@@ -1846,7 +1846,7 @@ sudo mkdir /mnt/cloudfield-data && sudo mount -o loop data.xfs /mnt/cloudfield-d
 ```
 
 Session VMs need their data directory on XFS with reflink
-([install.md](../docs/install.md#hosts-for-vm-sessions)), so the target makes one:
+([server-admin.md](../docs/server-admin.md#hosts-for-vm-sessions)), so the target makes one:
 a sparse file of `KVM_DISK` under `$TMPDIR`, formatted and mounted over the
 test directory for the run. A host whose own filesystem is ext4 needs
 nothing else. `make test-kvm` fails, naming what is missing,
@@ -1854,7 +1854,7 @@ rather than skip. It runs only the tests named `TestKVM...`: the
 unit tests already run in `make test`, and the helper's reap every child of
 the test binary, the VM monitor's too. The `internal/runtime/vm` tests write
 the host's huge page settings as a server does
-([install.md](../docs/install.md#hosts-for-vm-sessions)) and leave them so until a
+([server-admin.md](../docs/server-admin.md#hosts-for-vm-sessions)) and leave them so until a
 reboot: `shmem_enabled` at `advise` and `khugepaged/max_ptes_none` at 0.
 Where `shmem_enabled` reads `deny` they write neither, and
 `TestKVMGuestMemoryUsesHugePages` and

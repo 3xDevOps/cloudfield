@@ -741,7 +741,7 @@ uses. They do not isolate one session from another:
   provider. Switch only if the organization behind that login may receive it.
 - The server's operator, and setup scripts a workspace admin makes every
   session run, can read any login a session is on. Backups of the data
-  directory hold the added logins ([install.md](install.md#what-lives-in-the-data-directory)).
+  directory hold the added logins ([server-recovery.md](server-recovery.md#what-lives-in-the-data-directory)).
 - Two sessions can refresh one login's token from different homes when
   one runs Isolated. If a login ends up signed out, [sign in again](harnesses.md#claude-code).
 
@@ -1973,7 +1973,7 @@ files, so updaters trust a signature instead. Each release carries
 signature over it. `cfd update`, the dashboard's **Update now** and
 `cfd server update` check the signature against keys built into the binary,
 require the manifest's version to match the tag, and check every download
-against it. [install.md](install.md#verified-releases) shows the check by hand.
+against it. [client-install.md](client-install.md#verified-releases) shows the check by hand.
 
 The key is an ed25519 key pair generated offline. The base64 of its 32-byte
 seed is the release signing secret named in `.github/workflows/release.yml`, set in the `release`

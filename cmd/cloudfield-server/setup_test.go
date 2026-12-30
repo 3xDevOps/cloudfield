@@ -849,7 +849,7 @@ func TestInstallSysboxReportsWithoutFailingSetup(t *testing.T) {
 		"unsupported": {&sysbox.UnsupportedError{Reason: "kernel 5.4 cannot ID-map bind mounts"}, "Docker inside sessions is unavailable on this host: kernel 5.4 cannot ID-map bind mounts\n"},
 		"failure":     {errors.New("sysbox: install: exit status 1: checksum mismatch"), "checksum mismatch\nInstall it later with: sudo cloudfield-server sysbox install\n"},
 		"detached": {&sysbox.DetachedError{Unit: "cloudfield-sysbox-install"}, "Stopped waiting for Sysbox: the installer keeps running as the cloudfield-sysbox-install unit; " +
-			"`systemctl status cloudfield-sysbox-install` shows whether it has finished\nOnce it has, check Docker inside sessions with: cloudfield-server sysbox status\n"},
+			"`systemctl status cloudfield-sysbox-install` shows whether it has finished\nOnce it has, check Docker inside sessions with: sudo cloudfield-server sysbox status\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			installs := fakeSysbox(t, false, func(io.Writer) error { return tc.err })

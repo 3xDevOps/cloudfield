@@ -268,7 +268,7 @@ comes back from disk without one. After 1280 MiB written and read once in a
 The host fills a booted guest's memory in 2 MiB pages: Cloud Hypervisor
 asks for them (`MADV_HUGEPAGE`, its `thp=on` default), and the server lets
 shared memory that asks have them
-([install.md](../docs/install.md#hosts-for-vm-sessions)). The guest then takes one
+([server-admin.md](../docs/server-admin.md#hosts-for-vm-sessions)). The guest then takes one
 fault for each 2 MiB it first touches instead of one for each 4 KiB. Measured
 on a bare-metal Ryzen 5 7600X with a VM of the default 8 vCPUs and 8 GiB,
 four boots each (`shmem_enabled` at `never` against `advise`):

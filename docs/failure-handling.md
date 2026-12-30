@@ -28,7 +28,7 @@ versions before following instructions for a different release.
   [the workspace budget](teams.md#budgets).
 - **`session VMs need the data directory on XFS with reflink: ...`** - The
   person who runs the server puts its data directory on XFS made with
-  `reflink=1`. On a new server, [make the data disk](install.md#make-the-data-disk).
+  `reflink=1`. On a new server, [make the data disk](server-admin.md#make-the-data-disk).
   On an existing one, [move the data directory](install.md#moving-the-data-directory-to-xfs).
   When the error ends in `no space left on device`, free
   [disk space](#recover-from-disk-pressure) instead.
@@ -1320,7 +1320,7 @@ evidence, not proof, that a timeout was the machine's and not its work's.
 
 ## A session paused by the operator
 
-On an [operator-managed server](install.md#operator-managed-servers) the
+On an [operator-managed server](server-admin.md#operator-managed-servers) the
 operator can pause one session. It shows as paused with
 `Paused by the operator: <reason>`, and no message, watch or schedule
 wakes it. Mail sent to it is kept. Your other sessions keep running.
@@ -2231,7 +2231,7 @@ as a SQLite database, waits for whoever holds it. Run
 - `cloudfield: rpc error -32001: home.locks needs a host kernel of Linux 5.14
   or newer; this host runs Linux <release>` means the server's host cannot
   name lock holders until its kernel is upgraded
-  ([install.md](install.md#server-prerequisites)).
+  ([server-admin.md](server-admin.md#server-prerequisites)).
 - `cloudfield: rpc error -32603: could not read the host's locks; the server
   log has the cause` needs an admin, who reads the cause in the server log.
 
@@ -2536,7 +2536,7 @@ What applies to both steps:
     this way stays so through a server restart, and when the option is
     turned off or `--vm-unload-after` changes, until its answer. When the
     host is short of memory, such a VM is the last one saved, and an
-    operator who [pauses compute](install.md#operator-managed-servers)
+    operator who [pauses compute](server-admin.md#operator-managed-servers)
     saves it too: the request stays on the session's page with its
     choices, and your answer wakes the session from disk.
   - A `sudo` request, a request in a Standard session's terminal and a
@@ -2948,7 +2948,7 @@ log for `scheduler: restore parked checkouts`.
 A later release that verifies and removes the checkout prevents its old
 image from being restored. Once the server verifies the new Git work,
 it drops the readable images that work replaces.
-Keep the [recovery files](install.md#what-lives-in-the-data-directory)
+Keep the [recovery files](server-recovery.md#what-lives-in-the-data-directory)
 with the server database.
 
 When a release is cancelled, a VM loaded from saved memory stays paused until
@@ -3119,7 +3119,7 @@ after the sandbox fell under 80% and came back. A container gets only the
 disk and `du -xh --max-depth=1 /tmp | sort -h` what fills `/tmp`; the
 session's **Sandbox size** row in Details lists the parts, largest first.
 Delete what the work no longer needs. To give every session more, raise
-the limit ([Server options](install.md#server-options)), such as to 64 GiB:
+the limit ([Server options](server-admin.md#server-options)), such as to 64 GiB:
 
 ```sh
 sudo cfd-server config set run-disk 68719476736
@@ -3738,7 +3738,7 @@ If it fails, Cloudfield keeps the checkout. Resume to save the work yourself.
 A stash, dirty worktree or unfinished operation can still need the checkout.
 
 **Carried git work.** With the server option `carry-git-work` on
-([install.md](install.md#server-options)), a session no longer keeps its
+([server-admin.md](server-admin.md#server-options)), a session no longer keeps its
 checkout for a stash, a linked worktree at another commit or an unfinished
 merge, rebase, cherry-pick or revert. The check copies this to the
 session's private archive,
@@ -4153,7 +4153,7 @@ session VMs, and the server last
 ([Recover from memory pressure](#recover-from-memory-pressure)). Under
 CPU and disk contention the server gets a hundred shares to each container's
 one
-([install.md](install.md#keep-the-server-reachable-under-load)).
+([server-admin.md](server-admin.md#keep-the-server-reachable-under-load)).
 
 ### Picking a stall threshold
 

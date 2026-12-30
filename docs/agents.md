@@ -96,7 +96,7 @@ Linux with `/dev/kvm` (bare metal, or a cloud VM with nested virtualization)
 and Linux 6.8 or newer, such as Ubuntu Server 24.04. It also needs `sudo`,
 systemd, Docker Engine running (not the snap), git, `ssh-keygen` (package
 `openssh-client`), curl, 8 GB of memory and an empty disk for its data
-([install.md](install.md#server-prerequisites)).
+([server-admin.md](server-admin.md#server-prerequisites)).
 
 The commands below need a user that is root or has passwordless `sudo`. If
 `sudo` asks for a password, **Human:** run each command below in their own
@@ -110,7 +110,7 @@ On a fresh server, run the following over SSH, one step at a time.
 
 1. Format the empty disk the human named as XFS with reflink (the `mkfs.xfs`
    default) and mount it at `/var/lib/cloudfield`, before you install anything.
-   [Make the data disk](install.md#make-the-data-disk) has the commands.
+   [Make the data disk](server-admin.md#make-the-data-disk) has the commands.
    Show the human the disk and what is on it first: formatting erases it.
 2. Install the server program with
    `curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server --role none`.

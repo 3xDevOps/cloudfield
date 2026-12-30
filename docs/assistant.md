@@ -156,7 +156,7 @@ when a server upgrade pins a newer version.
 ### With `assistant-sandbox` on
 
 The server option `assistant-sandbox` (off by default,
-[install.md](install.md#server-options)) puts the assistant under stricter
+[server-admin.md](server-admin.md#server-options)) puts the assistant under stricter
 rules. The Assistant has no shell and no file tools. Everything it does is a
 Cloudfield tool call, recorded in the audit log.
 
@@ -392,7 +392,7 @@ a member who already set auto-approval, from Settings or the CLI, or answered
 the suggestion to turn it on, is not asked.
 
 On a server with the option `assistant-carry-answers` on
-([install.md](install.md#server-options)), the panel shows **How I work** in
+([server-admin.md](server-admin.md#server-options)), the panel shows **How I work** in
 place of that question, the first time you open it after sign-in: how much the
 Assistant does without asking and what it always asks you first, checked
 against your [rules](assistant-memory.md#settings--rules). The option takes
@@ -681,7 +681,7 @@ page; assistants connected from outside Cloudfield, such as ChatGPT, do not.
 ## What it reads
 
 Some reads sit behind the server option `assistant-access`
-([install.md](install.md#server-options)), off by default. Each gives the
+([server-admin.md](server-admin.md#server-options)), off by default. Each gives the
 assistant only what you could see yourself in the dashboard or CLI with your
 role, checked on every call. With the option off, the assistant's tools do not
 list them, its tool socket answers `method not found: <method>`, and a card
@@ -992,7 +992,7 @@ record keeps a picture's size, never its bytes.
 ## What it does on a card
 
 Some actions sit behind the server option `assistant-actions`
-([install.md](install.md#server-options)), off by default, which needs
+([server-admin.md](server-admin.md#server-options)), off by default, which needs
 `assistant-access` on. Each always shows its card and waits for your
 **Approve**: no approval rule, grant or auto-approval passes it. With the
 option off, the assistant's tools do not list them, its tool socket answers
@@ -1403,7 +1403,7 @@ agent asks you still appears as a card.
 ## While you are away
 
 With the server option `assistant-wake` on
-([install.md](install.md#server-options)), the assistant looks at your
+([server-admin.md](server-admin.md#server-options)), the assistant looks at your
 sessions' needs on its own. Once you have sent it one message, each time
 one of your sessions asks a question, waits on a permission request,
 stalls or reports that it needs you, it starts a turn of its own: a

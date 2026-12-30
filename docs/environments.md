@@ -255,7 +255,7 @@ A recipe is a setup script you keep in your home at `~/.cloudfield/environment.s
 and run yourself. It is how your environment moves to a newer standard image
 or to another Cloudfield server, where a saved image cannot follow (a server
 moved to hardware of the same CPU architecture can carry it:
-[install.md](install.md#what-lives-in-the-data-directory)). Cloudfield never
+[server-recovery.md](server-recovery.md#what-lives-in-the-data-directory)). Cloudfield never
 runs it.
 
 Draft one from what your environment holds:
@@ -352,7 +352,7 @@ setup`, or on the server host:
 
 ```sh
 sudo cfd-server sysbox install
-cfd-server sysbox status     # prints on or off
+sudo cfd-server sysbox status     # prints on or off
 ```
 
 The host must be Ubuntu or Debian on amd64 or arm64, run Docker, and have Linux
@@ -426,7 +426,7 @@ the server's limits does not change sessions that exist. A launch that is
 waiting for room keeps the limits it set itself; its empty fields follow
 the server's limits when it starts.
 
-For session VMs, an [operator](install.md#operator-managed-servers) can
+For session VMs, an [operator](server-admin.md#operator-managed-servers) can
 set `settings.boot_vcpus` and `settings.boot_memory_bytes` in the file
 selected by `--operator-file`. Each replaces the corresponding flag as
 the default and caps every new VM, including a super admin's launch.
@@ -544,7 +544,7 @@ before:
 | `max_spares` | The most spare sessions the server keeps. Lowering it removes the ready spares past it. | 16 |
 | `start_brakes` | `true` limits new sessions to `max(6, 3 × max_awake_sessions)` a minute, `max(30, 20 × members)` an hour and `max(120, 60 × members)` a day, where `members` are the approved members who may start a session: viewers and members with access to no workspace are not counted. An unattended start waits at a limit. A person's start goes ahead until twice the limit began in the window, waits until four times, and beyond that is refused with the time the next may begin. With it on, at most `max(20, 10 × max_awake_sessions)` new sessions wait in the order when an unattended one asks: one past that is refused with `Waiting for the start limit. 20 starts wait already, …`, keeps no place in the order and joins when its queue tries it again after one has started. A start a limit holds takes no turn from one that may go. A wake and a resume are never counted or held, nor is a launch that fails before its session exists. The counts are in the server's memory: a restart forgets them. | No limit |
 
-On an [operator-managed server](install.md#operator-managed-servers) the
+On an [operator-managed server](server-admin.md#operator-managed-servers) the
 operator file's `awake_sessions` caps `max_awake_sessions`, and its
 `cpu_floor_millicores`, `host_reserve_millicores`, `session_slice_weight`,
 `waiting_per_member`, `wait_seconds` and `spares` each take the place of
@@ -668,7 +668,7 @@ sudo systemctl restart cloudfield-server
 
 The server runs as root to start each VM in a systemd unit, set up its
 network and clean up session files. The host needs `/dev/kvm`, systemd
-and Docker. [Hosts for VM sessions](install.md#hosts-for-vm-sessions)
+and Docker. [Hosts for VM sessions](server-admin.md#hosts-for-vm-sessions)
 lists supported hosts. `cfd-server vm install` checks
 for KVM and for a data directory on XFS with reflink, and installs Cloud
 Hypervisor, disk and firewall tools and the
@@ -698,7 +698,7 @@ What changes:
   `cloudfield.slice`, so it keeps running through a server restart or update.
   Restarting the unit yourself boots a new VM and loses the session; the
   server keeps needrestart from doing so after a package upgrade
-  ([install.md](install.md#hosts-for-vm-sessions)).
+  ([server-admin.md](server-admin.md#hosts-for-vm-sessions)).
   The unit is sandboxed ([security.md](security.md#the-agent-container)): a
   tmpfs hides the data directory and only the VM's own paths are bound back.
   Its disks and logs are in `<data dir>/vm/<run id>/`: `monitor.log` holds the
@@ -744,7 +744,7 @@ What changes:
   prints the weight in force. The weight orders the units in `cloudfield.slice`
   among themselves only: the slice keeps its own weight against the rest of
   the server
-  ([install.md](install.md#keep-the-server-reachable-under-load)). The VMs
+  ([server-admin.md](server-admin.md#keep-the-server-reachable-under-load)). The VMs
   of terminals, the assistant and the agent updater stay at 100, and so
   does the VM of a [spare session](enhanced-sessions.md#spare-sessions)
   until a launch claims it: it starts right after a launch, and nobody

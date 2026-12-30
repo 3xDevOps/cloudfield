@@ -12,7 +12,7 @@ anything".
 ## Turn it on
 
 An admin of the server sets the option on the host and restarts the server
-([Server options](install.md#server-options), [Upgrading to the Assistant's memory](install.md#upgrading-to-the-assistants-memory)):
+([Server options](server-admin.md#server-options), [Upgrading to the Assistant's memory](install.md#upgrading-to-the-assistants-memory)):
 
 ```sh
 sudo cfd-server config set assistant-memory true
@@ -97,7 +97,7 @@ entries are gone for good.` and the server's lists of **What goes** and
 ## Edit your memory as files
 
 With the server option `assistant-actions` also on
-([Server options](install.md#server-options)), **Settings → Memory** shows
+([Server options](server-admin.md#server-options)), **Settings → Memory** shows
 **Memory as files** below the folders; on a phone it is a row of the
 Memory list.
 
@@ -313,7 +313,7 @@ pass` when the two overlap.
 ## Recommendations, orders and buttons
 
 With the server option `assistant-screens` also on
-([Server options](install.md#server-options)), the Assistant can show three
+([Server options](server-admin.md#server-options)), the Assistant can show three
 more things in the conversation. Each names questions, sessions or pages you
 already reach; it answers nothing and no session waits on it.
 

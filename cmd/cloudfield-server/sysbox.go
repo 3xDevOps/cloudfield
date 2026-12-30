@@ -47,7 +47,7 @@ func installSysbox(w io.Writer) {
 	switch {
 	case err == nil:
 	case errors.As(err, &detached):
-		_, _ = fmt.Fprintf(w, "Stopped waiting for Sysbox: %v\nOnce it has, check Docker inside sessions with: %s sysbox status\n", err, selfupdate.ServerCommand())
+		_, _ = fmt.Fprintf(w, "Stopped waiting for Sysbox: %v\nOnce it has, check Docker inside sessions with: sudo %s sysbox status\n", err, selfupdate.ServerCommand())
 	case errors.As(err, &unsupported):
 		_, _ = fmt.Fprintf(w, "Docker inside sessions is unavailable on this host: %s\n", unsupported.Reason)
 	default:

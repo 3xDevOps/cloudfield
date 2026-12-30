@@ -337,7 +337,7 @@ The CLI keeps `config.json` (the links), `edge-device-key` and
 `edge-tokens.json` in one directory: `cloudfield` under
 `$CLOUDFIELD_CONFIG_DIR` when set, otherwise the platform's config
 directory. On Linux that is `$XDG_CONFIG_HOME` or `~/.config`. macOS and Windows are in
-[install.md](install.md#client-files-and-variables). On Linux:
+[client-install.md](client-install.md#client-files-and-variables). On Linux:
 
 ```sh
 d=${CLOUDFIELD_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}}/cloudfield
@@ -475,7 +475,7 @@ are these:
    ```
 
 3. Where the sync daemon's unit names the old address, write the unit again
-   and restart it ([install.md](install.md#the-client-side-sync-daemon)):
+   and restart it ([client-install.md](client-install.md#the-client-side-sync-daemon)):
 
    ```sh
    grep edge-old.example.com ~/.config/systemd/user/cloudfield-daemon.service

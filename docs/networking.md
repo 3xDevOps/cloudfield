@@ -43,7 +43,7 @@ signed in with GitHub and are on the tailnet too. It admits nobody new.
    ```
 
 2. [Set up the server](quickstart.md#2-start-the-server), which turns the
-   edge on. `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
+   edge on. `sudo cfd-server setup` ([server-admin.md](server-admin.md#first-boot)), or
    `sudo cloudfield-server setup` where `cfd-server` is not found, does too.
    With setup, a server where no member signs in by a tailnet login, which
    includes every new one, gets `tailnet-sign-in = false` with no question.

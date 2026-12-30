@@ -231,7 +231,7 @@ identity in `~/.gitconfig` in step with your name and address.
 
 A missing `ssh-keygen` on the server host refuses the command before
 anything is generated. Install the OpenSSH client there
-([install.md](install.md#server-prerequisites)).
+([server-admin.md](server-admin.md#server-prerequisites)).
 
 ## No gh in the environment
 
@@ -388,7 +388,7 @@ cloudfield: rpc error -32603: could not read the host's locks; the server log ha
 
 A file on another mount than the home, or on Btrfs or overlayfs, is refused.
 A host kernel older than Linux 5.14 cannot name lock holders
-([install.md](install.md#server-prerequisites)). The last line needs an
+([server-admin.md](server-admin.md#server-prerequisites)). The last line needs an
 admin, who reads the cause in the server log.
 [local-gateway.md](local-gateway.md#files-and-member-configuration) documents
 the `home.locks` method behind the command. When a lock does not come free,
