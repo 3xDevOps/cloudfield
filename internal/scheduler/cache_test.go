@@ -628,7 +628,7 @@ func TestCacheDefaultsPreserveImageSettingsWithExplicitPlanPrecedence(t *testing
 	for key, want := range map[string]string{
 		"npm_config_cache": "/image/npm", "PIP_CACHE_DIR": "", "GOCACHE": "/workspace/go",
 		"UV_CACHE_DIR": "/profile/uv", "GOMODCACHE": "/cloudfield-cache/go-mod", "HOME": "/root",
-		"BUN_INSTALL_CACHE_DIR": "/cloudfield-cache/bun", "YARN_CACHE_FOLDER": "/image/yarn", "npm_config_store_dir": "/cloudfield-cache/pnpm",
+		"BUN_INSTALL_CACHE_DIR": "/cloudfield-cache/bun", "YARN_CACHE_FOLDER": "/image/yarn", "pnpm_config_store_dir": "/cloudfield-cache/pnpm",
 	} {
 		if got := plan.Env[key]; got != want {
 			t.Fatalf("%s = %q, want %q", key, got, want)
@@ -1137,5 +1137,20 @@ func TestSweepRetriesBusyTagsAndUpdatesTheRecord(t *testing.T) {
 				t.Fatalf("record = %q; want %s recorded = %v", readImageRecord(t, e), previous, c.kept)
 			}
 		})
+	}
+}
+
+func TestPnpmStoreDefaultLeavesNpmAlone(t *testing.T) {
+	env := map[string]string{}
+	applyCacheEnvironment(env)
+	if _, ok := env["npm_config_store_dir"]; ok {
+		t.Fatal("npm sees pnpm's store-dir")
+	}
+	for _, key := range []string{"npm_config_store_dir", "pnpm_config_store_dir"} {
+		env = map[string]string{key: "/custom"}
+		applyCacheEnvironment(env)
+		if env[key] != "/custom" || key == "npm_config_store_dir" && env["pnpm_config_store_dir"] != "" {
+			t.Fatal(env)
+		}
 	}
 }

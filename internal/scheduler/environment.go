@@ -594,7 +594,7 @@ func (s *Scheduler) workspaceEnvironment(ctx context.Context, ws *domain.Workspa
 	return current, secrets, nil
 }
 
-var cacheEnvironmentKeys = [...]string{"npm_config_cache", "PIP_CACHE_DIR", "UV_CACHE_DIR", "GOCACHE", "GOMODCACHE", "BUN_INSTALL_CACHE_DIR", "YARN_CACHE_FOLDER", "npm_config_store_dir"}
+var cacheEnvironmentKeys = [...]string{"npm_config_cache", "PIP_CACHE_DIR", "UV_CACHE_DIR", "GOCACHE", "GOMODCACHE", "BUN_INSTALL_CACHE_DIR", "YARN_CACHE_FOLDER", "npm_config_store_dir", "pnpm_config_store_dir"}
 
 // inheritedEnvironmentKeys are the image settings that win over Cloudfield's
 // defaults: the cache variables and the global-install prefixes.
@@ -765,6 +765,11 @@ func (s *Scheduler) protectConfiguredLegacyCaches(ctx context.Context, memberID 
 
 // Explicit tool settings win; HOME, PATH, XDG and installation paths are not caches.
 func applyCacheEnvironment(env map[string]string) {
+	if _, legacy := env["npm_config_store_dir"]; !legacy {
+		if _, set := env["pnpm_config_store_dir"]; !set {
+			env["pnpm_config_store_dir"] = "/cloudfield-cache/pnpm"
+		}
+	}
 	env[coordtransport.CacheDirEnv] = runtime.SessionCache
 	for _, setting := range [...]struct{ key, value string }{
 		{"npm_config_cache", "/cloudfield-cache/npm"},
@@ -774,7 +779,6 @@ func applyCacheEnvironment(env map[string]string) {
 		{"GOMODCACHE", "/cloudfield-cache/go-mod"},
 		{"BUN_INSTALL_CACHE_DIR", "/cloudfield-cache/bun"},
 		{"YARN_CACHE_FOLDER", "/cloudfield-cache/yarn"},
-		{"npm_config_store_dir", "/cloudfield-cache/pnpm"},
 	} {
 		if _, set := env[setting.key]; !set {
 			env[setting.key] = setting.value

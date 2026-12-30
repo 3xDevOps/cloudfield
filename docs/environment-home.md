@@ -62,7 +62,10 @@ image, workspace or profile sets them:
 | `GOMODCACHE` | `/cloudfield-cache/go-mod` |
 | `BUN_INSTALL_CACHE_DIR` | `/cloudfield-cache/bun` |
 | `YARN_CACHE_FOLDER` | `/cloudfield-cache/yarn` |
-| `npm_config_store_dir` (pnpm) | `/cloudfield-cache/pnpm` |
+| `pnpm_config_store_dir` (pnpm 11 and later) | `/cloudfield-cache/pnpm` |
+
+For pnpm 10, set `store-dir=/cloudfield-cache/pnpm` in your project’s
+`.npmrc` to use this pool.
 
 Your sessions share one cache pool, and your Environment terminals another.
 A [carried session](security.md#carried-sessions) uses a third, one per
