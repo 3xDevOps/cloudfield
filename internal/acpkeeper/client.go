@@ -172,11 +172,12 @@ func (w writer) Close() error {
 	return w.c.send(frame{T: frameClose})
 }
 
+// AbortWrite drops the attachment to unblock a stalled write without ending the agent.
+func (w writer) AbortWrite() { _ = w.c.conn.Close() }
+
 // WriteTagged writes p, whose requests deliver what tag names; a
 // session/prompt starts the item log's turn.
-func (w writer) WriteTagged(ctx context.Context, p []byte, tag string, turn int64) (int, error) {
-	stop := context.AfterFunc(ctx, func() { _ = w.c.conn.Close() })
-	defer stop()
+func (w writer) WriteTagged(p []byte, tag string, turn int64) (int, error) {
 	return w.c.write(p, tag, turn)
 }
 

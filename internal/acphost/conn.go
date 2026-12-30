@@ -521,7 +521,14 @@ func SessionLost(err error) bool {
 // the agent refuse rather than start a turn the host did not open.
 func (c *Conn) steer(ctx context.Context, blocks []acp.ContentBlock, tag string) (string, error) {
 	c.w.mu.Lock()
-	c.w.steerTag, c.w.steerContext = tag, ctx
+	c.w.steerTag = tag
+	// The SDK can wait for an earlier write before calling our writer.
+	// Disarm the deadline once the steer is written, before waiting for a reply.
+	if kept, ok := c.w.WriteCloser.(keeperWriter); ok {
+		stop := context.AfterFunc(ctx, kept.AbortWrite)
+		defer stop()
+		c.w.stopSteerDeadline = stop
+	}
 	c.w.mu.Unlock()
 	res, err := call[struct {
 		Outcome string `json:"outcome"`

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -484,4 +486,44 @@ func TestAWaitingSteerIsNotSentIntoAnotherRequestOrAnInterruptedTurn(t *testing.
 	close(a.release)
 	a.await(t, "prompt first", "prompt held")
 	rec.waitIdle(t)
+}
+
+type blockedKeeper struct {
+	net.Conn
+	writing chan struct{}
+}
+
+func (w blockedKeeper) Write(p []byte) (int, error) {
+	close(w.writing)
+	return w.Conn.Write(p)
+}
+func (w blockedKeeper) WriteTagged(p []byte, tag string, turn int64) (int, error) {
+	return w.Conn.Write(p)
+}
+func (w blockedKeeper) Handled(uint64) {}
+func (w blockedKeeper) AbortWrite()    { _ = w.Close() }
+
+func TestSteerDeadlineIncludesEarlierWrite(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	out, in := io.Pipe()
+	defer out.Close()
+	w := blockedKeeper{near, make(chan struct{})}
+	c := &Conn{w: &agentInput{WriteCloser: w, output: in}}
+	c.rpc = acp.NewConnection(nil, c.w, out)
+	c.sessionID.Store("session")
+	go func() { _ = c.rpc.SendNotification(t.Context(), "earlier", nil) }()
+	<-w.writing
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := c.steer(ctx, nil, "queued"); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || ctx.Err() == nil {
+			t.Fatalf("steer = %v, deadline = %v", err, ctx.Err())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("steer still waits behind the earlier write")
+	}
 }
