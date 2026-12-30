@@ -124,6 +124,7 @@ func (s *Scheduler) stopRevokedRun(entry *supervised) {
 		(entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention)
 	if claimed {
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+		entry.rechecking = true
 		entry.usageHeld = nil
 	}
 	s.mu.Unlock()

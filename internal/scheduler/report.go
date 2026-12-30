@@ -339,6 +339,9 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	}
 	switch report.State {
 	case agentstatus.Working:
+		if entry.launchMode == domain.LaunchTUI && entry.usageLimit != "" && !entry.moving {
+			s.setUsageLimitLocked(entry, "")
+		}
 		// A repeated working report remains a no-write heartbeat for the stall
 		// detector. Native hooks produce no terminal or file activity.
 		entry.lastWorking = time.Now().UTC()
