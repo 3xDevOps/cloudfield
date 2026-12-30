@@ -114,7 +114,7 @@ var self = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 
 func spawn(t *testing.T, client *guest.Client, spec guest.ProcessSpec) *guest.Process {
 	t.Helper()
-	spec.ID = t.Name() + "/" + spec.ID
+	spec.ID = commandID(t, spec.ID)
 	spec.User = self
 	spec.Env = append(spec.Env, "PATH="+os.Getenv("PATH"))
 	p, err := client.Spawn(testContext(t), spec)
