@@ -164,7 +164,16 @@ func requireDurableWriter(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (d *DB) RecoveryManifests(ctx context.Context) ([]artifact.Digest, error) {
-	rows, err := d.db.QueryContext(ctx, "SELECT manifest FROM state_points UNION ALL SELECT manifest FROM parked_checkouts")
+	// The draft journal creates its tables on first use.
+	var drafts bool
+	if err := d.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='draft_points')").Scan(&drafts); err != nil {
+		return nil, err
+	}
+	query := "SELECT manifest FROM state_points UNION ALL SELECT manifest FROM parked_checkouts"
+	if drafts {
+		query += ` UNION ALL SELECT unhex(json_extract(CAST(point AS TEXT), '$.Point.Manifest')) FROM draft_points`
+	}
+	rows, err := d.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
