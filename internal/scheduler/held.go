@@ -265,7 +265,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		s.parkedMu.Lock()
 		// Read under the hold's lock: the unpark that follows a change
 		// after this read finds draining cleared.
-		if len(p.prompts) == 0 || s.shut(run) {
+		if len(p.prompts) == 0 || s.keeping[run] || s.shut(run) {
 			p.draining = false
 			if len(p.prompts) == 0 && s.parked[run] == p {
 				delete(s.parked, run)
@@ -334,7 +334,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 func (s *Scheduler) unsentParked(run domain.RunID) []parkedPrompt {
 	s.parkedMu.Lock()
 	var prompts []parkedPrompt
-	if p := s.parked[run]; p != nil {
+	if p := s.parked[run]; p != nil && !s.keeping[run] {
 		prompts, p.prompts = p.prompts, nil
 		delete(s.parked, run)
 	}

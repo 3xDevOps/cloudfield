@@ -717,23 +717,15 @@ func (s *Scheduler) stopKeepingHeld(ctx context.Context, driver AgentDriver, run
 	s.keepingHeld(run, func() { _ = driver.Stop(ctx, run) })
 }
 
-// keepingHeld runs stop, which stops the agent of run's session and reports
-// the messages held for it unsent, keeping those messages held for the
-// session's next agent.
+// A stop during release or failed startup must keep even messages that
+// arrive during the stop available for take-back and the next agent.
 func (s *Scheduler) keepingHeld(run domain.RunID, stop func()) {
 	s.parkedMu.Lock()
-	held := s.parked[run]
-	delete(s.parked, run)
+	s.keeping[run] = true
 	s.parkedMu.Unlock()
 	stop()
-	if held == nil {
-		return
-	}
 	s.parkedMu.Lock()
-	if later := s.parked[run]; later != nil {
-		held.prompts = append(held.prompts, later.prompts...)
-	}
-	s.parked[run] = held
+	delete(s.keeping, run)
 	s.parkedMu.Unlock()
 }
 

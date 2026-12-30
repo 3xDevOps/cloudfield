@@ -211,9 +211,6 @@ func TestAHeldMessageIsTakenAndTypedBeforeProtectRuns(t *testing.T) {
 	}
 }
 
-// A release stops the agent with the session's held messages out of the
-// hold, and puts them back after. A protection and an unprotect while they
-// are out of it still leave them cancelled, and the next agent gets none.
 func TestAMessageHeldAcrossAReleaseStaysCancelledAfterUnprotect(t *testing.T) {
 	t.Parallel()
 	const body = "held across the release"

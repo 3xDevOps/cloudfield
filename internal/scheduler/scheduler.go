@@ -639,6 +639,7 @@ type Scheduler struct {
 	// never under them.
 	parkedMu sync.Mutex
 	parked   map[domain.RunID]*parked
+	keeping  map[domain.RunID]bool
 	// transfers are the hand-overs of a run's prompts from one of its
 	// holders to the next under way, and transfersEnded counts those of
 	// every run that ended. transferMu guards them; it is taken under a
@@ -1471,6 +1472,7 @@ func New(cfg Config) (*Scheduler, error) {
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
+		keeping:              make(map[domain.RunID]bool),
 	}
 	if len(cfg.AwakeAtStart) > 0 {
 		s.awake.known = make(map[domain.RunID]domain.AwakeSession, len(cfg.AwakeAtStart))
