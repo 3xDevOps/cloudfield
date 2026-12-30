@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -22,8 +23,9 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
-// newWatcher is replaced by tests that need the kernel to refuse a watcher.
+// Tests can exhaust the instance or directory budget without changing the host.
 var newWatcher = fsnotify.NewWatcher
+var addDirectoryWatch = (*fsnotify.Watcher).Add
 
 // snapshotTimeout bounds the git work of a single diff snapshot.
 const snapshotTimeout = 30 * time.Second
@@ -155,8 +157,8 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	if meta.VM {
 		return e.startVMWatch(ctx, workspace, run, meta)
 	}
-	if active, err := e.registerWatch(workspace, run, meta); err != nil || active {
-		return err
+	if active, regErr := e.registerWatch(workspace, run, meta); regErr != nil || active {
+		return regErr
 	}
 
 	// In a VM the server already owns the published interval. The guest
@@ -297,17 +299,16 @@ func (w *diffWatch) watchCheckout(ctx context.Context) error {
 				"run", string(w.run), "error", ignoreErr)
 		}
 	}
-	err = w.addRecursive(w.checkout)
-	for _, dir := range []string{
-		filepath.Join(w.checkout, ".git"),
-		filepath.Join(w.checkout, ".git", "info"),
-	} {
-		if err != nil {
+	// Reserve the indispensable watches first. Ignored directories can
+	// exhaust the remaining slots before the first pruning pass.
+	for _, dir := range []string{w.checkout, filepath.Join(w.checkout, ".git"), filepath.Join(w.checkout, ".git", "info")} {
+		if err = w.addWatch(dir, dir != w.checkout); err != nil {
+			err = fmt.Errorf("gitengine: watch %s: %w", dir, err)
 			break
 		}
-		if err = w.addWatch(dir, true); err != nil {
-			err = fmt.Errorf("gitengine: watch %s: %w", dir, err)
-		}
+	}
+	if err == nil {
+		err = w.addRecursive(w.checkout)
 	}
 	if err != nil {
 		w.closeWatcher()
@@ -505,6 +506,10 @@ func (w *diffWatch) reconcileIgnoreState(ctx context.Context) {
 		if w.ctx.Err() != nil {
 			return
 		}
+		if w.e.cfg.Relay != nil && w.polling && w.gitIgnoredDirs == nil && errors.Is(err, ErrObjectsChecking) {
+			w.requestIgnoreRefresh(time.Now())
+			return
+		}
 		w.gitIgnoredDirs = nil
 		w.visibleFiles = nil
 		w.visibleDirs = nil
@@ -592,7 +597,7 @@ func (w *diffWatch) addWatch(path string, metadata bool) error {
 		}
 		return nil
 	}
-	if err := w.watcher.Add(path); err != nil {
+	if err := addDirectoryWatch(w.watcher, path); err != nil {
 		return err
 	}
 	w.watchedDirs[path] = struct{}{}
@@ -652,8 +657,8 @@ func (w *diffWatch) reachableDirs() (map[string]struct{}, error) {
 		reachable[path] = struct{}{}
 	}
 	err := filepath.WalkDir(w.checkout, func(path string, d fs.DirEntry, err error) error {
-		if err := w.ctx.Err(); err != nil {
-			return err
+		if canceled := w.ctx.Err(); canceled != nil {
+			return canceled
 		}
 		if err != nil {
 			if path == w.checkout {
@@ -682,17 +687,21 @@ func (w *diffWatch) reconcileWatches() error {
 		return err
 	}
 	for path := range w.watchedDirs {
-		if err := w.ctx.Err(); err != nil {
-			return err
+		if canceled := w.ctx.Err(); canceled != nil {
+			return canceled
 		}
 		if _, keep := reachable[path]; keep {
 			continue
 		}
 		w.removeWatch(path)
 	}
+	// Retry the directories that did not fit before the first pruning.
+	if w.e.cfg.Relay != nil {
+		w.polling = false
+	}
 	for path := range reachable {
-		if err := w.ctx.Err(); err != nil {
-			return err
+		if canceled := w.ctx.Err(); canceled != nil {
+			return canceled
 		}
 		if _, watched := w.watchedDirs[path]; watched {
 			continue
@@ -741,6 +750,10 @@ func (w *diffWatch) addRecursive(root string) error {
 		if err := w.addWatch(path, false); err != nil {
 			if path == root {
 				return fmt.Errorf("gitengine: watch %s: %w", path, err)
+			}
+			if w.e.cfg.Relay != nil && errors.Is(err, syscall.ENOSPC) {
+				w.polling = true
+				return filepath.SkipAll
 			}
 			if !errors.Is(err, fs.ErrNotExist) && !os.IsNotExist(err) {
 				w.polling = true
