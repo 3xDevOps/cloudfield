@@ -303,8 +303,8 @@ each notice.
   split by `--seam` hairlines, the last hairline being the shelf's top edge. The pressing notice is first and the
   finished session's decision last, next to the box. None hides behind a count: a count once hid Close as merged
   behind a line that only said the session slept. Marks, titles and the shelf's icons share one left edge; actions
-  share the trailing one. Past 45dvh the rows scroll from the foot, so a row whose detail opens
-  stays in view.
+  share the trailing one. Past 45dvh the rows scroll, from the first; a row whose detail
+  opens is brought into view.
 - One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the sliding Working mark and
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)). The header and
   Details say Working without the step ([status-identity.md](status-identity.md#session-states)). Interrupt is in
@@ -322,6 +322,9 @@ Jump to latest control. Fade the log itself above the shelf. Leave the
 space beside the composer transparent and selectable.
 
 Show every applicable notice, a row each, in this order from the top.
-Sign-in or agent failure comes first, followed by stall recovery, sandbox
-or conversation state, changes, then the finish decision. Keep the full error in the disclosure and fold actions from right to left, the primary action last. A finish decision folds to one
-word (Close, Complete) before its icon. Use a menu before cutting the title. Reserve footer clearance for the overview and keyboard focus.
+Sign-in or agent failure comes first, followed by stall recovery,
+sandbox or conversation state, changes, then the finish decision. Keep
+the full error in the disclosure and fold actions from right to left,
+the primary action last. A finish decision folds to one word (Close,
+Complete) before its icon. Use a menu before cutting the title. Reserve
+footer clearance for the overview and keyboard focus.

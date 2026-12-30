@@ -242,13 +242,20 @@ test('on a phone the close keeps a word, and opening its detail on a short scree
   await page.setViewportSize({ width: 360, height: 420 })
   await open(page, cloudfield, { changed: true, run: { mode: 'acp', acp: true, asleep_since: iso(25), wake_error: 'scheduler: insufficient host memory headroom: 1.2 GiB available' }, check: { merged_pull_request: true, warnings: [unmerged] } })
   const close = box(page).getByRole('button', { name: 'Close as merged' })
-  await expect.poll(() => close.evaluate((el) => (el as HTMLElement).innerText)).toMatch(/Close/)
+  await expect(close.locator('[data-short]')).toBeVisible()
+  const failed = page.locator('[data-slot="session-notices"]').getByRole('button', { name: /^Wake failed/ })
+  await expect(failed).toBeInViewport({ ratio: 1 })
   const row = box(page).getByRole('button', { name: /^Finished/ })
   await row.click()
   await expect(row).toHaveAttribute('aria-expanded', 'true')
   await expect(row).toBeInViewport({ ratio: 1 })
   await expect(close).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: testInfo.outputPath('finish-opened-short-360.png'), animations: 'disabled' })
+  // A stack taller than its room starts at its first, most pressing row.
+  await page.setViewportSize({ width: 360, height: 180 })
+  await page.reload()
+  await expect(failed).toBeAttached()
+  expect(await page.locator('[data-slot="session-notices"]').evaluate((el) => [el.scrollTop, el.scrollHeight > el.clientHeight])).toEqual([0, true])
 })
 
 test('a failed wake and a finished session each keep a row of their own', async ({ page, cloudfield }, testInfo) => {

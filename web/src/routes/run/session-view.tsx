@@ -330,11 +330,15 @@ const joinedShelf = cn(
 
 /** What needs saying above the composer: a row each on one surface, the pressing first, that the shelf or the box continues. */
 function SessionNotices({ children }: { children: React.ReactNode }) {
+  // A detail that opens above its row would push the row, and the actions beside it, past the end of a full stack.
+  const keepInView = (event: React.MouseEvent) => {
+    const row = (event.target as Element).closest('[aria-expanded]')
+    if (row) requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest' }))
+  }
   return (
     <div className={sessionColumn}>
-      {/* Reversed around its one child, it overflows at the top: a detail opens above its row, which stays in view with its actions. */}
-      <div data-slot="session-notices" className="pointer-events-auto flex max-h-[45dvh] origin-bottom flex-col-reverse overflow-y-auto rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[>div:not(:empty)]:-mb-3.5 has-[>div:not(:empty)]:pb-3.5 has-[>div:not(:empty)]:ring-1">
-        <div className="flex shrink-0 flex-col divide-y divide-seam [&_[data-slot=callout]]:rounded-none [&_[data-slot=callout]]:bg-transparent [&_[data-slot=callout]]:pr-1.5 [&_[data-slot=callout]]:pl-3 coarse:[&_[data-slot=callout]]:pl-4 [&_[data-slot=callout]]:shadow-none [&_[data-slot=callout]]:ring-0 [&_[aria-label=Finish]]:rounded-none [&_[aria-label=Finish]]:border-0 [&_[aria-label=Finish]]:bg-transparent [&_[aria-label=Finish]]:pr-1.5 [&_[aria-label=Finish]]:pl-3 coarse:[&_[aria-label=Finish]]:pl-4">
+      <div data-slot="session-notices" className="pointer-events-auto max-h-[45dvh] origin-bottom overflow-y-auto rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[>div:not(:empty)]:-mb-3.5 has-[>div:not(:empty)]:pb-3.5 has-[>div:not(:empty)]:ring-1">
+        <div onClick={keepInView} className="flex flex-col divide-y divide-seam [&_[aria-expanded]]:scroll-my-3 [&_[data-slot=callout]]:rounded-none [&_[data-slot=callout]]:bg-transparent [&_[data-slot=callout]]:pr-1.5 [&_[data-slot=callout]]:pl-3 coarse:[&_[data-slot=callout]]:pl-4 [&_[data-slot=callout]]:shadow-none [&_[data-slot=callout]]:ring-0 [&_[aria-label=Finish]]:rounded-none [&_[aria-label=Finish]]:border-0 [&_[aria-label=Finish]]:bg-transparent [&_[aria-label=Finish]]:pr-1.5 [&_[aria-label=Finish]]:pl-3 coarse:[&_[aria-label=Finish]]:pl-4">
           {children}
         </div>
       </div>

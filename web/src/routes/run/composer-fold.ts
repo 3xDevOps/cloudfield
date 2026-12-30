@@ -54,5 +54,5 @@ export const shelfFold = {
 export const sleepFold = {
   detail: '@max-[43em]/composer:hidden [[data-slot=plan-bar]~*_&]:hidden [[data-slot=agents-bar]~*_&]:hidden',
   time: '@max-[34em]/composer:hidden [[data-slot=plan-bar]~*_&]:@max-[50em]/composer:hidden [[data-slot=agents-bar]~*_&]:@max-[50em]/composer:hidden',
-  word: '@max-[23em]/composer:hidden [[data-slot=plan-bar]~*_&]:@max-[30em]/composer:hidden [[data-slot=agents-bar]~*_&]:@max-[30em]/composer:hidden',
+  word: '@max-[23em]/composer:hidden [[data-slot=plan-bar]~*_&]:@max-[30em]/composer:hidden [[data-slot=agents-bar]~*_&]:@max-[30em]/composer:hidden coarse:[[data-slot=plan-bar]~*_&]:@max-[39em]/composer:hidden coarse:[[data-slot=agents-bar]~*_&]:@max-[39em]/composer:hidden',
 }
