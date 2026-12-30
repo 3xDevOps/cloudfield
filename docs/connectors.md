@@ -1220,9 +1220,9 @@ The server also keeps a durable audit history of:
   device is unlinked or deleted (`connector.removed`)
 - member removals and role changes,
   device revocations, edge sign-in removals, member merge acceptances, and
-  Slack link codes and unlinks, however they were made; a device revoked with
-  `cfd-server device review` on the server is written to the database
-  directly and is not recorded
+  Slack link codes and unlinks. Two server commands write directly to the
+  database without an audit entry: `cloudfield-server device review` for
+  revocations and `cloudfield-server member role` for role changes.
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, `member.allow_for_now`, `server.allow_for_now`,
   an answer that turned it on and a launch with
