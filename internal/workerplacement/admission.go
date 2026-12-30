@@ -15,10 +15,6 @@ import (
 // view assigns it and its admitted link is open, and its calls go out on
 // that link, which is asked again as each leaves.
 func Admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[C]) Config {
-	return admitted(cfg, links, nil)
-}
-
-func admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[C], check func(context.Context, Reservation) error) Config {
 	cfg.Authorized = func(_ context.Context, scope Scope, worker string) (Assignment, error) {
 		s, err := admissionScope(scope)
 		if err != nil {
@@ -39,7 +35,7 @@ func admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[
 		if err != nil {
 			return nil, err
 		}
-		if check == nil {
+		if cfg.check == nil {
 			return workeradmission.Creates(links, s, e), nil
 		}
 		return workeradmission.CheckedCreates(links, s, e, func(ctx context.Context, req *hostpb.CallRequest) error {
@@ -61,7 +57,7 @@ func admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[
 			if call.ID != req.GetOpId() || call.Seq != req.GetSeq() {
 				return ErrReserved
 			}
-			return check(ctx, r)
+			return cfg.check(ctx, r)
 		}), nil
 	}
 	return cfg

@@ -160,6 +160,8 @@ type Config struct {
 	// worker of a, admitted under that assignment.
 	Worker func(ctx context.Context, scope Scope, a Assignment) (Calls, error)
 	Now    func() time.Time
+	// check is the launch check Compose installs on the admitted link.
+	check func(context.Context, Reservation) error
 }
 
 // Placer creates session VMs on workers for one controller.
@@ -584,13 +586,18 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 	}
 	now := p.cfg.Now()
 	r = Reservation{
-		Operator: scope.Operator, Revision: 1, Spec: spec, ImageDigest: imageDigest, Held: held,
+		Operator: scope.Operator, Revision: 1, Spec: spec, Held: held,
 		Admit: admitSeq, Create: Call{ID: ids[1], Seq: createSeq}, Boot: Call{ID: ids[2], Seq: bootSeq},
 		Request: Request{
 			Version: placementv1.Version, Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Epoch: scope.Epoch,
 			Session: want.Session, Generation: want.Generation, Kind: string(want.kind()), Class: want.Class, Shape: shape,
 			CreateID: ids[0], IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)), EndBy: signed.At(want.EndBy),
 		},
+	}
+	// Only a checked first boot needs the digest outside the spec. Older
+	// controllers reject unknown fields in joined-machine reservations.
+	if p.cfg.check != nil {
+		r.ImageDigest = imageDigest
 	}
 	if !r.Request.EndBy.After(r.Request.CreateBy.Time) {
 		return Reservation{}, errors.New("worker placement: a VM ends after its create's time to start")

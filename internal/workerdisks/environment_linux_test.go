@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -217,4 +218,45 @@ func TestEnvironmentRequiresBothVerifiedDisks(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused()
+}
+
+func TestEnvironmentTransferUsesTeamScratch(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	t.Cleanup(func() { _ = p.Close() })
+	b := stagedBinding(t, dir, teamA, 2)
+	if err := p.Prepare(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cut := newCutImage()
+	ended := make(chan struct{})
+	var err error
+	go func() {
+		defer close(ended)
+		err = p.StageEnvironment(ctx, b, "member", 3, environmentImage("base"), cut.image())
+	}()
+	t.Cleanup(func() {
+		cut.halt()
+		<-ended
+	})
+	select {
+	case <-cut.begun:
+	case <-ended:
+		t.Fatalf("transfer stopped before the program disk: %v", err)
+	}
+	root := filepath.Join(dir, "teams", teamA.String(), "disks")
+	state := filepath.Join(root, "state")
+	entries, readErr := os.ReadDir(state)
+	if readErr != nil || len(entries) != 2 || !regexp.MustCompile(`^\.environment-[0-9]+$`).MatchString(entries[0].Name()) {
+		t.Fatalf("expected one partial transfer beside the session, got %v, %v", entries, readErr)
+	}
+	tmp := filepath.Join(state, entries[0].Name())
+	if !present(t, filepath.Join(tmp, "base.raw")) || present(t, filepath.Join(statePath(root, b.Run, b.Generation), "environment")) {
+		t.Fatal("the first disk must stay in scratch until both are ready")
+	}
+	cut.halt()
+	<-ended
+	if err == nil || present(t, tmp) {
+		t.Fatalf("interrupted transfer did not fail cleanly: %v", err)
+	}
 }

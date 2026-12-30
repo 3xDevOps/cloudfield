@@ -66,12 +66,12 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 		return nil, errors.New("worker placement: creating on workers needs the controller's admitted links and a directory for its reservations")
 	}
 	cfg := Config{
-		Scope: parts.Scope, Key: parts.Key, Reservations: parts.Reservations,
+		Scope: parts.Scope, Key: parts.Key, Reservations: parts.Reservations, check: parts.Check,
 		Limits: parts.Limits, Unused: parts.Unused, Called: parts.Called, Now: parts.Now,
 	}
 	if parts.Selector != nil {
 		cfg.Selector, cfg.Holder = parts.Selector, parts.Holder
-		return New(admitted(cfg, parts.Links, parts.Check))
+		return New(Admitted(cfg, parts.Links))
 	}
 	service, err := at(parts.Service, parts.Certificate, parts.Path, parts.GetClientCertificate)
 	if err != nil {
@@ -84,5 +84,5 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 		}
 		cfg.Holder = service
 	}
-	return New(admitted(cfg, parts.Links, parts.Check))
+	return New(Admitted(cfg, parts.Links))
 }

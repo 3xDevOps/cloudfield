@@ -62,35 +62,35 @@ func (e environment) files(dir string) (artifact.Digest, error) {
 
 // The VM receives disk.img, never a share of the state directory. Files
 // beside it follow the same generation through removal and quarantine.
-func (p *Provider) environmentDir(ctx context.Context, b hostvm.Binding) (string, error) {
+func (p *Provider) environmentDirs(ctx context.Context, b hostvm.Binding) (dir, scratch string, err error) {
 	root, err := p.root(b.Team)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !runPattern.MatchString(b.Run) || b.Generation < 1 || b.Create == "" {
-		return "", errors.New("worker disks: missing session, generation or create")
+		return "", "", errors.New("worker disks: missing session, generation or create")
 	}
 	binding := recordPath(root, b.Run)
-	dir := filepath.Join(statePath(root, b.Run, b.Generation), "environment")
+	dir = filepath.Join(statePath(root, b.Run, b.Generation), "environment")
 	checkout := checkoutPath(root, checkoutKey(b.Team, b.Run))
 	for _, path := range []string{binding, filepath.Join(checkout, checkoutDisk), filepath.Join(dir, "selection.json")} {
 		if err = plainUnder(p.dataDir, path); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	if info, statErr := os.Lstat(binding); statErr != nil || !info.Mode().IsRegular() {
-		return "", errors.Join(statErr, errors.New("worker disks: expected a regular binding file"))
+		return "", "", errors.Join(statErr, errors.New("worker disks: expected a regular binding file"))
 	}
 	if _, err = p.Bound(ctx, b); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return dir, ctx.Err()
+	return dir, filepath.Join(root, "state"), ctx.Err()
 }
 
 // StageEnvironment publishes both raw disks under the caller's session turn.
 // A retry must name the same publication and find both disks intact.
 func (p *Provider) StageEnvironment(ctx context.Context, b hostvm.Binding, member string, version uint64, base, program Image) error {
-	dir, err := p.environmentDir(ctx, b)
+	dir, scratch, err := p.environmentDirs(ctx, b)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (p *Provider) StageEnvironment(ctx context.Context, b hostvm.Binding, membe
 		if checkErr != nil {
 			return checkErr
 		}
-		return syncDir(filepath.Dir(dir))
+		return errors.Join(syncDir(filepath.Dir(dir)), syncDir(scratch))
 	}
 	if _, err = os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 		if err != nil {
@@ -124,7 +124,8 @@ func (p *Provider) StageEnvironment(ctx context.Context, b hostvm.Binding, membe
 		}
 		return replay()
 	}
-	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".environment-")
+	// Worker startup sweeps these directories before accepting transfers.
+	tmp, err := os.MkdirTemp(scratch, ".environment-")
 	if err != nil {
 		return err
 	}
@@ -160,13 +161,13 @@ func (p *Provider) StageEnvironment(ctx context.Context, b hostvm.Binding, membe
 	if err != nil {
 		return fmt.Errorf("worker disks: publish environment: %w", err)
 	}
-	return syncDir(filepath.Dir(dir))
+	return errors.Join(syncDir(filepath.Dir(dir)), syncDir(scratch))
 }
 
 // Environment checks that the create names the same base and that neither
 // verified disk has changed. Only staging and its retries read disk bytes.
 func (p *Provider) Environment(ctx context.Context, b hostvm.Binding, digest string) (string, string, error) {
-	dir, err := p.environmentDir(ctx, b)
+	dir, _, err := p.environmentDirs(ctx, b)
 	if err != nil {
 		return "", "", err
 	}
