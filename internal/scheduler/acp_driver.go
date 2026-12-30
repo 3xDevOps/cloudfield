@@ -123,6 +123,9 @@ type acpRun struct {
 	// claimed is closed once the prompt holding the instructions sends
 	// them or gives them back; nil while no prompt holds them.
 	claimed chan struct{}
+	// A prompt transferred from a saved session already owns the first
+	// message instructions until it gives them back.
+	instructionReturn <-chan struct{}
 	// asked is the turn end askReport deferred while the reminder's turn
 	// runs; that turn's end is not asked again.
 	asked *askedTurn
@@ -367,6 +370,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		return withHeld(ctx), func() {}
 	}
 	if instructions.text != "" {
+		ctx = acphost.WithInstructions(ctx, instructions.returned)
 		again := d.rebuildInstructions(run.ID, instructions, settleInstructions)
 		rebuild = func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
 			return again(ctx, withHeld(ctx))
@@ -433,9 +437,10 @@ func (p *pendingPack) carries() bool {
 // claimedInstructions are the run instructions one prompt took, with
 // what they need while they carry a launch's pack.
 type claimedInstructions struct {
-	text    string
-	pending *pendingPack
-	sent    func()
+	text     string
+	pending  *pendingPack
+	sent     func()
+	returned chan struct{}
 }
 
 // done says the prompt that took c has handed it to the agent's session.
@@ -474,7 +479,15 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 	if r == nil || r.session != sess || r.instructions == "" || onlyPacked && !r.pending.carries() {
 		return &claimedInstructions{}, func(error) {}
 	}
-	c := &claimedInstructions{text: r.instructions, pending: r.pending}
+	if r.instructionReturn != nil {
+		select {
+		case <-r.instructionReturn:
+			r.instructionReturn = nil
+		default:
+			return &claimedInstructions{}, func(error) {}
+		}
+	}
+	c := &claimedInstructions{text: r.instructions, pending: r.pending, returned: make(chan struct{})}
 	carried := r.pending.carries()
 	r.instructions, r.pending, r.sendingPack = "", nil, carried
 	claimed := make(chan struct{})
@@ -491,6 +504,9 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 	return c, func(err error) {
 		defer c.done()
 		once.Do(func() {
+			if err != nil {
+				close(c.returned)
+			}
 			// The pack stays the prompt's until it is recorded given or
 			// handed back, so a resume never finds it unsent in between.
 			if err == nil && c.pending.carries() {
@@ -2054,6 +2070,11 @@ func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 		// Before the session is published, so they keep their place ahead
 		// of any prompt sent to it.
 		queued := d.behind[run]
+		for _, q := range queued {
+			if returned := q.InstructionReturn(); returned != nil {
+				r.instructionReturn = returned
+			}
+		}
 		delete(d.behind, run)
 		d.s.startTransfer(run)
 		defer d.s.endTransfer(run)

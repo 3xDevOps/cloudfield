@@ -68,7 +68,8 @@ type queuedPrompt struct {
 	// clears only a warning a state carried before then.
 	shown int
 	// rebuild is WithRebuild's for the prompt's sender, nil for none.
-	rebuild Rebuild
+	rebuild           Rebuild
+	instructionReturn <-chan struct{}
 	// steer has the prompt join the turn once the agent's open requests are
 	// answered.
 	steer bool
@@ -88,6 +89,18 @@ type rebuildKey struct{}
 func WithRebuild(ctx context.Context, r Rebuild) context.Context {
 	return context.WithValue(ctx, rebuildKey{}, r)
 }
+
+type instructionReturnKey struct{}
+
+// WithInstructions marks a prompt carrying first-message instructions.
+// returned closes if the prompt gives them back without delivering them.
+func WithInstructions(ctx context.Context, returned <-chan struct{}) context.Context {
+	return context.WithValue(ctx, instructionReturnKey{}, returned)
+}
+
+// InstructionReturn is the signal from WithInstructions, nil for a prompt
+// without the instructions.
+func (q Queued) InstructionReturn() <-chan struct{} { return q.prompt.instructionReturn }
 
 // Queued is a prompt that waited for a turn to end when its session was
 // detached.
@@ -277,7 +290,8 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return awaitAccept(ctx, ack)
 	}
 	rebuild, _ := ctx.Value(rebuildKey{}).(Rebuild)
-	q := queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
+	returned, _ := ctx.Value(instructionReturnKey{}).(<-chan struct{})
+	q := queuedPrompt{instructionReturn: returned, blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
 	if !steer || !s.conn.Info().Steering {
 		s.queue = append(s.queue, q)
 		s.mu.Unlock()

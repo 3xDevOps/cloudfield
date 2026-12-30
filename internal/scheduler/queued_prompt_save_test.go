@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
 	"github.com/cloudfield-ai/cloudfield/internal/collab"
@@ -547,4 +549,44 @@ func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAfterARestartWhileSaved
 		t.Fatalf("cancel of the woken turn: %v", err)
 	}
 	roomDelivered(t, e, mr.acpRuntime, id, body)
+}
+
+func TestQueuedFirstMessageCarriesInstructionsOnceAcrossSave(t *testing.T) {
+	e, mr := newMemoryEnvWith(t, func(m *memoryRuntime) runtime.Runtime { return m }, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
+	withCoordination(t, e)
+	run := e.launchACP(t, "").ID
+	cid := e.cid(t, run)
+	mr.memMu.Lock()
+	mr.vm[cid] = 3 << 30
+	mr.memMu.Unlock()
+	sess := e.sched.acp.session(run)
+	if _, err := sess.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(acpmock.PromptWait)}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "turn", func() bool { return sess.State().TurnInFlight })
+	if outcome, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello first"}, false, nil); err != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("first = %q, %v", outcome, err)
+	}
+	mr.setAvailable(3 << 30)
+	e.guard(t)
+	if !mr.isSaved(cid) {
+		t.Fatal("not saved")
+	}
+	mr.setAvailable(wakeMemory)
+	e.guard(t)
+	woken := e.sched.acp.session(run)
+	if woken == nil || woken.State().Queued != 1 {
+		t.Fatal("queue lost")
+	}
+	if err := woken.Cancel(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first", func() bool { return agentsGot(mr.acpRuntime, "hello first") == 1 })
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello second"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "second", func() bool { return agentsGot(mr.acpRuntime, "hello second") == 1 })
+	if n := agentsGot(mr.acpRuntime, "You are Cloudfield session"); n != 1 {
+		t.Fatalf("instructions sent %d times, want once", n)
+	}
 }
