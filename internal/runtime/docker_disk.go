@@ -32,6 +32,10 @@ func (d *Docker) StorageUsage(ctx context.Context, dataDir string) disk.DockerUs
 		case <-ctx.Done():
 		case <-time.After(dockerUsageRereadPause):
 			next, nextErr := d.cli.DiskUsage(ctx, opts)
+			if err != nil && (errors.Is(nextErr, context.DeadlineExceeded) || errors.Is(nextErr, context.Canceled)) {
+				err = errors.Join(err, nextErr)
+				break
+			}
 			if err = nextErr; err == nil {
 				usage, measured = next, true
 			}

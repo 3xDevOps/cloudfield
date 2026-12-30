@@ -109,6 +109,9 @@ figures dim beside the actual error.
 | [Resource map](#resource-map) | Compare CPU, memory and disk use across session VMs. A server administrator must turn this on. |
 | Storage | Inspect data categories, Docker layers, disk limits and kept checkouts. Only super admins see all members' sandbox and storage rows and largest owners. Otherwise you see your own. |
 
+If Docker reports a missing object and the retry times out, **Storage**
+shows the Docker error alongside the timeout.
+
 ### Resource map
 
 The map is off by default. A server administrator can enable it with
