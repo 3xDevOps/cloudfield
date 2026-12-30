@@ -864,3 +864,32 @@ func TestABusySessionDoesNotHoldOtherAnswersBehindAList(t *testing.T) {
 		t.Fatalf("the list = %+v, want the busy session's question with no checkout", l.result.Optional)
 	}
 }
+
+func TestBusyAnswerReleasesAuthorization(t *testing.T) {
+	e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	done := make(chan error, 1)
+	err := e.srv.cfg.Control.Admit(string(e.run.ID), func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		go func() {
+			done <- e.srv.admitRecipient(ctx, e.member.ID, e.run.ID, protocol.MethodQuestionAnswer, func() error {
+				return errors.New("answer admitted after cancellation")
+			})
+		}()
+		<-ctx.Done()
+		other, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		if err := e.srv.authorizationMu.LockContext(other); err != nil {
+			t.Errorf("busy answer held authorization for other sessions: %v", err)
+		} else {
+			e.srv.authorizationMu.Unlock()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("answer waiting for admission = %v, want deadline exceeded", err)
+	}
+}
