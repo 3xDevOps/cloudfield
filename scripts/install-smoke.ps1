@@ -350,7 +350,7 @@ const endpoint = process.argv[3]
     const page = context.pages()[0] || await context.waitForEvent('page')
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 45000 })
     await page.getByRole('heading', { level: 1, name: 'Sign in to Cloudfield', exact: true }).waitFor({ timeout: 45000 })
-    await page.locator('[aria-label="Starting Cloudfield"]').waitFor({ state: 'detached' })
+    await page.locator('.launch-splash').waitFor({ state: 'detached' })
     await page.screenshot({ path: process.argv[4] })
     console.log('The installed desktop rendered its first-run sign-in screen.')
     await page.close()
@@ -359,7 +359,7 @@ const endpoint = process.argv[3]
   }
 })()
   .catch(async (error) => {
-    console.error(error)
+    console.error(String(error.stack ?? error).replace(/(https?:\/\/[^\s?]+)\?\S+/g, '$1?[redacted]'))
     process.exitCode = 1
     const targets = await fetch(`http://${new URL(endpoint).host}/json/list`, { signal: AbortSignal.timeout(10000) })
       .then((response) => response.json())
