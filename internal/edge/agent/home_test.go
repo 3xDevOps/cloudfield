@@ -74,15 +74,18 @@ func TestMeasureTakesTheFastestSecondAnswer(t *testing.T) {
 	endless := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)
 		regionalInfo(w, r, key, nil)
-		for b := bytes.Repeat([]byte(" "), 32<<10); ; {
-			if _, err := w.Write(b); err != nil {
-				return
-			}
+		if _, err := w.Write(bytes.Repeat([]byte(" "), edgeproto.MaxRequestBodySize)); err != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-t.Context().Done():
 		}
 	}))
 	t.Cleanup(endless.Close)
-	gone := httptest.NewServer(nil)
-	gone.Close()
+	// Keep the port bound so a later edge server cannot reuse it.
+	gone := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(gone.Close)
 	for _, tt := range []struct {
 		name   string
 		edge   string
