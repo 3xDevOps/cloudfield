@@ -603,7 +603,8 @@ To refresh the Codex replays after a pin change, install the versions of
 
 ```sh
 RECORD_CODEX=1 go test -count=1 -tags integration -run '^TestRecordCodex$' ./internal/server
-go test ./internal/acphost -run 'TestUsageLimitFromPromptError|TestSubagentSessionsNest'
+go test ./internal/acphost
+go test ./internal/scheduler -run 'TestEnhancedRunTitleFollowsAgentAcrossReopen|TestCodexRefusedTurnIsNotAskedForAReport'
 ```
 
 The recorder uses a temporary home, a fake API key and the real-agent
