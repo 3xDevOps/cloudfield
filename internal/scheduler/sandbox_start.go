@@ -862,8 +862,9 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 				s.recoverUnstarted(ctx, r)
 				return true
 			}
-		}
-		if err := s.cfg.Git.DropReopenedCheckout(ctx, sc.Starting.Reopened); err != nil {
+			// A container can write into its checkout before the agent step
+			// reaches the sidecar. Only undo checkouts no sandbox could use.
+		} else if err := s.cfg.Git.DropReopenedCheckout(ctx, sc.Starting.Reopened); err != nil {
 			slog.Warn("scheduler: recovery: remove the checkouts of a sandbox that did not start", "run", r.ID, "error", err)
 		}
 		s.removeSandboxFiles(r.ID)
