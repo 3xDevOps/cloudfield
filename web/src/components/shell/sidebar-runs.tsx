@@ -27,7 +27,7 @@ import { memberName, resolveMember } from '@/lib/member-name'
 import { markMentionsSeen, openMention, useAttention, useMentions } from '@/routes/needs-you/attention'
 import { needsYou, type StateContext } from '@/lib/needs-you'
 import { useRowResumes } from '@/lib/resume'
-import { endedTurns, groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
+import { endedTurns, groupLabel, groupOf, markOf, type PresentationState, type RunGroup, runLabel, type StateCause, stateLabel, stateWords, toneOf, turnEnded } from '@/lib/status'
 import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { isRunRoute } from '@/routes/run/views'
@@ -35,7 +35,7 @@ import { useStore, type RootState } from '@/store'
 import { useAccountNeeds, useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { childRunCount, childRunsText, finishedGroups, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
+import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
 import { onScreenRuns } from '@/store/tiles'
 import type { Route } from '@/store/ui'
 import type { AttentionMention, RunWait } from '@/lib/types'
@@ -130,11 +130,29 @@ interface Folds {
   toggle: (key: string, defaultOpen?: boolean) => void
 }
 
+type ListGroup = Omit<SidebarGroup, 'key'> & { key: RunGroup | 'ended' }
+
+/** The list shows the quiet turns of Finished as a group of their own, right under Needs you. */
+function withTurnEnded(groups: SidebarGroup[]): ListGroup[] {
+  const ended = groups.find((group) => group.key === 'finished')?.runs.filter(turnEnded) ?? []
+  if (ended.length === 0) return groups
+  const rest = groups.flatMap((group) => {
+    if (group.key !== 'finished') return [group]
+    const runs = group.runs.filter((tree) => !turnEnded(tree))
+    return runs.length > 0 ? [{ ...group, runs, count: runs.length }] : []
+  })
+  return [
+    ...rest.filter((group) => group.key === 'needs-you'),
+    { key: 'ended', label: stateLabel.ended, runs: ended, count: ended.length },
+    ...rest.filter((group) => group.key !== 'needs-you'),
+  ]
+}
+
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
   const listed = useSidebarGroups()
   const owner = useOwnerFilter()
   const workspace = useStore((s) => s.activeWorkspace)
-  const regrouped = regroup ? regroup(listed) : listed
+  const regrouped = withTurnEnded(regroup ? regroup(listed) : listed)
   // Finished rows the server has not been asked for keep the group, and with it the way to them.
   const unread = useOlderRuns(workspace, false).left > 0 && !regrouped.some((group) => group.key === 'finished')
   const groups = unread ? [...regrouped, { key: 'finished' as const, label: groupLabel.finished, runs: [], count: 0 }] : regrouped
@@ -237,12 +255,12 @@ export const connectors = cn(
   'after:absolute after:top-[calc(var(--wire,50%)+0.5px)] after:bottom-0 after:left-[calc(var(--trunk,--spacing(2.75))-0.5px)] after:border-l after:border-icon-faint last:after:hidden',
 )
 
-// Finished: review sits above Working, so it shows a few rows and offers the rest.
-const reviewRows = 3
+// Turn ended and Finished: review sit above Working, so each shows a few rows and offers the rest.
+const cappedRows = 3
 
 const quietRow = 'h-6.5 w-full justify-start rounded-control-sm pr-1.5 pl-6.5 text-ui-sm text-icon-faint hover:not-aria-disabled:text-text hover:not-aria-disabled:no-underline'
 
-function Group({ group, first, folds }: { group: SidebarGroup; first: boolean; folds: Folds }) {
+function Group({ group, first, folds }: { group: ListGroup; first: boolean; folds: Folds }) {
   const listID = `sidebar-group-${group.key}`
   const expanded = folds.open[group.key] ?? true
   const toggled = group.key in folds.open
@@ -250,10 +268,8 @@ function Group({ group, first, folds }: { group: SidebarGroup; first: boolean; f
   // Finished counts the rows the server has not been asked for too.
   const older = useOlderRuns(useStore((s) => s.activeWorkspace), false)
   const count = group.key === 'finished' ? group.count + older.left : group.count
-  const extra = group.key === 'review' ? group.runs.length - reviewRows : 0
-  const runs = extra > 0 && !all ? group.runs.slice(0, reviewRows) : group.runs
-  const sections = expanded && group.key === 'finished' && finishedGroups(runs, true)
-  const row = (tree: RunTree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} folds={folds} /></li>
+  const extra = group.key === 'review' || group.key === 'ended' ? group.runs.length - cappedRows : 0
+  const runs = extra > 0 && !all ? group.runs.slice(0, cappedRows) : group.runs
   return (
     <div className={cn(!first && 'mt-1.5')}>
       <h2>
@@ -275,10 +291,7 @@ function Group({ group, first, folds }: { group: SidebarGroup; first: boolean; f
       </h2>
       <ul id={listID} hidden={!expanded} className={cn('flex flex-col gap-px', toggled && 'animate-fade-in motion-reduce:animate-none')}>
         {expanded && group.key === 'needs-you' && <MergesRow />}
-        {expanded && (sections ? sections.flatMap((section) => [
-          <li key={section.label}><h3 className="py-0.5 pl-6.5 text-ui-xs text-muted">{section.label}</h3></li>,
-          ...section.runs.map(row),
-        ]) : runs.map(row))}
+        {expanded && runs.map((tree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} folds={folds} /></li>)}
         {expanded && group.key === 'needs-you' && <Mentions />}
         {expanded && extra > 0 && (
           <li>
@@ -299,7 +312,7 @@ function Group({ group, first, folds }: { group: SidebarGroup; first: boolean; f
   )
 }
 
-function RunFamily({ tree, group, folds }: { tree: RunTree; group: RunTree['group']; folds: Folds }) {
+function RunFamily({ tree, group, folds }: { tree: RunTree; group: ListGroup['key']; folds: Folds }) {
   const settled = tree.settled ?? []
   const unread = tree.childRuns?.unread ?? 0
   const foldable = tree.children.filter((child) => group !== 'needs-you' || !child.needsYou).length

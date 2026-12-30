@@ -159,6 +159,23 @@ describe('run rows', () => {
     expect(runList().getAllByRole('button', { name: /^Finished: review · finished/ })).toHaveLength(5)
   })
 
+  it('lists quiet turns in a group above Finished: review, three at first, and leaves them out of Finished', async () => {
+    const ended = Array.from({ length: 5 }, (_, i) => run({ id: `run_ended_${i}`, task: `quiet ${i}`, status: 'needs-attention', state: 'waiting' }))
+    const others = [
+      run({ id: 'run_ask', task: 'a question', status: 'needs-attention', state: 'needs-you' }),
+      run({ id: 'run_ready', task: 'to review', status: 'needs-attention', state: 'finished', review: 'ready' }),
+      run({ id: 'run_busy', task: 'busy' }),
+      run({ id: 'run_done', task: 'done', status: 'completed' }),
+    ]
+    useStore.setState({ runs: Object.fromEntries([...ended, ...others].map((r) => [r.id, toRecord(r)])) })
+    render(<AppShell />)
+
+    expect(runList().getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Needs you1', 'Turn ended5', 'Finished: review1', 'Working1', 'Finished1'])
+    expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(3)
+    await userEvent.click(runList().getByRole('button', { name: '2 more' }))
+    expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(5)
+  })
+
   it('offers Resume in the hover slot of a row that can resume, in place of a plain Open', async () => {
     const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
     onTestFinished(() => resume.mockRestore())
@@ -429,7 +446,7 @@ describe('run rows', () => {
     fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
     expect(runList().getByText(done.task)).toBeDefined()
     act(() => useStore.setState({ runs: { lead: toRecord({ ...lead, status: 'needs-attention', state: 'waiting' }), child, done } }))
-    expect(runList().getByRole('heading', { name: 'Turn ended' })).toBeDefined()
+    expect(runList().getByRole('heading', { name: /^Turn ended/ })).toBeDefined()
     expect(runList().getByText(done.task)).toBeDefined()
     fireEvent.click(runList().getByRole('button', { name: 'Collapse 1 subsession' }))
     act(() => useStore.setState({ runs: { lead: toRecord(lead), child, done } }))

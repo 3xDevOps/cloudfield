@@ -466,12 +466,14 @@ top to bottom:
    theirs (`ownedBy` in `src/store/selectors.ts`), and once `member.list`
    has loaded, an ID that names no member reads as Everyone
    (`ownerFilterOf` in `src/store/hooks.ts`).
-4. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
-   **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
+4. **Sessions** (`sidebar-runs.tsx`), a `region` with five groups, **Needs you**,
+   **Turn ended**, **Finished: review**, **Working** and **Finished** (see
+   [Session groups](design-system/layout.md#session-groups)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
    quarter and the count in a `CountBadge`; the count stays in the button's
-   name. Every group starts expanded and lists all
-   of its sessions; a group
+   name. Every group starts expanded. Turn ended and
+   Finished: review show three sessions and offer the rest; the others list
+   all of theirs. A group
    closes only when its header is pressed, and the list fades back in when
    the viewer reopens it (rows never glide their height, and a group that
    mounts with hydration does not fade). Until the first sessions arrive, six
@@ -640,7 +642,7 @@ the failed ones first and then the newest, and **Show older (n)** under it
 reads the next 100; a failed one moves up among the listed subsessions once
 read.
 Under **Finished**, whose badge counts every finished row of the workspace
-(the chosen person's under the owner filter), **Show older (n)** reads the
+outside Turn ended (the chosen person's under the owner filter), **Show older (n)** reads the
 next 100 rows. The group stays while rows are left to read, even when the
 owner filter hides every row held.
 The parent's count and its Details (**Subsessions**) still include them. One that failed, was interrupted or

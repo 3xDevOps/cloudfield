@@ -24,8 +24,8 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
 | Waiting for *name* | `--text-muted` | Hourglass | Working | A request in the session waits on another member; Waiting when no name is known. |
 | Possibly stalled | `--text-muted` | Fading pulse | Working | `stalled`: the stall check found no progress, though the turn may still be running. |
 | Stale wait | `--text-muted` | Fading pulse | Working | `waiting` with `cause` `wait-expired`: a reported wait went stale. |
-| Turn ended | `--text-muted` | Reply arrow | Finished → Turn ended | `waiting`: the turn ended with nothing pending. Asks nothing. |
-| Answered | `--text-muted` | Reply arrow | Finished → Turn ended | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
+| Turn ended | `--text-muted` | Reply arrow | Turn ended; on the board, Finished → Turn ended | `waiting`: the turn ended with nothing pending. Asks nothing. |
+| Answered | `--text-muted` | Reply arrow | Turn ended; on the board, Finished → Turn ended | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
 | Disconnected | `--text-muted` | Zz | Working | `disconnected`: the agent's process ended while the session is open. |
 | Agent not running | `--text-muted` | Zz | Working | A Standard session whose terminal runs a login shell instead of the agent, or whose sandbox did not start. |
 | Paused | `--state-paused` | Pause bars | Working | A member paused the live session. |
