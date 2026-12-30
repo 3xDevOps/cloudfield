@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -977,5 +979,30 @@ func TestMemoryOwnerFollowsMerge(t *testing.T) {
 	got, _, err := db.GetMemory(ctx, w.ID, note.ID, nil)
 	if err != nil || got.AuthorID != ada.ID || got.Owner() != bob.ID {
 		t.Fatalf("note after merging Ada into Bob = author %s owner %s, %v; want author Ada, owner Bob", got.AuthorID, got.Owner(), err)
+	}
+}
+
+func TestDeletedMemoryLeavesNoIndexedToken(t *testing.T) {
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	w := mustCreateWorkspace(t, db)
+	const token = "canaryvioletquartz"
+	note := mustAddNote(t, db, &Memory{WorkspaceID: w.ID, Body: token})
+	if err := db.DeleteMemory(t.Context(), w.ID, note.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CheckpointWAL(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(token)) {
+		t.Error("removed note token remains after checkpoint")
 	}
 }
