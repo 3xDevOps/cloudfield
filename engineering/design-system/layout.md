@@ -105,7 +105,7 @@ From top to bottom, inside 10px of side padding:
 Groups in order: **Needs you**, **Turn ended**, **Finished: review**, **Working**, **Finished**. Each state's group, and
 the rule that moves a session into Needs you, are in [status-identity.md](status-identity.md#session-states). Turn ended
 holds the sessions whose turn ended with nothing pending, which the board keeps in its Finished column. Turn ended and
-Finished: review each show three rows, then "2 more". Finished lists failed and interrupted sessions first.
+Finished: review each show three rows and any session on screen, then "2 more". Finished lists failed and interrupted sessions first.
 
 - A group header is a 28px disclosure button in `text-ui-sm` `--icon-faint`, `--text-muted` under the pointer, with its
   count at the right in tabular figures. The Needs you group's count is the [Needs you

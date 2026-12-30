@@ -176,6 +176,18 @@ describe('run rows', () => {
     expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(5)
   })
 
+  it('keeps the open session listed past the first three quiet turns', () => {
+    const ended = Array.from({ length: 5 }, (_, i) => run({ id: `run_ended_${i}`, task: `quiet ${i}`, status: 'needs-attention', state: 'waiting' }))
+    useStore.setState({ runs: Object.fromEntries(ended.map((r) => [r.id, toRecord(r)])) })
+    render(<AppShell />)
+    expect(runList().queryByText('quiet 4')).toBeNull()
+
+    act(() => useStore.getState().navigate('run', { runId: 'run_ended_4' }))
+    expect(runList().getByText('quiet 4').closest('[data-run-row]')?.getAttribute('aria-current')).toBe('page')
+    expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(4)
+    expect(runList().getByRole('button', { name: '1 more' })).toBeDefined()
+  })
+
   it('offers Resume in the hover slot of a row that can resume, in place of a plain Open', async () => {
     const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
     onTestFinished(() => resume.mockRestore())

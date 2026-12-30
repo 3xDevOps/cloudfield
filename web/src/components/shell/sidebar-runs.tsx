@@ -1,4 +1,5 @@
 import { createContext, memo, use, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { reopen } from '@/components/failure'
 import { openToSide } from '@/components/tiles/area'
@@ -268,8 +269,13 @@ function Group({ group, first, folds }: { group: ListGroup; first: boolean; fold
   // Finished counts the rows the server has not been asked for too.
   const older = useOlderRuns(useStore((s) => s.activeWorkspace), false)
   const count = group.key === 'finished' ? group.count + older.left : group.count
-  const extra = group.key === 'review' || group.key === 'ended' ? group.runs.length - cappedRows : 0
-  const runs = extra > 0 && !all ? group.runs.slice(0, cappedRows) : group.runs
+  const capped = group.key === 'review' || group.key === 'ended'
+  // A session on screen stays listed past the cap, with the family it is in.
+  const openIDs = useStore(useShallow((s) => group.runs
+    .filter((tree) => [tree, ...tree.children, ...(tree.settled ?? [])].some((row) => onScreen(s, row.run.id)))
+    .map((tree) => tree.run.id)))
+  const runs = capped && !all ? group.runs.filter((tree, index) => index < cappedRows || openIDs.includes(tree.run.id)) : group.runs
+  const hidden = group.runs.length - runs.length
   return (
     <div className={cn(!first && 'mt-1.5')}>
       <h2>
@@ -293,10 +299,10 @@ function Group({ group, first, folds }: { group: ListGroup; first: boolean; fold
         {expanded && group.key === 'needs-you' && <MergesRow />}
         {expanded && runs.map((tree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} folds={folds} /></li>)}
         {expanded && group.key === 'needs-you' && <Mentions />}
-        {expanded && extra > 0 && (
+        {expanded && (hidden > 0 || (capped && all && group.runs.length > cappedRows)) && (
           <li>
             <Button variant="quiet" className={quietRow} aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? 'Show less' : `${extra} more`}
+              {all ? 'Show less' : `${hidden} more`}
             </Button>
           </li>
         )}
