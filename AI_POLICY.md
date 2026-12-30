@@ -34,14 +34,10 @@ This helps reviewers calibrate. It does not count against the change.
 
 **Do not list AI as an author.** No `Co-Authored-By:` trailer naming an AI
 tool and no "Generated with" line, in any commit or pull request description.
-Pull requests are squash-merged and the squash copies co-author trailers from
-branch commits onto `main`, so remove them from every commit in the branch.
-Most tools add these by default; turn that off in the tool's settings or
-check `git log` before pushing. For Claude Code started at the repository root, the repository's
-`.claude/settings.json` turns its attribution off unless your
-`.claude/settings.local.json`, a `--settings` value or managed settings set
-`attribution` again; started in a subdirectory, or in another tool, check
-`git log` yourself.
+Check every branch commit with `git log` before pushing. Remove AI
+attribution from each commit so it cannot reach the squash commit.
+`.claude/settings.json` sets empty commit and pull request attribution
+and disables the session URL. Check the actual output of your tool.
 
 **Write issues in your own words.** If AI helped you find a bug, verify
 it yourself and explain how to reproduce it. Do not paste the AI's output.
