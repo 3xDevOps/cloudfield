@@ -1612,7 +1612,7 @@ Turn one video into a GIF with the `ffmpeg` Playwright installed and the
 ```sh
 mkdir /tmp/frames
 ~/.cache/ms-playwright/ffmpeg-*/ffmpeg-linux -loglevel error -i /tmp/pictures/*desktop/video.webm -r 5 /tmp/frames/%04d.png
-node -e 'const fs=require("fs"),d="/tmp/frames";require("sharp")(fs.readdirSync(d).sort().map(f=>d+"/"+f),{join:{animated:true}}).gif({delay:200}).toFile("/tmp/pictures/flow.gif")'
+node -e 'const fs=require("fs"),d="/tmp/frames",frames=fs.readdirSync(d).sort().map(f=>d+"/"+f);require("sharp")(frames,{join:{animated:true}}).gif({delay:frames.map(()=>200)}).toFile("/tmp/pictures/flow.gif")'
 ls /tmp/frames | wc -l
 ```
 
