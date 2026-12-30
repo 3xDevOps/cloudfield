@@ -99,9 +99,10 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocker := filepath.Join(store, snapshotPublishedRef+".lock")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+	if err := os.Mkdir(blocker, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	writeTestFile(t, filepath.Join(blocker, "busy"))
 	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("C\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	if err != nil || len(slices.Compact(pinned)) != 2 {
 		t.Fatalf("inflight interval does not pin exactly its two trees: %q, %v", inflight, err)
 	}
-	if err := os.Remove(blocker); err != nil {
+	if err := os.RemoveAll(blocker); err != nil {
 		t.Fatal(err)
 	}
 	c, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publish)

@@ -168,6 +168,82 @@ func TestForgettingAVMCheckoutEndsItsRunningSnapshot(t *testing.T) {
 	}
 }
 
+func TestRetrySnapshotWithStaleLocks(t *testing.T) {
+	const run = "run-retry"
+	e, checkout := gitFilesCheckout(t, "ws-retry", run)
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"config.lock", "HEAD.lock", "packed-refs.lock", snapshotPublishedRef + ".lock", snapshotInflightParentRef + ".lock", "refs/cloudfield/base.lock", "refs/cloudfield/latest.lock"} {
+		writeTestFile(t, filepath.Join(store, name))
+	}
+	publish := func(string, string, []events.DiffLeftOut) error { return nil }
+	tree, err := e.writeWatchSnapshot(t.Context(), run, checkout, "", "", publish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(store, snapshotHistoryRoot+tree+".lock"))
+	if _, err = e.writeWatchSnapshot(t.Context(), run, checkout, "", "", publish); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetryRefusedSnapshotClearsStaleUnpinLocks(t *testing.T) {
+	const run = "run-refused"
+	e, checkout := gitFilesCheckout(t, "ws-refused", run)
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(checkout, "new"))
+	interrupted := errors.New("interrupted")
+	var pinned string
+	_, err = e.writeWatchSnapshot(t.Context(), run, checkout, "", "", func(tree, _ string, _ []events.DiffLeftOut) error {
+		pinned = tree
+		return interrupted
+	})
+	if !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	latest := "refs/cloudfield/latest"
+	history := snapshotHistoryRoot + pinned
+	for _, ref := range []string{latest, history} {
+		writeTestFile(t, filepath.Join(store, ref+".lock"))
+	}
+	_, err = e.recordWatchSnapshot(t.Context(), 0, run, "", "", func() (string, bool, error) {
+		t.Fatal("restaged a pinned interval")
+		return "", false, nil
+	}, func(string, string) error { return ErrSnapshotStorageLimit })
+	if !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatal(err)
+	}
+	if refs := gitOutput(t, store, "for-each-ref", "refs/cloudfield/inflight/", history); refs != "" {
+		t.Fatalf("refused tree still pinned after %v: %s", err, refs)
+	}
+	if gitOutput(t, store, "rev-parse", latest) != gitOutput(t, store, "rev-parse", "refs/cloudfield/base") {
+		t.Fatal("latest did not return to the base")
+	}
+}
+
+func TestRetryInterruptedSHA256Init(t *testing.T) {
+	e := newUnitEngine(t)
+	checkout, err := e.checkoutPath("run-sha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, t.TempDir(), "init", "-q", "--object-format=sha256", checkout)
+	store := checkout + snapshotStoreSuffix
+	gitOutput(t, t.TempDir(), "init", "-q", "--bare", store)
+	writeTestFile(t, filepath.Join(store, "initializing"))
+	if err = e.ensureScratchGitDir(t.Context(), store, checkout); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOutput(t, store, "rev-parse", "--show-object-format"); got != "sha256" {
+		t.Fatalf("got %s", got)
+	}
+}
+
 // A snapshot's record gives up its wait for the snapshot lock when its
 // context ends, so FinishWatch keeps its deadline while a commit holds it.
 func TestARecordGivesUpOnAHeldSnapshotLock(t *testing.T) {

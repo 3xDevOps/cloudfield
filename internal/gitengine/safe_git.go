@@ -57,11 +57,21 @@ func (e *Engine) checkoutObjectFormat(workTree string) (string, error) {
 // checkout's .git directory is deliberately never used as GIT_DIR: it is
 // agent-writable and may contain config, attributes, hooks, or command names.
 func (e *Engine) ensureScratchGitDir(ctx context.Context, dir, workTree string) error {
-	// Git 2.44 and later write config before HEAD, so only both mark a
-	// finished init; a killed init leaves config alone and is run again.
 	scratchGitMu.Lock()
 	defer scratchGitMu.Unlock()
-	ready := true
+	// Git 2.43 can write HEAD and config before recording SHA-256.
+	// Retry an interrupted init without its partial format declaration.
+	marker := filepath.Join(dir, "initializing")
+	_, err := os.Stat(marker)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ready := err != nil
+	if !ready {
+		if err = os.Remove(filepath.Join(dir, "config")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	for _, name := range []string{"config", "HEAD"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); errors.Is(err, os.ErrNotExist) {
 			ready = false
@@ -76,6 +86,15 @@ func (e *Engine) ensureScratchGitDir(ctx context.Context, dir, workTree string) 
 	if err != nil {
 		return err
 	}
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err = clearSnapshotLocks(dir, "config", "HEAD"); err != nil {
+		return err
+	}
+	if err = os.WriteFile(marker, nil, 0o600); err != nil {
+		return err
+	}
 	args := []string{"init", "--bare", "--quiet"}
 	if objectFormat == "sha256" {
 		args = append(args, "--object-format=sha256")
@@ -84,7 +103,7 @@ func (e *Engine) ensureScratchGitDir(ctx context.Context, dir, workTree string) 
 	if _, err := e.git(ctx, "", args...); err != nil {
 		return fmt.Errorf("gitengine: initialize scratch git directory: %w", err)
 	}
-	return nil
+	return os.Remove(marker)
 }
 
 // syncCheckoutExclude copies the checkout's agent-owned info/exclude file

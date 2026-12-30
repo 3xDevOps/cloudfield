@@ -677,6 +677,11 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	if err = os.MkdirAll(store, 0o700); err != nil {
 		return "", err
 	}
+	if err = clearSnapshotLocks(store, "packed-refs", snapshotInflightParentRef, snapshotInflightTreeRef,
+		snapshotInflightFreshRef, snapshotInflightHeadRef, snapshotInflightUpstreamRef,
+		snapshotPublishedRef, snapshotPublishedHeadRef, snapshotUpstreamRef, "refs/cloudfield/previous"); err != nil {
+		return "", err
+	}
 	if err = os.WriteFile(filepath.Join(store, "history-gap"), []byte("1\n"), 0o600); err != nil {
 		return "", err
 	}
@@ -770,6 +775,9 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 				if tree != previous {
 					unpin += "update refs/cloudfield/latest " + previous + "\n"
 				}
+				if lockErr := clearSnapshotLocks(store, "refs/cloudfield/latest", snapshotHistoryRoot+tree); lockErr != nil {
+					return "", errors.Join(publishErr, lockErr)
+				}
 				unpin += "prepare\ncommit\n"
 				if _, unpinErr := e.gitInput(next(), store, e.gitEnv(), []byte(unpin), "update-ref", "--stdin"); unpinErr != nil {
 					return "", errors.Join(publishErr, unpinErr)
@@ -784,6 +792,9 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	transaction := "start\n"
 	if previous != "" && previous != tree {
 		transaction += "update refs/cloudfield/previous " + previous + "\n"
+		if err = clearSnapshotLocks(store, snapshotHistoryRoot+previous, snapshotHistoryRoot+tree); err != nil {
+			return "", err
+		}
 		// Older stores may have retained these endpoints only through the
 		// interval pins. Give both durable refs before releasing the pins.
 		for _, endpoint := range []string{previous, tree} {
