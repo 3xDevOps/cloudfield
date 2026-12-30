@@ -804,10 +804,3 @@ func TestConversationPaths(t *testing.T) {
 		}
 	}
 }
-
-func TestOpenCodeAllowsPostinstall(t *testing.T) {
-	p, _ := Lookup("opencode")
-	if !strings.Contains(p.InstallScript, "--allow-scripts=opencode-ai ") {
-		t.Fatal(p.InstallScript)
-	}
-}

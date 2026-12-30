@@ -17,11 +17,11 @@ import (
 func TestOpenCodeInstallCommandInstallsWhereSessionsLook(t *testing.T) {
 	stubs := t.TempDir()
 	for name, script := range map[string]string{
-		"npm": `[ "$1 $2 $3 $4 $6" = "install -g --ignore-scripts=false --prefix opencode-ai" ] || { echo "npm stand-in: $*" >&2; exit 1; }
-mkdir -p "$5/lib/node_modules/opencode-ai/bin" "$5/bin"
-printf '#!/bin/sh\n' >"$5/lib/node_modules/opencode-ai/bin/opencode.exe"
-chmod 755 "$5/lib/node_modules/opencode-ai/bin/opencode.exe"
-ln -s ../lib/node_modules/opencode-ai/bin/opencode.exe "$5/bin/opencode"
+		"npm": `[ "$1 $2 $3 $4 $5 $7" = "install -g --ignore-scripts=false --allow-scripts=opencode-ai --prefix opencode-ai" ] || { echo "npm stand-in: $*" >&2; exit 1; }
+mkdir -p "$6/lib/node_modules/opencode-ai/bin" "$6/bin"
+printf '#!/bin/sh\n' >"$6/lib/node_modules/opencode-ai/bin/opencode.exe"
+chmod 755 "$6/lib/node_modules/opencode-ai/bin/opencode.exe"
+ln -s ../lib/node_modules/opencode-ai/bin/opencode.exe "$6/bin/opencode"
 `,
 		"curl": `echo 'mkdir -p "$HOME/.opencode/bin" && printf "#!/bin/sh\n" >"$HOME/.opencode/bin/opencode" && chmod 755 "$HOME/.opencode/bin/opencode"'
 `,
