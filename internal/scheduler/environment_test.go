@@ -373,12 +373,12 @@ func TestBuildEnvironmentPlanAppliesHarnessLaunchEnv(t *testing.T) {
 func TestApplyInstallEnvironmentKeepsExplicitPrefixes(t *testing.T) {
 	t.Parallel()
 	env := map[string]string{}
-	applyInstallEnvironment(env, "/home/dev")
+	applyInstallEnvironment(env, "/home/dev", nil)
 	if env["NPM_CONFIG_PREFIX"] != "/home/dev/.local" || env["CARGO_INSTALL_ROOT"] != "/home/dev/.local" {
 		t.Fatalf("defaults = %v, want both under /home/dev/.local", env)
 	}
 	env = map[string]string{"npm_config_prefix": "/opt/npm", "CARGO_INSTALL_ROOT": "/opt/cargo"}
-	applyInstallEnvironment(env, "/home/dev")
+	applyInstallEnvironment(env, "/home/dev", nil)
 	if _, added := env["NPM_CONFIG_PREFIX"]; added || env["npm_config_prefix"] != "/opt/npm" || env["CARGO_INSTALL_ROOT"] != "/opt/cargo" {
 		t.Fatalf("explicit settings = %v, want them unchanged", env)
 	}

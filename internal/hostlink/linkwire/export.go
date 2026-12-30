@@ -23,7 +23,10 @@ import (
 // with a line with Blocks in place of Body. Have digests of 32 bytes follow
 // that line, those of the blocks it keeps of the state disk, in order and
 // all zero for one it lacks, and the worker answers with SendBlocks of the
-// state disk and then, where there is one, of the checkout.
+// state disk and then, where there is one, of the checkout. If both the
+// header and the Blocks line set Batches, the controller sends exportNext
+// between consecutive batches of checkoutBatch checkout blocks. Only the
+// final OK says the export was kept.
 const (
 	ExportMaxAsk    = 512
 	ExportMaxHeader = 4096
@@ -35,6 +38,13 @@ const (
 	ExportMaxState    = 1 << 30
 	ExportMaxCheckout = 128 << 30
 	ExportEnded       = 0x06
+	exportNext        = 0x05
+
+	// A hole takes one byte on the wire but the controller hashes all
+	// 4 MiB. Limit the worker's lead to 1 GiB of logical data so a write
+	// behind a long run of holes need not wait for the whole run.
+	checkoutBatch = 256
+	ExportMaxNext = (ExportMaxCheckout/artifact.BlockSize - 1) / checkoutBatch
 )
 
 // ExportBudgets bounds the waits of one export. Header is how long the
@@ -71,16 +81,18 @@ type ExportHeader struct {
 	CheckoutDigest artifact.Digest         `json:"checkout_digest"`
 	// Blocks is the size of the blocks the worker can send the disks in, 0
 	// where it sends them whole.
-	Blocks int64 `json:"blocks,omitempty"`
+	Blocks  int64 `json:"blocks,omitempty"`
+	Batches bool  `json:"batches,omitempty"`
 }
 
 // ExportLine is one answer of the controller.
 type ExportLine struct {
-	Body   bool   `json:"body,omitempty"`
-	Blocks bool   `json:"blocks,omitempty"`
-	Have   int    `json:"have,omitempty"`
-	OK     bool   `json:"ok,omitempty"`
-	Error  string `json:"error,omitempty"`
+	Body    bool   `json:"body,omitempty"`
+	Blocks  bool   `json:"blocks,omitempty"`
+	Batches bool   `json:"batches,omitempty"`
+	Have    int    `json:"have,omitempty"`
+	OK      bool   `json:"ok,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // WriteExportLine writes line as ReadExportLine reads it.

@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -73,6 +74,7 @@ type linkEnd struct {
 	admitted   map[string]workercheck.Admission
 	incomplete bool
 	export     func(ssh.NewChannel, linkwire.ExportAsk)
+	release    func(ssh.NewChannel)
 }
 
 // set changes what the worker's end answers from now on.
@@ -162,6 +164,15 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 	if l.admission(nc) {
 		return
 	}
+	if string(nc.ExtraData()) == linkwire.ReleaseStream {
+		l.mu.Lock()
+		release := l.release
+		l.mu.Unlock()
+		if release != nil {
+			release(nc)
+			return
+		}
+	}
 	var ask linkwire.ExportAsk
 	if json.Unmarshal(nc.ExtraData(), &ask) == nil && ask.Export == 1 {
 		l.mu.Lock()
@@ -195,7 +206,11 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		if h.Blocks != 0 && i < 2 {
 			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
 		}
-		if _, err = io.CopyN(io.Discard, body, image.Size); err != nil {
+		hash := sha256.New()
+		if _, err = io.CopyN(hash, body, image.Size); err != nil {
+			return
+		}
+		if h.Blocks == 0 && image.Digest != hex.EncodeToString(hash.Sum(nil)) {
 			return
 		}
 	}

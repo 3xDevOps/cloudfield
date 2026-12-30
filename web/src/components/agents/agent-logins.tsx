@@ -22,8 +22,8 @@ import { useClock } from '@/lib/clock'
 import { clockTime, message } from '@/lib/format'
 import { handOverFocus, useReturnFocus } from '@/lib/hooks'
 import { typedLoginName } from '@/lib/login-name'
-import type { AgentLogin, AgentLoginListResult } from '@/lib/types'
-import { currentWindows, loginLimit } from '@/routes/settings/usage'
+import type { AgentLogin, AgentLoginListResult, UsageProvider } from '@/lib/types'
+import { currentWindows, exhaustedPercent, loginLimit } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { codexBusy } from './codex-login'
@@ -37,7 +37,7 @@ export const loginAgent = 'claude'
 
 const loginsGuide = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs/agents.md#several-logins'
 
-export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic'>
+export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginUseAtLimit'>
 
 /** The signed-in member's logins and running sign-in: a read made for another identity never shows. */
 export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean, agent = loginAgent) {
@@ -208,25 +208,33 @@ export function RemoveLogin({ login, client, onChanged, onClose, agent = loginAg
   )
 }
 
-function SwitchRow({ label, loginName, detail, checked, pending = false, onChange }: { label: string; loginName?: string; detail: string; checked: boolean; pending?: boolean; onChange: (on: boolean) => void }) {
+function SwitchRow({ label, loginName, detail, checked, pending = false, onChange, size = 'compact' }: {
+  label: string
+  loginName?: string
+  detail: ReactNode
+  checked: boolean
+  pending?: boolean
+  onChange?: (on: boolean) => void
+  size?: 'compact' | 'default'
+}) {
   const id = useId()
   return (
     <span className={loginName ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2' : 'flex min-h-7 items-center justify-between gap-3 coarse:min-h-11'}>
       <span className={loginName ? 'contents' : 'flex min-w-0 flex-col'}>
-        <label htmlFor={id} className={cn('text-ui-sm text-text', loginName && 'flex min-h-7 items-center coarse:min-h-11')}>{label}</label>
+        <label htmlFor={id} className={cn('text-text', size === 'compact' ? 'text-ui-sm' : 'text-ui font-medium', loginName && 'flex min-h-7 items-center coarse:min-h-11')}>{label}</label>
         <span id={`${id}-detail`} className={cn('text-ui-sm text-muted', loginName && 'col-span-2 row-start-3')}>{detail}</span>
       </span>
       <span className={loginName ? 'contents' : 'flex shrink-0 items-center gap-2'}>
         {pending && <span className={loginName ? 'col-span-2 row-start-2' : undefined}><Pending label="Saving…" /></span>}
         <Switch
-          size="compact"
+          size={size}
           id={id}
           checked={checked}
           aria-label={loginName ? `${label}, ${loginName}` : undefined}
-          aria-disabled={pending || undefined}
+          aria-disabled={pending || !onChange || undefined}
           aria-describedby={`${id}-detail`}
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted"
-          onCheckedChange={(on) => { if (!pending) onChange(on) }}
+          onCheckedChange={(on) => { if (!pending) onChange?.(on) }}
         />
       </span>
     </span>
@@ -271,7 +279,37 @@ export function AddedAutomatic({ login, client, onChanged }: {
   )
 }
 
-function LoginRow({ login, problem, index, count, firstAutomatic, usage, ordering, moving, pending, onMove, onAutomatic, unset, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
+function UsageCredits({ login, provider }: { login: AgentLogin; provider?: UsageProvider }) {
+  // account.usage returns display strings. Keep the reported units and precision, even for zero.
+  const notes = provider?.status === 'ok' ? provider.credit_notes : undefined
+  const amount = (prefix: string) => notes?.find((note) => note.startsWith(prefix))?.slice(prefix.length)
+  const [spent, limit] = amount('Usage credits spent: ')?.split(' of ') ?? []
+  const amounts = [['Spent', spent], ['Spending limit', limit], ['Balance', amount('Usage credits balance: ')]].filter(([, value]) => value)
+  return (
+    <div className="mt-1.5 flex flex-col gap-2 rounded-control bg-soft p-3 text-ui-sm text-text">
+      <h3 className="text-ui font-medium">Usage credits</h3>
+      {amounts.length > 0 && (
+        <>
+          <dl className="grid gap-x-3 gap-y-2 tabular-nums @min-[23rem]:grid-cols-3">
+            {amounts.map(([name, amount]) => (
+              <div key={name} className="flex min-w-0 items-baseline justify-between gap-x-2 @min-[23rem]:block">
+                <dt className="text-muted">{name}</dt>
+                <dd className="text-ui font-medium">{amount}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-muted">Reported by Anthropic{provider?.updated_at && <> at {clockTime(provider.updated_at)}</>}.</p>
+        </>
+      )}
+      <p>
+        {amounts.length > 0 && 'These amounts do not show whether usage credits are on. '}
+        Check Settings → Usage at claude.ai{login.email ? `, signed in as ${login.email}` : ', signed in with this account'}{login.organization_name && ` in ${login.organization_name}`}.
+      </p>
+    </div>
+  )
+}
+
+function LoginRow({ login, problem, index, count, firstAutomatic, usage, ordering, moving, onMove, automaticSwitch, limitSwitch, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
   login: AgentLogin
   /** Why the login cannot sign its agent in, verbatim. */
   problem?: string
@@ -284,11 +322,9 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
   ordering: boolean
   /** That call moved this login. */
   moving: boolean
-  pending: boolean
   onMove: (by: number) => void
-  onAutomatic: (on: boolean) => void
-  /** The only login, with every setting as it starts: the server keeps no row for it and refuses to change one. */
-  unset: boolean
+  automaticSwitch?: ReactNode
+  limitSwitch?: ReactNode
   onRename: () => void
   onRemove: () => void
   /** Opens its sign-in, which for a signed-in default login switches its account; absent where no sign-in can run. */
@@ -298,6 +334,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
   renaming?: ReactNode
 }) {
   const now = Date.now()
+  const cli = useCommandName()
   const windows = currentWindows(usage?.provider, now)
   const limit = loginLimit(usage?.provider, now)
   // A Console login has no usage windows by design; the server says so with `unsupported`.
@@ -318,18 +355,22 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
   return (
     <li aria-label={`Login ${login.name}`} className="flex min-w-0 flex-col gap-1.5 py-3 wrap-anywhere">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="w-4 shrink-0 text-ui-sm text-icon-faint tabular-nums">{index + 1}</span>
+        {count > 1 && <span className="w-4 shrink-0 text-ui-sm text-icon-faint tabular-nums">{index + 1}</span>}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-ui font-medium text-text">{login.name}</span>
           {firstAutomatic && <StateBadge tone="done">Used by default</StateBadge>}
           {login.using_credits_at && <StateBadge tone="working" still>Using usage credits</StateBadge>}
         </div>
-        <Button variant="ghost" size="icon" label={`Move ${login.name} up`} disabled={ordering || index === 0} onClick={() => onMove(-1)}>
-          <ArrowUp />
-        </Button>
-        <Button variant="ghost" size="icon" label={`Move ${login.name} down`} disabled={ordering || index === count - 1} onClick={() => onMove(1)}>
-          <ArrowDown />
-        </Button>
+        {count > 1 && (
+          <>
+            <Button variant="ghost" size="icon" label={`Move ${login.name} up`} disabled={ordering || index === 0} onClick={() => onMove(-1)}>
+              <ArrowUp />
+            </Button>
+            <Button variant="ghost" size="icon" label={`Move ${login.name} down`} disabled={ordering || index === count - 1} onClick={() => onMove(1)}>
+              <ArrowDown />
+            </Button>
+          </>
+        )}
         {added && !editing && (
           <Menu>
             <MenuTrigger asChild>
@@ -342,7 +383,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
           </Menu>
         )}
       </div>
-      <div className="flex min-w-0 flex-col gap-1.5 pl-6">
+      <div className={cn('flex min-w-0 flex-col gap-1.5', count > 1 && 'pl-6')}>
         {renaming}
         {moving && <Pending label="Moving…" />}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
@@ -351,9 +392,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
         </div>
         {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
         {problem && <span className="font-code text-ui-sm text-state-warning">{problem}</span>}
-        {limit && <LimitLine name={login.name} limit={limit} />}
+        {limit && <LimitLine name={count > 1 ? login.name : undefined} limit={limit} paused={!!limitSwitch && login.use_at_limit === false} />}
         {login.using_credits_at && <span className="text-ui-sm text-muted">A session on this login reported using usage credits at {clockTime(login.using_credits_at, now)}.</span>}
-        {usage?.provider?.credit_notes?.map((line) => <span key={line} className="text-ui-sm text-muted">{line}</span>)}
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="mt-1 flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
             {perUseWindows && <span>No usage windows</span>}
@@ -362,9 +402,30 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, orderin
             {windows.length > 0 && <LoginMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
           </div>
         )}
-        {!(unset && login.using_credits_at) && (
+        {login.kind === 'subscription' && (login.use_at_limit !== undefined || !!usage?.provider?.credit_notes?.length) && (
+          <UsageCredits login={login} provider={usage?.provider} />
+        )}
+        {limitSwitch && (
+          <div className="mt-1.5 flex flex-col gap-2 border-t border-seam pt-2 text-ui-sm text-text">
+            {limitSwitch}
+            <p>This does not turn usage credits on or off. Running sessions keep going and may spend credits.</p>
+            {(usage?.provider?.status !== 'ok' || !windows.some((window) => window.id === 'five_hour' || window.id === 'seven_day')) ? (
+              <p className="text-state-warning">Without current usage, Cloudfield cannot tell whether this login is at its limit. New sessions can still start and may spend credits.</p>
+            ) : !login.use_at_limit && (
+              <p>After a server restart or a login refresh, automatic starts can spend credits until Cloudfield reads usage again.</p>
+            )}
+            {!login.use_at_limit && (
+              <>
+                <p>{limit && 'Wait for the reset or turn on the switch. '}To start one session at the limit, choose <strong className="font-medium">{login.name}</strong> in New session → Login or run this command.</p>
+                <code className="rounded-control bg-chrome px-2.5 py-2 font-code select-all">{cli} session "&lt;task&gt;" --agent claude --login {login.name}</code>
+                <p>This session may spend credits. The switch stays off.</p>
+              </>
+            )}
+          </div>
+        )}
+        {automaticSwitch && (
           <div className="mt-1 grid items-start gap-x-6 @min-[19rem]:grid-cols-2 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-1.5">
-            <SwitchRow label="Automatic" loginName={login.name} detail={automaticWords(login)} checked={login.automatic} pending={pending} onChange={onAutomatic} />
+            {automaticSwitch}
           </div>
         )}
         {onSignIn && (
@@ -398,7 +459,7 @@ export function useLoginEdits(logins: AgentLogin[] | null, onChanged: () => Prom
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ headingRef, readError, back, launch, mode, addLogin, logins, usage, edits, firstAutomatic, defaultProblem, client, onChanged, onSignIn, addedRefusedBy }: {
+export function LoginList({ headingRef, readError, back, launch, mode, addLogin, logins, usage, edits, firstAutomatic, keepAutomatic, canSetLimit, defaultProblem, client, onChanged, onSignIn, addedRefusedBy }: {
   headingRef?: Ref<HTMLHeadingElement>
   readError?: ReactNode
   back?: ReactNode
@@ -409,6 +470,9 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   usage: Record<string, Usage>
   edits: ReturnType<typeof useLoginEdits>
   firstAutomatic?: string
+  /** Keep focus on Automatic after restoring it, even though the server now refuses to change it. */
+  keepAutomatic?: boolean
+  canSetLimit?: boolean
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
   client: LoginsClient
@@ -424,10 +488,11 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   const { pending, error, act, unread, setUnread } = edits
   const [renaming, setRenaming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<AgentLogin | null>(null)
+  const reread = () => onChanged().then((landed) => setUnread(!landed))
   const move = (index: number, by: number) => {
     const ids = logins.map((login) => login.id)
     ;[ids[index], ids[index + by]] = [ids[index + by], ids[index]]
-    act('order', logins[index]!.id, client.agentLoginOrder(loginAgent, ids), () => onChanged().then((landed) => setUnread(!landed)))
+    act('order', logins[index]!.id, client.agentLoginOrder(loginAgent, ids), reread)
   }
   // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
@@ -442,6 +507,7 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
           <a href={loginsGuide} target="_blank" rel="noreferrer" className={cn(focusRing, 'inline-flex items-center gap-1 rounded-chip text-accent underline-offset-3 hover:underline')}>How logins work <ArrowUpRight aria-hidden className="size-3.25" /></a>
         </p>
         {readError}
+        {unread && logins.some((login) => login.use_at_limit !== undefined) && <p>Retry reading your logins to confirm your plan limit settings.</p>}
         {error && <Callout tone="failed" role="alert"><span className="font-code">{error}</span></Callout>}
       </div>
       <ol aria-label="Claude Code logins in priority order" className="flex flex-col divide-y divide-seam border-t border-seam">
@@ -456,10 +522,33 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
             usage={usage[login.id]}
             ordering={'order' in pending || unread}
             moving={pending.order === login.id}
-            pending={`automatic:${login.id}` in pending}
             onMove={(by) => move(index, by)}
-            onAutomatic={(on) => act(`automatic:${login.id}`, '', client.agentLoginAutomatic(loginAgent, login.id, on))}
-            unset={unset}
+            automaticSwitch={(!unset || keepAutomatic) && (
+              <SwitchRow
+                label="Automatic"
+                loginName={login.name}
+                detail={unset ? 'Add another login to change Automatic.' : automaticWords(login)}
+                checked={login.automatic}
+                pending={`automatic:${login.id}` in pending}
+                onChange={unset ? undefined : (on) => act(`automatic:${login.id}`, '', client.agentLoginAutomatic(loginAgent, login.id, on))}
+              />
+            )}
+            limitSwitch={canSetLimit && login.kind === 'subscription' && login.use_at_limit !== undefined && (
+              <SwitchRow
+                label="Start new sessions at the plan limit"
+                loginName={login.name}
+                detail={<>
+                  <span className="mb-1 block text-text">{login.use_at_limit
+                    ? 'New sessions can start at the limit and may spend credits.'
+                    : 'Automatic starts pause on this login at the limit.'}</span>
+                  Cloudfield treats {exhaustedPercent}% of the 5-hour or weekly allowance as the limit. Only you can change this switch.
+                </>}
+                size="default"
+                checked={login.use_at_limit}
+                pending={`limit:${login.id}` in pending}
+                onChange={(on) => act(`limit:${login.id}`, '', client.agentLoginUseAtLimit(login.id, on), reread)}
+              />
+            )}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
             onSignIn={onSignIn?.(login)}

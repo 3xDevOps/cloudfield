@@ -83,7 +83,7 @@ func newHeldWorld(t *testing.T, edit func(*State)) *heldWorld {
 func (h *heldWorld) start() {
 	h.t.Helper()
 	cfg := h.s.config(h.store)
-	cfg.InventoryClock = func() time.Time { return t0 }
+	cfg.InventoryClock = func() time.Time { return h.now }
 	w, err := New(cfg)
 	if err != nil {
 		h.t.Fatal(err)

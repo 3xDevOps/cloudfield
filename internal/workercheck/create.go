@@ -391,6 +391,23 @@ func (w *Worker) VM(l *Link, session string) (VMRecord, error) {
 	return w.state.VMs[at], nil
 }
 
+// Retired reports whether the last generation admitted for the session
+// has left the checks. A standing record under any controller counts.
+func (w *Worker) Retired(l *Link, session string, generation int64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.live(l) != nil || generation <= 0 {
+		return false
+	}
+	team := l.Team.String()
+	for _, v := range w.state.VMs {
+		if v.Team == team && v.Session == session {
+			return false
+		}
+	}
+	return w.state.Generations[team+"/"+session] == generation
+}
+
 // Destroy forgets the record of session once the caller has removed its
 // VM of that generation. A removal that finishes after a later generation
 // took the session's place leaves the later record alone.

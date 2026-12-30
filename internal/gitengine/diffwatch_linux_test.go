@@ -3,6 +3,7 @@ package gitengine
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,7 +14,46 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
+
+func TestVMWatchRecoversAfterIgnoredFoldersFillTheWatchBudget(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	putFile(t, filepath.Join(checkout, ".gitignore"), "deps/\n")
+	for i := range 16 {
+		putFile(t, filepath.Join(checkout, "deps", fmt.Sprint(i), "library"), "ignored\n")
+	}
+	// Enough for the visible tree, not for deps, which sorts before dir.
+	addDirectoryWatch = func(watcher *fsnotify.Watcher, path string) error {
+		if len(watcher.WatchList()) >= 8 {
+			return syscall.ENOSPC
+		}
+		return watcher.Add(path)
+	}
+	defer func() { addDirectoryWatch = (*fsnotify.Watcher).Add }()
+	relay := &snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}
+	e.cfg.Relay = relay
+	e.cfg.QuietPeriod, e.cfg.MinInterval, e.cfg.MaxInterval = 50*time.Millisecond, 100*time.Millisecond, time.Hour
+	if err := e.WatchCheckout(t.Context(), readerWS, readerRun); err != nil {
+		t.Fatal(err)
+	}
+	defer e.stopDiffWatch(readerRun, false)
+	await := func(text string) {
+		t.Helper()
+		select {
+		case p := <-relay.diffs:
+			if got := runCheckoutGit(t, checkout+snapshotStoreSuffix, "show", p.Tree+":dir/inner.txt"); got != text {
+				t.Fatalf("snapshot held %q, want %q", got, text)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no snapshot of %q before the next poll", text)
+		}
+	}
+	await("inner")
+	putFile(t, filepath.Join(checkout, "dir", "inner.txt"), "visible edit\n")
+	await("visible edit")
+}
 
 func TestDiffWatchRemoveDuringInotifyError(t *testing.T) {
 	e, checkout := gitFilesCheckout(t, "ws1", "run1")

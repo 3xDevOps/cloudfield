@@ -36,6 +36,7 @@ import { ThisComputerSections } from '@/routes/settings/this-computer'
 import { UsageSection } from '@/routes/settings/usage'
 import { WatchesSection } from '@/routes/settings/watches'
 import { useStore } from '@/store'
+import { useAllowForNowPolicy } from '@/store/allow-for-now'
 import { useAssistantMemory, useAssistantRules, useAwakeSettings, useCapability, useIsAdmin, useIsSuperAdmin, useMachineManagement } from '@/store/hooks'
 
 const connectionEntries = entries.filter((e) => e.id === 'assistant-connections' || e.id === 'saved-connection-signins')
@@ -151,7 +152,8 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const connections = access.mode
   const awakeSettings = useAwakeSettings()
   const machineManagement = useMachineManagement()
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers, awakeSettings, machineManagement }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers, awakeSettings, machineManagement])
+  const timerPolicy = useAllowForNowPolicy()
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers, awakeSettings, machineManagement, timerPolicy }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers, awakeSettings, machineManagement, timerPolicy])
   const visible = visibleCategories(shown)
   const linked = target ? categoryOf(target, shown) : undefined
   const current = linked ?? (phone ? undefined : visible[0])

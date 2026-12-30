@@ -17,8 +17,9 @@ Use a signed-in device. Even admins manage only their own entries here.
 
 ## Settings → Memory
 
-1. Open **Context → New entry**. Choose a name of up to 48 lowercase
-   letters, digits or hyphens. Enter Markdown and choose **Save**.
+1. Open **Context → New entry**. Use up to 48 characters.
+   Separate groups of lowercase letters or digits with single hyphens.
+   Enter Markdown and choose **Save**.
    Check the path `context/<name>.md` and author.
 2. Check **Who can read it** before changing access. Choices save immediately.
    Look for the selected audience beside the entry.

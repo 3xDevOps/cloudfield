@@ -72,6 +72,9 @@ func (e *engine) migrate(key string) (*record, error) {
 		}
 		return nil, err
 	}
+	if rec.Growth != nil {
+		return nil, refuse("it claims a memory increase no earlier release could have requested")
+	}
 	dropCache := false
 	if launched {
 		if what := e.beyondLaunch(key, rec, l); what != "" {

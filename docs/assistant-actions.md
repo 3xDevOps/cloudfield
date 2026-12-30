@@ -258,9 +258,11 @@ receives shell name, size and process state only.
 
 Before opening the Assistant, finish driving the browser. Opening or using
 the Assistant releases your browser control. For a shell, choose **Release**
-yourself. Nobody else's control transfers automatically. Switch from
-[Desktop preview](local-gateway.md#forwarding-a-port) to **Server browser**
-before requesting a browser card. Sharing a preview stops pending steps.
+yourself. Nobody else's control transfers automatically. Opening **Browser**
+on your own session in the desktop app can share a
+[desktop preview](local-gateway.md#forwarding-a-port) automatically.
+Sharing a preview blocks browser cards and stops pending steps.
+In **Browser actions**, choose **Server browser** or close the tab, then retry.
 
 | `cloudfield_session_drive` action | Check before approval |
 | --- | --- |

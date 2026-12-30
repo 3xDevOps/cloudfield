@@ -236,6 +236,8 @@ type gitService struct {
 	// slots is where the helpers' records and trees are; its records are
 	// empty in a guest booted without helpers.
 	slots slotPaths
+	// A reconnect can retry Setup before the previous call returns.
+	settingUp sync.Mutex
 	// cutting serializes Cut and Park.
 	cutting sync.Mutex
 	// disks is where each checkout's disk is mounted, which holds its
@@ -308,11 +310,13 @@ func (s *gitService) Setup(ctx context.Context, req *guestpb.SetupRequest) (*gue
 }
 
 func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) ([]*guestpb.CheckoutReset, error) {
+	s.settingUp.Lock()
+	defer s.settingUp.Unlock()
 	var resets []*guestpb.CheckoutReset
 	for _, c := range checkouts {
 		id := guest.Checkout{
 			Key: c.GetKey(), Workspace: c.GetWorkspace(), Branch: c.GetBranch(), Base: c.GetBase(),
-			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(), Head: c.GetHead(),
+			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(), Head: c.GetHead(), Advance: c.GetAdvance(),
 		}
 		if !guest.ValidCheckoutKey(id.Key) {
 			return nil, fmt.Errorf("checkout key %q is invalid", id.Key)
@@ -438,6 +442,41 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 		out, gitErr := ownerGitOutput(ctx, dir, nil, args...)
 		return strings.TrimSpace(out), gitErr
 	}
+	if id.Advance {
+		// Only Setup writes this new checkout. A previous service may
+		// have died holding a lock before it could move HEAD.
+		root, openErr := os.OpenRoot(dir)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { _ = root.Close() }()
+		for _, name := range []string{
+			"index", "HEAD", "config", "packed-refs",
+			"refs/heads/" + id.Branch, "refs/heads/" + id.BaseBranch, "refs/remotes/origin/" + id.BaseBranch,
+		} {
+			if err = root.Remove(".git/" + name + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove stale %s lock: %w", name, err)
+			}
+		}
+		// Attribute changes always use a new prepared disk.
+		if _, err = git("read-tree", "--reset", "-u", id.Base); err != nil {
+			return err
+		}
+		if _, err = git("update-ref", "refs/remotes/origin/"+id.BaseBranch, id.Base); err != nil {
+			return err
+		}
+		// A clone also has a local branch when this was its default.
+		ref := "refs/heads/" + id.BaseBranch
+		name, refErr := git("for-each-ref", "--format=%(refname)", ref)
+		if refErr != nil {
+			return refErr
+		}
+		if name == ref {
+			if _, err = git("update-ref", ref, id.Base); err != nil {
+				return err
+			}
+		}
+	}
 	if err = gitengine.SetCheckoutOrigin(git, id.Origin, id.BaseBranch, id.Base); err != nil {
 		return err
 	}
@@ -455,6 +494,19 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	}
 	// The branch comes last: until it, the next boot sets the checkout up
 	// again.
+	if id.Advance {
+		// A branch rename can leave HEAD dangling across a stop. Publish
+		// the destination first so a retry still has a valid HEAD.
+		ref := "refs/heads/" + id.Branch
+		if _, err = git("update-ref", ref, id.Base); err != nil {
+			return err
+		}
+		if _, err = git("symbolic-ref", "HEAD", ref); err != nil {
+			return err
+		}
+		_, err = git("branch", "-D", gitengine.PreparedBranch)
+		return err
+	}
 	if id.Head == "" {
 		_, err = git("branch", "-m", gitengine.PreparedBranch, id.Branch)
 		return err

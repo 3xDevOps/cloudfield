@@ -133,7 +133,7 @@ func (e *Engine) RestoreVMCheckoutDisk(ctx context.Context, key domain.RunID, ra
 	// if the server stops just after the overlay becomes visible.
 	reset := resetAfter != "" && meta.ResetAfter != resetAfter
 	if meta.Head != "" || reset {
-		meta.Head = ""
+		meta.Head, meta.Cut, meta.Advance = "", "", false
 		if reset {
 			if err = e.planVMReset(ctx, key, &meta, meta.Origin, resetAfter, agent); err != nil {
 				return err

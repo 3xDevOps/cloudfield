@@ -125,6 +125,9 @@ func (s *Scheduler) updateHarness(run *domain.Run, plan *EnvironmentPlan, profil
 		}
 	}
 	env := maps.Clone(plan.Env)
+	if profile.Name == "claude" && run.AccountLogin.Added() {
+		env[claudeAPIKey] = ""
+	}
 	// The updater pins nothing, so a CLI saving its config at a shared
 	// session's account config path would replace that mountpoint and
 	// detach the session's copy.

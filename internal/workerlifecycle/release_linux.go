@@ -82,7 +82,9 @@ func (l *Lifecycle) release(ctx context.Context, run domain.RunID, work Work) (w
 		if kept, err = l.releasing(run, p); err != nil {
 			return none, err
 		}
-		confirmation, resumed, err = l.points.Resume(ctx, kept, workerpoint.Stored{ID: work.ID, Wake: work.Wake, Kept: l.cfg.Kept, Send: send})
+		confirmation, resumed, err = l.points.Resume(ctx, kept, workerpoint.Stored{
+			ID: work.ID, Wake: work.Wake, DB: l.cfg.DB, Objects: l.cfg.Objects, Kept: l.cfg.Kept, Send: send,
+		})
 		if err != nil {
 			return none, err
 		}

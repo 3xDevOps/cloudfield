@@ -92,6 +92,9 @@ type Config struct {
 	// file the helper makes on the data disk. 0 leaves either out.
 	MemoryLimit uint64
 	Swap        uint64
+	// MemoryCeiling bounds increases the host may request at this boot.
+	// Zero disables them.
+	MemoryCeiling uint64
 	// Helpers lets the guest run its session's helpers beside it.
 	Helpers bool
 	// Bare marks a bare VM: its helper keeps the record of every process
@@ -210,6 +213,9 @@ func (c Config) KernelArgs(base string) (string, error) {
 	}
 	if c.MemoryLimit > 0 || c.Swap > 0 {
 		args = append(args, "cloudfield.memory="+strconv.FormatUint(c.MemoryLimit, 10)+","+strconv.FormatUint(c.Swap, 10))
+	}
+	if c.MemoryCeiling > 0 {
+		args = append(args, "cloudfield.memory_ceiling="+strconv.FormatUint(c.MemoryCeiling, 10))
 	}
 	if c.Helpers {
 		args = append(args, "cloudfield.helpers=1")
@@ -367,6 +373,15 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		c.MemoryLimit, c.Swap = limit, swap
+	case "cloudfield.memory_ceiling":
+		ceiling, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return err
+		}
+		if ceiling == 0 || c.MemoryCeiling != 0 {
+			return errors.New("want one positive memory ceiling")
+		}
+		c.MemoryCeiling = ceiling
 	case "cloudfield.helpers":
 		if len(fields) != 1 || fields[0] != "1" {
 			return errors.New("want 1")
@@ -393,6 +408,9 @@ func (c *Config) network() *Network {
 // Validate reports every problem that would make the helper refuse c.
 func (c Config) Validate() error {
 	var errs []error
+	if c.MemoryCeiling > 0 && (c.Bare || c.MemoryLimit == 0 || c.MemoryCeiling <= c.MemoryLimit || c.MemoryLimit%(1<<20) != 0 || c.MemoryCeiling%(1<<20) != 0) {
+		errs = append(errs, errors.New("memory growth needs a session limit and a higher ceiling, both in whole MiB"))
+	}
 	if c.Hostname != "" && !validHostname(c.Hostname) {
 		errs = append(errs, fmt.Errorf("hostname %q is not a valid host name", c.Hostname))
 	}

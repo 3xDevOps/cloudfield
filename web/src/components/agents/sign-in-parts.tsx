@@ -241,19 +241,31 @@ export function signInCommand(agent: Pick<AgentInfo, 'login_command' | 'console_
 
 const optionName = (text: string) => <span className="font-medium text-text">{text}</span>
 
-/** Which login a Console sign-in signs in: one it adds, an added one it signs in again, or the default login. */
-export type ConsoleUse = 'add' | 'again' | 'default'
+/** Which login a Console sign-in signs in: one it adds, an added one it signs in again (`again-key` when it holds an API key), or the default login. */
+export type ConsoleUse = 'add' | 'again' | 'again-key' | 'default'
 
 /** What Claude Code may ask after the Console sign-in starts, and what a saved API key leads to for `use`. */
 export function ConsoleDetail({ id, use }: { id: string; use: ConsoleUse }) {
+  if (use === 'add') {
+    return (
+      <p id={id} className="text-ui-sm text-muted">
+        If Claude Code asks how to sign in, either choice works. {optionName('Sign in with your Console account')} creates no API key. {optionName('Create an API key')} creates one, which Cloudfield keeps with this login.
+      </p>
+    )
+  }
+  if (use === 'again-key') {
+    return (
+      <p id={id} className="text-ui-sm text-muted">
+        If Claude Code asks how to sign in, choose {optionName('Create an API key')}. The new key replaces the one this login holds. The old key keeps working until you delete it in the Anthropic Console.
+      </p>
+    )
+  }
   return (
     <p id={id} className="text-ui-sm text-muted">
       If Claude Code asks how to sign in, choose {optionName('Sign in with your Console account')}, which creates no API key.{' '}
-      {use === 'add'
-        ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, adds nothing: Cloudfield does not keep an added login holding an API key.</>
-        : use === 'again'
-          ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, replaces nothing: this login stays as it was.</>
-          : <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, keeps that key as your default login, in Claude Code&apos;s configuration in your home. Either way the API bills each request.</>}
+      {use === 'again'
+        ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, replaces nothing: this login stays as it was.</>
+        : <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, keeps that key as your default login, in Claude Code&apos;s configuration in your home. Either way the API bills each request.</>}
     </p>
   )
 }

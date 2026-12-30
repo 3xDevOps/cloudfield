@@ -23,18 +23,15 @@ You need `curl` and either `sha256sum` or `shasum`. For signature checks,
 put OpenSSL 3 or newer on `PATH`. Otherwise, including with LibreSSL, the
 script warns and checks only hashes and sizes.
 
-1. Run this as yourself. `--client` skips the role question and installs
+1. Run this as yourself. The installer skips the role question and installs
    or replaces the CLI in `~/.local/bin`.
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client
+   curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
    ```
 
-2. If you see `is not on your PATH`, run the printed command and open a
-   new terminal. The installer leaves your profile alone.
-3. Check `command -v cloudfield` and `cloudfield version` against the
-   installed path and tag.
-4. If Cloudfield didn't start, open it from your applications.
+2. Open Cloudfield from your applications if needed. Sign in with GitHub.
+3. For terminal commands, add `~/.local/bin` to your `PATH`.
 
 To connect from the terminal, run `cloudfield login` and sign in with
 GitHub. To claim your server, run `cloudfield link --claim <code>` with
@@ -318,12 +315,12 @@ While open, the app notifies you about sessions that need you and messages
 that mention you. It opens `cloudfield://run/<id>` and
 [edge join and claim links](edge.md#the-dashboard).
 
-Windows downloads the release ZIP and checks its size and SHA-256 against
-the signed manifest. For a local ZIP, compare `Get-FileHash -Algorithm SHA256
+Cloudfield downloads the release ZIP and checks its size and SHA-256 against
+the signed manifest. On Windows, for a local ZIP, compare `Get-FileHash -Algorithm SHA256
 <path>` with `checksums.txt` first. Only if they match, run
 `cloudfield gui build --zip <path>`. This option checks only the ZIP layout.
 
-Linux and macOS build from source, as does Windows with `--source` or when
+Cloudfield builds from source for development builds, with `--source` or when
 the manifest lists no ZIP. The first build downloads Electron. It uses
 Node.js 22 or newer with npm on `PATH`, or caches a pinned Node.js 22.
 Use `--build-dir <dir>` to change the build directory and `--json` for one

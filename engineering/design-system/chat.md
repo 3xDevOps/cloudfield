@@ -26,16 +26,19 @@ drawer rather than a frame. Without a tray the shell draws nothing of its own.
    check on the pick, and effort as a segmented control. The row is one line at every width: its words fold to their
    icons (Narrow, below) and nothing wraps.
 4. Shelf: a `bg-soft` tab with a 1px `--seam` ring and 14px top corners, on the box's top edge, 32px tall (50px on a
-   touch screen), drawn only while it holds something. It starts 20px in from the box's leading edge, clear of the
-   box's corner, and runs to the trailing edge; it reaches the leading edge once its items need the room. It tucks
-   14px behind the box, so the box's corners sit on its fill. From its leading end: To-dos `n of m` with the current
-   one in `text-text`, the subagents, and the changed files with `+a -d`; at its trailing end Interrupt, while a turn
-   runs. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`, the count in
-   `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list upward, inside the
-   shelf above its items, one at a time, at most 192px tall (30dvh in the phone layout) before it scrolls; no item
-   moves when a list opens. A changes note (the diff is not current, or could not be read) is a failed callout above
-   the composer, with Review or Retry, never a line in the shelf. The shelf shows over Chat's box only, also over the
-   gate.
+   touch screen), drawn only while it holds something. It starts 20px in from the box's leading edge, clear of the box's
+   corner, and runs to the trailing edge; it reaches the leading edge once its items need the room. It tucks 14px behind
+   the box, so the box's corners sit on its fill. From its leading end: To-dos `n of m` with the current one in
+   `text-text`, the subagents, and the changed files with `+a -d`; at its trailing end what the session's sandbox or
+   turn can do now: Interrupt while a turn runs, or while the session sleeps a moon, "Asleep since 3:38 PM, processes
+   stopped" and Resume (Waking… once pressed). Sleep is a quiet fact with one action, so it never takes a row of its own
+   above the composer; only a wake that failed does. Narrow, it drops "processes stopped", then the time, then the word
+   Asleep; Resume keeps its word. The to-do in hand and the subagents' summary give way to it at every width. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm`
+   `text-muted`, the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its
+   list upward, inside the shelf above its items, one at a time, at most 192px tall (30dvh in the phone layout) before
+   it scrolls; no item moves when a list opens. A changes note (the diff is not current, or could not be read) is a
+   failed callout above the composer, with Review or Retry, never a line in the shelf. The shelf shows over Chat's box
+   only, also over the gate.
 5. Tray: a 36px strip in the shell under the box: the session's branch, its live checkout, in code font as an item that
    opens Details on **Branch and pull requests**, with Copy (never under 96px, at most half the strip; shortened, it
    keeps its end; a detached checkout reads Detached HEAD, without Copy), the sandbox's meters in the room that leaves,
@@ -293,9 +296,15 @@ A moment card docks above the composer when a turn ends in a way that wants a ch
 
 ### The dock
 
-The dock is the area between the log and the composer. It holds the composer plus at most one card or strip, the most
-urgent; the rest wait behind one row with a count.
+The dock is the area between the log and the composer. It holds the composer and, on one surface over it, a row for
+each notice.
 
+- Notices: one `bg-soft` surface with 14px top corners and a 1px `--seam` ring, as wide as the box, a row per notice
+  split by `--seam` hairlines, the last hairline being the shelf's top edge. The pressing notice is first and the
+  finished session's decision last, next to the box. None hides behind a count: a count once hid Close as merged
+  behind a line that only said the session slept. Marks, titles and the shelf's icons share one left edge; actions
+  share the trailing one. Past 45dvh the rows scroll, from the first; a row whose detail
+  opens is brought into view.
 - One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the sliding Working mark and
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)). The header and
   Details say Working without the step ([status-identity.md](status-identity.md#session-states)). Interrupt is in
@@ -312,8 +321,10 @@ Measure the entire footer for the last row’s clearance and the floating
 Jump to latest control. Fade the log itself above the shelf. Leave the
 space beside the composer transparent and selectable.
 
-Show the first applicable notice in this order. Sign-in or agent failure
-comes first, followed by stall recovery, sandbox or conversation state,
-changes, then the finish decision. The count reveals the remaining rows
-above it. Keep the full error in the disclosure and fold actions from right to left, the primary action last. Use a menu
-before cutting the title. Reserve footer clearance for the overview and keyboard focus.
+Show every applicable notice, a row each, in this order from the top.
+Sign-in or agent failure comes first, followed by stall recovery,
+sandbox or conversation state, changes, then the finish decision. Keep
+the full error in the disclosure and fold actions from right to left,
+the primary action last. A finish decision folds to one word (Close,
+Complete) before its icon. Use a menu before cutting the title. Reserve
+footer clearance for the overview and keyboard focus.
