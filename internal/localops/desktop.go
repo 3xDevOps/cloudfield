@@ -217,9 +217,7 @@ func BuildDesktop(ctx context.Context, src fs.FS, buildDir, cliVersion, cliPath 
 		cmd.Stderr = stderr
 		// A local build never has a certificate to find; electron-builder.yml
 		// signs ad hoc instead. Skipping discovery keeps macOS builds quiet.
-		// npm's electron postinstall would download the runtime zip once
-		// more than electron-builder does for itself, so skip it.
-		cmd.Env = append(cmd.Environ(), "CSC_IDENTITY_AUTO_DISCOVERY=false", "ELECTRON_SKIP_BINARY_DOWNLOAD=1")
+		cmd.Env = append(cmd.Environ(), "CSC_IDENTITY_AUTO_DISCOVERY=false")
 		// npm lifecycle scripts and electron-builder's children must find
 		// the private Node without changing the caller's environment.
 		if tools.pathDir != "" {
@@ -707,21 +705,23 @@ func writableDir(dir string) bool {
 	return true
 }
 
-// Electron 33 chooses its display backend before loading main.js. Let it
-// render at native scale instead of having the compositor upscale XWayland.
-// Check at launch, not install: the session can change, and a forwarded X11
-// display may have no local Wayland socket. Explicit Ozone settings win.
 const linuxLauncher = `#!/bin/sh
-if [ "$XDG_SESSION_TYPE" = wayland ] && [ -z "$ELECTRON_OZONE_PLATFORM_HINT" ]; then
+platform=$ELECTRON_OZONE_PLATFORM_HINT
+if [ "$XDG_SESSION_TYPE" = wayland ] && [ "${platform:-auto}" = auto ]; then
     socket=${WAYLAND_DISPLAY:-wayland-0}
     case "$socket" in
         /*) ;;
         *) socket=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/$socket} ;;
     esac
     if [ -S "$socket" ]; then
-        set -- --ozone-platform-hint=auto "$@"
+        platform=wayland
+    else
+        platform=x11
     fi
 fi
+case "$platform" in
+    wayland|x11) set -- "--ozone-platform=$platform" "$@" ;;
+esac
 exec "${0%.sh}" "$@"
 `
 

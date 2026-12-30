@@ -2,6 +2,9 @@ name: Install the desktop app
 on:
   pull_request:
     paths:
+      - desktop/**
+      - scripts/desktop-smoke.py
+      - scripts/package-desktop.sh
       - scripts/install-app.sh
       - .github/workflows/install-app.yml
 permissions:
@@ -52,3 +55,17 @@ jobs:
           sh "$RUNNER_TEMP/install"
           if CLOUDFIELD_VERSION=v0.0.0-missing sh "$RUNNER_TEMP/install"; then exit 1; fi
           "$HOME/.local/bin/cloudfield" version
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Package and open the desktop app
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_FOR_PULL_REQUEST: 'true'
+          ASSET: desktop.zip
+        run: |
+          export VERSION="v$(node -p 'require("./package.json").version')"
+          bash ../scripts/package-desktop.sh

@@ -100,15 +100,14 @@ printf '%s\n' "$@"
 	defer func() { _ = listener.Close() }()
 	const link = "cloudfield://open?run=one&label=two%20words"
 	for _, tc := range []struct {
-		name, session, display, override string
-		auto                             bool
+		name, session, display, override, platform string
 	}{
-		{"native", "wayland", "wayland-0", "", true},
-		{"default socket", "wayland", "", "", true},
-		{"absolute socket", "wayland", socket, "", true},
-		{"missing socket", "wayland", "wayland-1", "", false},
-		{"X11 session", "x11", "wayland-0", "", false},
-		{"user prefers X11", "wayland", "wayland-0", "x11", false},
+		{"native", "wayland", "wayland-0", "", "wayland"},
+		{"default socket", "wayland", "", "", "wayland"},
+		{"absolute socket", "wayland", socket, "", "wayland"},
+		{"missing socket", "wayland", "wayland-1", "", "x11"},
+		{"X11 session", "x11", "wayland-0", "", ""},
+		{"user prefers X11", "wayland", "wayland-0", "x11", "x11"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(DesktopAppExe("linux", app.App)+".sh", "--no-sandbox", link)
@@ -120,8 +119,8 @@ printf '%s\n' "$@"
 			}
 			got, err := cmd.CombinedOutput()
 			want := "--no-sandbox\n" + link + "\n"
-			if tc.auto {
-				want = "--ozone-platform-hint=auto\n" + want
+			if tc.platform != "" {
+				want = "--ozone-platform=" + tc.platform + "\n" + want
 			}
 			if err != nil || string(got) != want {
 				t.Fatalf("launched with %q, %v; want %q", got, err, want)
