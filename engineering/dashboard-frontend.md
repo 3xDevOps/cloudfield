@@ -5729,15 +5729,39 @@ scroll back, as in a group chat:
 ### Dictation
 
 `components/dictation/` turns speech into text in a message box. Its
-`DictationButton` takes `{ textarea, onInsert, hints? }`: the box, a callback
-that stores the new text, and optional hints. It is mounted left of **Send** in
-the session composer and the assistant composer, and in a row under the New
-session **Task** box (`run-fields.tsx`). It renders nothing unless
-`server.info` lists the `dictation` feature, which the server sets only once
-dictation is installed. When `server.info` also lists `dictation.live` and the
-gateway forwards `dictation.stream`, the words appear in the box while the
-person speaks ([live text](#live-text)); otherwise the whole recording is
-transcribed after it stops.
+`DictationButton` takes a `textarea` ref, an `onInsert` callback that stores
+the new text, and optional local spelling hints. It sits left of **Send** in
+the session composer and the assistant composer. Both **Task** fields also
+use it, in New session (`launch-box.tsx`) and onboarding (`run-fields.tsx`).
+It appears when at least one provider is available. The button checks both
+the features in `server.info` and the methods the gateway forwards.
+
+- Local dictation requires `dictation` and `dictation.transcribe`. When the
+  server also advertises `dictation.deepgram.versioned` or the older
+  `dictation.deepgram`, it must list `dictation.local` for the local option
+  to appear. Local [live text](#live-text) also needs `dictation.live` and
+  `dictation.stream`.
+- Hosted dictation requires a current member, `dictation.deepgram.versioned`
+  and either `dictation.stream` or `dictation.transcribe`. The numeric
+  `dictation_terms_version` in `server.info` must match the disclosure
+  shipped with the dashboard (currently 2). The button prefers streaming
+  when the gateway supports it. It sends the accepted `terms_version` on
+  each hosted clip, stream opening, chunk, final and cancellation. Local
+  requests omit this field.
+
+`choice.ts` stores a preference per member and server in this browser.
+With no saved choice, the button uses local dictation when available.
+Hosted dictation requires an explicit choice. The dashboard compares the
+saved disclosure version with `hostedTerms` and asks again on a mismatch.
+**Reset now** clears the preference immediately. **Cancel** leaves it
+cleared. Saving a preference from **Dictation options** leaves the mic off.
+On a hosted-only server, **Close** leaves the choice cleared after a reset.
+
+Both task fields use `useTaskPreview` with `taskValue` and `onPreview`.
+They display the full live transcript and save only confirmed words in
+the original selection. Until the first confirmation the draft stays
+unchanged. Closing or reloading keeps the confirmed text. Explicitly
+canceling the recording restores the original selection and task.
 
 The button and the composer around it share state through `state.ts`, keyed by
 the box's ref: `useDictationState(textarea)` returns `active` (starting,
@@ -5772,23 +5796,24 @@ finishing or transcribing drops the audio or the request in flight; an Escape an
 else goes to its own owner. Recording stops by
 itself at 2:00.
 
-The browser asks for the microphone on the first press, never on load.
+The browser requests microphone access when a recording starts.
 `capture.ts` opens it with `getUserMedia` at the hardware rate (a 16 kHz
 `AudioContext` records silence on some macOS devices), downmixes each render
 quantum to mono in an `AudioWorklet` loaded from a blob URL, and reads the
 meter from an `AnalyserNode` at 15 Hz. The track stops as soon as recording
 ends. `wav.ts` averages down to 16 kHz, clips at 120 s and encodes PCM16 mono
-WAV; `api.dictationTranscribe` posts it base64 to `dictation.transcribe` with
-the hints. Without `hints`, `dictationHints` sends up to 200 names of at most
-80 bytes: every workspace, the open workspace's repo and run repos, and its
-sessions' titles, newest first. Transcription times out after 240 s, the local gateway's bound.
+WAV. For a finished clip, `api.dictationTranscribe` posts the base64 audio
+to `dictation.transcribe`. A hosted clip carries the provider and a fresh
+recording ID. Only local requests include spelling hints. If the caller
+omits them, `dictationHints` collects up to 200 names of at most 80 bytes
+from workspaces, repositories and session titles. The request times out
+after 240 seconds.
 
-`insertTranscript` puts the text where the caret or selection was when
-recording started; if the text changed meanwhile, at the caret the member left
-in the box, or at the end, adding a space on either side only where a word would
-otherwise touch it, then focuses the box with the caret after the text. It
-never sends: the mic has `type="button"`, so a press inside the New session
-form does not launch. Errors show verbatim, with paths and the install command
+`insertTranscript` replaces the original selection and adds spaces where
+words would otherwise touch. If the draft changed, a local clip uses the
+current caret or the end of the text. A hosted clip requires the original
+box, text and selection. The mic has `type="button"`, so a press inside the
+New session form does not launch. Errors show verbatim, with paths and the install command
 in code: the server's message (not installed, busy, too long) or the
 browser's, as `Microphone: <DOMException name>: <message>`. A
 `NotAllowedError` adds, on its own muted line, how to allow the microphone
@@ -5800,9 +5825,10 @@ pills are 44px tall.
 
 #### Live text
 
-`live.ts` streams the recording to `dictation.stream`. When recording starts
-it sends `seq` 0 with the hints and does not wait for the answer, so the
-server loads its model while the person speaks. About once a second it takes
+`live.ts` opens `dictation.stream` with a fresh recording ID and `seq` 0.
+The opening carries spelling hints for local dictation or the provider for
+hosted dictation. Capture continues while the opening request is in flight.
+About once a second the client takes
 the samples `capture.ts` recorded since the last take, resamples them with
 `wav.ts`'s `resampler` (the pieces, joined, are sample for sample the whole
 recording's), and sends them as raw PCM16 at 16 kHz with no WAV header.
@@ -5821,22 +5847,22 @@ font, line height, spacing and wrapping, plus room for a classic scrollbar,
 and follows its scroll position and size through a scroll listener and a
 `ResizeObserver`. Its text is transparent; the live range wears the first
 background painted behind the box at 40%. It takes no pointer events and is
-`aria-hidden`. While live words show, the box cancels `beforeinput`, so
-typing, pasting, cutting and dropping do nothing while the caret still moves;
-it is not made read-only, which means "sending" to the composers and drops a
-phone's keyboard. When something else writes the box meanwhile, such as an
-inserted template, its text stays. The button compares the box with what it
-last wrote there: live words the write left alone come out, what they
-replaced goes back and dictation carries on at that place; live words the
-write changed stay as its text and dictation carries on at the end.
+`aria-hidden`. While live words show, the box cancels ordinary `beforeinput`
+events and leaves the caret movable. Input method composition can still
+edit the box. If a template or another edit changes the draft, the button
+compares the current text with the last live range before replacing it.
+Hosted dictation stops when it can no longer identify that range.
 
-Stop sends what is left with `final` and shows "Finishing…"; the committed
-text replaces the live words as plain text and the caret lands after it. An
-empty result puts the box back and shows "No speech was recognized.". Escape
-or leaving the composer puts the box back and sends `cancel` without waiting.
-When any `dictation.stream` request fails, the live words leave the box,
-recording goes on, and stop transcribes the whole recording with
-`dictation.transcribe`; only a failure of that shows.
+Stop sends the remaining samples with `final` and shows "Finishing…".
+The confirmed text replaces the live words. Escape cancels the recording.
+On an interruption the composer keeps confirmed words where it can still
+identify the live range. A cancellation request waits for the outstanding
+stream request to settle and checks that the member is still the same.
+
+Local capture keeps a copy of the audio. If its stream fails, recording
+continues and Stop transcribes the whole clip with `dictation.transcribe`.
+Hosted capture sends each chunk once. On failure it stops, shows a notice
+and leaves the provider unchanged.
 
 ### Trace view
 

@@ -525,10 +525,11 @@ func MemberFromDomain(m *domain.Member) Member {
 
 // ServerInfoResult is the result of server.info; Member is the caller.
 type ServerInfoResult struct {
-	ServerVersion   string `json:"server_version"`
-	ProtocolVersion string `json:"protocol_version"`
-	Time            string `json:"time"`
-	Member          Member `json:"member"`
+	DictationTermsVersion int    `json:"dictation_terms_version,omitempty"`
+	ServerVersion         string `json:"server_version"`
+	ProtocolVersion       string `json:"protocol_version"`
+	Time                  string `json:"time"`
+	Member                Member `json:"member"`
 	// MagicDNS name discovered once at startup; empty off a tailnet.
 	TailnetHostname string `json:"tailnet_hostname,omitempty"`
 	// TailnetAddr is the SSH listener at the MagicDNS name, host:port,

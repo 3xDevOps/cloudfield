@@ -1,6 +1,7 @@
 import { useId, useRef } from 'react'
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
+import { useTaskPreview } from '@/components/dictation/state'
 import { LaunchImageButton, LaunchImageThumbs, type LaunchImages } from '@/components/launch/launch-images'
 import { Callout } from '@/components/ui/callout'
 import { noteTextOnlyPaste } from '@/lib/clipboard'
@@ -35,6 +36,7 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
   onEscape: () => void
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const { value, onPreview } = useTaskPreview(textarea, task, onTask)
   const hintID = useId()
   const coarse = useMediaQuery(coarsePointer)
   const characters = [...task].length
@@ -64,7 +66,7 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
           textarea={textarea}
           label="Task"
           autoFocus
-          value={task}
+          value={value}
           readOnly={disabled}
           required={mode === 'headless'}
           placeholder="Describe the task"
@@ -94,7 +96,13 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
           )}
           send={(
             <>
-              <DictationButton textarea={textarea} onInsert={onTask} className={cn(toolSquare, 'rounded-control')} />
+              <DictationButton
+                textarea={textarea}
+                onInsert={onTask}
+                taskValue={task}
+                onPreview={onPreview}
+                className={cn(toolSquare, 'rounded-control')}
+              />
               {launch}
             </>
           )}

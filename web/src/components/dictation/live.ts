@@ -1,5 +1,6 @@
 import { base64, joined, pcm16, speechRate } from '@/components/dictation/wav'
 import { api, type DictationStreamParams, type DictationStreamResult } from '@/lib/api'
+import { hostedTerms } from './choice'
 
 const interval = 1000
 const minSamples = speechRate / 4
@@ -7,9 +8,10 @@ const minSamples = speechRate / 4
 const maxSamples = 22_000
 
 export interface LiveDictation {
+  readonly confirmed: string
   /** Sends the audio left, the last request `final`; resolves to the committed text, or to null when a request failed or it was cancelled. */
   finish: () => Promise<string | null>
-  /** Drops the session on the server once the request in flight settles; nothing waits for it. */
+  /** Requests hosted cancellation immediately. Local cancellation waits for pending audio. */
   cancel: () => void
 }
 
@@ -18,21 +20,25 @@ function spoken({ committed, tentative }: DictationStreamResult): string {
 }
 
 /** Streams one recording to `dictation.stream` about once a second, one request at a time, and reports the text so far after each answer. */
-export function startLive({ take, hints, onText, onFail }: {
+export function startLive({ allowed = () => true, sameIdentity = () => true, take, provider, terms_version, hints, onText, onFail }: {
+  allowed?: () => boolean
+  sameIdentity?: () => boolean
   /** The samples at `speechRate` recorded since the last take. */
   take: () => Float32Array
-  hints: string[]
   onText: (text: string) => void
-  onFail: () => void
-}): LiveDictation {
+  onFail: (err: unknown, committed: string) => void
+} & ({ provider: 'deepgram'; terms_version: number; hints?: never } | { provider?: never; terms_version?: never; hints: string[] })): LiveDictation {
+  if (provider && terms_version !== hostedTerms) throw new Error('Your dictation choice changed.')
   const session = crypto.randomUUID()
+  const target = provider ? { session, provider, terms_version } : { session }
+  let committed = ''
   let seq = 0
   let held: Float32Array = new Float32Array(0)
   let finishing = false
   let cancelled = false
   let wake = () => {}
 
-  const send = (params: Omit<DictationStreamParams, 'session' | 'seq'>) => api.dictationStream({ session, seq: seq++, ...params })
+  const send = (params: Omit<DictationStreamParams, 'session' | 'seq' | 'provider' | 'terms_version'>) => api.dictationStream({ ...target, seq: seq++, ...params })
 
   const flush = async (final: boolean): Promise<DictationStreamResult | null> => {
     const audio = held
@@ -45,7 +51,10 @@ export function startLive({ take, hints, onText, onFail }: {
       const params: Parameters<typeof send>[0] = piece.length > 0 ? { audio_base64: base64(pcm16(piece)) } : {}
       if (i < count - 1) params.more = true
       else if (final) params.final = true
+      if (!allowed() || (provider && !sameIdentity())) return null
       answer = await send(params)
+      if (provider && cancelled) return null
+      if (answer.committed.trim()) committed = answer.committed.trim()
     }
     return cancelled ? null : answer
   }
@@ -53,7 +62,8 @@ export function startLive({ take, hints, onText, onFail }: {
   const done = (async (): Promise<string | null> => {
     try {
       let due = Date.now()
-      await send({ hints })
+      if (!allowed() || (provider && !sameIdentity())) return null
+      await send(hints ? { hints } : {})
       for (;;) {
         due = Math.max(due + interval, Date.now())
         if (!finishing && !cancelled) {
@@ -67,17 +77,18 @@ export function startLive({ take, hints, onText, onFail }: {
         held = joined(held, take())
         if (!final && held.length < minSamples) continue
         const answer = await flush(final)
-        if (!answer) return null
-        if (final) return answer.committed.trim()
+        if (!answer || (provider && cancelled)) return null
+        if (final) return provider ? committed : answer.committed.trim()
         onText(spoken(answer))
       }
-    } catch {
-      if (!cancelled) onFail()
+    } catch (err) {
+      if (!cancelled) onFail(err, committed)
       return null
     }
   })()
 
   return {
+    get confirmed() { return committed },
     finish: () => {
       finishing = true
       wake()
@@ -87,7 +98,11 @@ export function startLive({ take, hints, onText, onFail }: {
       if (cancelled) return
       cancelled = true
       wake()
-      void done.then(() => send({ cancel: true })).catch(() => {})
+      const discard = async () => {
+        if (!provider) await done
+        if (sameIdentity()) await send({ cancel: true })
+      }
+      void discard().catch(() => {})
     },
   }
 }

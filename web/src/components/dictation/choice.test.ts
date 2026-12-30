@@ -1,0 +1,105 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { choiceKey, disclosure, guides, hostedTerms, providerFor, readChoice, saveChoice } from './choice'
+
+const hosted = { provider: 'deepgram', terms: hostedTerms } as const
+const local = { provider: 'local' } as const
+
+describe('dictation choices', () => {
+  it('matches the advertised version and every packet in the protocol fixture', () => {
+    const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../internal/protocol/testdata/dictation-v2.json')
+    const { server_info, clip, stream } = JSON.parse(readFileSync(file, 'utf8'))
+    expect(server_info.features).toContain('dictation.deepgram.versioned')
+    expect(server_info.dictation_terms_version).toBe(hostedTerms)
+    for (const packet of [clip, ...stream]) {
+      expect(packet).toMatchObject({ provider: hosted.provider, terms_version: hostedTerms })
+    }
+  })
+
+  it('pins the disclosure to its version', () => {
+    expect({ hostedTerms, disclosure, guides }).toEqual({
+      hostedTerms: 2,
+      disclosure: [
+        'Hosted dictation sends your microphone audio outside your Cloudfield server.',
+        'Your server sends the audio and a recording ID to the operator’s relay. The relay checks your numeric GitHub account ID and current membership, and counts your usage.',
+        'The relay passes the audio and a fixed public glossary to Deepgram in the US. Cloudfield adds no workspace, repository or session names. Anything you say is in the audio.',
+        'Usage is shared across your teams and devices. Hosted dictation stops at your account limit.',
+        'Canceling a recording discards the text. It can’t recall audio already sent.',
+        'Before recording, check with the server operator about retention, backups and how to request deletion of relay data.',
+      ],
+      guides: [['How dictation handles data', 'dictation'], ['Dictation retention and deletion', 'dictation-retention-and-deletion']],
+    })
+  })
+
+  it('uses only a compatible choice and defaults to local', () => {
+    const choices = [null, local, hosted, { ...hosted, terms: hostedTerms + 1 }]
+    const select = (server: boolean, remote: boolean) => choices.map((choice) => providerFor(choice, server, remote))
+    expect(select(true, true)).toEqual(['local', 'local', 'deepgram', null])
+    expect(select(true, false)).toEqual(['local', 'local', null, null])
+    expect(select(false, true)).toEqual([null, null, 'deepgram', null])
+    expect(select(false, false)).toEqual([null, null, null, null])
+  })
+
+  it.each([0, 1, 3])('requires a new hosted choice for version %i', (terms) => {
+    const earlier = { ...hosted, terms }
+    localStorage.setItem(choiceKey('earlier'), JSON.stringify(earlier))
+    const saved = readChoice('earlier')
+    expect(saved).toEqual(earlier)
+    expect(providerFor(saved, true, true)).toBeNull()
+    expect(providerFor(saved, false, true)).toBeNull()
+  })
+
+  it('switches to local when storage is full', () => {
+    saveChoice('switch', hosted)
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage full') })
+    try {
+      saveChoice('switch', local)
+      expect(readChoice('switch')).toEqual(local)
+      expect(localStorage.getItem(choiceKey('switch'))).toBeNull()
+    } finally {
+      put.mockRestore()
+    }
+  })
+
+  it('isolates writes and resets by server and member', () => {
+    saveChoice('alice@one', hosted)
+    saveChoice('alice@two', local)
+    saveChoice('bob@one', hosted)
+    saveChoice('alice@one', null)
+    expect(readChoice('alice@one')).toBeNull()
+    expect(readChoice('alice@two')).toEqual(local)
+    expect(readChoice('bob@one')).toEqual(hosted)
+    expect(readChoice(null)).toBeNull()
+  })
+
+  it.each([undefined, '2', 1.5])('asks again for hosted terms %j even with local available', (terms) => {
+    localStorage.setItem(choiceKey('member'), JSON.stringify({ provider: 'deepgram', terms }))
+    expect(providerFor(readChoice('member'), true, true)).toBeNull()
+  })
+
+  it('ignores unrelated records', () => {
+    for (const value of ['{', '"deepgram"', '{}', '{"provider":"unknown","terms":1}']) {
+      localStorage.setItem(choiceKey('member'), value)
+      expect(readChoice('member')).toBeNull()
+    }
+  })
+
+  it('keeps an explicit choice and reset on this page when storage is blocked', () => {
+    const deny = () => { throw new Error('Storage unavailable') }
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(deny)
+    const put = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(deny)
+    try {
+      expect(readChoice('blocked')).toBeNull()
+      saveChoice('blocked', hosted)
+      expect(readChoice('blocked')).toEqual(hosted)
+      saveChoice('blocked', null)
+      expect(readChoice('blocked')).toBeNull()
+    } finally {
+      get.mockRestore()
+      put.mockRestore()
+      remove.mockRestore()
+    }
+  })
+})

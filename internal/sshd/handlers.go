@@ -67,8 +67,16 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Services.GitHubOAuth != nil && !s.cfg.ScopedSessions {
 		features = append(features, protocol.FeatureGitHubPersonalOAuth)
 	}
-	if s.dictationInstalled() {
-		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
+	// Older clients interpret both generic features as local support.
+	if s.cfg.Services.Dictation != nil && s.cfg.Services.Dictation.Installed() {
+		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive, protocol.FeatureDictationLocal)
+	}
+	var termsVersion int
+	if s.cfg.Services.DictationRelay != nil {
+		if _, denied := s.dictationRelayAccount(ctx, member); denied == nil {
+			features = append(features, protocol.FeatureDictationDeepgram)
+			termsVersion = protocol.DictationTermsVersion
+		}
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins)
@@ -116,6 +124,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		MinClientBuild:        floor.Build,
 		MinClientHotfix:       floor.Hotfix,
 		Features:              features,
+		DictationTermsVersion: termsVersion,
 		StagingGitUnconfined:  s.cfg.StagingGitUnconfined,
 		CarryAnswersNote:      s.cfg.CarryAnswersNote,
 	}, nil

@@ -1,7 +1,10 @@
+import * as capture from '@/components/dictation/capture'
+import { hostedTerms, saveChoice } from '@/components/dictation/choice'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
+import * as dictation from '@/components/dictation/dictation-button'
 import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
@@ -205,6 +208,49 @@ describe('saved launch draft', () => {
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     expect(useStore.getState().launchDraft).toBeNull()
     expect(api.launchDefaultsSet).not.toHaveBeenCalled()
+  })
+
+  it.each(['finish', 'close', 'interruption'])('keeps the saved task during dictation through %s', async (action) => {
+    allowDraftStorage()
+    const identity = 'server/alice'
+    useStore.getState().setIdentityKey(identity)
+    const button = vi.spyOn(dictation, 'DictationButton')
+    try {
+      render(<LaunchHost />)
+      await waitFor(() => expect(launchButton().disabled).toBe(false))
+      setTask('Original')
+      const { textarea, onInsert, onPreview } = button.mock.calls.at(-1)![0]
+      try {
+        act(() => setDictationState(textarea, { active: true }))
+        for (const preview of ['Original Listening…', 'Original tentative']) {
+          act(() => onPreview!(preview))
+          expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe(preview)
+          expect(useStore.getState().launchDraft?.task).toBe('Original')
+          expect(readLaunchDraft(identity).draft?.task).toBe('Original')
+        }
+        if (action === 'interruption') {
+          act(() => setDictationState(textarea, { active: false, notice: { text: 'Interrupted', error: true } }))
+          expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('Original')
+          expect(useStore.getState().launchDraft?.task).toBe('Original')
+          expect(readLaunchDraft(identity).draft?.task).toBe('Original')
+          return
+        }
+        if (action === 'close') {
+          fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+          expect(readClosedLaunchDrafts(identity).drafts[0]?.task).toBe('Original')
+          return
+        }
+        act(() => {
+          onInsert('Original confirmed')
+          setDictationState(textarea, { active: false })
+        })
+        expect(readLaunchDraft(identity).draft?.task).toBe('Original confirmed')
+      } finally {
+        act(() => setDictationState(textarea, { active: false, notice: null }))
+      }
+    } finally {
+      button.mockRestore()
+    }
   })
 
   it('keeps the blank draft when an outside click interrupts active dictation', async () => {
@@ -3507,5 +3553,73 @@ describe('notes drawer', () => {
     expect(useStore.getState().route.name).toBe('launch')
     await userEvent.keyboard('{Escape}')
     expect(useStore.getState().route.name).toBe('board')
+  })
+})
+
+describe('task dictation preview', () => {
+  it.each([
+    ['local', '', 'close'], ['local', 'Original', 'close'],
+    ['hosted', '', 'close'], ['hosted', 'Original', 'close'],
+    ['local', 'Original', 'cancel'], ['hosted', 'Original', 'cancel'],
+  ])('saves a %s task starting with "%s" on %s', async (provider, original, action) => {
+    const hosted = provider === 'hosted'
+    const identity = 'server/alice'
+    const other = 'server/bob'
+    saveLaunchDraft(other, draft({ task: 'Separate task' }))
+    useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'dictation.stream', 'dictation.transcribe'], ws: [] })
+    useStore.getState().setIdentityKey(identity)
+    useStore.setState({
+      staleSince: null,
+      info: {
+        ...serverInfo,
+        features: hosted ? ['dictation.deepgram.versioned'] : ['dictation', 'dictation.local', 'dictation.live'],
+        dictation_terms_version: hostedTerms,
+      },
+    })
+    saveChoice(identity, hosted ? { provider: 'deepgram', terms: hostedTerms } : { provider: 'local' })
+    const mic = vi.spyOn(capture, 'startCapture').mockImplementation(async () => {
+      return {
+        rate: 16_000, level: () => 0.2, cancel: vi.fn(), stop: async () => {},
+        take: () => new Float32Array(8000).fill(0.2),
+      }
+    })
+    const stream = vi.spyOn(api, 'dictationStream').mockImplementation(async ({ seq, final }) =>
+      seq === 0 ? { committed: '', tentative: '' } : final ? { committed: 'small blue', tentative: '' } : { committed: 'small', tentative: 'red' })
+    const clip = vi.spyOn(api, 'dictationTranscribe').mockResolvedValue({ text: 'clip' })
+    const view = render(<LaunchHost />)
+    try {
+      await waitFor(() => expect(launchButton().disabled).toBe(false))
+      if (original) setTask(original)
+      const box = await screen.findByLabelText<HTMLTextAreaElement>('Task')
+      box.setSelectionRange(original.length, original.length)
+      expect(mic).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+      await screen.findByRole('button', { name: 'Dictate', pressed: true })
+      const prefix = original ? original + ' ' : ''
+      expect.soft(readLaunchDraft(identity).draft?.task ?? '').toBe(original)
+      await waitFor(() => expect(box.value).toBe(prefix + 'small red'), { timeout: 2500 })
+      screen.getByRole('button', { name: 'Dictate', pressed: true })
+      expect(stream.mock.calls[0]?.[0].provider).toBe(hosted ? 'deepgram' : undefined)
+      const saved = readLaunchDraft(identity)
+      expect.soft(saved.error).toBeNull()
+      expect.soft(saved.draft?.task).toBe(prefix + 'small')
+      if (action === 'cancel') {
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
+        await waitFor(() => expect(box.value).toBe(original))
+        expect(readLaunchDraft(identity).draft?.task).toBe(original)
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      const expected = action === 'cancel' ? original : prefix + 'small'
+      await waitFor(() => expect(readClosedLaunchDrafts(identity).drafts[0]?.task).toBe(expected))
+      expect(readLaunchDraft(other).draft?.task).toBe('Separate task')
+      expect(readClosedLaunchDrafts(other).drafts).toEqual([])
+      expect(clip).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => { view.unmount() })
+      saveChoice(identity, null)
+      mic.mockRestore()
+      stream.mockRestore()
+      clip.mockRestore()
+    }
   })
 })

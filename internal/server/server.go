@@ -32,6 +32,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
 	"github.com/cloudfield-ai/cloudfield/internal/control"
 	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
+	"github.com/cloudfield-ai/cloudfield/internal/dictation"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
 	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
@@ -114,6 +115,9 @@ type Config struct {
 	// POST /v1/membership.
 	OperatorMembership bool
 	OperatorFirstOwner bool
+	// DictationRelay enables external transcription independently of the
+	// runtime's support for local speech engines.
+	DictationRelay *dictation.Relay
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/cloudfield.
 	DataDir        string

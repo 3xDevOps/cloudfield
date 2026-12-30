@@ -1,6 +1,9 @@
 package sshd
 
-import "github.com/cloudfield-ai/cloudfield/internal/fallback"
+import (
+	"github.com/cloudfield-ai/cloudfield/internal/dictation"
+	"github.com/cloudfield-ai/cloudfield/internal/fallback"
+)
 
 // Services carries the team-feature service seams the control-channel
 // handlers reach. Every field is optional: a handler whose service is nil
@@ -84,8 +87,10 @@ type Services struct {
 	Watches WatchService
 	// Preferences keeps each member's private assistant preferences.
 	Preferences PreferenceService
-	// Dictation turns recorded clips and live speech into text.
-	Dictation DictationService
+	// Dictation is local. Only a request naming the external provider
+	// can use DictationRelay.
+	Dictation      DictationService
+	DictationRelay *dictation.Relay
 	// Questions keeps the questions sessions ask their owners.
 	Questions QuestionService
 	// MemberRules keeps each member's rules for the Rules page.

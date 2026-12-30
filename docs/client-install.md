@@ -354,6 +354,10 @@ Join and claim links require Edge mode. If you opened one too early,
 choose **Cloudfield Edge** and tap the link again.
 [Invitation links](teams.md#join-the-server) supply the server ID.
 
+[Dictation](dictation.md) needs microphone permission only when you use
+it. If your server offers hosted dictation, read the Deepgram disclosure
+before recording. No model or speech service key is needed on the phone.
+
 From another app, share text or a link to Cloudfield's **New session**.
 The dashboard receives up to 8,000 characters as a draft task, starting
 with the subject if missing from the text. Review it before sending. Nothing

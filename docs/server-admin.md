@@ -42,10 +42,10 @@ The [installer](install.md) sets up [virtual machines](#hosts-for-vm-sessions) f
   with `rootfs: retain directory "<name>": ...`.
 - Optional: Tailscale. Without it the server needs only outbound HTTPS to the
   edge ([networking.md](networking.md)).
-- Optional: dictation, which transcribes speech on the server,
-  needs 690 MB of disk plus a 100 MB image, and 2 GiB of available
-  memory while it runs; install it with `sudo cfd-server dictation install`
-  ([dictation.md](dictation.md)).
+- Optional: [local dictation](dictation.md#install) needs 2 GiB of
+  available memory at startup. Check the disk requirements and download
+  status before running `sudo cfd-server dictation install`. This does not
+  configure an external dictation service.
 
 A server whose `session-runtime` is `docker`, the option's default,
 runs every session and member environment in a Docker container. It may be
@@ -473,6 +473,7 @@ Explicit `serve` flags take precedence.
 | `provisioning-file` | Unset | Signed first-owner statement for a [programmatically installed server](edge.md#a-server-a-program-made). Disables claim codes. |
 | `operator-file` | Unset | Root-owned JSON for [operator controls](#operator-managed-servers). |
 | `operator-membership` | Off | Allow [role lookups](#look-up-a-members-role) on `operator.sock`. Startup requires `operator-file` when enabled. |
+| `dictation-relay`, `dictation-relay-ca`, `dictation-relay-cert`, `dictation-relay-key` | Unset | Operator-provided [hosted dictation](dictation.md). Set all four together: `https://host[:port]`, the relay’s CA file, this controller’s client certificate and private key. Use PEM files outside member access, key mode `0600`. Never share the pair between controllers. Restart after rotation. Unset all four and restart to disable hosted dictation without affecting local transcription. |
 | `operator-first-owner` | Off | [Record and confirm the first owner](#confirm-the-first-owner). Requires `operator-file` and `provisioning-file`. |
 | `usage-metrics` | Off | Store individual awake transitions and disk readings. Return [team totals](#read-team-usage) locally. |
 

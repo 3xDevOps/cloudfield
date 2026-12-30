@@ -60,6 +60,10 @@ The relay can read [remote connector](../docs/connectors.md) requests,
 results and tokens. Even read-only tools can disclose code. Clients
 can share results with other services.
 
+[Hosted dictation](../docs/privacy.md#dictation) sends microphone audio
+through your server and a dictation relay to Deepgram in the US. Choose
+local dictation if offered, or type instead, to keep audio off that service.
+
 ## Remove access or data
 
 [Edge account deletion](../docs/privacy.md#deleting-your-data) leaves

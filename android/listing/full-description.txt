@@ -13,7 +13,7 @@ Cloudfield Edge: sign in with GitHub and choose your server. Your first sign-in 
 
 Tailscale mode is for existing members whose server still accepts their tailnet login and has its dashboard turned on. Joining the same tailnet is not enough. In either mode, your server controls access.
 
-Your server can retain messages, files and terminal recordings for teammates with access. Optional dictation streams microphone audio to your server for transcription. In Tailscale mode, text shared from another app reaches the server when the draft opens, before launch.
+Your server can retain messages, files and terminal recordings for teammates with access. Optional dictation streams microphone audio to your server and, for hosted transcription, on to Deepgram in the US. In Tailscale mode, text shared from another app reaches the server when the draft opens, before launch.
 
 In Edge mode the edge handles sign-in and connection details. SSH encrypts dashboard traffic between your phone and server. Remote MCP connector traffic is different: the edge can read requests, results and tokens. The connected client receives tool results.
 

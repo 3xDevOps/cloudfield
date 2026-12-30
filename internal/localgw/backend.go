@@ -690,10 +690,20 @@ var noReplay = map[string]bool{
 	protocol.MethodKnowledgeRestore:    true,
 }
 
+func localDictationStream(params json.RawMessage) bool {
+	var p struct {
+		Provider string `json:"provider"`
+	}
+	return json.Unmarshal(params, &p) == nil && (p.Provider == "" || p.Provider == protocol.DictationLocal)
+}
+
 // Call redials and retries once on a transport failure, except for methods
 // that may have committed a mutation before the response was lost.
 func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	replaySafe := !strings.HasPrefix(method, "connection.") && !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
+	if method == protocol.MethodDictationStream {
+		replaySafe = replaySafe && localDictationStream(params)
+	}
 	result, err := b.callOnce(ctx, method, params, replaySafe && keptReads[method])
 	if err == nil {
 		return result, nil

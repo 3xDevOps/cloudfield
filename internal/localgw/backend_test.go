@@ -212,9 +212,16 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		method    string
+		params    string
 		wantCalls int32
 		wantError bool
 	}{
+		{name: "dictation_stream", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","session":"sample01","seq":1,"audio_base64":"AAA="}`, wantCalls: 1, wantError: true},
+		{name: "dictation_final", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","session":"sample01","seq":2,"final":true}`, wantCalls: 1, wantError: true},
+		{name: "dictation_cancel", method: protocol.MethodDictationStream, params: `{"provider":"deepgram","session":"sample01","seq":2,"cancel":true}`, wantCalls: 1, wantError: true},
+		{name: "dictation_other", method: protocol.MethodDictationStream, params: `{"provider":"other"}`, wantCalls: 1, wantError: true},
+		{name: "dictation_local", method: protocol.MethodDictationStream, params: `{"provider":"local","session":"sample01","seq":1}`, wantCalls: 2},
+		{name: "dictation_default", method: protocol.MethodDictationStream, params: `{"session":"sample01","seq":1}`, wantCalls: 2},
 		{name: "knowledge_write_no_replay", method: protocol.MethodKnowledgeWrite, wantCalls: 1, wantError: true},
 		{name: "knowledge_propose_no_replay", method: protocol.MethodKnowledgePropose, wantCalls: 1, wantError: true},
 		{name: "knowledge_activate_no_replay", method: protocol.MethodKnowledgeActivate, wantCalls: 1, wantError: true},
@@ -269,6 +276,9 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 			defer cancel()
 
 			var params json.RawMessage
+			if tc.params != "" {
+				params = json.RawMessage(tc.params)
+			}
 			if tc.method == protocol.MethodGitHubOAuthStart || tc.method == protocol.MethodGitHubOAuthCancel {
 				params = json.RawMessage(`{"gateway_link":` + strconv.Quote(linkKey(b.(*sshBackend).cfg)) + `}`)
 			}

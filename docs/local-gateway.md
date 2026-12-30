@@ -424,10 +424,10 @@ so a wrong-verb client bug cannot masquerade as a `200`. Ordinary JSON request
 bodies, including `/local/v1` calls, are capped at 1 MiB. `terminal.image` has
 a 12 MiB HTTP body cap for base64 and JSON framing; decoded images are capped
 separately at 8 MiB. `terminal.file` has 96 MiB for a decoded 64 MiB file.
-`dictation.transcribe` has 6 MiB for a 120 s clip in base64, and `cfd gui`
-waits 4 minutes for its answer and never repeats it; it waits as long for a
-`dictation.stream` call and may repeat one, which the server applies once
-([dictation.md](dictation.md)).
+`dictation.transcribe` has 6 MiB for a 120 s clip in base64. For both
+clips and `dictation.stream`, `cfd gui` waits up to 4 minutes for an
+answer. Only [local streams](dictation.md#how-live-dictation-works)
+allow an automatic retry. The server applies the repeated sequence once.
 File and configuration exceptions are listed below.
 
 ### Chat image previews

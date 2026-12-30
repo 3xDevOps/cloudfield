@@ -65,15 +65,17 @@ Tailscale mode the server receives that URL even before launch. Include
 shared prompts when assessing user-generated content. Also review URLs sent
 for the session browser against Play's Web browsing category.
 
-Dictation is optional. Report audio even when processed ephemerally. The
-server transcribes it in memory for app functionality
-([dictation](../../docs/dictation.md)). Mark it ephemeral only if it is
-kept in memory no longer than needed for that real-time request. Text
-saved or sent follows the same retention rules as typed text.
+[Dictation](../../docs/privacy.md#dictation) is optional. Report audio even
+when processed ephemerally. Local transcription runs in server memory.
+For hosted transcription, assess the transfer to the dictation relay and
+Deepgram in the US, plus the relay’s use of account IDs and audio usage
+for access and limits. Mark audio ephemeral only if every recipient keeps
+it in memory no longer than needed for the real-time request. Text saved
+or sent follows the same retention rules as typed text.
 
 | Category | Type | What it is |
 | --- | --- | --- |
-| Audio | Voice or sound recordings | A dictation clip the member records with the dashboard's mic, sent to their server to be turned into text |
+| Audio | Voice or sound recordings | The member records a clip or live stream. Their server transcribes it locally or, with their permission, sends it through the operator’s relay to Deepgram in the US. |
 
 Evaluate collection separately from sharing. Include transfers between
 servers and to other apps, including the UnifiedPush distributor. A

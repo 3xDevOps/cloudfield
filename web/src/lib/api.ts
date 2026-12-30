@@ -665,7 +665,7 @@ export interface RunLaunchParams {
 }
 
 /** What `dictation.stream` takes: one step of one dictation, `seq` 0 opening it. */
-export interface DictationStreamParams {
+export type DictationStreamParams = ({ provider: 'deepgram'; terms_version: number } | { provider?: never; terms_version?: never }) & {
   session: string
   seq: number
   /** Raw PCM 16-bit little-endian mono at 16 kHz, no header: the samples after those already sent. */
@@ -704,8 +704,8 @@ export const api = {
   serverInfo: () => call<ServerInfo>('server.info'),
   serverEdge: () => call<ServerEdge>('server.edge'),
   serverEdgeClaimCode: () => call<ServerEdgeClaimCode>('server.edge.claimcode'),
-  dictationTranscribe: (audioBase64: string, hints: string[], signal?: AbortSignal) =>
-    call<{ text: string }>('dictation.transcribe', { audio_base64: audioBase64, hints }, signal),
+  dictationTranscribe: (params: { audio_base64: string } & ({ hints: string[] } | { provider: 'deepgram'; terms_version: number; session: string; hints?: never }), signal?: AbortSignal) =>
+    call<{ text: string }>('dictation.transcribe', params, signal),
   dictationStream: (params: DictationStreamParams) => call<DictationStreamResult>('dictation.stream', params),
   memberList: () => call<MemberList>('member.list'),
   /** `login` reads one of the caller's own logins; empty is the default login. */

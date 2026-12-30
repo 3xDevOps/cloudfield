@@ -138,6 +138,8 @@ export interface NavigateOptions {
   restore?: boolean
 }
 
+export type DictationProvider = 'deepgram' | 'local'
+
 export interface UiSlice {
   theme: Theme
   textSize: TextSize

@@ -94,17 +94,24 @@ func (s *Service) Transcribe(ctx context.Context, member domain.MemberID, wav []
 	return s.backend.Transcribe(ctx, member, pcm, hints)
 }
 
+func checkChunk(seq int, pcm []byte) error {
+	switch {
+	case seq < 0:
+		return invalid(fmt.Sprintf("seq is %d; a dictation starts at seq 0", seq))
+	case len(pcm) > MaxChunkBytes:
+		return invalid(fmt.Sprintf("audio is %d bytes; one dictation.stream call carries at most %d bytes, 1.375 s", len(pcm), MaxChunkBytes))
+	case len(pcm)%2 != 0:
+		return invalid(fmt.Sprintf("audio is %d bytes, not whole 16-bit samples", len(pcm)))
+	}
+	return nil
+}
+
 // Stream applies one dictation.stream call whose decoded audio is pcm. A
 // backend error ends the dictation and is returned as it is.
 func (s *Service) Stream(ctx context.Context, member domain.MemberID, p protocol.DictationStreamParams, pcm []byte) (protocol.DictationStreamResult, error) {
 	var none protocol.DictationStreamResult
-	switch {
-	case p.Seq < 0:
-		return none, invalid(fmt.Sprintf("seq is %d; a dictation starts at seq 0", p.Seq))
-	case len(pcm) > MaxChunkBytes:
-		return none, invalid(fmt.Sprintf("audio is %d bytes; one dictation.stream call carries at most %d bytes, 1.375 s", len(pcm), MaxChunkBytes))
-	case len(pcm)%2 != 0:
-		return none, invalid(fmt.Sprintf("audio is %d bytes, not whole 16-bit samples", len(pcm)))
+	if err := checkChunk(p.Seq, pcm); err != nil {
+		return none, err
 	}
 	if p.Seq == 0 {
 		if err := checkHints(p.Hints); err != nil {

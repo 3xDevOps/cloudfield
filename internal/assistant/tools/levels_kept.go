@@ -171,7 +171,7 @@ var kept = map[string]fieldSet{
 		report.mem_total_bytes report.mem_available_bytes report.mem_floor_bytes report.stall_avg60 report.stall_measured
 		report.disk_total_bytes report.disk_free_bytes report.disk_floor_bytes report.cpu_count report.load1
 		report.vms_awake report.vms_paused report.vms_frozen report.vms_saved report.kvm`)),
-	protocol.MethodServerInfo: keepPaths(`server_version protocol_version time min_client_version features[]
+	protocol.MethodServerInfo: keepPaths(`server_version protocol_version time min_client_version features[] dictation_terms_version
 		tailnet_identity_auth build hotfix min_client_build min_client_hotfix staging_git_unconfined carry_answers_note`, under("member.", memberKept)),
 	protocol.MethodServerSysboxStatus: keepPaths("state"),
 	protocol.MethodTerminalStatus:     keepPaths("running started_at saved_image"),

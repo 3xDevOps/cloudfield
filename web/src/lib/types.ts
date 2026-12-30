@@ -1207,6 +1207,7 @@ export interface MemoryRmResult {
 }
 
 export interface ServerInfo {
+  dictation_terms_version?: number
   server_version: string
   protocol_version: string
   time: string
