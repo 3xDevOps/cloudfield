@@ -8,6 +8,7 @@ set -eu
 
 script_dir=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
 script="$script_dir/edge-update.sh"
+sh -n "$script_dir/../packaging/edge/cloudfield-edge-update.env.example"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
