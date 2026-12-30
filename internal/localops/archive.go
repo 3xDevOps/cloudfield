@@ -49,15 +49,15 @@ func extractZip(archive string, root *os.Root, limit int64, allowLinks bool) err
 			continue
 		}
 		if allowLinks && entry.Mode()&fs.ModeSymlink != 0 {
-			src, err := entry.Open()
-			if err != nil {
-				return err
+			src, openErr := entry.Open()
+			if openErr != nil {
+				return openErr
 			}
-			data, err := io.ReadAll(io.LimitReader(src, 4097))
+			data, readErr := io.ReadAll(io.LimitReader(src, 4097))
 			_ = src.Close()
 			target := string(data)
 			budget.left -= int64(len(data))
-			if err != nil || len(data) > 4096 || budget.left < 0 || path.IsAbs(target) || !filepath.IsLocal(path.Join(path.Dir(name), target)) {
+			if readErr != nil || len(data) > 4096 || budget.left < 0 || path.IsAbs(target) || !filepath.IsLocal(path.Join(path.Dir(name), target)) {
 				return fmt.Errorf("invalid link %q to %q", name, target)
 			}
 			links[name] = target
