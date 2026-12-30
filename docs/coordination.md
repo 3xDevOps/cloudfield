@@ -2367,9 +2367,10 @@ The CLI lists pictures as text. For multiple pictures it prints `this
 question has <n> pictures, which a terminal cannot show; view them in Needs
 you in the Cloudfield dashboard (cfd gui)`. For an ended session that
 nothing reads, the options, captions and that line stay and the commands
-are left out. `--option <id>` answers with that option; a text
-argument, even one starting with `-` such as `-1 day`, or `-` to read
-stdin, answers in words unless it matches an option id as described below. Only `--option` and `--version` are read as
+are left out. `--option <id>` answers with that option. A text argument,
+even one starting with `-` such as `-1 day`, answers in words unless it
+matches an option id as described below. A lone `-` reads stdin and
+always answers in words. Only `--option` and `--version` are read as
 flags there; an answer that starts with them goes after `--`
 (`cfd answer run-… q-… --version 2 -- "--option is fine"`), which takes
 only the answer after it, or through stdin. A lone `--` is the answer
