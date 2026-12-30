@@ -41,7 +41,7 @@ the key. Cloudfield uses your own key and never creates or updates issues.
 ## Start a session from an issue
 
 1. Choose **View issues**. Look for your open issues. Filter by team and
-   title or choose **Clear filters**. **Open in Linear** checks the original.
+   title. If nothing matches, choose **Clear filters**. **Open in Linear** checks the original.
 2. Choose **Start session**. An existing live session offers **Open session**
    instead. Check **New session** for the task `<ID> <title>` and
    `<ID> will be linked`. Drafts retain their own links.
