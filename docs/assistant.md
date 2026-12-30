@@ -191,6 +191,9 @@ cfd grant show --workspace app
 
 To suspend your grants everywhere, run the following on your computer.
 Check `my pause`. Calls that would pass by rule or auto-approval ask too.
+While any Pause applies, Cloudfield refuses changes that normally need
+no card, including pausing or resuming your session, changing watches
+and saving memory or preferences. Use the dashboard yourself.
 
 ```sh
 cfd grant pause

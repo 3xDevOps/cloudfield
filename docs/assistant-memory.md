@@ -84,8 +84,8 @@ cloudfield member assistant memory pull ./memory
 ```
 
 Check `wrote … to ./memory`. The destination must be new or empty and
-cannot be a link. Only active entries export. Private notes require
-`--private`. Quarantined, retired and replaced entries stay out.
+cannot be a link. Only active entries export. To include private notes,
+use `pull --private ./memory`. Quarantined, retired and replaced entries stay out.
 
 Edit a file, then run this on the same computer. Push reads all regular
 files except dotfiles and hidden directories. It saves all changes together.
@@ -97,7 +97,7 @@ cloudfield member assistant memory push ./memory
 
 Check `PATH OUTCOME DETAIL` before answering `Push these changes? [y/N]`.
 Look for `Pushed:` and review new entries in **Settings → Memory →
-Quarantined**. Without a terminal, `--yes` skips confirmation.
+Quarantined**. Without a terminal, use `push --yes ./memory` to skip confirmation.
 
 | File | Result |
 | --- | --- |
