@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -489,5 +490,20 @@ func TestServerUpdateStatusSaysWhichRuleApplies(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "still working") {
 		t.Errorf("an update under the available rule says it waits for working sessions:\n%s", out.String())
+	}
+}
+
+func TestServerUpdateRequiresConfirmationOffTerminal(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = old; _ = r.Close(); _ = w.Close() }()
+	for _, args := range [][]string{nil, {"--auto", "available"}} {
+		if err := serverUpdate(args); err == nil || !strings.Contains(err.Error(), "pass --yes") {
+			t.Fatalf("%v: %v", args, err)
+		}
 	}
 }

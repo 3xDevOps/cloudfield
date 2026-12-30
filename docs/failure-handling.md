@@ -1398,6 +1398,9 @@ journal ([assistant.md](assistant.md#what-it-reads)).
 
 ## Recover from a failed server update
 
+For `cfd server update` and `cfd server update --auto available`, confirm
+on standard input. Scripts must pass `--yes` when stdin is not a terminal.
+
 `cfd server update` downloads and verifies both binaries before it replaces
 either, so a bad tag or a failed download changes nothing. A scheduled update
 that fails on the network or the release host is retried at the next idle
