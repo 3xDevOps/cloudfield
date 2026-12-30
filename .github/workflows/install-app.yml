@@ -67,5 +67,6 @@ jobs:
           CSC_FOR_PULL_REQUEST: 'true'
           ASSET: desktop.zip
         run: |
-          export VERSION="v$(node -p 'require("./package.json").version')"
+          VERSION="v$(node -p 'require("./package.json").version')"
+          export VERSION
           bash ../scripts/package-desktop.sh

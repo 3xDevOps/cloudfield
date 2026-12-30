@@ -322,7 +322,7 @@ the signed manifest. On Windows, for a local ZIP, compare `Get-FileHash -Algorit
 
 Cloudfield builds from source for development builds, with `--source` or when
 the manifest lists no ZIP. The first build downloads Electron. It uses
-Node.js 22 or newer with npm on `PATH`, or caches a pinned Node.js 22.
+Node.js 22.12.0 or newer with npm on `PATH`, or caches a pinned Node.js 22.
 Use `--build-dir <dir>` to change the build directory and `--json` for one
 JSON line per phase.
 
