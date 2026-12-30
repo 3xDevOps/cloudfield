@@ -620,3 +620,18 @@ func TestMemberImportLeavesOutFrontmatterThatRunsOrGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberExportAgentFilesLeavesMissingHomeAbsent(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "homes")
+	homes, err := memberhome.New(root, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := portableEnv(t, func(c *Config) { c.Homes = homes })
+	client, member := memberIn(t, e, "Alice", e.ws.ID)
+	var dry protocol.MemberExportResult
+	mustCall(t, client, protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true, AgentMemory: true, DryRun: true}, &dry)
+	if _, err := os.Stat(filepath.Join(root, string(member.ID))); !os.IsNotExist(err) {
+		t.Fatalf("home after dry run: %v", err)
+	}
+}

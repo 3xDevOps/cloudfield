@@ -122,7 +122,7 @@ func refused(err error) string {
 
 func (w *slotWalk) walk(ctx context.Context, slot portable.Slot, rel string, rest []string) error {
 	root := agentRoot(slot.Agent)
-	entries, err := w.s.cfg.Homes.HomeTree(ctx, w.member, path.Join(root, rel))
+	entries, err := w.s.cfg.Homes.HomeTreeExisting(ctx, w.member, path.Join(root, rel))
 	var refusal *memberhome.HomeError
 	switch {
 	case errors.Is(err, memberhome.ErrConfigNotFound):
@@ -160,7 +160,7 @@ func (w *slotWalk) walk(ctx context.Context, slot portable.Slot, rel string, res
 			w.f.Leave(label, "over the 256 KiB limit")
 			continue
 		}
-		content, err := w.s.cfg.Homes.HomeDownloadAtMost(w.member, path.Join(root, name), portable.MaxAgentFileBytes)
+		content, err := w.s.cfg.Homes.HomeReadExisting(w.member, path.Join(root, name), portable.MaxAgentFileBytes)
 		if err == nil {
 			if overErr := w.over(int64(len(content))); overErr != nil {
 				return overErr

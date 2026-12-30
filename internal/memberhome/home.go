@@ -218,8 +218,17 @@ func openHomeParent(home *os.Root, rel string) (*os.Root, error) {
 // HomeTree lists every immediate child of a home directory, credential files
 // and symlinks included. Sockets, FIFOs and devices are omitted.
 func (m *Manager) HomeTree(ctx context.Context, member domain.MemberID, raw string) ([]HomeEntry, error) {
+	return m.homeTree(ctx, member, raw, m.openHome)
+}
+
+// HomeTreeExisting lists a directory without creating a missing home.
+func (m *Manager) HomeTreeExisting(ctx context.Context, member domain.MemberID, raw string) ([]HomeEntry, error) {
+	return m.homeTree(ctx, member, raw, m.existingHomeForRead(raw))
+}
+
+func (m *Manager) homeTree(ctx context.Context, member domain.MemberID, raw string, open func(domain.MemberID) (*os.Root, error)) ([]HomeEntry, error) {
 	var out []HomeEntry
-	err := m.inHome(member, raw, true, func(home *os.Root, rel string) error {
+	err := m.inOpenedHome(member, raw, true, open, func(home *os.Root, rel string) error {
 		dir, err := rootfs.OpenRoot(home, rel)
 		if err != nil {
 			return configPathError(err)
@@ -470,13 +479,17 @@ func (m *Manager) HomeDownloadAtMost(member domain.MemberID, raw string, limit i
 // HomeReadExisting is HomeDownloadAtMost that never creates the home: a
 // member who has none has no file, ErrConfigNotFound.
 func (m *Manager) HomeReadExisting(member domain.MemberID, raw string, limit int64) ([]byte, error) {
-	return m.homeDownloadAtMost(member, raw, limit, func(member domain.MemberID) (*os.Root, error) {
+	return m.homeDownloadAtMost(member, raw, limit, m.existingHomeForRead(raw))
+}
+
+func (m *Manager) existingHomeForRead(raw string) func(domain.MemberID) (*os.Root, error) {
+	return func(member domain.MemberID) (*os.Root, error) {
 		home, err := m.openExistingHome(member)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, refuse(ErrConfigNotFound, "%s was not found", raw)
 		}
 		return home, err
-	})
+	}
 }
 
 func (m *Manager) homeDownloadAtMost(member domain.MemberID, raw string, limit int64, open func(domain.MemberID) (*os.Root, error)) ([]byte, error) {
