@@ -282,7 +282,7 @@ type Server struct {
 	// what is closed once that fetch ended.
 	landedMu        sync.Mutex
 	landedRefreshed map[domain.WorkspaceID]time.Time
-	landedFetched   map[domain.WorkspaceID]chan struct{}
+	landedFetched   map[domain.WorkspaceID]*landedFetch
 	sshCfg          *ssh.ServerConfig
 	hostKey         ssh.Signer
 	// prSearched holds, under prMu, the sessions whose pull requests were

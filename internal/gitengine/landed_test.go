@@ -193,3 +193,17 @@ func TestLandedAnswersNotLandedWhenItsTimeEnds(t *testing.T) {
 		t.Fatalf("Landed with time = %v, %v, want an empty branch landed", got, err)
 	}
 }
+
+func TestLandedReportsBrokenBaseRef(t *testing.T) {
+	e := newUnitEngine(t)
+	repo, err := e.InitWorkspaceRepo(t.Context(), "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "refs", "heads", "main"), []byte("broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if merged, err := e.Landed(t.Context(), "ws", "main", strings.Repeat("a", 40), ""); merged || err == nil {
+		t.Fatalf("broken base ref = %v, %v, want read error", merged, err)
+	}
+}
