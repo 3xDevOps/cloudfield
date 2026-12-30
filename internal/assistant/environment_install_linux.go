@@ -225,14 +225,14 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 		return InstallJob{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.pickup(ctx, tx, edit)
+	job, err := i.Pickup(ctx, tx, edit)
 	if err != nil {
 		return InstallJob{}, err
 	}
 	if err = reserve(ctx, tx, job); err != nil {
 		return InstallJob{}, err
 	}
-	current, err := i.pickup(ctx, tx, edit)
+	current, err := i.Pickup(ctx, tx, edit)
 	if err != nil {
 		return InstallJob{}, err
 	}
@@ -245,7 +245,12 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 	return job, nil
 }
 
-func (i *EnvironmentInstalls) pickup(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, error) {
+// Pickup rechecks a pending job in the controller's transaction. On retry
+// the controller must also verify its existing reservation and writer fence.
+func (i *EnvironmentInstalls) Pickup(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, error) {
+	if tx == nil {
+		return InstallJob{}, ErrInstallDenied
+	}
 	op, err := (environmentSource{i.records}).committedEdit(ctx, tx, edit)
 	if err != nil {
 		return InstallJob{}, err
