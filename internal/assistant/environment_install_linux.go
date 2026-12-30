@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
@@ -17,11 +20,7 @@ import (
 
 // InstallRequest describes the proposed change. Identity, permission,
 // operation ID, digest of the arguments and deadline come from the server.
-type InstallRequest struct {
-	Persistent                      bool
-	Draft, Package, Version, Digest string
-	Generation                      int64
-}
+type InstallRequest = tools.InstallRequest
 
 // EnvironmentInstalls shares a database with the draft journal and worker.
 type EnvironmentInstalls struct {
@@ -48,6 +47,45 @@ func NewEnvironmentInstalls(ctx context.Context, db *sql.DB, current func(contex
 // RequestInstall runs only for the authenticated member's own Assistant
 // turn. A session-local install leaves the persistent environment alone.
 func (s *Service) RequestInstall(ctx context.Context, actor domain.MemberID, request InstallRequest) (*protocol.AssistantConfirmation, error) {
+	return s.requestInstall(ctx, actor, "", request)
+}
+
+func (s *Service) bindInstallTool(m *member, srv *tools.Server, adapter string) {
+	srv.ProposeInstall = func(ctx context.Context, proposal tools.InstallProposal) (tools.InstallReply, error) {
+		if proposal.Adapter != adapter || !proposal.Persistent {
+			return tools.InstallReply{}, ErrInstallDenied
+		}
+		m.mu.Lock()
+		turn := m.running
+		sent := m.sentOn != nil && m.sentOn.tools == srv && m.sentOn == m.liveLocked() && m.trustedInstallTurnLocked()
+		m.mu.Unlock()
+		if !sent {
+			return tools.InstallReply{}, ErrInstallDenied
+		}
+		// A pending install can only be decided in this exact turn.
+		changes, stop := m.updates()
+		defer stop()
+		card, err := s.requestInstall(ctx, m.id, turn, proposal.InstallRequest)
+		if err != nil {
+			return tools.InstallReply{}, err
+		}
+		for card.State == protocol.AssistantCardPending {
+			select {
+			case <-ctx.Done():
+				return tools.InstallReply{}, ctx.Err()
+			case <-changes:
+			case <-time.After(time.Until(card.ExpiresAt)):
+			}
+			card, err = s.cfg.Installs.Card(ctx, m.id, card.ID)
+			if err != nil {
+				return tools.InstallReply{}, err
+			}
+		}
+		return tools.InstallReply{ID: card.ID, State: card.State}, nil
+	}
+}
+
+func (s *Service) requestInstall(ctx context.Context, actor domain.MemberID, turn string, request InstallRequest) (*protocol.AssistantConfirmation, error) {
 	if !request.Persistent {
 		return nil, nil
 	}
@@ -74,13 +112,16 @@ func (s *Service) RequestInstall(ctx context.Context, actor domain.MemberID, req
 	if err != nil {
 		return nil, err
 	}
+	if !live.Granted || !live.TrustedTurn || live.OutsideRead || turn != "" && live.Turn != turn {
+		return nil, ErrInstallDenied
+	}
 	op := environmentOperation{
 		InstallAuthority: live.InstallAuthority, ID: InstallCardPrefix + rand.Text(), Action: "install", Draft: request.Draft,
 		Package: request.Package, Version: request.Version, Digest: request.Digest,
 		Generation: request.Generation, Expires: records.now().Add(confirmTTL).Unix(),
 	}
 	op.ArgumentDigest = op.argumentDigest()
-	card, err := records.issue(ctx, tx, s, m, op)
+	card, err := records.issue(ctx, tx, s, m, op, live.Turn)
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +254,125 @@ type InstallJob struct {
 	Package, Version, Digest string
 }
 
+// Pending lists unfinished edits, including those already reserved before
+// a restart. Only Reserve can grant work to a new editor.
+func (i *EnvironmentInstalls) Pending(ctx context.Context) ([]draftterminal.Edit, error) {
+	rows, err := i.db.QueryContext(ctx, `SELECT id,generation,payload FROM install_jobs JOIN install_cards USING(id)
+ WHERE result IS NULL AND claimed=1 AND decision=1 AND revoked=0 AND failure='' AND terms=payload
+ ORDER BY created_ns,id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var edits []draftterminal.Edit
+	for rows.Next() {
+		var id string
+		var generation int64
+		var raw []byte
+		if err = rows.Scan(&id, &generation, &raw); err != nil {
+			return nil, err
+		}
+		var op environmentOperation
+		if json.Unmarshal(raw, &op) != nil || op.ID != id || op.Generation+1 != generation {
+			return nil, ErrInstallDenied
+		}
+		edits = append(edits, op.reservation())
+	}
+	return edits, rows.Err()
+}
+
+// MarkPlacing records the attempt before the placer can contact a holder.
+// A retry must find the same session's durable placement request.
+func (i *EnvironmentInstalls) MarkPlacing(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit, recorded bool) error {
+	var id string
+	return tx.QueryRowContext(ctx, `UPDATE install_queue SET placing=1
+ WHERE id=? AND generation=? AND placing=? AND payload=(SELECT payload FROM install_jobs WHERE id=? AND result IS NULL)
+ RETURNING id`, edit.Operation, edit.Generation, recorded, edit.Operation).Scan(&id)
+}
+
+func (i *EnvironmentInstalls) takeQueued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, bool, error) {
+	job, err := i.Pickup(ctx, tx, edit)
+	if err != nil {
+		return InstallJob{}, false, err
+	}
+	var placing bool
+	if err = tx.QueryRowContext(ctx, `DELETE FROM install_queue
+ WHERE id=? AND generation=? AND payload=(SELECT payload FROM install_jobs WHERE id=? AND result IS NULL)
+ RETURNING placing`, edit.Operation, edit.Generation, edit.Operation).Scan(&placing); err != nil {
+		return InstallJob{}, false, err
+	}
+	return job, placing, nil
+}
+
+// ExpireQueued retires only an edit that never reached a worker. A placement
+// hold may exist outside the journal. Its cancellation must be safe to retry.
+func (i *EnvironmentInstalls) ExpireQueued(ctx context.Context, edit draftterminal.Edit,
+	check func(context.Context, *sql.Tx, InstallJob, bool) error, release func(context.Context, InstallJob) error) error {
+	if check == nil {
+		return ErrInstallDenied
+	}
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	job, placing, err := i.takeQueued(ctx, tx, edit)
+	if err != nil {
+		return err
+	}
+	if job.Edit.Expires > i.records.now().Unix() {
+		return ErrInstallDenied
+	}
+	if err = check(ctx, tx, job, placing); err != nil {
+		return err
+	}
+	if placing {
+		if release == nil {
+			return ErrInstallDenied
+		}
+		// Return the hold outside the database lock. Consume the marker
+		// only if the same job and grant still own it after the reply.
+		if err = tx.Rollback(); err != nil {
+			return err
+		}
+		if err = release(ctx, job); err != nil {
+			return err
+		}
+		next, beginErr := i.db.BeginTx(ctx, nil)
+		if beginErr != nil {
+			return beginErr
+		}
+		tx = next
+		current, marked, readErr := i.takeQueued(ctx, tx, edit)
+		if readErr != nil {
+			return readErr
+		}
+		if !marked || current != job {
+			return ErrInstallDenied
+		}
+		if err = check(ctx, tx, current, marked); err != nil {
+			return err
+		}
+	}
+	op, err := (environmentSource{i.records}).committedEdit(ctx, tx, edit)
+	if err != nil {
+		return err
+	}
+	if op.edit() != job.Edit || op.Expires > i.records.now().Unix() {
+		return ErrInstallDenied
+	}
+	var generation int64
+	if err = tx.QueryRowContext(ctx, `UPDATE drafts SET editor=''
+ WHERE cluster=? AND team=? AND member=? AND draft=? AND generation=? AND editor=? AND published<generation
+ RETURNING generation`, edit.Cluster, edit.Team, edit.Member, edit.Draft, edit.Generation, op.Session).Scan(&generation); err != nil {
+		return err
+	}
+	if err = i.records.completeInstall(ctx, tx, environmentResult{Schema: 1, Operation: op, Generation: generation, Status: "expired"}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Reserve returns work only after the worker reservation commits. reserve
 // must fence its writer and consume the exact edit operation once in tx.
 // It must not dispatch work itself.
@@ -225,7 +385,7 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 		return InstallJob{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.Pickup(ctx, tx, edit)
+	job, _, err := i.takeQueued(ctx, tx, edit)
 	if err != nil {
 		return InstallJob{}, err
 	}
@@ -236,7 +396,7 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 	if err != nil {
 		return InstallJob{}, err
 	}
-	if current != job {
+	if current != job || job.Edit.Expires <= i.records.now().Unix() {
 		return InstallJob{}, ErrInstallDenied
 	}
 	if err = tx.Commit(); err != nil {
@@ -264,6 +424,20 @@ func (i *EnvironmentInstalls) Pickup(ctx context.Context, tx *sql.Tx, edit draft
 		return InstallJob{}, err
 	}
 	return InstallJob{Edit: op.edit(), Package: op.Package, Version: op.Version, Digest: op.Digest}, nil
+}
+
+// CheckEdit also accepts an interrupted edit for recovery of its partial disk.
+func (i *EnvironmentInstalls) CheckEdit(ctx context.Context, tx *sql.Tx, job InstallJob) error {
+	r := job.Edit
+	e := draftterminal.Edit{Owner: r.Owner, Draft: r.Draft, Operation: r.Operation, Generation: r.Expected + 1}
+	op, err := (environmentSource{i.records}).committedEdit(ctx, tx, e)
+	if err != nil {
+		return err
+	}
+	if op.edit() != r || op.Package != job.Package || op.Version != job.Version || op.Digest != job.Digest {
+		return ErrInstallDenied
+	}
+	return nil
 }
 
 // CheckPublication verifies the approval for the pinned generation, which

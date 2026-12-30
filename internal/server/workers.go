@@ -68,6 +68,9 @@ type WorkerSessions struct {
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string
+	// ReleaseHoldPath optionally confirms the return of unopened editor holds
+	// on the same selection service.
+	ReleaseHoldPath string
 	// Selector and Holder take the place of Service: see
 	// workerplacement.Parts.
 	Selector workerplacement.Selector

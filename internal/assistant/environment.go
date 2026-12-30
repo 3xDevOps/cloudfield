@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
@@ -86,7 +87,7 @@ func (op environmentOperation) confirmation(trustedTurn bool, now time.Time) (*p
 		return nil, err
 	}
 	return &protocol.AssistantConfirmation{
-		ID: op.ID, Method: "environment.install.v1", Params: params,
+		ID: op.ID, Method: tools.MethodInstall, Params: params,
 		State: protocol.AssistantCardPending, ExpiresAt: time.Unix(op.Expires, 0), CreatedAt: now,
 	}, nil
 }

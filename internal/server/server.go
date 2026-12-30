@@ -832,7 +832,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.environments != nil {
 		environments = s.environments
 	}
+	nativeDir, nativeVM := nativeSessions(cfg, stateObjects)
 	if s.sched, err = scheduler.New(scheduler.Config{
+		NativeDir:      nativeDir,
+		NativeVM:       nativeVM,
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
 		Operator:       cfg.Operator,

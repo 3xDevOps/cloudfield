@@ -53,6 +53,7 @@ var (
 // the socket answers them without calling the server. An error of any
 // other method counts as outside text.
 var serverErrors = map[string]bool{
+	MethodInstall:                       true,
 	protocol.MethodAssistantDocs:        true,
 	protocol.MethodAssistantViewContext: true,
 }
@@ -103,6 +104,7 @@ func launchCancel(params, result json.RawMessage) Source {
 // of a success reply whose fields kept all holds. A method with no row
 // counts as outside.
 var sources = map[string]source{
+	MethodInstall:                       serverText,
 	protocol.MethodServerInfo:           serverText,
 	protocol.MethodRunList:              runList,
 	protocol.MethodRunGet:               sessions,

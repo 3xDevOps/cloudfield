@@ -58,17 +58,39 @@ func (j *SQLiteJournal) Claim(ctx context.Context, t Transfer) error {
 	return j.record(ctx, t, claimDestination, nil)
 }
 
+// PendingStage resumes only an identical, unacknowledged upload. Its
+// caller serializes uploads and fences the acknowledged destination in
+// Current. The worker must bind repeated transfers to one immutable disk.
+type PendingStage struct{ *SQLiteJournal }
+
+func (p PendingStage) Claim(ctx context.Context, t Transfer) error {
+	if t.Target.Worker == "" || t.Target.Generation <= t.Target.Source.Generation {
+		return errMismatch
+	}
+	return p.record(ctx, t, resumeDestination, nil)
+}
+
 type journalAction int
 
 const (
 	retain journalAction = iota
 	claimDestination
+	resumeDestination
 	readLatest
 )
 
 // Latest returns the verified source only. Claim rechecks the reservation.
 func (j *SQLiteJournal) Latest(ctx context.Context, e Edit) (Transfer, error) {
 	return j.latest(ctx, e, nil)
+}
+
+// Publishable returns a clean point for an active editor. It runs check
+// against the original edit in the same transaction as the writer fence.
+func (j *SQLiteJournal) Publishable(ctx context.Context, e Edit, check func(context.Context, *sql.Tx, draft.Request) error) (Transfer, error) {
+	if check == nil {
+		return Transfer{}, errMismatch
+	}
+	return j.latest(ctx, e, check)
 }
 
 type checkFinish func(context.Context, *sql.Tx, draft.Request) error
@@ -137,7 +159,7 @@ func (j *SQLiteJournal) recordTx(ctx context.Context, tx *sql.Tx, t Transfer, ac
 		return errMismatch
 	}
 	if check != nil {
-		if editor == "" {
+		if editor == "" || !t.Point.Clean {
 			return errMismatch
 		}
 		if err = check(ctx, tx, r); err != nil {
@@ -190,10 +212,23 @@ func (j *SQLiteJournal) recordTx(ctx context.Context, tx *sql.Tx, t Transfer, ac
 	if action == readLatest {
 		return nil
 	}
-	if action == claimDestination {
+	if action == claimDestination || action == resumeDestination {
 		full, marshalErr := json.Marshal(t)
 		if marshalErr != nil {
 			return marshalErr
+		}
+		if action == resumeDestination {
+			var saved []byte
+			err = tx.QueryRowContext(ctx, "SELECT transfer FROM draft_claims WHERE cluster=? AND team=? AND run=? AND generation=?", t.Cluster, t.Team, r.Session, t.Target.Generation).Scan(&saved)
+			if err == nil {
+				if !bytes.Equal(saved, full) {
+					return errMismatch
+				}
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO draft_claims(cluster,team,run,generation,transfer) VALUES(?,?,?,?,?)", t.Cluster, t.Team, r.Session, t.Target.Generation, full); err != nil {
 			return err

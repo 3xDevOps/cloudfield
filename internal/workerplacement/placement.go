@@ -145,9 +145,9 @@ type Config struct {
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	// Unused returns nil only while this controller's record of the calls
 	// it makes to machines holds none for generation of session. It is
-	// asked once, before the generation's calls are numbered and stored,
-	// and guards only that: the caller keeps every other caller off a
-	// generation it gives a Placer, for as long as the generation lasts.
+	// checked before numbering a generation's calls and again before
+	// returning an editor hold. The caller keeps every other caller off
+	// a generation it gives a Placer for as long as that generation lasts.
 	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
 	// Called returns the highest number that record holds for generation
 	// of session, 0 where it holds none, and an error while what one of
@@ -441,9 +441,9 @@ func (p *Placer) Close(session string, generation int64) (Reservation, error) {
 // never left, whether or not its time to start has passed or was opened,
 // and gives the room held for it back. No create leaves under it from then
 // on. One that left, or may have, is ErrUnsettled and is not touched. Asked
-// again it gives the room back again.
+// again it gives the room back again. Editors require ReleaseEditorHold.
 func (p *Placer) Abandon(ctx context.Context, session string, generation int64) (Reservation, error) {
-	r, err := p.abandon(session, generation)
+	r, err := p.abandon(session, generation, nil)
 	if err != nil {
 		return Reservation{}, err
 	}
@@ -455,15 +455,79 @@ func (p *Placer) Abandon(ctx context.Context, session string, generation int64) 
 	return r, nil
 }
 
-func (p *Placer) abandon(session string, generation int64) (Reservation, error) {
+// ReleaseEditorHold closes only the first, unopened placement of this
+// editor. A lost hold reply still leaves the exact request on disk. A
+// local close alone never confirms that the service gave the room back.
+func (p *Placer) ReleaseEditorHold(ctx context.Context, want Want, spec *hostpb.HostSpec) error {
+	service, ok := p.cfg.Holder.(editorReleaser)
+	if !ok || p.cfg.check == nil {
+		return ErrOff
+	}
+	if want.Kind != vmkind.Terminal || want.Generation != 1 || want.Class == "" || want.EndBy.IsZero() {
+		return ErrReserved
+	}
+	shape, sum, err := want.vm(spec)
+	if err != nil {
+		return err
+	}
+	r, found, err := p.Reservation(want.Session, want.Generation)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNoSelection
+	}
+	q := r.Request
+	if !r.Held || !r.numbered() || r.Revision < 1 || r.Boot.Seq != bootSeq ||
+		q.Version != placementv1.Version || q.Session != want.Session || q.Generation != want.Generation ||
+		q.Kind != string(want.Kind) || q.Class != want.Class || q.Shape != shape || q.EndBy != signed.At(want.EndBy) ||
+		q.CreateID == "" || r.Spec != sum || r.ImageDigest != spec.GetImageDigest() {
+		return ErrReserved
+	}
+	if !q.IssuedAt.IsZero() || !q.CreateBy.IsZero() || r.Create.State != "" || r.Boot.State != "" {
+		return ErrUnsettled
+	}
+	if r.selected() {
+		if r.Seq < 1 || !isReference(r.OrderRef) || !isReference(r.HoldID) {
+			return ErrReserved
+		}
+	} else if r.Seq != 0 || r.OrderRef != "" || r.HoldID != "" {
+		return ErrReserved
+	}
+	if err = p.cfg.Unused(ctx, p.cfg.Scope, want.Session, want.Generation); err != nil {
+		return fmt.Errorf("%w: %w", ErrLane, err)
+	}
+	r, err = p.abandon(want.Session, want.Generation, &r)
+	if err != nil {
+		return err
+	}
+	if err = service.releaseEditorHold(ctx, r.holdRequest()); err != nil {
+		return err
+	}
+	current, found, err := p.Reservation(want.Session, want.Generation)
+	if err != nil {
+		return err
+	}
+	if !found || current != r {
+		return ErrStale
+	}
+	return nil
+}
+
+func (p *Placer) abandon(session string, generation int64, expected *Reservation) (Reservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r, ok, err := p.Reservation(session, generation)
+	kind, _ := vmkind.WorkerSandbox(session)
 	switch {
 	case err != nil:
 		return Reservation{}, err
 	case !ok:
 		return Reservation{}, ErrNoSelection
+	case expected != nil && *expected != r:
+		return Reservation{}, ErrStale
+	case expected == nil && (kind == vmkind.Terminal || r.Request.Kind == string(vmkind.Terminal)):
+		return Reservation{}, ErrReserved
 	case r.Create.State != "":
 		return Reservation{}, fmt.Errorf("%w: it left, and what is stored of its answer is %q", ErrUnsettled, r.Create.State)
 	case r.Closed:

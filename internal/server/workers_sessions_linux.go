@@ -334,6 +334,13 @@ func (h workerHosts) Serve(ctx context.Context, run string, generation int64, sp
 	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
+	if h.s.native != nil && !vmkind.IsSignIn(run) {
+		r, err := h.s.db.GetRun(ctx, domain.RunID(run))
+		if err != nil {
+			return err
+		}
+		return h.s.routes.serve(ctx, run, generation, sum, files, ports, workerProfile(r.Harness, spec, files, h.s.state.Target))
+	}
 	return h.s.streams.Serve(ctx, run, generation, sum, files, ports)
 }
 
@@ -425,6 +432,17 @@ func (s *workerSessions) Placed(ctx context.Context, run domain.RunID) (string, 
 func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker string, generation int64) error {
 	if err := s.eligible(ctx, worker); err != nil {
 		return err
+	}
+	if s.native != nil {
+		made, err := s.made(string(run), generation)
+		if err != nil {
+			return err
+		}
+		if made.Boot.State != hostcall.StatusDone {
+			if err = s.native.ResumeWorkerNative(ctx, run, worker, generation); err != nil {
+				return err
+			}
+		}
 	}
 	if err := s.streams.Routed(ctx, run, worker, generation); err != nil {
 		return err

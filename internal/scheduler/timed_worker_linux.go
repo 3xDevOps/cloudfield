@@ -124,10 +124,26 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, intent *e
 	}
 	c := workerCapture{s: s, intent: i, at: t.Worker.At, eligible: func(ctx context.Context) error { return s.checkTimedWorker(ctx, e, t, false) }}
 	stage := func(ctx context.Context, frozen artifact.Capture) error {
+		// A halted guest keeps its ACP attachment. Serialize the seal with
+		// its watch, then let go before power-off can append a disconnect.
+		nativeACP := s.cfg.NativeDir != "" && s.acp != nil && s.acp.current(i.Run) != nil
+		if nativeACP {
+			defer s.acp.lockOp(i.Run)()
+		}
 		if err := c.Stage(ctx, frozen); err != nil {
 			return err
 		}
-		return s.checkTimedWorker(ctx, e, t, true)
+		if err := s.checkTimedWorker(ctx, e, t, true); err != nil {
+			return err
+		}
+		if nativeACP {
+			if agent := s.acp.letGo(i.Run); agent != nil {
+				agent.release()
+			} else {
+				s.acp.abandon(i.Run)
+			}
+		}
+		return nil
 	}
 	stopped := c
 	stopped.eligible = func(context.Context) error { return s.stoppedWorker(e, t, false) }

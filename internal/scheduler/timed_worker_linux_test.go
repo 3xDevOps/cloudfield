@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,10 +82,11 @@ func TestTimedReleaseKeepsWorkerPlacement(t *testing.T) {
 }
 
 type timedWorkerLink struct {
-	fakeWorkerSessions
+	profileWorker
 	*workerCaptureFixture
 	journal       *workerrelease.Deliveries
 	phase         string
+	powerOff      func()
 	stages, sends int
 }
 
@@ -153,6 +155,9 @@ func (w *timedWorkerLink) ReleaseTimed(ctx context.Context, i store.WorkerCaptur
 		}
 		if err = stage(ctx, w.frozen); err != nil {
 			return none, err
+		}
+		if w.powerOff != nil {
+			w.powerOff()
 		}
 		op, inv, exportErr := w.export(ctx)
 		if exportErr != nil {
@@ -235,7 +240,7 @@ func workerSubsession(t *testing.T, f *workerCaptureFixture, finished time.Time)
 
 func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 	for _, phase := range []string{
-		"confirmed", "lost reply", "new use", "new work before stop", "stage failed",
+		"confirmed", "attached keeper", "lost reply", "new use", "new work before stop", "stage failed",
 		"new work after stop", "message during export", "missing archive", "publish failed", "workspace bound",
 	} {
 		t.Run(phase, func(t *testing.T) {
@@ -286,14 +291,52 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 				}
 			}
 			start()
+			conversation := "conversation-1"
+			if phase == "attached keeper" {
+				f.nativeSession(t, domain.LaunchACP, &link.profileWorker)
+				conversation = workerNativeID
+			}
 			row, err := f.db.GetRun(ctx, run)
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry := f.s.entryFromSidecar(row, sidecar{ContainerID: "vm", AsleepSince: &at, AgentSessionID: "conversation-1", Timed: timedClock{Finished: at}})
+			entry := f.s.entryFromSidecar(row, sidecar{ContainerID: "vm", AsleepSince: &at, AgentSessionID: conversation, Timed: timedClock{Finished: at}})
 			f.s.runs[run] = entry
 			wakeAttempted := false
 			switch phase {
+			case "attached keeper":
+				rt := newACPRuntime(t)
+				rt.containers[entry.containerID] = &fakeContainer{}
+				source.Runtime = rt
+				path := f.s.cfg.PTY.ItemLogPath(run)
+				d := f.s.acp
+				exec, keeper, bridge, keepErr := d.startKept(ctx, entry, rt, entry.containerID, "mock", []string{"acp-mock"}, nil)
+				if keepErr != nil {
+					t.Fatal(keepErr)
+				}
+				defer rt.dropAdapters(t)
+				agent := &acpRun{exec: exec, keeper: keeper, bridge: bridge}
+				agent.session, err = acphost.Start(ctx, keeper.Reader(), keeper.Writer(), acphost.Config{
+					LogPath: path, Cwd: "/workspace",
+					Lost: func() bool { return !d.stopping(agent) && f.s.lostWorker(run, agent) },
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.setRun(run, agent)
+				rt.deafen()
+				link.powerOff = func() {
+					before, readErr := os.ReadFile(path)
+					if readErr != nil || len(before) == 0 {
+						t.Errorf("read the staged history: %v", readErr)
+					}
+					_, _ = bridge.Stop(ctx, 0)
+					d.watch(entry, agent)
+					after, readErr := os.ReadFile(path)
+					if readErr != nil || !bytes.Equal(before, after) || d.current(run) != nil {
+						t.Errorf("power-off changed the sealed history or left a disconnected agent: %v", readErr)
+					}
+				}
 			case "new work before stop":
 				f.s.capture = busyWorkerArchive{f.archive, f.s}
 			case "message during export":

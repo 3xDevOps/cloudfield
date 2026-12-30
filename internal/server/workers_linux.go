@@ -31,6 +31,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -149,7 +150,8 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
 		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Path: cfg.Path,
 		Certificate: cfg.Certificate, GetClientCertificate: cfg.GetClientCertificate,
-		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath, Selector: cfg.Selector, Holder: cfg.Holder,
+		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath, ReleaseHoldPath: cfg.ReleaseHoldPath,
+		Selector: cfg.Selector, Holder: cfg.Holder,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
 		Limits: limits, Unused: unused, Called: called, Now: time.Now, Check: cfg.environmentDispatch(),
 	}); err != nil {
@@ -503,6 +505,7 @@ type workerSessions struct {
 	lifetime     time.Duration
 	joined       bool
 	timedRelease bool
+	native       *scheduler.Scheduler
 	// confirmRelease runs for both ordinary and timed releases.
 	confirmRelease releasev1.Confirm
 	// environment is Config.Workers.Environment.

@@ -15,24 +15,12 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
-	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness/native/binding"
 )
 
 var errManifest = errors.New("invalid frozen session manifest")
 
-type Scope struct {
-	CodexHome                               string `json:",omitempty"`
-	CodexVM                                 bool   `json:",omitempty"`
-	Run                                     domain.RunID
-	Team, Worker                            string
-	ControllerRevision, Attempt, Generation int64
-	Wake                                    uint64
-	Image                                   artifact.Digest
-	Adapter                                 string
-	Schema                                  int
-	Mode, NativeID, CWD                     string
-	ACPHistory                              artifact.Digest
-}
+type Scope = binding.Scope
 
 type File struct {
 	Path   string
@@ -52,7 +40,7 @@ type Frozen struct {
 	Objects map[artifact.Digest][]byte
 }
 
-func (s Scope) supported() bool {
+func supported(s Scope) bool {
 	for _, v := range []string{string(s.Run), s.Team, s.Worker, s.CWD} {
 		if strings.TrimSpace(v) == "" || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
 			return false
@@ -85,7 +73,12 @@ func (s Scope) supported() bool {
 // Capture reads a stopped private home. Persist the returned digest separately
 // with the controller's frozen generation before releasing the source.
 func Capture(home *os.Root, s Scope) (Frozen, artifact.Digest, error) {
-	if !s.supported() {
+	return Profile{Home: home}.capture(s)
+}
+
+func (src Profile) capture(s Scope) (Frozen, artifact.Digest, error) {
+	home := src.Home
+	if !supported(s) {
 		return Frozen{}, artifact.Digest{}, errManifest
 	}
 	files := map[string][]byte{}
@@ -97,7 +90,7 @@ func Capture(home *os.Root, s Scope) (Frozen, artifact.Digest, error) {
 		}
 		files = h
 	case "codex":
-		data, err := (Codex{s.NativeID, s.CWD, s.CodexHome, s.CodexVM}).Capture(home)
+		data, err := (Codex{s.NativeID, s.CWD, s.CodexHome, s.CodexVM}).capture(src)
 		if err != nil {
 			return Frozen{}, artifact.Digest{}, err
 		}
@@ -155,7 +148,7 @@ func (f Frozen) Verify(want Scope, pin artifact.Digest, history io.Reader) error
 }
 
 func (f Frozen) verifiedFiles(want Scope, pin artifact.Digest) (ClaudeHistory, File, error) {
-	if !want.supported() || sha256.Sum256(f.Record) != pin {
+	if !supported(want) || sha256.Sum256(f.Record) != pin {
 		return nil, File{}, errManifest
 	}
 	var m Manifest
@@ -187,6 +180,11 @@ func (f Frozen) verifiedFiles(want Scope, pin artifact.Digest) (ClaudeHistory, F
 // Restore requires the scope and digest from trusted controller state and a fresh private home.
 // ACP history is referenced independently and never written into the native home.
 func (f Frozen) Restore(home *os.Root, want Scope, pin artifact.Digest) error {
+	return f.restore(Profile{Home: home}, want, pin)
+}
+
+func (f Frozen) restore(dst Profile, want Scope, pin artifact.Digest) error {
+	home := dst.Home
 	files, file, err := f.verifiedFiles(want, pin)
 	if err != nil {
 		return err
@@ -198,7 +196,7 @@ func (f Frozen) Restore(home *os.Root, want Scope, pin artifact.Digest) error {
 		if file.Path != "threads.json" {
 			return errManifest
 		}
-		return (Codex{want.NativeID, want.CWD, want.CodexHome, want.CodexVM}).Restore(home, files[file.Path], file.Digest)
+		return (Codex{want.NativeID, want.CWD, want.CodexHome, want.CodexVM}).restore(dst, files[file.Path], file.Digest)
 	case "pi":
 		dir, err := piDir(want.NativeID, want.CWD)
 		if err != nil || file.Path != path.Join(dir, path.Base(file.Path)) {

@@ -51,7 +51,7 @@ func TestCodexDatabase(t *testing.T) {
 	if err := initDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err := c.database(t.Context(), src, false)
+	db, err := c.database(t.Context(), Profile{Home: src}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestCodexDatabase(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, restore := range []bool{false, true} {
-				if opened, err := c.database(t.Context(), root, restore); err == nil {
+				if opened, err := c.database(t.Context(), Profile{Home: root}, restore); err == nil {
 					_ = opened.Close()
 					t.Fatalf("accepted a view for %s", name)
 				}
@@ -225,7 +225,7 @@ func TestCodexHistory(t *testing.T) {
 			}
 			var mode string
 			var pinned int
-			reopened, openErr := c.database(t.Context(), dst, false)
+			reopened, openErr := c.database(t.Context(), Profile{Home: dst}, false)
 			if openErr != nil {
 				t.Fatal(openErr)
 			}

@@ -79,7 +79,7 @@ func installFixture(t *testing.T, db *sql.DB, op environmentOperation) (environm
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = records.issue(ctx, tx, new(Service), m, op); err != nil {
+	if _, err = records.issue(ctx, tx, new(Service), m, op, live.Turn); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {

@@ -48,7 +48,21 @@ func (s *workerSessions) beforeRelease(ctx context.Context, op workerrelease.Ope
 }
 
 func (s *workerSessions) releaseCapture(ctx context.Context, op workerrelease.Operation) (releasev1.Capture, error) {
-	return captureOfRelease(ctx, s.db, s.placing, op, s.TimedReleaseEnabled())
+	c, err := captureOfRelease(ctx, s.db, s.placing, op, s.TimedReleaseEnabled())
+	if err != nil || op.Frozen == nil || s.native == nil {
+		return c, err
+	}
+	if c.Native == ([32]byte{}) {
+		return releasev1.Capture{}, store.ErrConflict
+	}
+	point, _, err := workercapture.Stored(ctx, s.db, op)
+	if err != nil {
+		return releasev1.Capture{}, err
+	}
+	if err = s.native.CheckWorkerNative(ctx, releaseIntent(op), point, c.OperationDigest); err != nil {
+		return releasev1.Capture{}, err
+	}
+	return c, nil
 }
 
 func releaseIntent(op workerrelease.Operation) store.WorkerCaptureIntent {
@@ -113,6 +127,11 @@ func captureOfRelease(ctx context.Context, db *store.DB, scope workerplacement.S
 	if pause.Op != "pause" || state != store.HostOpDone || pause.ID == "" || pause.Seq < 1 {
 		return none, store.ErrConflict
 	}
+	ref, nativeErr := db.WorkerNative(ctx, releaseIntent(op), digest)
+	if nativeErr != nil && !errors.Is(nativeErr, store.ErrNotFound) {
+		return none, nativeErr
+	}
+	c.Native = ref.Pin
 	c.PauseID, c.PauseSeq = pause.ID, pause.Seq
 	return c, nil
 }

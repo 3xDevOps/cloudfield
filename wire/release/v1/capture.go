@@ -17,7 +17,9 @@ type Capture struct {
 	PauseSeq                           int64
 	OperationDigest                    [32]byte
 	State, Park, Tree, Carry           [32]byte
-	Challenge                          [32]byte
+	// Native pins the stopped profile and its sealed history when selected.
+	Native    [32]byte `json:",omitzero"`
+	Challenge [32]byte
 }
 
 // Confirm returns the exact capture only after independently verifying
