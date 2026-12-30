@@ -797,7 +797,7 @@ jobs:
           "${launch[@]}" "./$exe" --no-sandbox --user-data-dir="$RUNNER_TEMP/profile" &
           pid=$!
           trap 'kill "$pid" || true' EXIT
-          for i in {1..60}; do
+          for _ in {1..60}; do
             kill -0 "$pid"
             if test -f "$RUNNER_TEMP/opened"; then exit 0; fi
             sleep 1
