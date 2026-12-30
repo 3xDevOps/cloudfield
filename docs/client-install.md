@@ -175,6 +175,8 @@ directly. A `.cmd` wrapper can split the link or expand part of it.
 Windows binaries and local desktop builds lack Windows code signatures.
 A matching checksum confirms file integrity only. Keep protection on.
 Don't add exclusions or restore quarantined files.
+If the installer cannot read the existing CLI to compare its checksum, it
+downloads and verifies a fresh copy.
 
 | What you see | What to do |
 | --- | --- |

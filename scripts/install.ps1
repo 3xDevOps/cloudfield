@@ -651,7 +651,10 @@ function Read-CloudfieldRelease {
     $installedHash = $null
     if (Test-Path -LiteralPath $Wanted.Installed -PathType Leaf) {
         # An unreadable CLI is replaceable through its directory: download.
-        $installedHash = (Get-FileHash -LiteralPath $Wanted.Installed -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+        $installedFile = Get-FileHash -LiteralPath $Wanted.Installed -Algorithm SHA256 -ErrorAction SilentlyContinue
+        if ($null -ne $installedFile) {
+            $installedHash = $installedFile.Hash
+        }
     }
     if ($null -ne $installedHash -and $installedHash.ToLowerInvariant() -ceq $expected) {
         $binaryPath = $Wanted.Installed
