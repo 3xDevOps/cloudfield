@@ -788,14 +788,16 @@ var ErrGuestObserveOutdated = errors.New("this session's VM runs a guest older t
 // ErrGuestRefreshOutdated reports a VM whose guest predates RefreshObjects.
 var ErrGuestRefreshOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which brings its copy of the checkout's objects up to date only on a read of HEAD")
 
+const guestResume = "Close the session, then choose Resume or run cloudfield resume <session-id> to boot the current guest."
+
 // ErrGuestPathsOutdated reports a VM whose guest predates RenamePath and
 // RemovePath.
 var ErrGuestPathsOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot rename or delete files in the checkout. " +
-	"The work is not lost: close the session and relaunch it, so its VM boots the current guest")
+	guestResume)
 
 // ErrGuestSearchOutdated reports a VM whose guest predates Find and Search.
 var ErrGuestSearchOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot list or search all files of the checkout. " +
-	"The work is not lost: close the session and relaunch it, so its VM boots the current guest")
+	guestResume)
 
 // newerCallErr is err of a call a guest older than the server answers
 // Unimplemented, which is outdated then.
@@ -857,8 +859,7 @@ const MaxHeldQuery = 4096
 // ErrGuestOutdated reports a VM whose guest predates the Counted call: the
 // server then uses the calls that guest answers, which count every blob.
 var ErrGuestOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which counts every file of the checkout, " +
-	"not only the content the workspace repository lacks. The work is not lost: close the session and relaunch it, " +
-	"so its VM boots the current guest")
+	"not only the content the workspace repository lacks. " + guestResume)
 
 // counted runs call through Counted, answering each held query with held
 // and handing every other message to reply until reply says it was the

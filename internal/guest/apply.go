@@ -20,7 +20,7 @@ func (g *Git) ApplyTree(ctx context.Context, key, head, tree string) error {
 
 // ErrGuestRestoreOutdated reports a VM whose guest predates RestoreTree.
 var ErrGuestRestoreOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot restore the checkout's files. " +
-	"The work is not lost: close the session and relaunch it, so its VM boots the current guest")
+	guestResume)
 
 // RestoreTree brings the checkout's files from the tree from to the tree to,
 // as the server's RestoreFiles does for a checkout on its own disk, or with
