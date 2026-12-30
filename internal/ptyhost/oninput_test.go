@@ -3,6 +3,7 @@ package ptyhost
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -111,5 +112,25 @@ func TestDraftingFollowsWhatAPersonTypedSinceTheirLastEnter(t *testing.T) {
 	}
 	if at := h.Drafting(key); !at.IsZero() {
 		t.Fatalf("a line the server submitted left a draft from %s", at)
+	}
+}
+
+func TestInjectBetweenPasteChunks(t *testing.T) {
+	h, _ := newTestHost(t)
+	run := domain.RunID("run-paste")
+	key := RunSession(run)
+	att := newFakeAtt()
+	input := att.captureStdin()
+	if err := h.StartSession(t.Context(), key, att); err != nil {
+		t.Fatal(err)
+	}
+	a := startAttach(t, h, run, "bob", 80, 24, false)
+	a.typeKeys(t, "\x1b[200~draft\r")
+	a.typeKeys(t, "\x1b[I")
+	err := h.Inject(t.Context(), key, "bob", "", "another message", "\r")
+	a.typeKeys(t, "\x1b[201~\r")
+	a.typeKeys(t, "\x1b[I")
+	if !errors.Is(err, domain.ErrPromptNotSent) || strings.Contains(input.String(), "another message") {
+		t.Fatalf("inject during paste = %v, stdin %q", err, input.String())
 	}
 }
