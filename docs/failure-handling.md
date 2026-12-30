@@ -2657,7 +2657,9 @@ timeline as it starts it: that its processes and terminals were stopped,
 what is kept, and the first line of the restore's error. A wake that then
 cannot reattach to the session says in its error that the session started
 from its disk without its processes, with that first line. The server keeps
-the disks without saving a new memory image of the failed start. A guest
+the disks without saving a new memory image of the failed start. A VM
+restarting after a host-side failure can still save its running guest if
+only the agent failed to reconnect. A guest
 that keeps running but does not answer within 90 seconds holds the session
 from then on: the record no longer says saved, its saved state stays on
 disk as the file the guest's memory is mapped from, and the wake takes the

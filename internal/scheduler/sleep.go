@@ -845,9 +845,11 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised, restored 
 	}
 	s.mu.Lock()
 	cid, standard := entry.containerID, entry.launchMode == domain.LaunchTUI
+	// endFailedRevive treats an exited VM without a save as a second death.
+	reviving := !entry.asleepSince.IsZero() && entry.asleepSince.Equal(entry.revivedAt)
 	s.mu.Unlock()
 	if saver, saving := s.saver(cid); saving {
-		if !restored && !s.cfg.ScopedSessions {
+		if !restored && !reviving && !s.cfg.ScopedSessions {
 			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
 		}
 		if s.cfg.ScopedSessions {
