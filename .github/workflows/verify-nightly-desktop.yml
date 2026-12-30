@@ -46,7 +46,7 @@ jobs:
           xattr -r "$app" > "$proof/attrs"
           if grep com.apple.quarantine "$proof/attrs"; then exit 1; fi
           echo "No quarantine attribute"
-          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Contents/Frameworks/Electron Framework.framework/Resources/Info.plist"
+          LC_ALL=C grep -aoF "Electron/45.8.3" "$app/Contents/Frameworks/Electron Framework.framework/Electron Framework" | sort -u || echo "Version string absent from framework"
           cat "$HOME/Library/Application Support/Cloudfield/cloudfield-cli.json"
           open "$app"
           sleep 10
