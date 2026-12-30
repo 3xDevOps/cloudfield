@@ -8,7 +8,7 @@ templates, members and settings.
 
 It is one static bundle served through either dashboard gateway: `cfd gui`
 on the user's machine, or `cloudfield-server --web-port` over HTTPS on the
-server's tailnet addresses. Next.js 16.3.4 produces the static export, React
+server's tailnet addresses. Next.js 16.4.6 produces the static export, React
 19 + TypeScript render the client runtime, Tailwind v4 and the Radix-based
 primitives in `src/components/ui/` provide the components, and Zustand holds
 the state. Both gateways use the shared `internal/webgate` API and WebSocket
