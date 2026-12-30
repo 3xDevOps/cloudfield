@@ -9,8 +9,11 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
-type environmentLive struct {
-	environmentAuthority
+// InstallAccess comes from the server. TrustedTurn, Turn and Door are
+// required while issuing and deciding. Permission and isolation remain
+// required for the worker and the member's result.
+type InstallAccess struct {
+	InstallAuthority
 	Turn, Door                        string
 	Granted, TrustedTurn, OutsideRead bool
 }
@@ -18,19 +21,20 @@ type environmentLive struct {
 // The server resolves the current member and grant against the same snapshot.
 type environmentRecords struct {
 	now     func() time.Time
-	current func(context.Context, *sql.Tx, domain.MemberID) (environmentLive, error)
+	current func(context.Context, *sql.Tx, domain.MemberID) (InstallAccess, error)
 }
 
-func newEnvironmentRecords(ctx context.Context, db *sql.DB, current func(context.Context, *sql.Tx, domain.MemberID) (environmentLive, error)) (environmentRecords, error) {
-	if current == nil {
-		return environmentRecords{}, errEnvironmentDenied
+func newEnvironmentRecords(ctx context.Context, db *sql.DB, current func(context.Context, *sql.Tx, domain.MemberID) (InstallAccess, error)) (environmentRecords, error) {
+	if db == nil || current == nil {
+		return environmentRecords{}, ErrInstallDenied
 	}
 	_, err := db.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS install_cards(
  id TEXT PRIMARY KEY, terms BLOB NOT NULL, door TEXT NOT NULL, turn_id TEXT NOT NULL, created_ns INTEGER NOT NULL,
  decision INTEGER, failure TEXT NOT NULL DEFAULT '', revoked INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS install_jobs(
- id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, result BLOB);`)
+ id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, result BLOB);
+ CREATE TABLE IF NOT EXISTS install_recent(member TEXT PRIMARY KEY, id TEXT NOT NULL);`)
 	return environmentRecords{time.Now, current}, err
 }
 
@@ -41,7 +45,7 @@ func (r environmentRecords) issue(ctx context.Context, tx *sql.Tx, s *Service, m
 		return nil, err
 	}
 	if origin.Door != card.Origin.Door || turn == "" {
-		return nil, errEnvironmentDenied
+		return nil, ErrInstallDenied
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO install_cards(id,terms,door,turn_id,created_ns) VALUES(?,?,?,?,?)", op.ID, card.Params, origin.Door, turn, card.CreatedAt.UnixNano()); err != nil {
 		return nil, err
@@ -62,15 +66,15 @@ func (r environmentRecords) load(ctx context.Context, tx *sql.Tx, id string, app
 		return op, err
 	}
 	if json.Unmarshal(raw, &op) != nil || op.ID != id {
-		return environmentOperation{}, errEnvironmentDenied
+		return environmentOperation{}, ErrInstallDenied
 	}
 	live, err := r.current(ctx, tx, op.Member)
 	if err != nil {
 		return environmentOperation{}, err
 	}
 	expected, err := op.confirmation(live.TrustedTurn, r.now())
-	if err != nil || string(expected.Params) != string(raw) || live.environmentAuthority != op.environmentAuthority || !live.Granted || live.OutsideRead || live.Turn != turn || turn == "" || turn == flushEntry || live.Door != door || Door(door).Door != door {
-		return environmentOperation{}, errEnvironmentDenied
+	if err != nil || string(expected.Params) != string(raw) || live.InstallAuthority != op.InstallAuthority || !live.Granted || live.OutsideRead || live.Turn != turn || turn == "" || turn == flushEntry || live.Door != door || Door(door).Door != door {
+		return environmentOperation{}, ErrInstallDenied
 	}
 	return op, nil
 }
@@ -81,7 +85,7 @@ func (r environmentRecords) decide(ctx context.Context, tx *sql.Tx, actor domain
 		return err
 	}
 	if actor != saved.Member || saved != op {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	var id string
 	return tx.QueryRowContext(ctx, "UPDATE install_cards SET decision=? WHERE id=? AND decision IS NULL AND revoked=0 RETURNING id", approve, op.ID).Scan(&id)
@@ -89,7 +93,7 @@ func (r environmentRecords) decide(ctx context.Context, tx *sql.Tx, actor domain
 
 func (r environmentRecords) revoke(ctx context.Context, tx *sql.Tx, actor domain.MemberID, op environmentOperation) error {
 	if actor != op.Member {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	raw, err := json.Marshal(op)
 	if err != nil {
@@ -105,7 +109,7 @@ func (r environmentRecords) claimInstall(ctx context.Context, tx *sql.Tx, op env
 		return err
 	}
 	if saved != op || generation != op.Generation+1 {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	var raw []byte
 	if err = tx.QueryRowContext(ctx, "UPDATE install_cards SET claimed=1 WHERE id=? AND decision=1 AND claimed=0 AND revoked=0 AND failure='' RETURNING terms", op.ID).Scan(&raw); err != nil {
@@ -124,11 +128,18 @@ func (out environmentResult) validFor(op environmentOperation) bool {
 	return published || failed
 }
 
+// A running job can finish after a newer proposal has already failed.
+func (op environmentOperation) recordLatest(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO install_recent(member,id) VALUES(?,?)
+ ON CONFLICT(member) DO UPDATE SET id=excluded.id`, op.Member, op.ID)
+	return err
+}
+
 // Only the server records a confirmed result for an already claimed job.
 func (r environmentRecords) completeInstall(ctx context.Context, tx *sql.Tx, out environmentResult) error {
 	op := out.Operation
 	if !out.validFor(op) {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	terms, err := json.Marshal(op)
 	if err != nil {
@@ -139,19 +150,22 @@ func (r environmentRecords) completeInstall(ctx context.Context, tx *sql.Tx, out
 		return err
 	}
 	var id string
-	return tx.QueryRowContext(ctx, "UPDATE install_jobs SET result=? WHERE id=? AND payload=? AND generation=? AND result IS NULL RETURNING id", raw, op.ID, terms, out.Generation).Scan(&id)
+	if err = tx.QueryRowContext(ctx, "UPDATE install_jobs SET result=? WHERE id=? AND payload=? AND generation=? AND result IS NULL RETURNING id", raw, op.ID, terms, out.Generation).Scan(&id); err != nil {
+		return err
+	}
+	return op.recordLatest(ctx, tx)
 }
 
 func (r environmentRecords) outcome(ctx context.Context, tx *sql.Tx, actor domain.MemberID, op environmentOperation) (environmentResult, error) {
 	if actor != op.Member {
-		return environmentResult{}, errEnvironmentDenied
+		return environmentResult{}, ErrInstallDenied
 	}
 	live, err := r.current(ctx, tx, actor)
 	if err != nil {
 		return environmentResult{}, err
 	}
-	if !live.Granted || live.environmentAuthority != op.environmentAuthority || live.OutsideRead {
-		return environmentResult{}, errEnvironmentDenied
+	if !live.Granted || live.InstallAuthority != op.InstallAuthority || live.OutsideRead {
+		return environmentResult{}, ErrInstallDenied
 	}
 	terms, err := json.Marshal(op)
 	if err != nil {
@@ -168,7 +182,7 @@ func (r environmentRecords) outcome(ctx context.Context, tx *sql.Tx, actor domai
 	}
 	var out environmentResult
 	if json.Unmarshal(raw, &out) != nil || !out.validFor(op) {
-		return environmentResult{}, errEnvironmentDenied
+		return environmentResult{}, ErrInstallDenied
 	}
 	return out, nil
 }

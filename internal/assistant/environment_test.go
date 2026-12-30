@@ -16,7 +16,7 @@ import (
 
 func TestEnvironmentOperation(t *testing.T) {
 	now := time.Unix(1000, 0)
-	op := environmentOperation{environmentAuthority: environmentAuthority{Cluster: "a", Team: "b", Member: "c", Session: "d", ControllerRevision: 1, MembershipRevision: 2, PermissionRevision: 3}, Draft: "draft", Generation: 4, ID: "one", Action: "install", Package: "example", Version: "1.0", Expires: 1100}
+	op := environmentOperation{InstallAuthority: InstallAuthority{Cluster: "a", Team: "b", Member: "c", Session: "d", ControllerRevision: 1, MembershipRevision: 2, PermissionRevision: 3}, Draft: "draft", Generation: 4, ID: "one", Action: "install", Package: "example", Version: "1.0", Expires: 1100}
 	op.Digest = strings.Repeat("a", 64)
 	op.ArgumentDigest = op.argumentDigest()
 	first := op
@@ -34,7 +34,7 @@ func TestEnvironmentOperation(t *testing.T) {
 	} {
 		invalid := first
 		change(&invalid)
-		if invalid.validate(true, now) != errEnvironmentDenied {
+		if invalid.validate(true, now) != ErrInstallDenied {
 			t.Fatal("invalid operation accepted")
 		}
 	}
@@ -45,18 +45,18 @@ func TestEnvironmentOperation(t *testing.T) {
 	if c, err := svc.environmentCard(t.Context(), m, live, false); c != nil || err != nil {
 		t.Fatal("ordinary session requested persistence")
 	}
-	if _, err := svc.environmentCard(t.Context(), m, live, true); err != errEnvironmentDenied {
+	if _, err := svc.environmentCard(t.Context(), m, live, true); err != ErrInstallDenied {
 		t.Fatal("repository turn")
 	}
 	m.read = nil
 	m.fresh = m.conv
 	m.origin.Door = "unknown"
-	if _, err := svc.environmentCard(t.Context(), m, live, true); err != errEnvironmentDenied {
+	if _, err := svc.environmentCard(t.Context(), m, live, true); err != ErrInstallDenied {
 		t.Fatal("unknown origin")
 	}
 	m.origin = Door("")
 	m.running = flushEntry
-	if _, err := svc.environmentCard(t.Context(), m, live, true); err != errEnvironmentDenied {
+	if _, err := svc.environmentCard(t.Context(), m, live, true); err != ErrInstallDenied {
 		t.Fatal("expected a member turn")
 	}
 	m.running = "turn"
@@ -65,12 +65,12 @@ func TestEnvironmentOperation(t *testing.T) {
 	}
 }
 
-func installFixture(t *testing.T, db *sql.DB, op environmentOperation) (environmentRecords, *environmentLive) {
+func installFixture(t *testing.T, db *sql.DB, op environmentOperation) (environmentRecords, *InstallAccess) {
 	t.Helper()
 	ctx := t.Context()
 	m := &member{id: op.Member, origin: Door(""), running: "turn", conv: ctx, fresh: ctx}
-	live := &environmentLive{environmentAuthority: op.environmentAuthority, Turn: "turn", Door: m.origin.Door, Granted: true, TrustedTurn: true}
-	records, err := newEnvironmentRecords(ctx, db, func(context.Context, *sql.Tx, domain.MemberID) (environmentLive, error) { return *live, nil })
+	live := &InstallAccess{InstallAuthority: op.InstallAuthority, Turn: "turn", Door: m.origin.Door, Granted: true, TrustedTurn: true}
+	records, err := newEnvironmentRecords(ctx, db, func(context.Context, *sql.Tx, domain.MemberID) (InstallAccess, error) { return *live, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestEnvironmentRecords(t *testing.T) {
 	}
 	db := open()
 	defer func() { _ = db.Close() }()
-	op := environmentOperation{environmentAuthority: environmentAuthority{"a", "b", "s", "m", 1, 2, 3}, Draft: "draft", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	op := environmentOperation{InstallAuthority: InstallAuthority{"a", "b", "s", "m", 1, 2, 3}, Draft: "draft", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	op.ArgumentDigest = op.argumentDigest()
 	r, live := installFixture(t, db, op)
 	begin := func() *sql.Tx {
@@ -161,8 +161,8 @@ func TestEnvironmentRecords(t *testing.T) {
 	deny(r.claimInstall(ctx, tx, changed, 1))
 	deny(r.claimInstall(ctx, tx, op, 2))
 	original := *live
-	for _, change := range []func(*environmentLive){
-		func(l *environmentLive) { l.Member = "other" }, func(l *environmentLive) { l.MembershipRevision++ }, func(l *environmentLive) { l.ControllerRevision++ }, func(l *environmentLive) { l.PermissionRevision++ }, func(l *environmentLive) { l.Granted = false }, func(l *environmentLive) { l.TrustedTurn = false }, func(l *environmentLive) { l.OutsideRead = true }, func(l *environmentLive) { l.Turn = "other" }, func(l *environmentLive) { l.Door = "other" }, func(l *environmentLive) { l.Cluster = "other" }, func(l *environmentLive) { l.Team = "other" }, func(l *environmentLive) { l.Session = "other" },
+	for _, change := range []func(*InstallAccess){
+		func(l *InstallAccess) { l.Member = "other" }, func(l *InstallAccess) { l.MembershipRevision++ }, func(l *InstallAccess) { l.ControllerRevision++ }, func(l *InstallAccess) { l.PermissionRevision++ }, func(l *InstallAccess) { l.Granted = false }, func(l *InstallAccess) { l.TrustedTurn = false }, func(l *InstallAccess) { l.OutsideRead = true }, func(l *InstallAccess) { l.Turn = "other" }, func(l *InstallAccess) { l.Door = "other" }, func(l *InstallAccess) { l.Cluster = "other" }, func(l *InstallAccess) { l.Team = "other" }, func(l *InstallAccess) { l.Session = "other" },
 	} {
 		change(live)
 		deny(r.claimInstall(ctx, tx, op, 1))
@@ -251,7 +251,7 @@ func TestEnvironmentPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	op := environmentOperation{environmentAuthority: environmentAuthority{"a", "b", "s", "m", 1, 2, 3}, Draft: "draft", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	op := environmentOperation{InstallAuthority: InstallAuthority{"a", "b", "s", "m", 1, 2, 3}, Draft: "draft", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	op.ArgumentDigest = op.argumentDigest()
 	r, live := installFixture(t, db, op)
 	tx, err := db.BeginTx(ctx, nil)

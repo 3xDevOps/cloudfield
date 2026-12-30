@@ -245,6 +245,14 @@ func (s *Server) assistantConfirm(ctx context.Context, member domain.MemberID, r
 	if p.ConfirmationID == "" {
 		return nil, invalidParams("confirmation_id is required")
 	}
+	if strings.HasPrefix(p.ConfirmationID, assistant.InstallCardPrefix) {
+		if perr := memberOnly(ctx, protocol.MethodAssistantConfirm); perr != nil {
+			return nil, perr
+		}
+		if p.Always {
+			return nil, invalidParams("an Environment change needs one approval")
+		}
+	}
 	if perr := s.dailyDrawn(ctx, member, p); perr != nil {
 		return nil, perr
 	}

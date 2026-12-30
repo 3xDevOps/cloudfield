@@ -105,6 +105,8 @@ type Config struct {
 	// assistant-wake options.
 	Sandbox bool
 	Wake    bool
+	// Installs enables one-time Environment proposals for isolated turns.
+	Installs *EnvironmentInstalls
 	// BriefCounts adds to the brief's counts by name: handled, prepared
 	// or at_limit.
 	BriefCounts map[string][]BriefCount

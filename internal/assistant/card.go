@@ -352,7 +352,7 @@ func cardOf(row store.AssistantCard) (Card, error) {
 }
 
 // openCards are the cards of the member's conversation still listed:
-// pending, approved or running.
+// pending, approved or running, plus the newest completed install.
 func (s *Service) openCards(ctx context.Context, id domain.MemberID) ([]protocol.AssistantConfirmation, error) {
 	conv, err := s.stored(ctx, id)
 	if err != nil {
@@ -375,6 +375,13 @@ func (s *Service) openCards(ctx context.Context, id domain.MemberID) ([]protocol
 		s.fillAskedBy(ctx, id, &c.AssistantConfirmation)
 		out = append(out, c.AssistantConfirmation)
 	}
+	if s.cfg.Sandbox && s.cfg.Installs != nil {
+		cards, err := s.cfg.Installs.Cards(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("assistant: list environment installs: %w", err)
+		}
+		out = append(out, cards...)
+	}
 	return out, nil
 }
 
@@ -395,6 +402,9 @@ func (s *Service) Card(ctx context.Context, member domain.MemberID, id string) (
 // conversation, gets ErrNoConfirmation.
 func (s *Service) Confirm(ctx context.Context, member domain.MemberID, id string, approve bool) error {
 	m := s.member(member)
+	if s.cfg.Sandbox && s.cfg.Installs != nil && strings.HasPrefix(id, InstallCardPrefix) {
+		return s.confirmInstall(ctx, m, id, approve)
+	}
 	row, err := s.cfg.Store.AssistantCard(ctx, member, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("%w: %s", ErrNoConfirmation, id)

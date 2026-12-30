@@ -1,0 +1,290 @@
+package assistant
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/draft"
+	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+)
+
+// InstallRequest describes the proposed change. Identity, permission,
+// operation ID, digest of the arguments and deadline come from the server.
+type InstallRequest struct {
+	Persistent                      bool
+	Draft, Package, Version, Digest string
+	Generation                      int64
+}
+
+// EnvironmentInstalls shares a database with the draft journal and worker.
+type EnvironmentInstalls struct {
+	db      *sql.DB
+	records environmentRecords
+	edits   *draft.Store
+}
+
+// NewEnvironmentInstalls opts a server into persistent installs. current
+// must independently resolve the grant, revisions and Assistant context
+// for the authenticated member inside the supplied transaction.
+func NewEnvironmentInstalls(ctx context.Context, db *sql.DB, current func(context.Context, *sql.Tx, domain.MemberID) (InstallAccess, error)) (*EnvironmentInstalls, error) {
+	records, err := newEnvironmentRecords(ctx, db, current)
+	if err != nil {
+		return nil, err
+	}
+	edits, err := draft.New(ctx, db, environmentSource{records})
+	if err != nil {
+		return nil, err
+	}
+	return &EnvironmentInstalls{db: db, records: records, edits: edits}, nil
+}
+
+// RequestInstall runs only for the authenticated member's own Assistant
+// turn. A session-local install leaves the persistent environment alone.
+func (s *Service) RequestInstall(ctx context.Context, actor domain.MemberID, request InstallRequest) (*protocol.AssistantConfirmation, error) {
+	if !request.Persistent {
+		return nil, nil
+	}
+	installs := s.cfg.Installs
+	if installs == nil || !s.cfg.Sandbox || actor == "" {
+		return nil, ErrInstallDenied
+	}
+	m := s.member(actor)
+	m.raising.Lock()
+	defer m.raising.Unlock()
+	if err := s.refuseOff(ctx, actor); err != nil {
+		return nil, err
+	}
+	if s.outsideRead(ctx, m) {
+		return nil, ErrInstallDenied
+	}
+	tx, err := installs.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	records := installs.records
+	live, err := records.current(ctx, tx, actor)
+	if err != nil {
+		return nil, err
+	}
+	op := environmentOperation{
+		InstallAuthority: live.InstallAuthority, ID: InstallCardPrefix + rand.Text(), Action: "install", Draft: request.Draft,
+		Package: request.Package, Version: request.Version, Digest: request.Digest,
+		Generation: request.Generation, Expires: records.now().Add(confirmTTL).Unix(),
+	}
+	op.ArgumentDigest = op.argumentDigest()
+	card, err := records.issue(ctx, tx, s, m, op)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.InstallChanged(actor)
+	return &card.AssistantConfirmation, nil
+}
+
+func (s *Service) confirmInstall(ctx context.Context, m *member, id string, approve bool) error {
+	m.raising.Lock()
+	defer m.raising.Unlock()
+	if err := s.refuseOff(ctx, m.id); err != nil {
+		return err
+	}
+	if s.outsideRead(ctx, m) {
+		return ErrInstallDenied
+	}
+	_, err := s.cfg.Installs.Decide(ctx, m.id, id, approve)
+	if errors.Is(err, ErrInstallDenied) || errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: %s", ErrNoConfirmation, id)
+	}
+	if err != nil {
+		return fmt.Errorf("assistant: decide environment install: %w", err)
+	}
+	s.InstallChanged(m.id)
+	return nil
+}
+
+// InstallChanged refreshes the member's status after an install transaction
+// commits. A worker must call it after publication, outside the transaction.
+func (s *Service) InstallChanged(actor domain.MemberID) {
+	if s.cfg.Sandbox && s.cfg.Installs != nil {
+		s.member(actor).notify()
+		s.cardsChanged(actor)
+	}
+}
+
+// Decide records one member decision. Approval and any resulting edit
+// reservation commit together. A decline returns an empty result.
+func (i *EnvironmentInstalls) Decide(ctx context.Context, actor domain.MemberID, id string, approve bool) (draft.Result, error) {
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return draft.Result{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	op, err := i.records.load(ctx, tx, id, false)
+	if err != nil {
+		return draft.Result{}, err
+	}
+	if err = i.records.decide(ctx, tx, actor, op, approve); err != nil {
+		return draft.Result{}, err
+	}
+	var out draft.Result
+	if approve {
+		out, err = op.applyInstall(ctx, tx, i.edits, actor)
+		if err != nil {
+			return draft.Result{}, err
+		}
+	}
+	if !approve || out.Status == "failed" {
+		if err = op.recordLatest(ctx, tx); err != nil {
+			return draft.Result{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return draft.Result{}, err
+	}
+	return out, nil
+}
+
+// Card includes the member's durable publication outcome, if one exists.
+func (i *EnvironmentInstalls) Card(ctx context.Context, actor domain.MemberID, id string) (*protocol.AssistantConfirmation, error) {
+	return i.records.memberCard(ctx, i.db, actor, id)
+}
+
+// Cards shows this member's active installs and the newest closed card.
+// Authorization is checked in the same snapshot as the list.
+func (i *EnvironmentInstalls) Cards(ctx context.Context, actor domain.MemberID) ([]protocol.AssistantConfirmation, error) {
+	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM install_cards LEFT JOIN install_jobs USING(id)
+ WHERE revoked=0 AND CASE WHEN json_valid(CAST(terms AS TEXT))
+   THEN json_extract(CAST(terms AS TEXT),'$.Member') END=?
+ AND (claimed=1 AND result IS NULL OR
+      decision IS NULL AND json_extract(CAST(terms AS TEXT),'$.Expires')>? OR
+      id=(SELECT id FROM install_recent WHERE member=?))
+ ORDER BY created_ns,id`, actor, i.records.now().Unix(), actor)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	var cards []protocol.AssistantConfirmation
+	for _, id := range ids {
+		card, err := i.records.memberCardTx(ctx, tx, actor, id)
+		if errors.Is(err, ErrInstallDenied) || errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		cards = append(cards, *card)
+	}
+	return cards, nil
+}
+
+// InstallJob is the exact approved work for a reserved editor.
+type InstallJob struct {
+	Edit                     draft.Request
+	Package, Version, Digest string
+}
+
+// Reserve returns work only after the worker reservation commits. reserve
+// must fence its writer and consume the exact edit operation once in tx.
+// It must not dispatch work itself.
+func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Edit, reserve func(context.Context, *sql.Tx, InstallJob) error) (InstallJob, error) {
+	if reserve == nil {
+		return InstallJob{}, ErrInstallDenied
+	}
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return InstallJob{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	job, err := i.pickup(ctx, tx, edit)
+	if err != nil {
+		return InstallJob{}, err
+	}
+	if err = reserve(ctx, tx, job); err != nil {
+		return InstallJob{}, err
+	}
+	current, err := i.pickup(ctx, tx, edit)
+	if err != nil {
+		return InstallJob{}, err
+	}
+	if current != job {
+		return InstallJob{}, ErrInstallDenied
+	}
+	if err = tx.Commit(); err != nil {
+		return InstallJob{}, err
+	}
+	return job, nil
+}
+
+func (i *EnvironmentInstalls) pickup(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, error) {
+	op, err := (environmentSource{i.records}).committedEdit(ctx, tx, edit)
+	if err != nil {
+		return InstallJob{}, err
+	}
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT j.id FROM drafts d JOIN install_jobs j ON j.generation=d.generation
+ WHERE d.cluster=? AND d.team=? AND d.member=? AND d.draft=? AND d.editor=?
+ AND d.generation=? AND d.published<d.generation AND j.id=? AND j.result IS NULL`,
+		edit.Cluster, edit.Team, edit.Member, edit.Draft, op.Session, edit.Generation, edit.Operation).Scan(&id)
+	if err != nil {
+		return InstallJob{}, err
+	}
+	return InstallJob{Edit: op.edit(), Package: op.Package, Version: op.Version, Digest: op.Digest}, nil
+}
+
+// Publisher binds capture, recovery and completion to the claimed edit.
+// current still checks the worker fence and reservation. source separately
+// authorizes each launch and finish, and supplies the sealed evidence.
+func (i *EnvironmentInstalls) Publisher(ctx context.Context, edit draftterminal.Edit, objects *artifact.Folder, current draftterminal.Current, source draftterminal.Publications) (draftterminal.Publisher, error) {
+	if current == nil || source == nil || edit.Cluster == "" || edit.Team == "" || edit.Member == "" {
+		return draftterminal.Publisher{}, ErrInstallDenied
+	}
+	approvals := environmentSource{i.records}
+	guard := func(ctx context.Context, tx *sql.Tx, r draft.Request, t draftterminal.Transfer) (int64, workerrecovery.Target, error) {
+		if t.Edit != edit {
+			return 0, workerrecovery.Target{}, ErrInstallDenied
+		}
+		op, err := approvals.committedEdit(ctx, tx, edit)
+		if err != nil {
+			return 0, workerrecovery.Target{}, err
+		}
+		if op.edit() != r {
+			return 0, workerrecovery.Target{}, ErrInstallDenied
+		}
+		return current(ctx, tx, r, t)
+	}
+	journal, err := draftterminal.NewJournal(ctx, i.db, edit.Owner, objects, guard)
+	if err != nil {
+		return draftterminal.Publisher{}, err
+	}
+	return draftterminal.Publisher{Journal: journal, Source: source, Complete: func(ctx context.Context, tx *sql.Tx, store *draft.Store, r draft.Request) (draft.Result, error) {
+		if r.Action != "finish" {
+			return draft.Result{}, ErrInstallDenied
+		}
+		return approvals.finishInstall(ctx, tx, store, edit, r)
+	}}, nil
+}
