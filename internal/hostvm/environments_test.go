@@ -1,6 +1,9 @@
 package hostvm
 
 import (
+	"context"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,5 +41,71 @@ func TestASavedEnvironmentIsTheMachinesOwnCopy(t *testing.T) {
 	}
 	if got := f.engine.specs[0].Image; got != "cloudfield/environment:"+digest {
 		t.Errorf("the VM starts from %q", got)
+	}
+}
+
+func TestWorkerEnvironmentBinding(t *testing.T) {
+	const run, target = "run-selected", "/opt/agent"
+	digest := strings.Repeat("ab", 32)
+	f := newDisksFixture(t)
+	disks := f.bound(run)
+	h := diskSpec(run)
+	h.ImageDigest = digest
+	calls := 0
+	var refuse error
+	dir := filepath.Join(disks.bound.State, "environment")
+	resolve := func(_ context.Context, b Binding, got string) (string, string, error) {
+		calls++
+		if b != disks.asked[len(disks.asked)-1] || b.Team != disksTeam || b.Run != run || b.Generation != 1 || b.Create != "create-1" || got != digest {
+			t.Fatalf("unexpected worker binding %+v, digest %q", b, got)
+		}
+		return filepath.Join(dir, "base.raw"), filepath.Join(dir, "program.raw"), refuse
+	}
+	for _, bad := range []string{"", "agent", "/", "/opt/../bin"} {
+		if f.teams.BindWorkerEnvironment(bad, resolve) == nil {
+			t.Fatalf("accepted target %q", bad)
+		}
+	}
+	if err := f.teams.BindWorkerEnvironment(target, resolve); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.teams.Takes(run, 1, h); err != nil || calls != 0 {
+		t.Fatalf("preflight called the resolver %d times, err %v", calls, err)
+	}
+	for _, bad := range []*hostpb.HostSpec{hostSpec(run), diskSpec(run)} {
+		bad.ImageDigest = digest
+		if bad.StateDisk {
+			bad.ImageDigest = strings.ToUpper(digest)
+		}
+		if err := f.teams.Takes(run, 1, bad); err == nil {
+			t.Fatal("accepted an unbound image or an invalid digest")
+		}
+	}
+	program := diskSpec(run)
+	program.ImageDigest = digest
+	program.Programs = []*hostpb.ProgramStage{{Target: "/controller/path"}}
+	if f.teams.Takes(run, 1, program) == nil {
+		t.Fatal("accepted a controller-supplied program")
+	}
+	ctx := Stated(t.Context(), "create-1")
+	refuse = errors.New("unverified disks in " + dir)
+	if r := f.create(ctx, run, h); r.GetStatus() != hostcall.StatusRefused || strings.Contains(r.GetError(), dir) || len(f.engine.specs) != 0 {
+		t.Fatalf("unverified environment got %v", r)
+	}
+	refuse = nil
+	dir = filepath.Join(disks.bound.State+"-other", "environment")
+	if r := f.create(ctx, run, h); r.GetStatus() != hostcall.StatusRefused || len(f.engine.specs) != 0 {
+		t.Fatalf("environment from another generation got %v", r)
+	}
+	dir = filepath.Join(disks.bound.State, "environment")
+	if r := f.create(ctx, run, h); r.GetStatus() != hostcall.StatusDone || calls != 3 || len(f.engine.specs) != 1 {
+		t.Fatalf("create got %v after %d resolutions", r, calls)
+	}
+	if spec := f.engine.specs[0]; spec.Image != h.Image || len(spec.Programs) != 0 || h.ImageDigest != digest {
+		t.Fatal("changed the requested image or passed host programs in the spec")
+	}
+	const other = "run-ordinary"
+	if r := f.create(ctx, other, diskSpec(other)); r.GetStatus() != hostcall.StatusDone || calls != 3 {
+		t.Fatalf("ordinary create got %v after %d resolutions", r, calls)
 	}
 }

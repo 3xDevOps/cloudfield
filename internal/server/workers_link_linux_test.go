@@ -198,7 +198,10 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
+	if h.Op == linkwire.OpEnvironment && linkwire.WriteLine(ch, linkwire.Ready) != nil {
+		return
+	}
+	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack, h.Base, h.Program} {
 		if image == nil {
 			continue
 		}
@@ -261,6 +264,11 @@ type linkBed struct {
 func newLinkBed(t *testing.T) *linkBed {
 	t.Helper()
 	e, _ := newEvidenceSite(t)
+	return linkBedFor(t, e)
+}
+
+func linkBedFor(t *testing.T, e *evidenceSite) *linkBed {
+	t.Helper()
 	bus, err := events.NewInProc(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)

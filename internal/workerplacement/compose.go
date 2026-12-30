@@ -45,6 +45,8 @@ type Parts[C workeradmission.Calls] struct {
 	// the calls numbered with them are kept in.
 	Reservations Dir
 	Links        *workeradmission.Links[C]
+	// Check, when set, revalidates a launch on every outgoing call.
+	Check func(context.Context, Reservation) error
 	// Limits, Unused, Called and Now are those of Config.
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
@@ -64,7 +66,7 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 		return nil, errors.New("worker placement: creating on workers needs the controller's admitted links and a directory for its reservations")
 	}
 	cfg := Config{
-		Scope: parts.Scope, Key: parts.Key, Reservations: parts.Reservations,
+		Scope: parts.Scope, Key: parts.Key, Reservations: parts.Reservations, check: parts.Check,
 		Limits: parts.Limits, Unused: parts.Unused, Called: parts.Called, Now: parts.Now,
 	}
 	if parts.Selector != nil {

@@ -23,6 +23,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/sharedhost"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
@@ -69,7 +70,8 @@ type Bound struct {
 	cache string
 	// streams is the mounts of the home and the sockets the create's VM
 	// reaches its controller by, which Streams carries.
-	streams []runtime.Mount
+	streams     []runtime.Mount
+	environment *vm.WorkerEnvironment
 }
 
 // stateSubpath is the one directory a bound state disk holds.
@@ -102,6 +104,27 @@ func (t *Teams) BindStateDirs() {
 	t.stateDirs = true
 }
 
+type environmentConfig struct {
+	joined  bool
+	target  string
+	resolve func(context.Context, Binding, string) (basePath, programPath string, err error)
+}
+
+// BindWorkerEnvironment lets a shared worker start a session from immutable
+// disks verified for its exact create. Only the worker chooses the guest target.
+func (t *Teams) BindWorkerEnvironment(target string, resolve func(context.Context, Binding, string) (basePath, programPath string, err error)) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !guestPath(target) || strings.ContainsRune(target, 0) || resolve == nil {
+		return errors.New("hostvm: a worker environment needs a guest program target and a disk resolver")
+	}
+	if t.environments.joined || t.environments.resolve != nil || len(t.of) != 0 {
+		return errors.New("hostvm: bind worker environments once before serving any team")
+	}
+	t.environments = environmentConfig{target: target, resolve: resolve}
+	return nil
+}
+
 // BindEnvironments has the machine take a VM that starts from a saved
 // environment, named by its digest (HostSpec.image_digest), of which its
 // image store holds a copy as envcopy.Ref names it. A machine joined to one
@@ -109,7 +132,7 @@ func (t *Teams) BindStateDirs() {
 func (t *Teams) BindEnvironments() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.environments = true
+	t.environments.joined = true
 }
 
 // Takes is Takes for this machine: where disks are bound it also takes a
@@ -249,6 +272,7 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 	if t.disks == nil {
 		return nil
 	}
+	env := t.environments
 	disks, streams, own, settings := t.disks, t.streams, filepath.Join(t.dataDir, "teams", team.String()), filepath.Join(t.dataDir, "session-settings")
 	return func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error) {
 		create, _ := ctx.Value(statedKey{}).(string)
@@ -258,6 +282,10 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 		stage := h.GetCheckouts()[0]
 		binding := Binding{Team: team, Run: run, Generation: generation, Create: create, Checkout: stage}
 		b, err := disks.Bound(ctx, binding)
+		if err == nil && env.resolve != nil && h.GetImageDigest() != "" {
+			b.environment = &vm.WorkerEnvironment{Digest: h.GetImageDigest(), Target: env.target}
+			b.environment.Base, b.environment.Program, err = env.resolve(ctx, binding, h.GetImageDigest())
+		}
 		if err == nil {
 			err = b.within(own, stage.GetTarget())
 		}
@@ -280,8 +308,8 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 	}
 }
 
-// within refuses disks that are not two separate places inside own, or a
-// state target that is not a path of the VM apart from the checkout's.
+// within checks that the checkout and state are separate places inside
+// own, and any selected disks belong to that same state directory.
 func (b Bound) within(own, checkout string) error {
 	for _, p := range []string{b.Checkout, b.State} {
 		if rel, err := filepath.Rel(own, p); err != nil || !filepath.IsAbs(p) || filepath.Clean(p) != p || rel == "." || !filepath.IsLocal(rel) {
@@ -293,6 +321,19 @@ func (b Bound) within(own, checkout string) error {
 	}
 	if !guestPath(b.StateTarget) || under(b.StateTarget, checkout) || under(checkout, b.StateTarget) {
 		return fmt.Errorf("the state target %q is not a path of the VM apart from the checkout at %s", b.StateTarget, checkout)
+	}
+	if e := b.environment; e != nil {
+		for _, p := range []string{e.Base, e.Program} {
+			if filepath.Clean(p) != p || !under(filepath.Dir(p), b.State) {
+				return errors.New("the selected disk is outside this generation's state directory")
+			}
+		}
+		if e.Base == e.Program {
+			return errors.New("the program and base need separate disks")
+		}
+		if under(e.Target, checkout) || under(checkout, e.Target) {
+			return errors.New("the program target overlaps the checkout")
+		}
 	}
 	return nil
 }
@@ -394,16 +435,21 @@ func (b Bound) withStateDirs(h *hostpb.HostSpec) []runtime.Mount {
 
 // withoutDisks is h with no checkout, no state disk and no cache, as the
 // checks of every other VM read it, and with no home and no sockets where streams
-// carry them: a machine that binds none still refuses both. A saved
-// environment is named by the image this machine keeps it as.
-func withoutDisks(h *hostpb.HostSpec, streams, dirs, environments bool) *hostpb.HostSpec {
+// carry them: a machine that binds none still refuses both. A joined
+// machine keeps its own image tag; a shared worker resolves the disks.
+func withoutDisks(h *hostpb.HostSpec, streams, dirs bool, env environmentConfig) *hostpb.HostSpec {
 	h = proto.CloneOf(h)
 	h.Checkouts, h.StateDisk, h.Cache = nil, false, false
 	if dirs {
 		h.StateDirs = nil
 	}
-	if environments && vmimage.ValidDigest(h.GetImageDigest()) {
-		h.Image, h.ImageDigest = envcopy.Ref(h.GetImageDigest()), ""
+	if vmimage.ValidDigest(h.GetImageDigest()) {
+		switch {
+		case env.resolve != nil:
+			h.ImageDigest = ""
+		case env.joined:
+			h.Image, h.ImageDigest = envcopy.Ref(h.GetImageDigest()), ""
+		}
 	}
 	if streams {
 		h.Home, h.Sockets = nil, nil
@@ -413,27 +459,29 @@ func withoutDisks(h *hostpb.HostSpec, streams, dirs, environments bool) *hostpb.
 
 // asked is the VM req's create asks for. One on disks is taken only where
 // disks are bound, with the disks bound to exactly this create.
-func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.Spec, error) {
+func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.Spec, *vm.WorkerEnvironment, error) {
 	run, generation, h := req.GetRunId(), req.GetGeneration(), req.GetSpec()
 	if vmkind.IsSignIn(run) {
-		return s.askedSignIn(ctx, req)
+		spec, err := s.askedSignIn(ctx, req)
+		return spec, nil, err
 	}
 	if s.disks == nil || !onDisks(h) {
-		return asked(run, generation, h)
+		spec, err := asked(run, generation, h)
+		return spec, nil, err
 	}
 	if err := diskShape(h); err != nil {
-		return runtime.Spec{}, err
+		return runtime.Spec{}, nil, err
 	}
 	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil, s.stateDirs, s.environments))
 	if err != nil {
-		return runtime.Spec{}, err
+		return runtime.Spec{}, nil, err
 	}
 	if _, _, err = streamMounts("/", h); err != nil {
-		return runtime.Spec{}, err
+		return runtime.Spec{}, nil, err
 	}
 	b, err := s.disks(ctx, run, generation, h)
 	if err != nil {
-		return runtime.Spec{}, err
+		return runtime.Spec{}, nil, err
 	}
 	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, h.GetCheckouts()[0].GetTarget()
 	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b, spec.Sudo)...)
@@ -445,7 +493,7 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 		spec.CacheUnpublished = true
 	}
 	spec.Mounts = append(spec.Mounts, b.withStateDirs(h)...)
-	return spec, spec.Validate()
+	return spec, b.environment, spec.Validate()
 }
 
 // sessionMounts is what this machine gives every session VM on disks

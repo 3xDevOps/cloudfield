@@ -80,6 +80,67 @@ func newCopyBed(t *testing.T) *residentBed {
 	return b
 }
 
+func TestWorkerEnvironmentTransfer(t *testing.T) {
+	direct, _ := newResidentBed(t)
+	for _, b := range []*residentBed{direct, newCopyBed(t)} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		lost := errors.New("placement changed")
+		checks, fail := 0, 0
+		f := sshd.FirstCheckout{
+			Links: b.links, Scope: b.scope, Order: b.row, Run: "run-1", Generation: 2, Create: "create-2",
+			Checkout: &hostpb.CheckoutStage{Branch: "session", BaseBranch: "main", Target: "/workspace"},
+			Check: func(context.Context) error {
+				checks++
+				if checks == fail {
+					return lost
+				}
+				return nil
+			},
+		}
+		base := linkwire.ImageOf(4, sha256.Sum256([]byte("base")))
+		program := linkwire.ImageOf(7, sha256.Sum256([]byte("program")))
+		send := func(at int, data *bytes.Reader) error {
+			checks, fail = 0, at
+			return f.SendEnvironment(ctx, "member-1", 7, base, program, data, bytes.NewReader([]byte("program")))
+		}
+		b.mu.Lock()
+		b.noStage = true
+		b.mu.Unlock()
+		data := bytes.NewReader([]byte("base"))
+		if err := send(0, data); err == nil || data.Len() != 4 {
+			t.Fatalf("refusal before images: %v, %d bytes left", err, data.Len())
+		}
+		b.mu.Lock()
+		b.noStage = false
+		b.mu.Unlock()
+		if err := send(2, data); !errors.Is(err, lost) || data.Len() != 4 {
+			t.Fatalf("placement changed before transfer: %v, %d bytes left", err, data.Len())
+		}
+		if err := send(0, bytes.NewReader([]byte("else"))); err == nil {
+			t.Fatal("sent an environment with the wrong base digest")
+		}
+		if err := send(0, data); err != nil {
+			t.Fatal(err)
+		}
+		step := b.steps(t, 1)[0]
+		h := step.header
+		if h.Op != linkwire.OpEnvironment || h.Copy != (b != direct) || h.Run != string(f.Run) || h.Generation != f.Generation ||
+			h.Create != f.Create || h.Member != "member-1" || h.Version != 7 || *h.Base != *base || *h.Program != *program ||
+			!step.committed || string(step.bytes) != "baseprogram" {
+			t.Fatal("unexpected environment transfer")
+		}
+		for i, at := range []int{4, 5} {
+			if err := send(at, bytes.NewReader([]byte("base"))); !errors.Is(err, lost) {
+				t.Fatalf("placement changed at check %d: %v", at, err)
+			}
+			if b.steps(t, i+2)[i+1].committed != (at == 5) {
+				t.Fatalf("unexpected commit at check %d", at)
+			}
+		}
+	}
+}
+
 func TestWorkerImageCopies(t *testing.T) {
 	b := newCopyBed(t)
 	defer func() { _ = b.client.Close() }()

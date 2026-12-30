@@ -126,15 +126,31 @@ without a link.
 ### Stage
 
 The controller writes a JSON header of at most 4096 bytes behind its
-length, then the bytes of each image it names, in the order state, park,
-pack. The header names `op`, `run`, `generation`, `create`, `checkout`,
+length, then the bytes of each image in the order below. The header
+names `op`, `run`, `generation`, `create`, `checkout`,
 and for each image its `size` and SHA-256 `digest`.
 
 | `op` | Images |
 | --- | --- |
 | `stage` | The state disk, and a parked checkout with the pack of its base commit or neither |
 | `fresh` | The pack alone |
+| `environment` | A raw base image, then a raw program disk |
 | `discard` | None |
+
+For `environment`, the header also names the `member` and published
+`version`. The controller waits for `ready` before sending either disk.
+Only a shared worker configured with a program mount point can accept
+the pair, after it holds the checkout for that create. Each raw disk
+is at most 64 GiB. The worker checks both lengths and digests before
+acknowledging the transfer and commits the pair together. A retry must
+match the stored selection. At create the worker checks that the same
+read-only files are still in place. The guest must mount the program
+read-only before starting.
+
+The raw image carries no process defaults. Before selection the
+controller reads the verified environment and working directory for
+that publication and applies the session's overrides. The reserved VM
+spec includes the resulting settings.
 
 A shared worker can answer `refused` before reading any image bytes if
 the header, session or disk reservation check fails. Before answering

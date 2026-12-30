@@ -160,6 +160,8 @@ type Config struct {
 	// worker of a, admitted under that assignment.
 	Worker func(ctx context.Context, scope Scope, a Assignment) (Calls, error)
 	Now    func() time.Time
+	// check is the launch check Compose installs on the admitted link.
+	check func(context.Context, Reservation) error
 }
 
 // Placer creates session VMs on workers for one controller.
@@ -250,7 +252,7 @@ func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec, s
 	if err != nil {
 		return fail(err)
 	}
-	r, err := p.reserve(ctx, want, shape, digest, staged && p.cfg.Holder != nil)
+	r, err := p.reserve(ctx, want, shape, digest, spec.GetImageDigest(), staged && p.cfg.Holder != nil)
 	if err != nil {
 		return fail(err)
 	}
@@ -548,7 +550,7 @@ func (s Scope) refuses(r Reservation) error {
 // numbers and the window to start in, from now. A stored one is for the
 // same VM, in this controller's name, with its calls. With held set a new
 // reservation is of a held create, whose window is opened later.
-func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec string, held bool) (Reservation, error) {
+func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec, imageDigest string, held bool) (Reservation, error) {
 	scope := p.cfg.Scope
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -566,7 +568,7 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 			return Reservation{}, ErrReserved
 		case !r.numbered():
 			return Reservation{}, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
-		case r.Spec != spec:
+		case r.Spec != spec || (r.ImageDigest != "" && r.ImageDigest != imageDigest):
 			return Reservation{}, fmt.Errorf("%w: with another spec", ErrReserved)
 		}
 		return r, nil
@@ -591,6 +593,11 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 			Session: want.Session, Generation: want.Generation, Kind: string(want.kind()), Class: want.Class, Shape: shape,
 			CreateID: ids[0], IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)), EndBy: signed.At(want.EndBy),
 		},
+	}
+	// Only a checked first boot needs the digest outside the spec. Older
+	// controllers reject unknown fields in joined-machine reservations.
+	if p.cfg.check != nil {
+		r.ImageDigest = imageDigest
 	}
 	if !r.Request.EndBy.After(r.Request.CreateBy.Time) {
 		return Reservation{}, errors.New("worker placement: a VM ends after its create's time to start")

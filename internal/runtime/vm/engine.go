@@ -290,7 +290,8 @@ type options struct {
 	Browser bool
 	// OwnDisks refuses a VM any checkout of which it would share from this
 	// machine's files, or no checkout at all: each is on a disk of its own.
-	OwnDisks bool
+	OwnDisks    bool
+	Environment *WorkerEnvironment
 }
 
 func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts options) (_ runtime.ID, err error) {
@@ -323,9 +324,14 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if _, err = os.Stat(e.dir(key)); err == nil {
 		return "", fmt.Errorf("vm runtime: a VM named %s already exists", key)
 	}
-	base, err := e.cfg.Images.BaseDisk(ctx, spec.Image)
-	if err != nil {
-		return "", fmt.Errorf("vm runtime: base disk for %s: %w", spec.Image, err)
+	var base vmimage.Base
+	if env := opts.Environment; env != nil {
+		base = vmimage.Base{ID: "local:" + env.Digest, Path: env.Base}
+	} else {
+		base, err = e.cfg.Images.BaseDisk(ctx, spec.Image)
+		if err != nil {
+			return "", fmt.Errorf("vm runtime: base disk for %s: %w", spec.Image, err)
+		}
 	}
 	runtime.Step(ctx, "image")
 	index := offline
@@ -393,6 +399,16 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		if rec.Instance, err = newInstance(); err != nil {
 			return "", err
 		}
+	}
+	if env := opts.Environment; env != nil {
+		// A setup retry rebuilds the root from the VM's own pin.
+		rec.Base.Path = root.Backing
+		pin := e.path(key, programSerial(0)+".img")
+		if err = os.Link(env.Program, pin); err != nil {
+			return "", fmt.Errorf("vm runtime: pin environment program: %w", err)
+		}
+		rec.RequireProgram = true
+		rec.ProgramDisks = []programDisk{{Disk: vmimage.Disk{Path: pin, Format: vmimage.FormatRaw}, Target: env.Target}}
 	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
@@ -647,7 +663,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
 		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(cmp.Or(rec.SwapMiB, rec.MemoryMiB), rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
-		Helpers: rec.Helpers,
+		Helpers: rec.Helpers, RequireProgram: rec.RequireProgram,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})
@@ -660,7 +676,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 		}
 	}
 	cmdline, err := guestKernelArgs(cfg)
-	if errors.Is(err, guest.ErrCmdlineTooLong) && len(programs) > 0 {
+	if errors.Is(err, guest.ErrCmdlineTooLong) && len(programs) > 0 && !rec.RequireProgram {
 		slog.Warn("vm runtime: boot without the agent programs' disks, whose mounts do not fit the kernel command line", "vm", rec.Key)
 		if err = e.releasePrograms(rec); err != nil {
 			return launch{}, err
@@ -770,6 +786,15 @@ func diskArgs(disks []attached) ([]string, error) {
 }
 
 func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
+	if rec.RequireProgram {
+		for _, pin := range []string{rec.Root.Backing, e.path(rec.Key, programSerial(0)+".img")} {
+			writable, visible := l.Reveal[pin]
+			info, err := os.Lstat(pin)
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o400 || !visible || writable {
+				return errors.Join(err, errors.New("vm runtime: the selected environment disks must be pinned read-only"))
+			}
+		}
+	}
 	if err := e.unitID(ctx, rec); err != nil {
 		return err
 	}

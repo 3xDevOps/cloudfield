@@ -100,8 +100,9 @@ type record struct {
 	Mounts       []runtime.Mount `json:"mounts,omitempty"`
 	// Programs are the agent programs the VM may load from disks of their
 	// own; ProgramDisks those it booted with.
-	Programs     []runtime.Program `json:"programs,omitempty"`
-	ProgramDisks []programDisk     `json:"program_disks,omitempty"`
+	Programs       []runtime.Program `json:"programs,omitempty"`
+	ProgramDisks   []programDisk     `json:"program_disks,omitempty"`
+	RequireProgram bool              `json:"require_program,omitempty"`
 	// CheckoutDisks are the Mounts whose checkouts live on disks of their
 	// own.
 	CheckoutDisks []checkoutDisk `json:"checkout_disks,omitempty"`

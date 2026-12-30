@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"io"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -19,6 +20,17 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
+
+// WorkerEnvironment is one pinned pair of raw disks. The caller closes
+// both streams. Check revalidates the pin and its grant for this worker.
+type WorkerEnvironment struct {
+	Member                     string
+	Generation                 uint64
+	ImageDigest, ProgramDigest string
+	ImageSize, ProgramSize     int64
+	Image, Program             io.ReadCloser
+	Check                      func(context.Context) error
+}
 
 // WorkerSessions is what a controller creates its team's sessions on
 // workers with. Nothing sets one yet: a server made without it runs every
@@ -45,6 +57,11 @@ type WorkerSessions struct {
 	// Environment is the SHA-256 the machines name the disk of the saved
 	// environment image by, and empty for any other image; nil has none.
 	Environment func(ctx context.Context, run, image string) (string, error)
+	// LaunchEnvironment opens the selected image and its program at
+	// offset zero. CheckEnvironment revalidates the same selection at
+	// create and first boot, including retries without a new transfer.
+	LaunchEnvironment func(ctx context.Context, selected workerplacement.Reservation, image, digest string) (WorkerEnvironment, error)
+	CheckEnvironment  func(ctx context.Context, selected workerplacement.Reservation) error
 	// GetClientCertificate overrides Certificate for both services.
 	// Each connection must request a certificate. Calls may overlap.
 	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
@@ -55,6 +72,10 @@ type WorkerSessions struct {
 	// workerplacement.Parts.
 	Selector workerplacement.Selector
 	Holder   workerplacement.Holder
+	// EnvironmentDefaults returns the verified image defaults for the
+	// exact publication before selection. Missing evidence is an error
+	// even when the image has no defaults.
+	EnvironmentDefaults func(ctx context.Context, run, image, digest string) (env []string, workingDir string, err error)
 	// Limits refuses a VM the team may not have. Nil reads the team's
 	// signed limits, without which nothing is created.
 	Limits func(context.Context, workerplacement.Scope, workerplacement.Request) error

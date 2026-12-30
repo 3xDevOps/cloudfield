@@ -17,12 +17,12 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
-// The steps of a stage: disks are staged for a create, a checkout is made
-// anew for it, or what was staged for it is discarded.
+// The steps of a stage for one reserved create.
 const (
-	StageStep   = "stage"
-	FreshStep   = "fresh"
-	DiscardStep = "discard"
+	StageStep       = "stage"
+	FreshStep       = "fresh"
+	DiscardStep     = "discard"
+	EnvironmentStep = "environment"
 )
 
 var (
@@ -82,7 +82,7 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 		return fmt.Errorf("%w: the create is not of this link's team", ErrStageRefused)
 	case b.Run == "" || b.Generation < 1 || b.Create == "":
 		return fmt.Errorf("%w: the request names no session, generation or create", ErrStageRefused)
-	case step != StageStep && step != FreshStep && step != DiscardStep:
+	case step != StageStep && step != FreshStep && step != DiscardStep && step != EnvironmentStep:
 		return fmt.Errorf("%w: no such step", ErrStageRefused)
 	}
 	leave, err := r.turn(ctx, team.String()+"/"+b.Run)
@@ -104,7 +104,9 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 	kept := r.stages
 	r.mu.Unlock()
 	request, _ := ctx.Value(stageRequestKey{}).(string)
-	if kept == nil {
+	// A ready checkout says nothing about either environment disk.
+	// Even a retry must verify both under the session turn.
+	if kept == nil || step == EnvironmentStep {
 		request = ""
 	}
 	// A step this machine kept before, asked again as it was asked then, is
