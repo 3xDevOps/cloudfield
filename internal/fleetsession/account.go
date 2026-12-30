@@ -31,6 +31,9 @@ type Projection func(team teamslice.Team, use wakepool.TeamUse) (admission, weig
 type Basis struct {
 	Revision string
 	Machine  teamslice.Machine
+	// SettingsSeq names the signed cell settings applied to the machine's
+	// base. It changes independently of the revision the shares name.
+	SettingsSeq uint64
 	// Settings carry the wake allowance as the operator resolved it: the
 	// pool sizes its headroom with it, and a placement's lines are drawn
 	// with none.
@@ -144,7 +147,8 @@ type accountFile struct {
 // What the file says never holds less than the pool does. A write that
 // fails leaves the floor held, or the attempt refused.
 type Accounts struct {
-	parts AccountParts
+	parts        AccountParts
+	holdSettings func(Basis) (release func(), ok bool)
 
 	mu       sync.Mutex
 	pool     *wakepool.Pool
@@ -288,14 +292,22 @@ func (a *Accounts) save() error {
 	return nil
 }
 
-// read is the machine's figures and what the teams have on it.
-func (a *Accounts) read() (Basis, Census, error) {
+func (a *Accounts) figures() (Basis, error) {
 	basis, err := a.parts.Basis()
 	if err != nil {
-		return Basis{}, Census{}, fmt.Errorf("fleet sessions: this machine's figures are not known: %w", err)
+		return Basis{}, fmt.Errorf("fleet sessions: this machine's figures are not known: %w", err)
 	}
 	if basis.Revision == "" {
-		return Basis{}, Census{}, errors.New("fleet sessions: this machine's figures name no revision")
+		return Basis{}, errors.New("fleet sessions: this machine's figures name no revision")
+	}
+	return basis, nil
+}
+
+// read is the machine's figures and what the teams have on it.
+func (a *Accounts) read() (Basis, Census, error) {
+	basis, err := a.figures()
+	if err != nil {
+		return Basis{}, Census{}, err
 	}
 	ctx, cancel := fleetlink.WithCensusTimeout(context.Background())
 	defer cancel()
@@ -463,10 +475,6 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		if e.State == stateEnded {
 			return Answer{Hold: hold}, wakepool.ErrStale
 		}
-		if e.floor() {
-			d, err := a.pool.Acquire(wakepool.Ask{Hold: hold, Kind: ask.Kind, Unattended: ask.Unattended, Now: ask.Now})
-			return Answer{Decision: d, Hold: hold}, err
-		}
 	case e.floor():
 		return Answer{}, wakepool.ErrBusy
 	default:
@@ -483,9 +491,32 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		e = nil
 	}
 
-	basis, census, err := a.read()
+	var (
+		basis  Basis
+		census Census
+		err    error
+	)
+	switch {
+	case !e.floor():
+		basis, census, err = a.read()
+	case a.holdSettings != nil:
+		// First boot reuses the held floor, but the operator's
+		// settings may have changed since the VM was made.
+		basis, err = a.figures()
+	}
 	if err != nil {
 		return Answer{}, err
+	}
+	if a.holdSettings != nil {
+		release, ok := a.holdSettings(basis)
+		if !ok {
+			return Answer{}, errSettings
+		}
+		defer release()
+	}
+	if e.floor() {
+		d, err := a.pool.Acquire(wakepool.Ask{Hold: hold, Kind: ask.Kind, Unattended: ask.Unattended, Now: ask.Now})
+		return Answer{Decision: d, Hold: hold}, err
 	}
 	settings, err := poolSettings(basis, census)
 	if err != nil {
