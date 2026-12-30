@@ -2175,10 +2175,9 @@ mounts the helper's view, denies vsock, becomes the process's user and
 executes the program, which it looks up in the view. On a terminal the
 program gets a foreground process group of its own.
 
-`Spawn` with `Process.own_group` as well, which the server sets for a
-command it runs in a helper and waits for (`Runtime.Exec` with a helper's
-ID) and the guest refuses without `Process.helper`, starts the process in
-a cgroup of its own, `helpers/<n>/exec-<seq>`, beside `procs` and `agent`.
+`Runtime.Exec` sets `Process.own_group` to start each command in its own
+cgroup under `/session`. A session command uses `exec-<seq>` and a helper
+command uses `helpers/<n>/exec-<seq>`, beside `procs` and `agent`.
 Everything that acts on the helper's cgroup covers it: the freeze, the
 session's limits and pause, the counters and the kill at removal. The
 directory and its files are root's, so the helper's user moves nothing
@@ -2186,7 +2185,8 @@ into it. A command that ended leaves its cgroup while a process is still
 in it, such as a git that detached, and PID 1 removes it once it is
 empty, at a later command's end or with the helper.
 
-`StopHelperProcess` names the helper by its `HelperRef` and a process by
+`StopHelperProcess` takes an empty `HelperRef` for a session command or
+the helper's own ref for a helper command. It names a process by
 the ID its `Spawn` gave. The server calls it when the caller of such a
 command stopped waiting, before that call returns:
 
@@ -2222,7 +2222,7 @@ command stopped waiting, before that call returns:
   with it that arrives later is refused as a used ID and starts nothing.
   The record is kept as any exited one. A `Spawn` with `own_group` whose
   caller is gone once the helper admitted it is refused as well.
-- A record without a cgroup of its own, as the session's processes, the
+- A record without a cgroup of its own, as the session's main process, the
   helper's main process, its keepers, its holder and its connections
   have, or one of another helper, is refused with `FAILED_PRECONDITION`,
   and so is a ref of another generation or incarnation. A run the guest

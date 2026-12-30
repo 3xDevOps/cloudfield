@@ -223,38 +223,31 @@ const helperExecStop = 10 * time.Second
 
 // execIn is exec in place: in the VM, or in a helper of its session.
 func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, workDir string) (code int, stdout, stderr string, err error) {
-	spec := guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper, OwnGroup: place.helper != (guest.HelperRef{})}
-	if spec.OwnGroup {
-		// A helper is held still and thawed with its processes, so a
-		// command left behind by a caller that stopped waiting would run
-		// on beside the caller's next. The guest ends every process of it
-		// and answers once none is left; the stop names the command by the
-		// ID chosen above, so it also reaches a spawn whose answer this
-		// call did not wait for.
-		defer func() {
-			if ctx.Err() == nil {
-				return
+	spec := guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper, OwnGroup: true}
+	// Stop by the chosen ID even if cancellation raced the spawn reply.
+	defer func() {
+		if ctx.Err() == nil {
+			return
+		}
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), helperExecStop)
+		defer cancel()
+		h, stopErr := e.helper(place.key)
+		if stopErr == nil {
+			stopErr = h.StopHelperProcess(stop, place.helper, spec.ID)
+		}
+		if errors.Is(stopErr, errors.ErrUnsupported) {
+			// A guest from before the call ends the process it started
+			// for the command, whose shell ends with it; a process
+			// under that shell can finish the step it is in.
+			stopErr = h.Process(spec.ID).Signal(stop, syscall.SIGKILL)
+		}
+		if stopErr != nil {
+			slog.Warn("vm runtime: stop a command whose caller stopped waiting", "vm", place.key, "helper", place.helper.Run, "error", stopErr)
+			if err != nil {
+				err = fmt.Errorf("%w; the command's processes were not confirmed stopped: %v", err, stopErr)
 			}
-			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), helperExecStop)
-			defer cancel()
-			h, stopErr := e.helper(place.key)
-			if stopErr == nil {
-				stopErr = h.StopHelperProcess(stop, place.helper, spec.ID)
-			}
-			if errors.Is(stopErr, errors.ErrUnsupported) {
-				// A guest from before the call ends the process it started
-				// for the command, whose shell ends with it; a process
-				// under that shell can finish the step it is in.
-				stopErr = h.Process(spec.ID).Signal(stop, syscall.SIGKILL)
-			}
-			if stopErr != nil {
-				slog.Warn("vm runtime: stop a helper's command whose caller stopped waiting", "vm", place.key, "helper", place.helper.Run, "error", stopErr)
-				if err != nil {
-					err = fmt.Errorf("%w; the command's processes were not confirmed stopped: %v", err, stopErr)
-				}
-			}
-		}()
-	}
+		}
+	}()
 	p, att, err := e.spawn(ctx, place.key, spec)
 	var start *guest.StartError
 	// A helper's command the guest gave up starting did not run: its

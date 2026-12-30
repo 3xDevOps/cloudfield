@@ -136,7 +136,7 @@ type ProcessSpec struct {
 	// made: the process runs in that helper's cgroup, namespaces and
 	// mounts.
 	Helper HelperRef
-	// OwnGroup, with Helper, starts the process in a cgroup of its own,
+	// OwnGroup starts the process in a cgroup of its own,
 	// which StopHelperProcess ends as a whole.
 	OwnGroup bool
 }
@@ -381,6 +381,11 @@ func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]Step, error) {
 // could not be executed.
 func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) {
 	_, err := c.api.Spawn(ctx, &guestpb.SpawnRequest{Process: spec.proto()})
+	if spec.OwnGroup && spec.Helper.Run == "" && status.Code(err) == codes.InvalidArgument && status.Convert(err).Message() == "only a helper's process gets a cgroup of its own" {
+		// A VM keeps the guest it booted with. This refusal precedes spawn.
+		spec.OwnGroup = false
+		_, err = c.api.Spawn(ctx, &guestpb.SpawnRequest{Process: spec.proto()})
+	}
 	if err != nil {
 		st := status.Convert(err)
 		for _, detail := range st.Details() {
@@ -422,6 +427,11 @@ func (c *Client) ConnectHelper(ctx context.Context, ref HelperRef, id, path stri
 // later. A guest from before the call fails with errors.ErrUnsupported.
 func (c *Client) StopHelperProcess(ctx context.Context, ref HelperRef, id string) error {
 	_, err := c.api.StopHelperProcess(ctx, &guestpb.StopHelperProcessRequest{Helper: ref.proto(), Id: id})
+	// Earlier guests interpret the empty session ref as an unknown helper
+	// or refuse the call because the VM booted without shared helpers.
+	if ref.Run == "" && (status.Code(err) == codes.NotFound || status.Code(err) == codes.FailedPrecondition && strings.Contains(status.Convert(err).Message(), "this guest was booted without helpers")) {
+		return fmt.Errorf("guest: stop session command %s: %w: %v", id, errors.ErrUnsupported, err)
+	}
 	switch status.Code(err) {
 	case codes.OK:
 		return nil

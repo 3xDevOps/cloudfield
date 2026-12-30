@@ -113,7 +113,17 @@ func (s *service) Spawn(ctx context.Context, req *guestpb.SpawnRequest) (*guestp
 	}
 	spawn := spawnSpec{ProcessSpec: spec}
 	if spec.OwnGroup && spec.Helper.Run == "" {
-		return nil, status.Error(codes.InvalidArgument, "only a helper's process gets a cgroup of its own")
+		if s.cgroup == nil || !strings.HasPrefix(spec.ID, "exec-") {
+			return nil, status.Error(codes.InvalidArgument, "expected a session command")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, rpcError(err)
+		}
+		group, err := commandCgroup(s.cgroup.dir, nil)
+		if err != nil {
+			return nil, rpcError(fmt.Errorf("make the session command's cgroup: %w", err))
+		}
+		spawn.group, spawn.cgroup = group, group.dir
 	}
 	if spec.Helper.Run != "" {
 		t, err := s.helperCall()
@@ -150,6 +160,12 @@ func (s *service) Spawn(ctx context.Context, req *guestpb.SpawnRequest) (*guestp
 }
 
 func (s *service) StopHelperProcess(ctx context.Context, req *guestpb.StopHelperProcessRequest) (*guestpb.StopHelperProcessReply, error) {
+	if req.GetHelper().GetRunId() == "" && strings.HasPrefix(req.GetId(), "exec-") {
+		if err := s.procs.stop(ctx, nil, req.GetId()); err != nil {
+			return nil, rpcError(err)
+		}
+		return &guestpb.StopHelperProcessReply{}, nil
+	}
 	t, err := s.helperCall()
 	if err == nil {
 		err = t.stopCommand(ctx, req.GetHelper(), req.GetId())

@@ -406,3 +406,26 @@ func TestACommandsCgroupGoesOnceItIsEmpty(t *testing.T) {
 		t.Fatalf("after its last process ended: %d kept, %d removed", len(table.left), removed)
 	}
 }
+
+func TestSessionCommandStopLeavesOtherCommandsRunning(t *testing.T) {
+	startReaper.Do(func() { go reapForever(testProcs) })
+	dir := t.TempDir()
+	id := "exec-" + commandID(t, "session")
+	p, err := testProcs.spawn(spawnSpec{ProcessSpec: guest.ProcessSpec{ID: id, User: self, Dir: dir, Argv: []string{"sh", "-c", "echo $$ > pid; sleep 60 & echo $! > child; wait"}, Env: []string{"PATH=" + os.Getenv("PATH")}}, group: pidGroup(nil, filepath.Join(dir, "pid"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Kill(-p.pid, unix.SIGKILL) })
+	pids := written(t, dir, "pid", "child")
+	beside, _ := startCommand(t, "other", &slot{}, "sleep 60")
+	svc := newService(testProcs, nil, "session", "")
+	if _, err := svc.StopHelperProcess(t.Context(), &guestpb.StopHelperProcessRequest{Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range pids {
+		if unix.Kill(pid, 0) == nil && runs(pid) {
+			t.Fatalf("process %d still runs", pid)
+		}
+	}
+	stillRuns(t, beside, "another command")
+}
