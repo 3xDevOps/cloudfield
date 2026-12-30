@@ -189,6 +189,43 @@ func TestRetrySnapshotWithStaleLocks(t *testing.T) {
 	}
 }
 
+func TestRetryRefusedSnapshotClearsStaleUnpinLocks(t *testing.T) {
+	const run = "run-refused"
+	e, checkout := gitFilesCheckout(t, "ws-refused", run)
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(checkout, "new"))
+	interrupted := errors.New("interrupted")
+	var pinned string
+	_, err = e.writeWatchSnapshot(t.Context(), run, checkout, "", "", func(tree, _ string, _ []events.DiffLeftOut) error {
+		pinned = tree
+		return interrupted
+	})
+	if !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	latest := "refs/cloudfield/latest"
+	history := snapshotHistoryRoot + pinned
+	for _, ref := range []string{latest, history} {
+		writeTestFile(t, filepath.Join(store, ref+".lock"))
+	}
+	_, err = e.recordWatchSnapshot(t.Context(), 0, run, "", "", func() (string, bool, error) {
+		t.Fatal("restaged a pinned interval")
+		return "", false, nil
+	}, func(string, string) error { return ErrSnapshotStorageLimit })
+	if !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatal(err)
+	}
+	if refs := gitOutput(t, store, "for-each-ref", "refs/cloudfield/inflight/", history); refs != "" {
+		t.Fatalf("refused tree still pinned after %v: %s", err, refs)
+	}
+	if gitOutput(t, store, "rev-parse", latest) != gitOutput(t, store, "rev-parse", "refs/cloudfield/base") {
+		t.Fatal("latest did not return to the base")
+	}
+}
+
 func TestRetryInterruptedSHA256Init(t *testing.T) {
 	e := newUnitEngine(t)
 	checkout, err := e.checkoutPath("run-sha")

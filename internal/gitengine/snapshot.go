@@ -775,6 +775,9 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 				if tree != previous {
 					unpin += "update refs/cloudfield/latest " + previous + "\n"
 				}
+				if lockErr := clearSnapshotLocks(store, "refs/cloudfield/latest", snapshotHistoryRoot+tree); lockErr != nil {
+					return "", errors.Join(publishErr, lockErr)
+				}
 				unpin += "prepare\ncommit\n"
 				if _, unpinErr := e.gitInput(next(), store, e.gitEnv(), []byte(unpin), "update-ref", "--stdin"); unpinErr != nil {
 					return "", errors.Join(publishErr, unpinErr)
