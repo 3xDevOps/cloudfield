@@ -660,8 +660,19 @@ func TestFirstRenewalAfterSwitchingToContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false)); err != nil {
+	sign, _, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false))
+	if err != nil {
 		t.Fatal(err)
+	}
+	temporary, err := e.logins.Path(e.member.ID, "claude", sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	removed := slices.Contains(e.rt.removedVolumes, temporary)
+	e.rt.mu.Unlock()
+	if !removed {
+		t.Fatal("temporary sign-in volume survived renewal")
 	}
 	if data, err := os.ReadFile(filepath.Join(served, memberhome.LoginCredentials)); err != nil || string(data) != addedLoginFile {
 		t.Fatalf("credentials served to the old VM changed after renewal: %v", err)

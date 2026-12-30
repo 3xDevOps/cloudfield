@@ -82,6 +82,10 @@ func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identit
 	// may be served by path when the first renewal happens on Docker.
 	_, vmErr := os.Lstat(filepath.Join(cmp.Or(s.cfg.DataDir, s.cfg.StateDir), "vm"))
 	if s.sessionVMs() || renewed || !errors.Is(vmErr, fs.ErrNotExist) {
+		// Renew moves the directory away from the path naming its volume.
+		if err := s.RemoveLoginVolume(ctx, sign.member, sign.agent, sign.id); err != nil {
+			return domain.AgentLogin{}, fmt.Errorf("remove temporary sign-in volume: %w", err)
+		}
 		if err := s.cfg.Logins.Renew(sign.member, sign.agent, sign.id, login.ID); err != nil {
 			return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
 		}
