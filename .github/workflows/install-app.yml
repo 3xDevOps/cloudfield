@@ -22,6 +22,9 @@ jobs:
         with:
           node-version: 22
       - shell: bash
+        env:
+          # Electron Builder skips even ad-hoc signing in pull request jobs.
+          CSC_FOR_PULL_REQUEST: 'true'
         run: |
           sed "s|https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh|file://$PWD/scripts/install.sh|" scripts/install-app.sh > "$RUNNER_TEMP/install"
           sh "$RUNNER_TEMP/install"
@@ -29,13 +32,14 @@ jobs:
           if [[ "$RUNNER_OS" == macOS ]]; then
             app=/Applications/Cloudfield.app
             test -x "$app/Contents/MacOS/Cloudfield"
-            codesign --verify --deep --strict "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
             codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
             xattr -r "$app" > "$RUNNER_TEMP/attributes"
             ! grep com.apple.quarantine "$RUNNER_TEMP/attributes" || exit 1
+            echo "$app has no quarantine attribute"
             open "$app"
             sleep 10
-            pgrep -f "^$app/Contents/MacOS/Cloudfield"
+            pgrep -fl "^$app/Contents/MacOS/Cloudfield"
           else
             entry="$HOME/.local/share/applications/cloudfield-desktop.desktop"
             test -f "$entry"
