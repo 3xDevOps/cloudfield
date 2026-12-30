@@ -1079,7 +1079,7 @@ the card itself approves.
   returns `Waiting for approval as card <id>; ...` at once and the card stays
   open for 24 hours. In a connector turn, a call the connector's scopes do not
   cover always shows a card, even with auto-approval on.
-- The same call asked again while its card is open shares that card.
+- The same call asked again while its card is open shares that card. Each turn the Assistant starts on its own gets a separate card.
 - Approving a card whose call no longer waits makes the server run it with
   the stored parameters, as you. It first builds the card again; when it
   would read differently, for example the session changed owner or the

@@ -178,3 +178,19 @@ func TestARefusedParkLeavesEveryNeedWithThePerson(t *testing.T) {
 		t.Fatalf("server calls %v, want none", f.server.calls)
 	}
 }
+
+func TestWakeCardsAreSharedOnlyWithinABatch(t *testing.T) {
+	f := newParkFixture(t, "Merge #12 now?")
+	m := f.svc.member(f.m.ID)
+	raise := func(batch string) string {
+		c := f.kill()
+		if _, _, err := f.svc.raise(t.Context(), m, &c, WakeOrigin(batch), true); err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	first := raise("wkb-1")
+	if raise("wkb-1") != first || raise("wkb-2") == first {
+		t.Fatal("expected one card per wake batch")
+	}
+}
