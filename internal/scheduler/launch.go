@@ -412,7 +412,23 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if awake, err = s.admitLaunch(ctx, ask); err != nil {
 			return nil, err
 		}
-		if s.holdHelperPlace(host) {
+		held := s.holdHelperPlace(host)
+		if held {
+			// The hold now prevents a switch. Recheck the login before
+			// choosing the machine and building a helper-only environment.
+			current, readErr := s.cfg.Store.GetRun(ctx, host)
+			if readErr != nil || current.Account() != (domain.Account{Member: account, Login: opts.AccountLogin}) {
+				s.mu.Lock()
+				s.dropHelperHoldLocked(host)
+				s.mu.Unlock()
+				if readErr != nil {
+					awake.release()
+					return nil, fmt.Errorf("check parent login: %w", readErr)
+				}
+				held = false
+			}
+		}
+		if held {
 			defer awake.release()
 			defer func() {
 				if !provisioning {

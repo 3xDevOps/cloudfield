@@ -526,7 +526,7 @@ The session stays open. A message, mail or **Resume** starts a new sandbox.
 | `repository-token-ca` | Unset | PEM file of the only authorities trusted for the broker certificate. |
 | `repository-token-cert`, `repository-token-key` | Unset | Server's client certificate and matching private key in PEM files. |
 | `repository-token-team-certificate`, `repository-token-key-certificate` | Unset | Signed team and key certificates sent with every request. |
-| `shared-helpers`, `helpers-per-vm` | Off, `4` | Let eligible subsessions share the parent VM, 1–64 per VM. A restart interrupts shared subsessions. |
+| `shared-helpers`, `helpers-per-vm` | Off, `4` | Let eligible subsessions share the parent VM, 1–64 per VM. If the parent switches logins before launch, the subsession gets its own VM. A restart interrupts shared subsessions. |
 | `standard-image`, `browser-image` | [Release images](environments.md#the-standard-image) | The standard environment and **Browser** tab use `ghcr.io/cloudfield-ai/cloudfield-standard:<release>` and `ghcr.io/cloudfield-ai/cloudfield-browser:<release>` as listed in the signed release manifest. Pinning a version or digest stops updates to that image. `CLOUDFIELD_BROWSER_IMAGE` applies unless the file or command line overrides it. |
 | `agent-definitions`, `agent-update` | Unset, on | Admin-defined JSON agent specifications (`CLOUDFIELD_AGENT_DEFINITIONS`). Update shipped agents installed in the member home before launch. |
 | `conflict-coordination` | On | Let overlapping sessions [exchange messages](coordination.md). |
