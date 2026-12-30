@@ -111,7 +111,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 	if err != nil {
 		return "", err
 	}
-	if s.standsStill(id) {
+	if s.StandsStill(id) {
 		return "", ErrRunPaused
 	}
 	managed, ok := s.cfg.Runtime.(runtime.ManagedExecRuntime)

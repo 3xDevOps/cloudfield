@@ -151,6 +151,7 @@ type RunController interface {
 	// Paused reports whether the run's container is currently frozen;
 	// unknown or finished runs report false.
 	Paused(run domain.RunID) bool
+	StandsStill(run domain.RunID) bool
 	// Sleep is the live run's idle sleep; a run that is awake has none but
 	// why its conversation is not open.
 	Sleep(run domain.RunID) scheduler.SleepState

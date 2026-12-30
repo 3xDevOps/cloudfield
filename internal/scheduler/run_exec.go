@@ -48,7 +48,7 @@ func (s *Scheduler) admitRunExec(ctx context.Context, id domain.RunID, p control
 	if err != nil {
 		return LiveRun{}, err
 	}
-	if s.standsStill(id) {
+	if s.StandsStill(id) {
 		return LiveRun{}, ErrRunPaused
 	}
 	if err = s.checkDevelopmentOpen(id, live.ContainerID); err != nil {

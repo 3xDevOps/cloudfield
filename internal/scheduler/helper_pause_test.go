@@ -165,8 +165,8 @@ func TestASubsessionIsNotPausedOrResumedWhileItsSessionIsPaused(t *testing.T) {
 	if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if e.sched.Paused(child.ID) || !e.sched.standsStill(child.ID) {
-		t.Fatalf("under its session's pause the subsession reads paused = %v and stands still = %v; want its record as it was and no process started in it", e.sched.Paused(child.ID), e.sched.standsStill(child.ID))
+	if e.sched.Paused(child.ID) || !e.sched.StandsStill(child.ID) {
+		t.Fatalf("under its session's pause the subsession reads paused = %v and stands still = %v; want its record as it was and no process started in it", e.sched.Paused(child.ID), e.sched.StandsStill(child.ID))
 	}
 	for how, err := range map[string]error{
 		"pause":  e.sched.Pause(t.Context(), child.ID, e.member.ID),
@@ -182,8 +182,8 @@ func TestASubsessionIsNotPausedOrResumedWhileItsSessionIsPaused(t *testing.T) {
 	if err := e.sched.Resume(t.Context(), parent.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if e.sched.Paused(child.ID) || e.sched.standsStill(child.ID) {
-		t.Fatalf("after its session's resume the subsession reads paused = %v and stands still = %v; want neither", e.sched.Paused(child.ID), e.sched.standsStill(child.ID))
+	if e.sched.Paused(child.ID) || e.sched.StandsStill(child.ID) {
+		t.Fatalf("after its session's resume the subsession reads paused = %v and stands still = %v; want neither", e.sched.Paused(child.ID), e.sched.StandsStill(child.ID))
 	}
 }
 
