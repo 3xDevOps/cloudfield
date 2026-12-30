@@ -335,9 +335,11 @@ func TestHeldMessagesBeforeReplay(t *testing.T) {
 	f.session.held = map[string]func(error){}
 	f.session.mu.Unlock()
 	ready := make(chan struct{})
+	state := Undecided
 	order := make(chan string, 3)
 	svc := f.serviceWith(t, func(cfg *Config) {
 		cfg.Ready = ready
+		cfg.Reattached = func(domain.RunID) ([]string, Reattach) { return nil, state }
 		cfg.Inject = func(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
 			order <- prompt.Text
 			return f.session.inject(ctx, run, actor, prompt, steer, delivered)
@@ -346,6 +348,10 @@ func TestHeldMessagesBeforeReplay(t *testing.T) {
 	if _, err := svc.TakeBack(t.Context(), f.ws.ID, f.run.ID, first.ID, f.owner.ID); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "try again") {
 		t.Fatalf("take back before replay = %v", err)
 	}
+	if pending, err := svc.settleAgentQueued(t.Context(), map[string]bool{}, map[string]error{}); err != nil || !pending {
+		t.Fatalf("first replay pending = %v, %v", pending, err)
+	}
+	state = Restored
 	done := make(chan error, 1)
 	go func() {
 		_, err := svc.Post(t.Context(), MessageInput{WorkspaceID: f.ws.ID, RunID: f.run.ID, ActorID: f.owner.ID, Kind: store.RoomMessageSteerRequest, Body: "third", IdempotencyKey: "third"})

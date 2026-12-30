@@ -371,11 +371,6 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 		if settled[msg.ID] {
 			continue
 		}
-		if last[msg.RunID] == msg.ID {
-			// Release at the next iteration, after this delivery, including
-			// a paused session that needs a new prompt to wake.
-			finishedRun = msg.RunID
-		}
 		delivered, state := s.cfg.Reattached(msg.RunID)
 		var sends bool
 		switch state {
@@ -391,6 +386,9 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 		if sends && s.wakeAsleep(ctx, msg) || state == Undecided || undecided[msg.RunID] {
 			undecided[msg.RunID] = true
 			continue
+		}
+		if last[msg.RunID] == msg.ID {
+			finishedRun = msg.RunID
 		}
 		settled[msg.ID] = true
 		var deliveryErr error

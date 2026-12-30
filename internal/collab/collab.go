@@ -486,16 +486,9 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		return Result{Message: msg, Receipt: ReceiptSent}, nil
 	}
 
-	s.mu.Lock()
-	replay, stopping := s.replaying[run.ID], s.stopping
-	s.mu.Unlock()
-	if replay != nil {
-		select {
-		case <-replay:
-		case <-ctx.Done():
-			return Result{}, ctx.Err()
-		case <-stopping:
-			return Result{}, ErrClosed
+	if in.Wake == nil {
+		if err := s.waitForReplay(ctx, run.ID); err != nil {
+			return Result{}, err
 		}
 	}
 
@@ -566,6 +559,22 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		return Result{Message: msg}, nil
 	}
 	return s.deliverResult(ctx, msg, actor, run, false, "", nil, in.Steer)
+}
+
+func (s *Service) waitForReplay(ctx context.Context, run domain.RunID) error {
+	s.mu.Lock()
+	replay, stopping := s.replaying[run], s.stopping
+	s.mu.Unlock()
+	if replay != nil {
+		select {
+		case <-replay:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-stopping:
+			return ErrClosed
+		}
+	}
+	return nil
 }
 
 func (s *Service) observeExisting(ctx context.Context, msg *store.RoomMessage) (Result, error) {
