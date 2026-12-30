@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type * as React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
-import { ArrowDown, ChevronUp } from '@/components/icons'
+import { ArrowDown } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
 import { useLanding } from '@/components/launch/launch-leave'
 import { LaunchTrack, useCheckpoint } from '@/components/launch/launch-track'
@@ -35,7 +35,7 @@ import type { RunRoom } from '@/routes/run/room'
 import { RefusedCallout } from '@/routes/run/refused-callout'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
 import { MachineCallout, machineAway } from '@/routes/run/machine-callout'
-import { SleepCallout } from '@/routes/run/sleep-callout'
+import { SleepNotice, useWake } from '@/routes/run/sleep-callout'
 import { StallCallout } from '@/routes/run/stall-recovery'
 import { RequestDock } from '@/routes/run/request-dock'
 import { SessionShelf, SessionTray } from '@/routes/run/session-tray'
@@ -317,37 +317,30 @@ function LoadingChat() {
   )
 }
 
+/**
+ * Under the notices the shelf runs the box's whole width. Where nothing stands between them, its square top edge is the
+ * hairline after the last notice, and the notices stop there instead of tucking behind it, which would draw the side ring twice.
+ */
+const joinedShelf = cn(
+  'has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full',
+  'has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-frame]>:first-child_[data-slot=composer-shelf]]:rounded-t-none',
+  'has-[[data-slot=composer-frame]>:first-child_[data-slot=composer-shelf]:not(:empty)]:[&_[data-slot=session-notices]]:mb-0!',
+  'has-[[data-slot=composer-frame]>:first-child_[data-slot=composer-shelf]:not(:empty)]:[&_[data-slot=session-notices]]:pb-0!',
+)
+
+/** What needs saying above the composer: a row each on one surface, the pressing first, that the shelf or the box continues. */
 function SessionNotices({ children }: { children: React.ReactNode }) {
-  const rows = useRef<HTMLDivElement>(null)
-  const [count, setCount] = useState(0)
-  const [expanded, setExpanded] = useState(false)
-  useLayoutEffect(() => {
-    const node = rows.current!
-    // Each notice decides whether it applies, including after asynchronous checks.
-    const update = () => {
-      setCount(node.childElementCount)
-      if (node.childElementCount < 2) setExpanded(false)
-    }
-    update()
-    const observer = new MutationObserver(update)
-    observer.observe(node, { childList: true })
-    return () => observer.disconnect()
-  }, [])
+  // A detail that opens above its row would push the row, and the actions beside it, past the end of a full stack.
+  const keepInView = (event: React.MouseEvent) => {
+    const row = (event.target as Element).closest('[aria-expanded]')
+    if (row) requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest' }))
+  }
   return (
-    <div className={cn(sessionColumn, 'relative')}>
-      <div data-slot="session-notices" className="pointer-events-auto relative origin-bottom rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[div:not(:empty)]:-mb-3.5 has-[div:not(:empty)]:pb-3.5 has-[div:not(:empty)]:ring-1">
-        <div ref={rows} className={cn(
-          'flex max-h-[45dvh] flex-col-reverse overflow-auto rounded-t-composer [&>[data-slot=callout]]:rounded-none [&>[data-slot=callout]]:bg-soft [&>[data-slot=callout]]:shadow-none [&>[data-slot=callout]]:ring-0 [&>*]:shrink-0',
-          !expanded && '[&>:not(:first-child)]:hidden',
-          count > 1 && '[&>:first-child]:pr-14',
-        )}>
+    <div className={sessionColumn}>
+      <div data-slot="session-notices" className="pointer-events-auto max-h-[45dvh] origin-bottom overflow-y-auto rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[>div:not(:empty)]:-mb-3.5 has-[>div:not(:empty)]:pb-3.5 has-[>div:not(:empty)]:ring-1">
+        <div onClick={keepInView} className="flex flex-col divide-y divide-seam [&_[aria-expanded]]:scroll-my-3 [&_[data-slot=callout]]:rounded-none [&_[data-slot=callout]]:bg-transparent [&_[data-slot=callout]]:pr-1.5 [&_[data-slot=callout]]:pl-3 coarse:[&_[data-slot=callout]]:pl-4 [&_[data-slot=callout]]:shadow-none [&_[data-slot=callout]]:ring-0 [&_[aria-label=Finish]]:rounded-none [&_[aria-label=Finish]]:border-0 [&_[aria-label=Finish]]:bg-transparent [&_[aria-label=Finish]]:pr-1.5 [&_[aria-label=Finish]]:pl-3 coarse:[&_[aria-label=Finish]]:pl-4">
           {children}
         </div>
-        {count > 1 && (
-          <Button size="sm" variant="ghost" className="absolute right-1 bottom-5" aria-expanded={expanded} aria-label={expanded ? 'Hide other notices' : 'Show other notices'} onClick={() => setExpanded(!expanded)}>
-            +{count - 1}<ChevronUp aria-hidden className={cn(expanded && 'rotate-180')} />
-          </Button>
-        )}
       </div>
     </div>
   )
@@ -639,6 +632,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
       className="max-md:max-h-[70dvh]"
     />
   )
+  const wake = useWake(run)
   const drop = useComposerDrop()
   const view = useRef<HTMLDivElement>(null)
 
@@ -773,19 +767,19 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           </Button>
         )}
       </div>
-      <div ref={footer} className="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">
+      <div ref={footer} className={cn('pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto', joinedShelf)}>
         {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
         <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
-        <SessionNotices key={run.id}>
+        <SessionNotices>
           {enhanced && !machineAway(run) && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
           {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
           {enhanced && !machineAway(run) && <RefusedCallout run={run} session={session} />}
           <MachineCallout run={run} opensUp />
-          {checkpoint === null && !machineAway(run) && <SleepCallout run={run} opensUp />}
+          {checkpoint === null && !machineAway(run) && <SleepNotice run={run} wake={wake} opensUp />}
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />
         </SessionNotices>
-        <Composer run={run} agent={agent} room={room} textarea={textarea} chat={active && tileFocused && !covered && !underLaunch ? viewport : undefined} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} onUnwind={unwind.pick} />
+        <Composer run={run} agent={agent} room={room} textarea={textarea} chat={active && tileFocused && !covered && !underLaunch ? viewport : undefined} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} wake={checkpoint === null && !machineAway(run) ? wake : undefined} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} onUnwind={unwind.pick} />
       </div>
       {unwind.dialog}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>

@@ -59,9 +59,9 @@ diff.
 - A fold is a titled group that opens in place (Subsessions, a section of Details): a 30px `rounded-control` header with
   a 14px chevron-right in `text-icon-faint` that turns 90 degrees when open, the title in `text-ui` 500 `text-text` and
   its count; children are 30px rows indented 30px ([motion.md](motion.md#folds)). Folds stacked above the composer open
-  upward, so the header stays under the pointer. The "How it works" fold under a help line
-  ([wording.md](wording.md#where-detail-goes)) has the same chevron and starts closed: `HowItWorks`, a 24px trigger
-  in `text-ui-sm` `text-muted` and its text 6px under it in the same style.
+  upward, so the header stays under the pointer; their chevron follows the text, since a mark leads the row. The "How it
+  works" fold under a help line ([wording.md](wording.md#where-detail-goes)) has the same chevron and starts closed:
+  `HowItWorks`, a 24px trigger in `text-ui-sm` `text-muted` and its text 6px under it in the same style.
 
 ### Inset list
 
@@ -266,10 +266,11 @@ problem is.
   blip (600ms) and is not read out: the connection announcer says it. A reconnect leaves the toolbar's quiet line to
   real failures.
 - A callout row is a callout folded to one line above the composer ("Possibly stalled / No progress for 6 minutes"): a
-  chevron, the title in its state's colour, the detail, up to two small actions and a `quiet` text button for a costly
-  second choice (Resend last prompt). Its detail opens above the line. Padding 6px 8px; on touch the row is 44px tall.
-  Narrow, the actions drop under the line and keep as much room below them as the line leaves above its letters; on
-  touch a wrapped line of text buttons sits 14px under the buttons, so their 44px targets do not overlap.
+  16px mark, the title in its state's colour, the detail, a chevron after it, up to two small actions and a `quiet` text
+  button for a costly second choice (Resend last prompt). Its detail opens above the line. Padding 6px 8px; on touch the
+  row is 44px tall. Narrow, the actions drop under the line and keep as much room below them as the line leaves above
+  its letters; on touch a wrapped line of text buttons sits 14px under the buttons, so their 44px targets do not
+  overlap.
 
 ## Empty states
 
