@@ -17,6 +17,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
@@ -27,6 +28,11 @@ import (
 )
 
 func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { exerciseEditor(t, false) })
+	t.Run("lost create answer", func(t *testing.T) { exerciseEditor(t, true) })
+}
+
+func exerciseEditor(t *testing.T, lost bool) {
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -105,6 +111,32 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 		return insertErr
 	})
 	must(err)
+	if lost {
+		link.set(func(l *linkEnd) { l.loseAnswer = "create" })
+		if _, _, err = s.RunEditor(ctx, job, route); err == nil {
+			t.Fatal("expected a lost reply")
+		}
+		sent, loadErr := w.editorReservation(job, route.Generation)
+		must(loadErr)
+		sent.Revision++
+		sent.Closed = true
+		must(site.reservations().Save(sent))
+		link.set(func(l *linkEnd) {
+			l.listed = []*hostpb.VMState{{RunId: route.Session, Generation: route.Generation, Seq: sent.Create.Seq}}
+			l.incomplete = true
+			l.admitted = map[string]workercheck.Admission{linkMade(route.Session, route.Generation): {
+				Under: workercheck.UnderOrder, GrantID: sent.OrderRef, Epoch: sent.Request.Epoch,
+				Seq: sent.Seq, CreateID: route.CreateID, CreatedAt: sent.Request.IssuedAt,
+			}}
+		})
+		if _, _, err = s.RunEditor(ctx, job, route); err == nil {
+			t.Fatal("accepted admission alone")
+		}
+		if calls, _ := link.took(); calls != "create" {
+			t.Fatalf("calls before worker confirmation: %q", calls)
+		}
+		link.set(func(l *linkEnd) { l.incomplete = false })
+	}
 	// The link takes the stage, create and boot but lists no running VM.
 	_, _, err = s.RunEditor(ctx, job, route)
 	if calls, stages := link.took(); !errors.Is(err, errInstallScope) || calls != "create boot" || len(stages) != 1 || stages[0].Op != linkwire.OpDraft || stages[0].Create != route.CreateID {
@@ -144,6 +176,22 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 		return point
 	}
 	checkpoint := e
+	answer := func(op string, seq int64, status string) {
+		link.set(func(l *linkEnd) {
+			l.replies = map[string]string{editorCallID(route, op, seq): status}
+		})
+	}
+	if lost {
+		rolledBack := &hostpb.VMState{Wake: 2, Seq: r.Boot.Seq + 1}
+		answer("pause", rolledBack.Seq, hostcall.StatusDone)
+		if _, err = i.resumedEditor(ctx, job, route, r, rolledBack); err == nil {
+			t.Fatal("accepted a successful pause as a wake")
+		}
+		answer("pause", rolledBack.Seq, hostcall.StatusFailed)
+		route, err = i.resumedEditor(ctx, job, route, r, rolledBack)
+		must(err)
+		checkpoint.Sequence, checkpoint.Wake, checkpoint.Point.Wake = rolledBack.Seq, route.Wake, route.Wake
+	}
 	checkpoint.Sequence++
 	checkpoint.Stopped = false
 	checkpoint.Point.Clean = false
@@ -152,11 +200,28 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 	if s.RemoveEditor(ctx, job, partial) == nil {
 		t.Fatal("accepted a paused checkpoint for removal")
 	}
-	resumed := &hostpb.VMState{Wake: 2, Seq: checkpoint.Sequence + 2}
+	resumed := &hostpb.VMState{Wake: route.Wake + 1, Seq: checkpoint.Sequence + 2}
+	answer("resume", resumed.Seq, hostcall.StatusDone)
 	if _, err = i.resumedEditor(ctx, job, route, r, resumed); err == nil {
 		t.Fatal("accepted another call after pause")
 	}
 	resumed.Seq--
+	if lost {
+		resumed.Paused = true
+		if _, err = i.resumedEditor(ctx, job, route, r, resumed); err == nil {
+			t.Fatal("advanced a paused VM without the failed thaw")
+		}
+		answer("resume", resumed.Seq, hostcall.StatusFailed)
+		route, err = i.resumedEditor(ctx, job, route, r, resumed)
+		must(err)
+		if s.RemoveEditor(ctx, job, partial) == nil {
+			t.Fatal("removed from the earlier pause after an interrupted thaw")
+		}
+		checkpoint.Sequence, checkpoint.Wake, checkpoint.Point.Wake = resumed.Seq, route.Wake, route.Wake
+		retain(checkpoint)
+		resumed = &hostpb.VMState{Wake: route.Wake + 1, Seq: checkpoint.Sequence + 1}
+	}
+	answer("resume", resumed.Seq, hostcall.StatusDone)
 	route, err = i.resumedEditor(ctx, job, route, r, resumed)
 	must(err)
 	e.Wake, e.Sequence, e.Point.Wake = route.Wake, resumed.Seq, route.Wake
