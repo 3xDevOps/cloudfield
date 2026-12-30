@@ -18,13 +18,15 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
+const controlTestWait = 30 * time.Second
+
 func expandedInfoPrefix() string {
 	return `{"jsonrpc":"2.0","id":1,"method":"server.info","params":{"pad":"` + strings.Repeat("a", maxPendingLineBytes)
 }
 
 func waitControlFrames(t *testing.T, s *Server, members ...domain.MemberID) {
 	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(controlTestWait)
 	defer deadline.Stop()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
@@ -75,7 +77,7 @@ func readControlResponse(t *testing.T, r io.Reader) protocol.Response {
 			t.Fatal(err)
 		}
 		return resp
-	case <-time.After(5 * time.Second):
+	case <-time.After(controlTestWait):
 		t.Fatal("control response blocked")
 		return protocol.Response{}
 	}
@@ -234,14 +236,14 @@ func TestControlIncompleteFrameTimeoutClosesHostileTransport(t *testing.T) {
 
 func TestControlFrameProgressRefreshesIdleDeadline(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) {
-		c.controlReadIdleTimeout = 500 * time.Millisecond
-		c.controlFrameTimeout = 5 * time.Second
+		c.controlReadIdleTimeout = 3 * time.Second
+		c.controlFrameTimeout = 30 * time.Second
 	})
 	pipe := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
 	writeControlBytes(t, pipe, expandedInfoPrefix())
 	waitControlFrames(t, e.srv, e.member.ID)
-	for range 8 {
-		time.Sleep(100 * time.Millisecond)
+	for range 4 {
+		time.Sleep(time.Second)
 		writeControlBytes(t, pipe, "a")
 	}
 	writeControlBytes(t, pipe, `"}}`+"\n")

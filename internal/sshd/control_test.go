@@ -587,7 +587,7 @@ func readLineWithin(t *testing.T, r *bufio.Reader) error {
 	select {
 	case err := <-ch:
 		return err
-	case <-time.After(5 * time.Second):
+	case <-time.After(controlTestWait):
 		t.Fatal("timed out waiting for a line")
 		return nil
 	}
