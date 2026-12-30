@@ -53,7 +53,7 @@ it('names the actions covered by Stop and approve on a new connection', async ()
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [] }) })
   const label = await screen.findByText('Stop and approve, unchecked by default')
   const notice = label.nextElementSibling?.querySelector('strong')
-  expect(notice?.textContent).toBe('This includes pushing session branches and creating and merging pull requests.')
+  expect(notice?.textContent).toBe('This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for up to 8 hours in your open and new sessions.')
 })
 
 it('lists connectors and drops a revoked one even when the list then fails', async () => {

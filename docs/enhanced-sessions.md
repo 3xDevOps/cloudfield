@@ -90,7 +90,8 @@ Antigravity has no Enhanced mode. Compare [supported agents](harnesses.md#suppor
 | Side-by-side views | On desktop, choose **Open to the side** in the sidebar. Use **Split right**, **Split down** or **Maximize** on a tile. Closing a tab leaves its session running. |
 | Usage | The meters open Details for CPU, memory and disk. Check [cost coverage](insights.md#cost) before relying on totals. |
 | Older work | Scroll up, then use **Jump to latest**. On your computer `cloudfield logs ID --follow` follows the conversation. |
-| Other notices | **Show other notices** reveals additional errors and recovery steps. |
+| Notices | Errors, recovery steps and the finished session's decision each have a row above the message box. Select a row for its detail. |
+| Sleep | While the session sleeps, the line over the message box shows **Asleep** with **Resume**. Select **Asleep** for what the sleep kept. |
 | Shell | **Terminal** opens a [session shell](terminal.md#session-shells) when available. Use Chat to direct the agent. |
 
 ### The composer
@@ -200,7 +201,7 @@ Turning it off leaves a session's own Always allow in place. Check
 | **Always allow in all my sessions** | Dashboard only. Covers sessions you launched and own when you also launched and own their ancestors and no closer choice applies. |
 | Effect on running sessions | This can cover custom commands and clear ordinary **Ask me** choices you made on running top-level sessions. A card can also enable automatic answers for this session separately. |
 | CLI | `cloudfield session "review the change" --agent claude --permission-prompts ask` overrides the saved choice for this launch only. `cloudfield answer ID REQUEST OPTION --always` requires an eligible running Enhanced request. `cloudfield session set ID --permission-prompts allow` affects future requests. Use `ask` to turn off. The owner can use `follow` without another controller to remove a local choice. |
-| Connector | Requires `control` scope for `always` or launch `permission_prompts: allow`. Inspect long requests with `cloudfield_read_request`. Connectors cannot turn it off or change your personal setting. |
+| Connector | Requires `control` scope for `always`, launch `permission_prompts: allow` or [a timer](#allow-tools-for-a-limited-time). Inspect long requests with `cloudfield_read_request`. Connectors cannot clear a session's own choice or change your saved personal setting. |
 
 Automatic answers exclude `sudo`, plans, mode changes, links, forms,
 questions, unknown tools, missing tool IDs and ambiguous allow options.
@@ -208,6 +209,47 @@ questions, unknown tools, missing tool IDs and ambiguous allow options.
 A session's own tools and the Assistant cannot enable this. Protect
 [client credentials and connector tokens](security.md#always-allow)
 because those can.
+
+#### Allow tools for a limited time
+
+Open **Status** and choose **Always allow for now**. Check the session
+count, choose **1 hour**, **8 hours** (the default) or **24 hours** and
+confirm. Commands can run and files can change before you review them,
+even in sessions set to **Ask me**. Review requests already waiting in
+**Needs you**. The timer leaves those for you.
+
+The timer covers new eligible tool requests in open and new sessions
+you launched and still own, including attached children with the same
+ownership up the tree. In Background, only ACP sessions launched with
+**Ask me** use the timer. Background sessions launched with **Always
+allow** keep that choice independently. The exclusions above still apply. Another
+member's control, a handoff or a loss of steering rights can prevent
+the timer from covering a session. Native agent flags and sandbox
+permissions stay the same.
+
+Look for **Always allow until** on each covered session, or **Allow
+until** on a phone. **Details → Permission prompts** shows who started
+the timer, when and what happens afterward. The timer keeps running
+while you work and across a server restart.
+
+To end it early, choose **Status → Turn off now** or **Turn off for all
+my sessions** in **Details**. When the timer ends, each session uses
+its own settings again. Those settings may still allow tools.
+
+On your computer, start a one-hour timer, check it or end it early with
+these commands.
+
+```sh
+cloudfield allow-for-now on --for 1h
+cloudfield allow-for-now
+cloudfield allow-for-now off
+```
+
+A super admin can block timers under **Settings → Server → Admin →
+Always allow for now** or with `cloudfield allow-for-now deny`. This
+ends all timers on the server. `cloudfield allow-for-now permit` lets
+members start new ones. Previous timers stay off. The CLI asks for
+confirmation for `on`, `deny` and `permit` unless you pass `--yes`.
 
 #### When the chooser can no longer steer
 

@@ -150,3 +150,50 @@ which VM stopped first, and that it starts again on the same disks.
 
 A sample changes nothing on the machine. To undo a quota or a cap, apply a
 `Shape` with that field 0.
+
+## Check a split across two machines
+
+Run `go test ./internal/teamlimit -run '^TestSplit' -count=1` for the
+synthetic cases. The server does not apply these allocations.
+
+Use one serialized plan per team, verified policy and ordered pair of
+workers in the same cluster. Start only from a fenced snapshot with no
+other live shares. Keep the pending pair and revision durably before
+dispatch. Both workers must confirm that revision and the effective limits,
+even when one part stays unchanged. Reject older writes and conflicting
+writes at the same revision. Retry lost replies with the same allocation.
+If authority, membership or recovery state is uncertain, stop transfers
+until the old grants are fenced.
+
+Use workers with 4 KiB pages. Each finite memory share has at least one
+page. Round each floor up to whole pages and leave any partial page in
+the total unassigned. Include guard headroom in the memory floor.
+Count a waiting start or wake in `Want` and raise its reservation only
+after confirmation. An increase can use room released in an earlier
+revision even when the same update asks for another reduction.
+If rising use has put a worker over its guard line, confirm its unchanged
+memory cap by reading it back. Keep the guard active while the other
+worker releases room. Do not reapply an unchanged cap.
+
+Use `SplitJournal.Start` once on a new path in an existing durable directory.
+After restart, call `Pending` to retry the saved pair. Pass both effective
+readings in worker order to `Advance` before dispatching its result. Stop on
+a storage error or suspected rollback. Never recreate a missing journal
+from partial readings. The planner supplies no transport
+or worker enforcement.
+
+For a later two-host test with enforcement enabled in a test harness,
+use synthetic teams and disable the Assistant. Give one team eight cores
+across both hosts. Keep a second team runnable at its reserved floor on
+each host. Saturate the first team on both hosts, shift all busy work
+to one host, then reverse. Keep the quiet reservation at most half a core.
+Record each slice's cpu.stat usage_usec and monotonic time every second,
+starting before each shift. Divide each usage delta by elapsed microseconds.
+
+At 30 seconds after each shift, require the two busy-team rates to sum
+to 7.5 through 8.5 cores over the preceding second. Require each neighbour
+to retain at least 95% of its floor throughout contention. Fail missing
+samples. Record applied CPU and memory parts at every transition and check
+both sums against policy while delaying one reduction acknowledgement
+and replaying the previous allocation. Verify neither worker grows until
+both reductions are confirmed. Restore the test slices after the run.

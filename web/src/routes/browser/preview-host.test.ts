@@ -18,7 +18,11 @@ it('isolates two tabs, revokes native input before takeover and destroys the par
     url: `http://localhost:3000/${id}`, title: `Tab ${id}`, width: 800, height: 600,
   } } }))
   const ended = vi.fn()
-  const host = new PreviewHost(container, { command, onWindowBlur: vi.fn() }, 'run_1', vi.fn(), ended)
+  // Refuses only this person's own commands and lease changes.
+  let own = true
+  const revoke = vi.fn(() => !own)
+  const changed = vi.fn()
+  const host = new PreviewHost(container, { command, onWindowBlur: vi.fn() }, 'run_1', revoke, ended, changed)
   const socket = StubSocket.last()
   Object.assign(socket, { readyState: 1 })
   const send = (value: object) => socket.onmessage!({ data: JSON.stringify(value) })
@@ -48,7 +52,21 @@ it('isolates two tabs, revokes native input before takeover and destroys the par
   guest.inert = false
   guest.style.pointerEvents = 'auto'
   await request('release-input')
+  expect(guest.inert).toBe(false)
+  own = false
+  await request('pages')
+  expect(guest.inert).toBe(false)
+  // Another driver's first command takes the page before it runs, also when no input was held to lift.
+  await request('click', second)
+  expect(revoke).toHaveBeenLastCalledWith(true)
   expect(guest.inert).toBe(true)
+  guest.inert = false
+  guest.style.pointerEvents = 'auto'
+  await request('release-input')
+  expect(revoke).toHaveBeenLastCalledWith(false)
+  expect(guest.inert).toBe(true)
+  guest.dispatchEvent(new Event('did-navigate-in-page'))
+  await waitFor(() => expect(changed).toHaveBeenCalledWith(expect.objectContaining({ page_id: second.page_id })))
   expect(guest.style.pointerEvents).toBe('none')
   await request('select', first)
   expect(host.selectedTab(first)?.guest).not.toBe(guest)

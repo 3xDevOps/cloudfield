@@ -1,10 +1,22 @@
 # Install Cloudfield with the user
 
-Set up one new server, connect the user's computer and start a session. Stop after the first reply.
+Use the role in the user's prompt. If it is unclear, ask first, “Were
+you invited to a server, are you connecting to one you already use, or
+are you setting up your own?”
 
-Ask which machine runs sessions, which is the client and which coding agent the user wants. Confirm they have a GitHub repository with a nonempty `README.md`. Stop if the server already holds Cloudfield data.
+- **Invited or already a member** · Follow [client setup and onboarding](onboard.md)
+  and stop reading this page. Skip server installation and owner claim.
+- **Existing server** · If already claimed, resume
+  [onboarding](onboard.md). If still unclaimed,
+  go straight to **Connection** below.
+- **New server** · Confirm which computer runs sessions and which one
+  the user works on. Check that the user controls the server. If it holds
+  Cloudfield data, stop. Do not reinstall or reset it.
 
-Run commands only with permission on the named machine. Stop on a failed check. Give the user the failed step and a redacted error. Never request, view or store passwords, codes or claim links. Leave private steps to the user in a terminal or browser you cannot see.
+Run commands only with permission on the intended machine. At each
+**User** step, explain what the user must do privately and wait for
+confirmation. Never request, view or save passwords, codes or private links.
+Stop on a failed check. Report the exact error with private details removed.
 
 ## 1. Install the server
 
@@ -22,19 +34,19 @@ command -v curl
 
 Check for Ubuntu 24.04, `x86_64`, Linux 6.8 or newer, a KVM device and both commands. Check the `Mem:` total against the server’s 8 GB minimum. If the OS reports slightly less, confirm the provisioned RAM with the user. Cloud VMs need nested virtualization.
 
-**Stop for sudo.** Ask the user to run this in an interactive server terminal. Never supply answers or add storage flags.
+**User** · Run this in an interactive server terminal. Never supply answers or add storage flags.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
-**Stop for storage.** Only the user can approve the choice. Device names and sizes vary. The scan can take minutes. The installer skips disks containing data.
+**User** · Only the user can approve the choice. Device names and sizes vary. The scan can take minutes. The installer skips disks containing data.
 
-- `Format /dev/sdb (128 GiB) for Cloudfield? [y/N]` is an example. Formatting erases the whole disk. Have the user verify the name and capacity of an empty spare disk (at least 16 GiB).
+- `Format /dev/sdb (128 GiB) for Cloudfield? [y/N]` is an example. Formatting erases the whole disk. Require explicit confirmation naming the empty spare disk and its capacity (at least 16 GiB). Stop if the disk is temporary, in use or uncertain. Never choose it for the user.
 - `Reserve 100 GiB in /var/lib/cloudfield.xfs for Cloudfield? [y/N]` is an example. This creates one XFS file. The filesystem containing `/var/lib` needs at least 46 GiB free. The installer reserves up to 100 GiB and leaves at least 30 GiB free.
 - If the data directory already uses XFS with reflink, expect no storage prompt.
 
-**Stop for packages.** If packages are missing, the installer lists them and asks this before preparing the disk.
+**User** · If packages are missing, the installer lists them and asks this before preparing the disk.
 
 ```text
 Install the missing packages and start Docker for Cloudfield? [y/N]
@@ -48,7 +60,7 @@ Require `Done: the server is running.` A successful exit alone is insufficient.
 - If it says `Without a terminal`, have the user open an interactive terminal. Do not substitute unattended storage options.
 - If it says the release `does not support --vm-server here`, stop. Do not switch to a different installation method.
 
-**Stop for sudo.** Ask the user to run this privately on the server.
+**User** · Run this privately on the server.
 
 ```sh
 sudo cloudfield-server edge status
@@ -56,56 +68,33 @@ sudo cloudfield-server edge status
 
 Continue only when the user confirms that `connection` begins with `connected since`. Do not ask for the full output.
 
-## 2. Client
+## 2. Connection
 
-On the user's computer, run
+Follow [Check the client](onboard.md#1-check-the-client)
+on the user's computer. Use the verified executable for each command.
 
-```sh
-uname -s
-command -v curl
-```
+**User** · Open the app or run `cloudfield gui` in a separate private
+terminal and leave it running. Keep its output out of chat. If the
+dashboard already shows another server, choose **Settings → This computer →
+Link another server**. Sign in with GitHub if prompted. Confirm the account
+and any matching code before continuing.
 
-Continue only if the first command prints `Darwin` or `Linux` and the second finds `curl`. Install and check the client on that computer.
+**User** · On the running, unclaimed server, use a private terminal to run
+`sudo cloudfield-server edge claim-code`. The first person to use the link
+owns the server. Never share it with an agent. Use only the link just
+printed on the intended server. Paste it into **Have a link to a server?**
+and select **Use link**. Check the GitHub account shown beside **Your new
+server**. Select **Claim** only if it is the intended owner. If the link
+expires after 30 minutes, check that the server is still unclaimed before
+making another.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
-"$HOME/.local/bin/cloudfield" version
-```
+**User** · In a second terminal, [check the command line](onboard.md#check-the-command-line).
+Compare the ID beside `link` in `cloudfield status` with `server id` from
+`sudo cloudfield-server edge status` on the intended server. Confirm the
+`member` line ends with `super_admin`. Stop if it says `pending` or the
+account, ID or role differs.
 
-Check for a version and a successful exit. Ask the user to open the dashboard in a separate terminal and leave it running.
+## 3. First session
 
-```sh
-"$HOME/.local/bin/cloudfield" gui
-```
-
-## 3. Connection
-
-**Stop for sign-in.** Ask the user to click **Sign in with GitHub** on the dashboard, review the terms in the browser and click **Sign in with GitHub** there. Have them enter the dashboard code and click **Continue**, then **Confirm sign-in** only if the codes match. Wait for the user to confirm they see **Your servers**.
-
-**Stop for the claim link.** The first person to use it owns the server. Have the user run this privately on the server. Never run it yourself or view the output.
-
-```sh
-sudo cloudfield-server edge claim-code
-```
-
-The link expires after 30 minutes. If it expires before the server is claimed, have the user rerun the command privately. Ask the user to paste the link directly into **Have a link to a server?** in their dashboard, then click **Use link** and **Claim**. Ask them to check the connection in a second client terminal.
-
-```sh
-"$HOME/.local/bin/cloudfield" status
-```
-
-Continue only when they confirm a server version beside `server` and their role beside `member`. Stop if the member is marked `pending`.
-
-## 4. First session
-
-**Stop for GitHub access.** Explain that connecting GitHub lets agents use the user's account. Have them choose **Add GitHub repository**, **Connect GitHub**, then **Copy code and open GitHub**. They enter the code and authorize GitHub CLI privately.
-
-Have them select their test repository and click **Review repository**. Stop if **Revision** differs from the expected GitHub commit. Otherwise have them click **Use repository**.
-
-**Stop for agent sign-in.** Have the user choose their agent, click **Set up** and choose **Standard**. Have them follow the installation instructions and sign in privately. Use **Check** and then **Done** when shown. Wait for the agent list to reappear. Have them click **Continue**. If they see **Skip for now**, stop and check whether the agent installed.
-
-In **First session**, have them select the same agent, paste the following into **Task** and click **Launch**.
-
-> Read README.md and quote its first line. Change nothing.
-
-Ask the user whether the reply matches the first line. Report success only if they confirm. Otherwise report where the attempt stopped.
+Continue with [Choose the repository](onboard.md#3-choose-the-repository).
+Reuse existing setup and check the first reply in the dashboard.

@@ -255,6 +255,34 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at, runs.held_reason,
 	COALESCE((SELECT machine FROM run_machines WHERE run_id = runs.id), '')`
 
+const unansweredRoomQuestion = `question.run_id = runs.id
+	AND question.kind = 'question'
+	AND question.actor_id <> runs.member_id
+	AND question.state NOT IN ('denied', 'cancelled')
+	AND NOT EXISTS (
+		SELECT 1 FROM room_messages reply
+		WHERE reply.run_id = question.run_id
+		  AND reply.kind = 'reply'
+		  AND reply.correlation_id = question.id
+	)`
+
+// RunPauseProtection checks one unreleased VM for an owner hold or a pending
+// question. An undelivered answer can reopen a question independently of the
+// session, so both kinds of question must be read with the session.
+func (d *DB) RunPauseProtection(ctx context.Context, id domain.RunID, machine string, generation int64) (bool, error) {
+	var keep bool
+	err := d.db.QueryRowContext(ctx, `SELECT runs.held_for_owner_at IS NOT NULL
+			OR EXISTS (SELECT 1 FROM questions WHERE run_id = runs.id AND state = 'open')
+			OR EXISTS (SELECT 1 FROM room_messages question WHERE `+unansweredRoomQuestion+`)
+		FROM `+d.runTable()+` AS runs
+		WHERE runs.id = ? AND runs.machine = ? AND runs.vm_generation = ? AND runs.sandbox_released_at IS NULL`,
+		id, machine, generation).Scan(&keep)
+	if err != nil {
+		return true, fmt.Errorf("store: pause protection of session %s: %w", id, mapNoRows(err))
+	}
+	return keep, nil
+}
+
 // runSnapshotQuery returns one grouped query for a snapshot of the runs in
 // table, visible_runs or runs. Questions with a denied/cancelled state are
 // not actionable, and a correlated reply removes its question from the count.
@@ -271,17 +299,7 @@ func runSnapshotQuery(table, where string) string {
 			WHERE rc.parent_run_id = runs.id AND rc.detached = 0 AND ended.status IN (` + terminalStatuses + `))
 		FROM ` + table + ` AS runs
 		LEFT JOIN run_children child ON child.run_id = runs.id
-		LEFT JOIN room_messages question
-			ON question.run_id = runs.id
-			AND question.kind = 'question'
-			AND question.actor_id <> runs.member_id
-			AND question.state NOT IN ('denied', 'cancelled')
-			AND NOT EXISTS (
-				SELECT 1 FROM room_messages reply
-				WHERE reply.run_id = question.run_id
-				  AND reply.kind = 'reply'
-				  AND reply.correlation_id = question.id
-			)
+		LEFT JOIN room_messages question ON ` + unansweredRoomQuestion + `
 		WHERE ` + where + `
 		GROUP BY runs.id`
 }

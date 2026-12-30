@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, MessagesSquare, Network, ScrollText, Users } from '@/components/icons'
+import { AppWindow, ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, MessagesSquare, Network, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -330,7 +330,7 @@ const arrowHandlers = (arrow: FrameTile['arrows'][RunView], onArrow: FrameTile['
  * workbench's panels cover all of the card, so no view reads as current and a pick closes them. A view on screen in another
  * tile carries an arrow there.
  */
-export function ChatHead({ run, view, views, covering, peeking, elsewhere, uncover, arrows, onArrow }: {
+export function ChatHead({ run, view, views, covering, peeking, elsewhere, uncover, arrows, onArrow, onPopOut }: {
   run: RunRecord
   /** What the card shows: one of `views`, or a panel's view opened in a tile of its own, which the head names. */
   view: RunView
@@ -342,6 +342,8 @@ export function ChatHead({ run, view, views, covering, peeking, elsewhere, uncov
   uncover: () => void
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
+  /** Moves the shown view into a window of its own; absent for a view that stays with the session. */
+  onPopOut?: () => void
 }) {
   const Shown = runViewIcon[view]
   return (
@@ -378,7 +380,10 @@ export function ChatHead({ run, view, views, covering, peeking, elsewhere, uncov
         })}
       </TabsList>
       {/* Badges give way, truncating, before the view switch does. */}
-      <div className={cn('ml-auto flex min-w-0 items-center gap-1 pl-2 empty:hidden [&>*]:min-w-0 [&>*]:shrink', peeking && 'pr-8 coarse:pr-13')}><AccessBadges run={run} /></div>
+      <div className={cn('ml-auto flex min-w-0 items-center gap-1 pl-2 empty:hidden [&>*]:min-w-0 [&>*]:shrink', peeking && 'pr-8 coarse:pr-13')}>
+        <AccessBadges run={run} />
+        {onPopOut && <Button variant="ghost" size="icon-sm" label={`Open ${runViewLabel[view]} in its own window`} className="shrink-0!" onClick={onPopOut}><AppWindow aria-hidden /></Button>}
+      </div>
     </div>
   )
 }

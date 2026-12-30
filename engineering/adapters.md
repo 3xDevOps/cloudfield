@@ -36,8 +36,9 @@ Rules that are easy to get wrong:
 - **Bypass native tool permission prompts in every mode.** Set the
   native flag in `TUIArgs`, `HeadlessArgs`, `ResumeArgs`, `HeadlessResumeArgs`
   and native `ACPArgs` where supported, or use `ACPMode` or `PermissionEnv`.
-  Keep these settings for **Ask me** too. That choice only stops Cloudfield
-  [answering eligible ACP tool requests](../docs/enhanced-sessions.md#always-allow).
+  Keep these settings for **Ask me** too. That choice leaves eligible ACP
+  requests for a person unless [timed approvals](../docs/enhanced-sessions.md#allow-tools-for-a-limited-time)
+  or an [automatic approval](../docs/enhanced-sessions.md#always-allow) setting allows them.
   List the new agent’s bypass in
   `TestEveryShippedAgentRunsWithoutPermissionPrompts`.
 - **`LocalRoot` names native configuration, not login storage.** OpenCode uses

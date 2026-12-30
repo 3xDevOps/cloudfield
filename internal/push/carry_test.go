@@ -72,6 +72,96 @@ func TestACarryRequestGoesToTheMemberItIsFor(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 }
 
+func TestSizeRequestPushOpensTheCard(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	owner, phone := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Build the index", domain.LaunchACP)
+	in := domain.RunInputRequest{
+		ID: "size-1", SessionID: domain.SizeSessionID, Kind: "permission", For: h.bob.ID,
+		Title: "Restart this session to change its size?", Body: "Terminal build, running",
+	}
+	h.runs.set(run.ID, in)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{in}})
+	phone.expect(t, notification{Body: in.Title})
+	if phone.url.Load() != RequestLink(in.ID) || phone.topic.Load() != topicOf(in.ID) {
+		t.Fatalf("request URL %v, topic %v", phone.url.Load(), phone.topic.Load())
+	}
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	phone.expect(t, notification{Body: clearedBody, Clear: true})
+	if phone.topic.Load() != topicOf(in.ID) {
+		t.Fatal("clear did not replace the request")
+	}
+	if err := h.db.RevokeWorkspaceGrant(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	in.ID = "size-2"
+	h.runs.set(run.ID, in)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{in}})
+	expectQuiet(t, owner, phone)
+}
+
+func TestSizeRequestsAndTheSessionSink(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Build the index", domain.LaunchACP)
+	owner := domain.RunInputRequest{
+		ID: "size-1", SessionID: domain.SizeSessionID, Kind: "permission", For: h.ada.ID,
+		Title: "Restart this session to change its size?", Body: "Terminal build, running",
+	}
+	other := owner
+	other.ID, other.For = "size-2", h.bob.ID
+	changed := func(inputs ...domain.RunInputRequest) {
+		h.runs.set(run.ID, inputs...)
+		h.publish(run, events.RunInputPayload{PendingInputs: inputs})
+	}
+	changed(owner, other)
+	heard.expect(t, string(run.ID)+" needs nothing")
+	permission := domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"}
+	changed(owner, other, permission)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", permission.ID))
+	changed(other)
+	heard.expect(t, string(run.ID)+" needs nothing")
+}
+
+func TestSizeRequestPushFollowsPreferences(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Build the index", domain.LaunchACP)
+	now := h.clock.now().UTC()
+	prefs := store.NotifyPrefs{Level: protocol.NotifyBlockers, DigestAt: "09:00"}
+	save := func() {
+		t.Helper()
+		if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, prefs); err != nil {
+			t.Fatal(err)
+		}
+		h.svc.PrefsChanged()
+	}
+	save()
+	in := domain.RunInputRequest{
+		ID: "size-2", SessionID: domain.SizeSessionID, Kind: "permission", For: h.ada.ID,
+		Title: "Restart this session to change its size?", Body: "Terminal build, running",
+	}
+	h.runs.set(run.ID, in)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{in}})
+	phone.expectNone(t, testQuiet)
+	prefs.Push = true
+	prefs.QuietStart, prefs.QuietEnd, prefs.QuietTZ = now.Add(-time.Hour).Format("15:04"), now.Add(time.Hour).Format("15:04"), "UTC"
+	save()
+	phone.expectNone(t, testQuiet)
+	prefs.QuietEnd = now.Add(-time.Minute).Format("15:04")
+	save()
+	phone.expect(t, notification{Body: in.Title})
+}
+
 // A run's own permission beside a carry request is pushed as it was before
 // carry requests existed, with the run's words.
 func TestARunsOwnNeedIsPushedAsBeforeBesideACarryRequest(t *testing.T) {

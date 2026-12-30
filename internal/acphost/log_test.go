@@ -1,6 +1,7 @@
 package acphost
 
 import (
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"strings"
@@ -445,5 +446,18 @@ func TestTurnStopIsOfThisOpeningOfTheSession(t *testing.T) {
 	}
 	if reason, ok := turnStop(l, opened, 1); !ok || reason != "cancelled" {
 		t.Fatalf("turn 1 stopped with %q, %t, want cancelled", reason, ok)
+	}
+}
+
+func TestSealedHistoryItemSize(t *testing.T) {
+	const prefix = `{"seq":1,"kind":"message","message":{"role":"user","text":"`
+	const suffix = `"}}`
+	line := prefix + strings.Repeat("x", MaxItemBytes-len(prefix)-len(suffix)) + suffix
+	digest, err := SealedHistoryDigest(strings.NewReader(line + "\n"))
+	if err != nil || digest != sha256.Sum256([]byte(line+"\n")) {
+		t.Fatal("item at the size limit", err)
+	}
+	if _, err = SealedHistoryDigest(strings.NewReader(line + " \n")); err == nil {
+		t.Fatal("accepted oversized item")
 	}
 }

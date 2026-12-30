@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronDown, Plus, X } from '@/components/icons'
+import { AppWindow, ArrowUpRight, ChevronDown, Plus, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { normalize, presets, same, type BenchLayout } from '@/components/workbench/layout'
@@ -74,6 +74,10 @@ function LayoutMenu({ bench }: { bench: Bench }) {
             </>
           )}
         </MenuRadioGroup>
+        {config.panels.some((panel) => panel.window) && <MenuSeparator />}
+        {config.panels.map((panel) => panel.window && (
+          <MenuItem key={panel.id} icon={<AppWindow aria-hidden />} onSelect={panel.window.back}>Move {panel.label} back here</MenuItem>
+        ))}
         <MenuSeparator />
         <MenuItem
           icon={<Plus aria-hidden />}
@@ -102,6 +106,7 @@ export function PanelBar({ bench, onArrow }: { bench: Bench; onArrow: (tile: str
         {config.panels.map((panel) => {
           const on = panel.own || (big ? big === panel.id : order.includes(panel.id))
           const tip = panel.own ? `${panel.label} is this tile's main view`
+            : panel.window ? `${panel.label} is in its own window\nShow the window`
             : panel.arrow ? `${panel.label}\n${panel.arrow.where}`
             : big ? (on ? 'Back to layout / Esc' : `Show ${panel.label}`)
             : `${on ? 'Close' : 'Open'} ${panel.label}${panel.keys ? ` / ${panel.keys}` : ''}`
@@ -113,10 +118,10 @@ export function PanelBar({ bench, onArrow }: { bench: Bench; onArrow: (tile: str
               hint={tip}
               data-panel={panel.id}
               aria-pressed={on}
-              aria-label={panel.label}
+              aria-label={panel.window ? `${panel.label}, in its own window` : panel.label}
               aria-disabled={panel.own || undefined}
-              onPointerDown={panel.own ? undefined : bench.startMove(panel.id, true)}
-              onClick={panel.own ? undefined : () => bench.toggle(panel.id)}
+              onPointerDown={panel.own || panel.window ? undefined : bench.startMove(panel.id, true)}
+              onClick={panel.own && !panel.window ? undefined : () => bench.toggle(panel.id)}
               {...(panel.arrow && {
                 onPointerEnter: () => onArrow(panel.arrow!.tile),
                 onPointerLeave: () => onArrow(null),
@@ -128,7 +133,8 @@ export function PanelBar({ bench, onArrow }: { bench: Bench; onArrow: (tile: str
               <panel.Icon aria-hidden />
               <span data-fold="chips" className="min-w-0 truncate @max-[760px]/views:hidden">{panel.label}</span>
               {panel.count !== undefined && <span data-fold="chips" className="text-ui-sm text-icon-faint tabular-nums in-aria-pressed:text-text @max-[760px]/views:hidden">{panel.count}</span>}
-              {panel.arrow && <ArrowUpRight aria-hidden className="absolute top-0.5 right-0.5 size-2.5 text-muted" />}
+              {panel.window && <AppWindow aria-hidden className="size-3! text-text" />}
+              {!panel.window && panel.arrow && <ArrowUpRight aria-hidden className="absolute top-0.5 right-0.5 size-2.5 text-muted" />}
             </Button>
           )
         })}

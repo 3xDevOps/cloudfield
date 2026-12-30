@@ -116,12 +116,13 @@ Test on the real Claude client as a
    On Team or Enterprise, have an Owner add it for the organization.
 2. **Connect**, sign in at the edge and pick the demo server. Read is always
    included. Check that **Launch and message** (`write`) and **Stop and
-   approve** (`control`) both start unchecked. The latter also permits pushing
+   approve** (`control`) both start unchecked. The latter also permits timed approvals, pushing
    session branches and opening and merging pull requests. For the full tool
    test, check both and select **Allow**.
 3. Check the connection and tool permissions. A new grant with both boxes
-   checked shows 36 tools. If you see 35, [reconnect](../docs/connectors.md#scopes)
-   to allow branch pushes. Check the client's confirmation settings.
+   checked shows 37 tools. Older grants may lack timed approvals, branch
+   pushes or both. [Reconnect](../docs/connectors.md#scopes) to grant those
+   permissions. Check the client's confirmation settings.
 4. Run each [example prompt](#the-listing) and exercise every tool.
    Use `cfd mcp` to find the connector and `cfd mcp revoke <id>` to revoke it.
 

@@ -358,13 +358,14 @@ A browser in the session's sandbox, shared by the agent and people. Minimum 360p
 - **The panel head** is its toolbar: Back, Forward, Reload; the address field, a pill whose leading icon says where the
   page runs (the server or this computer), with the viewport (Fit, Desktop, Tablet, Phone) as a chip at its end and a
   2px line sweeping along its foot while the page loads; **Ports** with its count; Annotate, Screenshot, Console and
-  network (with the count of unseen rows in `--state-failed`), Browser actions. In the desktop app, Desktop | Server
-  browser joins it. While you drive, your avatar with its control ring ends the row ("You are driving").
+  network (with the count of unseen rows in `--state-failed`), Browser actions. In the server browser, while you drive, your
+  avatar with its control ring ends the row ("You are driving"). A page on this computer has no such mark: it would come
+  and go with every click in and out of the page.
 - The toolbar's own width decides the folds, a touch control counting half as wide again and Open in my browser and
-  your avatar taking their own room first: under 580px (760px with Desktop | Server browser) the viewport chip and the
-  switch move into Browser actions; under 380px Forward and Console and network do too; under 300px Annotate,
+  your avatar taking their own room first: under 580px the viewport chip
+  moves into Browser actions; under 380px Forward and Console and network do too; under 300px Annotate,
   Screenshot and Open in my browser do too, and the address shrinks before anything runs under the panel's own buttons. Browser actions always holds New page, Screenshot, Close page… and Reset
-  browser….
+  browser…, and in the desktop app the choice of This computer or Server browser.
 - **Page tabs**, from two pages, sit under the head as chips: the page's title, a spinner while it loads, the unread
   stroke on a page opened since you looked, Close on the current tab and **+** for New page.
 - **Driver row** under the head while someone else drives: their identity (a person's avatar with its control ring, the

@@ -191,6 +191,11 @@ type Stats struct {
 	OOMKills         uint64
 }
 
+// SessionMemory reports the session's memory.max and Linux's MemTotal.
+type SessionMemory struct {
+	LimitBytes, OnlineBytes uint64
+}
+
 // Client talks to the helper of one VM. Calls wait for the helper while the
 // VM boots or is restored; bound them with a context.
 type Client struct {
@@ -461,6 +466,20 @@ func (c *Client) Stats(ctx context.Context) (Stats, error) {
 		CPUUsageNanos: r.GetCpuUsageNanos(), MemoryBytes: r.GetMemoryBytes(), MemoryLimitBytes: r.GetMemoryLimitBytes(),
 		Pids: r.GetPids(), PidsLimit: r.GetPidsLimit(), OOMKills: r.GetOomKills(),
 	}, nil
+}
+
+// SessionMemory reads the current limit with two zeroes or raises a matching
+// limit to target bytes. The host must reserve and add the RAM first.
+func (c *Client) SessionMemory(ctx context.Context, from, target uint64) (SessionMemory, error) {
+	req := &guestpb.SessionMemoryRequest{FromBytes: from, TargetBytes: target}
+	r, err := retry(ctx, func() (*guestpb.SessionMemoryReply, error) { return c.api.SessionMemory(ctx, req) })
+	if err != nil {
+		return SessionMemory{}, fmt.Errorf("guest: session memory: %w", err)
+	}
+	if r.GetLimitBytes() == 0 || r.GetOnlineBytes() < r.GetLimitBytes() || target != 0 && r.GetLimitBytes() != target {
+		return SessionMemory{}, fmt.Errorf("guest: session memory: unexpected limit %d bytes with %d bytes online", r.GetLimitBytes(), r.GetOnlineBytes())
+	}
+	return SessionMemory{LimitBytes: r.GetLimitBytes(), OnlineBytes: r.GetOnlineBytes()}, nil
 }
 
 // SyncClock sets the VM's clock to now, which a restored VM needs: its clock
