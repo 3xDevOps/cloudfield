@@ -198,7 +198,7 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	if h.Op == linkwire.OpEnvironment && linkwire.WriteLine(ch, linkwire.Ready) != nil {
+	if (h.Op == linkwire.OpEnvironment || h.Op == linkwire.OpDraft) && linkwire.WriteLine(ch, linkwire.Ready) != nil {
 		return
 	}
 	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack, h.Base, h.Program} {

@@ -21,6 +21,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/envcopy"
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
@@ -141,8 +142,12 @@ func (t *Teams) BindEnvironments() {
 // where streams are bound too.
 func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	t.mu.Lock()
-	bound, streams, dirs, environments := t.disks != nil, t.streams != nil, t.stateDirs, t.environments
+	bound, streams, dirs, environments, draft := t.disks != nil, t.streams != nil, t.stateDirs, t.environments, t.draft
 	t.mu.Unlock()
+	if kind, ok := vmkind.WorkerSandbox(run); ok {
+		_, err := draft.spec(kind, run, generation, h, streams)
+		return err
+	}
 	if vmkind.IsSignIn(run) {
 		return takesSignIn(run, h, streams)
 	}
@@ -295,7 +300,13 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 		b.cache = filepath.Join(own, "caches", run, strconv.FormatInt(generation, 10))
 		if err == nil && onStreams(h) {
 			var sockets map[uint32]string
-			if b.streams, sockets, err = streamMounts(filepath.Join(own, "streams", run, strconv.FormatInt(generation, 10)), h); err == nil {
+			b.streams, sockets, err = streamMounts(filepath.Join(own, "streams", run, strconv.FormatInt(generation, 10)), h)
+			if err == nil && b.environment != nil && b.StateTarget == hostproto.StateTarget && slices.ContainsFunc(b.streams, func(m runtime.Mount) bool {
+				return vm.OverlapsWorkerState(m.ContainerPath)
+			}) {
+				err = errors.New("the home or a socket overlaps the recovery disk")
+			}
+			if err == nil {
 				err = streams.Listen(ctx, binding, sockets)
 			}
 		}
@@ -333,6 +344,9 @@ func (b Bound) within(own, checkout string) error {
 		}
 		if under(e.Target, checkout) || under(checkout, e.Target) {
 			return errors.New("the program target overlaps the checkout")
+		}
+		if under(e.Target, b.StateTarget) || under(b.StateTarget, e.Target) {
+			return errors.New("the program target overlaps the state disk")
 		}
 	}
 	return nil
@@ -461,6 +475,10 @@ func withoutDisks(h *hostpb.HostSpec, streams, dirs bool, env environmentConfig)
 // disks are bound, with the disks bound to exactly this create.
 func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.Spec, *vm.WorkerEnvironment, error) {
 	run, generation, h := req.GetRunId(), req.GetGeneration(), req.GetSpec()
+	if kind, ok := vmkind.WorkerSandbox(run); ok {
+		spec, err := s.draft.asked(ctx, kind, run, generation, h)
+		return spec, nil, err
+	}
 	if vmkind.IsSignIn(run) {
 		spec, err := s.askedSignIn(ctx, req)
 		return spec, nil, err

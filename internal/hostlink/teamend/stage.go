@@ -24,6 +24,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/hoststage"
 	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerdisks"
@@ -70,6 +71,7 @@ type Stage struct {
 	// Environment verifies and keeps a selected base and program together
 	// for a staged checkout. A nil hook refuses this step before its bytes.
 	Environment func(context.Context, hostvm.Binding, string, uint64, workerdisks.Image, workerdisks.Image) error
+	Draft       func(context.Context, hostvm.Binding, *workerdisks.Image) error
 }
 
 // serve takes one stage stream of link's connection. The team is the
@@ -107,7 +109,7 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	}
 	h = named
 	var copies *linkwire.Copies
-	if h.Op != linkwire.OpDiscard && (h.Copy != (dial != nil) || h.Copy && h.Blocks != 0) {
+	if h.Op != linkwire.OpDiscard && !(h.Op == linkwire.OpDraft && h.State == nil) && (h.Copy != (dial != nil) || h.Copy && h.Blocks != 0) {
 		answer(h.Op, errors.New("unexpected stage transport"))
 		return
 	}
@@ -121,7 +123,7 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	}
 	// Return any bookings still held if the transfer ends early.
 	defer booked.release()
-	if h.Op == linkwire.OpEnvironment && linkwire.WriteLine(ch, linkwire.Ready) != nil {
+	if (h.Op == linkwire.OpEnvironment || h.Op == linkwire.OpDraft) && linkwire.WriteLine(ch, linkwire.Ready) != nil {
 		return
 	}
 	held, err := s.receive(ctx, ch, h, b, booked, copies)
@@ -227,6 +229,13 @@ func (r *room) release() {
 // other and nothing is written down. A step that brings no bytes passes
 // with nothing checked or booked: its turn at the commit checks it.
 func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding) (*room, error) {
+	maxState := int64(linkwire.ExportMaxState)
+	if h.Op == linkwire.OpDraft {
+		if s.Draft == nil || s.Blocks || h.State != nil && h.State.Size != vm.DraftDiskBytes {
+			return nil, errors.New("invalid draft transfer")
+		}
+		maxState = vm.DraftDiskBytes
+	}
 	if h.Op == linkwire.OpEnvironment && (s.Environment == nil || s.Blocks) {
 		return nil, errors.New("environment transfer is disabled")
 	}
@@ -238,7 +247,7 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 		most   int64
 		copies uint64
 	}{
-		{"state", h.State, linkwire.ExportMaxState, 2},
+		{"state", h.State, maxState, 2},
 		{"park", h.Park, linkwire.ExportMaxCheckout, 2},
 		{"pack", h.Pack, linkwire.ExportMaxCheckout, 1},
 		{"base", h.Base, linkwire.EnvironmentMaxImage, 2},
@@ -317,6 +326,9 @@ func (s *Stage) header(ctx context.Context, ch io.Reader) (linkwire.Header, host
 	}
 	if h.Blocks != 0 && (!s.Blocks || h.Blocks != artifact.BlockSize) {
 		return linkwire.Header{}, hostvm.Binding{}, fmt.Errorf("the disks come in blocks of %d bytes, which this machine does not take", h.Blocks)
+	}
+	if h.Op == linkwire.OpDraft {
+		return h, hostvm.Binding{Team: team, Run: h.Run, Generation: h.Generation, Create: h.Create}, nil
 	}
 	checkout := &hostpb.CheckoutStage{}
 	if err = proto.Unmarshal(h.Checkout, checkout); err != nil {
@@ -454,6 +466,16 @@ func (s *Stage) keep(ctx context.Context, h linkwire.Header, b hostvm.Binding, h
 		return given, func() { _ = f.Close() }, nil
 	}
 	switch h.Op {
+	case linkwire.OpDraft:
+		if h.State == nil {
+			return s.Draft(ctx, b, nil)
+		}
+		state, done, err := image("state", h.State)
+		if err != nil {
+			return err
+		}
+		defer done()
+		return s.Draft(ctx, b, &state)
 	case linkwire.OpFresh:
 		return s.Disks.Prepare(ctx, b)
 	case linkwire.OpDiscard:

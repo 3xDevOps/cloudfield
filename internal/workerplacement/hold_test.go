@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 )
 
@@ -67,6 +68,60 @@ func (s *site) holding(h *holds) *Placer {
 }
 
 func newHolds() *holds { return &holds{worker: workerX, seq: 4, ref: refX} }
+
+func TestWorkerSandboxRequiresCheckedHoldAndMatchingKind(t *testing.T) {
+	for _, kind := range []vmkind.Kind{vmkind.Terminal, vmkind.Assistant} {
+		t.Run(string(kind), func(t *testing.T) {
+			s, h := newSite(t), newHolds()
+			p := s.holding(h)
+			p.cfg.Unused = func(context.Context, Scope, string, int64) error { return nil }
+			row, _ := vmkind.Of(kind)
+			want := wanted()
+			want.Kind, want.Session = kind, row.NamePrefix+"0123456789abcdef0123456789abcdef"
+			if _, err := p.Select(t.Context(), want, vmSpec()); !errors.Is(err, ErrOff) {
+				t.Fatalf("unchecked selection = %v", err)
+			}
+			p.cfg.check = func(context.Context, Reservation) error { return nil }
+			p.cfg.Holder = nil
+			if _, err := p.Select(t.Context(), want, vmSpec()); !errors.Is(err, ErrOff) {
+				t.Fatalf("selection without a holder = %v", err)
+			}
+			p.cfg.Holder = h
+			for _, other := range []vmkind.Kind{vmkind.SignIn, vmkind.Session, vmkind.Terminal, vmkind.Assistant} {
+				wrong := want
+				wrong.Kind = other
+				if other != kind {
+					if _, err := p.Select(t.Context(), wrong, vmSpec()); err == nil {
+						t.Fatalf("selected as %s", other)
+					}
+				}
+			}
+			want.Generation = 2
+			if kind == vmkind.Assistant {
+				if _, err := p.Select(t.Context(), want, vmSpec()); err == nil {
+					t.Fatal("selected a second Assistant generation")
+				}
+				want.Generation = 1
+			}
+			if _, err := p.Create(t.Context(), want, vmSpec()); !errors.Is(err, ErrNoSelection) {
+				t.Fatalf("direct create = %v", err)
+			}
+			r, err := p.Select(t.Context(), want, vmSpec())
+			if err != nil || !r.Held || len(h.held) != 1 || h.held[0].Kind != string(kind) {
+				t.Fatalf("held = %v, %v", h.held, err)
+			}
+			if _, err = p.Create(t.Context(), want, vmSpec()); err != nil || len(s.machine.stated) != 1 || s.machine.stated[0].Kind != string(kind) {
+				t.Fatalf("create = %v, %v", s.machine.stated, err)
+			}
+			if _, err = s.holding(h).FirstBoot(t.Context(), want.Session, want.Generation); !errors.Is(err, ErrOff) {
+				t.Fatalf("unchecked first boot = %v", err)
+			}
+			if _, err = p.FirstBoot(t.Context(), want.Session, want.Generation); err != nil || s.machine.booted != 1 {
+				t.Fatalf("first boot = %v, boots = %d", err, s.machine.booted)
+			}
+		})
+	}
+}
 
 // A staged create holds its worker with no window, however long its stage
 // takes, and opens the window only when the create is asked for: the

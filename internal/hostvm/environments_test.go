@@ -9,6 +9,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // Only a machine that was told to takes a saved environment, and it starts
@@ -107,5 +108,54 @@ func TestWorkerEnvironmentBinding(t *testing.T) {
 	const other = "run-ordinary"
 	if r := f.create(ctx, other, diskSpec(other)); r.GetStatus() != hostcall.StatusDone || calls != 3 {
 		t.Fatalf("ordinary create got %v after %d resolutions", r, calls)
+	}
+}
+
+func TestWorkerEnvironmentKeepsStateApart(t *testing.T) {
+	const run, state = "run-selected", "/var/lib/state"
+	for _, tc := range []struct {
+		name, program string
+		edit          func(*hostpb.HostSpec)
+	}{
+		{"separate", "/opt/agent", nil},
+		{"program", state + "/agent", func(*hostpb.HostSpec) {}},
+		{"checkout", "/opt/agent", func(h *hostpb.HostSpec) { h.Checkouts[0].Target = state }},
+		{"home", "/opt/agent", func(h *hostpb.HostSpec) { h.Home[0].Target = "/var/lib" }},
+		{"socket", "/opt/agent", func(h *hostpb.HostSpec) { h.Sockets[0].Path = state + "/agent.sock" }},
+		{"extra directory", "/opt/agent", func(h *hostpb.HostSpec) {
+			h.StateDirs = []*hostpb.StateDir{{Name: "0", Target: "/home/agent/db", After: 1}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDisksFixture(t)
+			disks := f.bound(run)
+			streams := &fakeStreams{}
+			f.teams.BindStreams(streams)
+			if err := f.teams.BindWorkerEnvironment(tc.program, func(context.Context, Binding, string) (string, string, error) {
+				dir := filepath.Join(disks.bound.State, "environment")
+				return filepath.Join(dir, "base.raw"), filepath.Join(dir, "program.raw"), nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			spec := streamSpec(run)
+			spec.ImageDigest = strings.Repeat("ab", 32)
+			if tc.edit != nil {
+				tc.edit(spec)
+			}
+			reply := f.create(Stated(t.Context(), "create-1"), run, spec)
+			if tc.edit != nil {
+				if reply.GetStatus() != hostcall.StatusRefused || len(f.engine.specs) != 0 || len(streams.bindings) != 0 {
+					t.Fatalf("conflict reached the worker: %v", reply)
+				}
+				return
+			}
+			if reply.GetStatus() != hostcall.StatusDone {
+				t.Fatal(reply)
+			}
+			got := f.engine.specs[0].Mounts[0]
+			if got.Kind != runtime.MountState || got.HostPath != disks.bound.State || got.ContainerPath != state || got.Subpath != "0" {
+				t.Fatalf("unexpected state mount %+v", got)
+			}
+		})
 	}
 }

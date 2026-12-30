@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -22,6 +23,59 @@ import (
 type execPipeRuntime struct {
 	recoverRuntime
 	start func(runtime.ID, runtime.ExecSpec) (runtime.ManagedExec, error)
+}
+
+type assistantWorkers struct {
+	*fakeWorkerSessions
+	started runtime.Spec
+	removed runtime.ID
+	refuse  error
+}
+
+func (*assistantWorkers) WorkerAssistantsEnabled() bool { return true }
+
+func (w *assistantWorkers) StartWorkerAssistant(_ context.Context, _ domain.MemberID, spec runtime.Spec) (runtime.ID, error) {
+	w.started = spec
+	if w.refuse != nil {
+		return "", w.refuse
+	}
+	return "remote-assistant", nil
+}
+
+func (w *assistantWorkers) RemoveWorkerAssistant(_ context.Context, _ domain.MemberID, id runtime.ID) error {
+	w.removed = id
+	return nil
+}
+
+func TestAssistantAttemptUsesOnlyTheIsolatedWorker(t *testing.T) {
+	rt := newFakeRuntime()
+	workers := &assistantWorkers{fakeWorkerSessions: &fakeWorkerSessions{}}
+	refused := errors.New("worker unavailable")
+	execErr := errors.New("exec interrupted")
+	var reached runtime.ID
+	e, _ := newAssistantStartEnv(t, rt, &fakeAssistantEgress{}, func(id runtime.ID, _ runtime.ExecSpec) (runtime.ManagedExec, error) {
+		reached = id
+		return nil, execErr
+	})
+	e.sched.cfg.WorkerSessions = workers
+	if err := e.sched.PrepareAssistantContainer(t.Context(), e.member.ID); err != nil || workers.started.Name != "" {
+		t.Fatalf("prewarm = %v", err)
+	}
+	start := func() error {
+		_, err := e.sched.StartAssistantExec(t.Context(), e.member.ID, "claude", "", runtime.ExecSpec{CreationKey: "worker-assistant"}, nil)
+		return err
+	}
+	workers.refuse = refused
+	if err := start(); !errors.Is(err, refused) || reached != "" {
+		t.Fatalf("worker refusal = %v, exec in %q", err, reached)
+	}
+	workers.refuse = nil
+	if err := start(); !errors.Is(err, execErr) || reached != "remote-assistant" || workers.removed != reached {
+		t.Fatalf("exec = %v, reached %q and removed %q", err, reached, workers.removed)
+	}
+	if !workers.started.Offline || workers.started.CreationKey != assistantCreationKey(e.member.ID) || workers.started.Env["CODEX_SQLITE_HOME"] != "/tmp" {
+		t.Fatal("worker launch did not receive the isolated Assistant plan")
+	}
 }
 
 func (r execPipeRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {

@@ -500,6 +500,7 @@ type workerSessions struct {
 	packs        *checkoutPacks
 	state        workerpoint.Mapping
 	class        string
+	sandboxImage string
 	lifetime     time.Duration
 	joined       bool
 	timedRelease bool
@@ -544,6 +545,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	}
 	if cfg.TimedRelease && cfg.ConfirmRelease == nil {
 		return nil, errors.New("timed release on workers requires confirmation of recovery copies")
+	}
+	if cfg.SandboxImage != "" && (cfg.Joined || cfg.Build == nil || cfg.Holder == nil && (cfg.HoldPath == "" || cfg.FinalizePath == "")) {
+		return nil, errors.New("worker sandboxes require a shared worker, a verified build and held selection")
 	}
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
@@ -622,12 +626,15 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 				return db.KeepStatePoints(ctx, run.ID, points...)
 			}})
 		},
-		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, timedRelease: cfg.TimedRelease,
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, timedRelease: cfg.TimedRelease, sandboxImage: cfg.SandboxImage,
 		environment: cfg.Environment, fleet: cfg.Fleet, confirmRelease: cfg.ConfirmRelease,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
 			r, madeErr := w.made(session, generation)
+			if kind, _ := vmkind.WorkerSandbox(session); kind == vmkind.Assistant && madeErr == nil {
+				madeErr = s.assistantRoute(r)
+			}
 			return r.Worker, madeErr
 		},
 		s.servedSpec, s.handed); err != nil {
@@ -711,8 +718,10 @@ func (s *workerSessions) servedSpec(ctx context.Context, session string, generat
 	if err != nil {
 		return "", err
 	}
-	// A sign-in has no row and never moves: its one create is all there is
-	// of it.
+	// These attempts each have one create and no session row.
+	if kind, _ := vmkind.WorkerSandbox(session); kind == vmkind.Assistant {
+		return r.Spec, s.assistantRoute(r)
+	}
 	if vmkind.IsSignIn(session) {
 		return r.Spec, nil
 	}

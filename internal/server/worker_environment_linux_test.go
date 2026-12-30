@@ -14,7 +14,35 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	"github.com/cloudfield-ai/cloudfield/internal/workerpoint"
 )
+
+func TestWorkerEmptyStateDiskRequiresSelectedEnvironment(t *testing.T) {
+	h := workerHosts{s: &workerSessions{state: workerpoint.Mapping{Dir: "var/lib/state", Target: "/var/lib/state"}}}
+	if h.EmptyStateDisk() {
+		t.Fatal("accepted an empty state disk with no selected environment")
+	}
+	h.s.launchEnvironment = func(context.Context, workerplacement.Reservation, string, string) (WorkerEnvironment, error) {
+		return WorkerEnvironment{}, errors.New("unexpected launch")
+	}
+	if !h.EmptyStateDisk() {
+		t.Fatal("rejected the configured recovery disk")
+	}
+	h.s.joined = true
+	if h.EmptyStateDisk() {
+		t.Fatal("changed the joined machine's state layout")
+	}
+	h.s.joined = false
+	for _, state := range []workerpoint.Mapping{
+		{Dir: ".codex/vm-sqlite", Target: "/var/lib/state"},
+		{Dir: "var/lib/state", Target: "/home/agent/.codex/vm-sqlite"},
+	} {
+		h.s.state = state
+		if h.EmptyStateDisk() {
+			t.Fatal("accepted an agent-specific state directory as an empty recovery disk")
+		}
+	}
+}
 
 func TestWorkerEnvironmentOnSelectedLink(t *testing.T) {
 	ctx := t.Context()

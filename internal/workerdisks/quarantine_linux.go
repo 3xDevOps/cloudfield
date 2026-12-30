@@ -57,7 +57,7 @@ func (p *Provider) Quarantine(_ context.Context, team teamkey.Key, run string, g
 	if err != nil {
 		return err
 	}
-	if !runPattern.MatchString(run) || generation < 1 || create == "" || !asidePattern.MatchString(id) {
+	if !runPattern.MatchString(run) && !draftRun(run) || generation < 1 || create == "" || !asidePattern.MatchString(id) {
 		return fmt.Errorf("worker disks: no quarantine %q of session %q generation %d", id, run, generation)
 	}
 	dst := filepath.Join(filepath.Dir(root), "quarantine", id, folder)

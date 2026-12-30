@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
@@ -28,6 +29,64 @@ type SignInHosts interface {
 func SignInSpec(spec runtime.Spec) (*hostpb.HostSpec, *home.Config, error) {
 	return signInSpec(spec, rootOnly)
 }
+
+// AssistantSpec separates an isolated Assistant's worker spec from the
+// controller's files and sockets. The worker supplies the two binaries
+// from its own verified build and enforces offline networking by kind.
+func AssistantSpec(spec runtime.Spec) (*hostpb.HostSpec, *home.Config, map[uint32]string, error) {
+	return assistantSpec(spec, rootOnly)
+}
+
+func assistantSpec(spec runtime.Spec, trusted func(string) bool) (*hostpb.HostSpec, *home.Config, map[uint32]string, error) {
+	invalid := errors.New("vm runtime: invalid isolated Assistant spec")
+	if !spec.Offline || spec.User != "1000:1000" || spec.Validate() != nil {
+		return nil, nil, nil, invalid
+	}
+	plain := spec
+	plain.Mounts, plain.Offline = nil, false
+	hs, err := hostSpec(plain)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	files := &home.Config{UID: 1000, GID: 1000}
+	ports := map[uint32]string{}
+	binaries := map[string]bool{coordtransport.BinaryPath: true, coordtransport.CLIPath: true}
+	for _, m := range spec.Mounts {
+		if m.Kind != "" || m.Port != 0 || m.Subpath != "" || m.Overlay != "" {
+			return nil, nil, nil, invalid
+		}
+		switch m.ContainerPath {
+		case coordtransport.BinaryPath, coordtransport.CLIPath:
+			if !m.ReadOnly || !binaries[m.ContainerPath] {
+				return nil, nil, nil, invalid
+			}
+			delete(binaries, m.ContainerPath)
+		case coordtransport.AssistantMountDir:
+			f, err := forwardedOf(m, trusted)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if !m.ReadOnly || !f.dir || !f.whole || len(ports) != 0 {
+				return nil, nil, nil, invalid
+			}
+			for i, socket := range f.hosts {
+				port := uint32(firstSocketPort + i)
+				ports[port] = socket
+				hs.Sockets = append(hs.Sockets, &hostpb.GuestSocket{Port: port, Path: f.targets[i]})
+			}
+		default:
+			share, file := homeShare(m)
+			hs.Home, files.Shares = append(hs.Home, share), append(files.Shares, file)
+		}
+	}
+	if len(binaries) != 0 || len(ports) != 3 || len(files.Shares) != 5 {
+		return nil, nil, nil, invalid
+	}
+	return hs, files, ports, nil
+}
+
+// AssistantID identifies the one remote Assistant named by a start record.
+func AssistantID(name string) runtime.ID { return runtime.ID(idPrefix + name) }
 
 func signInSpec(spec runtime.Spec, trusted func(dir string) bool) (*hostpb.HostSpec, *home.Config, error) {
 	plain := spec

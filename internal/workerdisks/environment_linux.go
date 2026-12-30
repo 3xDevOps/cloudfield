@@ -136,7 +136,7 @@ func (p *Provider) StageEnvironment(ctx context.Context, b hostvm.Binding, membe
 			return openErr
 		}
 		disk.image.Data = environmentReader{ctx, disk.image.Data}
-		if err = disk.image.writeRaw(f); err != nil {
+		if err = disk.image.WriteRaw(f); err != nil {
 			return fmt.Errorf("worker disks: stage %s: %w", disk.name, err)
 		}
 	}

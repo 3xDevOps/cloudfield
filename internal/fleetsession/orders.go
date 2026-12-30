@@ -44,8 +44,7 @@ var orderRefusals = []error{
 // Nothing in req says who asks. The team and the controller are the
 // link's, the statement is opened with the key of the link's certificate,
 // and it names the session and the generation of req. The checks admit
-// the create with the kind its name is of, a session's or a sign-in's
-// (vmkind.IsSignIn), the statement's class, the
+// the create with the kind its name is of, the statement's class, the
 // CPU and memory ceilings of req's own spec and the statement's end, so
 // the VM that is made is the one they checked, and it ends then.
 //
@@ -95,13 +94,21 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		reply.Error = fmt.Sprintf("the create statement is for session %q generation %d, not this call's", s.Session, s.Generation)
 		return reply, nil
 	}
-	kind := vmkind.Session
-	if vmkind.IsSignIn(run) {
+	kind, sandbox := vmkind.WorkerSandbox(run)
+	switch {
+	case sandbox:
+		if s.Kind != string(kind) || kind == vmkind.Assistant && generation != 1 || !s.EndBy.After(s.CreateBy.Time) {
+			reply.Error = "the sandbox create statement does not cover this VM"
+			return reply, nil
+		}
+	case vmkind.IsSignIn(run):
 		kind = vmkind.SignIn
 		if row, _ := vmkind.Of(kind); s.EndBy.After(s.IssuedAt.Add(row.Lifetime)) {
 			reply.Error = fmt.Sprintf("a sign-in's VM ends at most %s after its create was stated", row.Lifetime)
 			return reply, nil
 		}
+	default:
+		kind = vmkind.Session
 	}
 	admit, err := admitOf(spec)
 	if err != nil {
@@ -182,9 +189,7 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		return nil, refused(err)
 	}
 	if err != nil || record.Grant != created.ID || record.Generation != generation || record.EndsAt.IsZero() {
-		// A sign-in that was removed starts no more: the turn is held, and
-		// the machine had no VM of it.
-		if err != nil && kind == vmkind.SignIn {
+		if err != nil && vmkind.WorkerAttempt(run) != "" {
 			became = OutcomeFailed
 		}
 		reply.Error = fmt.Sprintf("the session's record on this machine is no longer of that create of generation %d", generation)
@@ -280,7 +285,8 @@ func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*ho
 	// with removal.
 	accounts := r.accounted()
 	shared := accounts != nil && accounts.holdSettings != nil
-	if shared || vmkind.IsSignIn(req.GetRunId()) {
+	_, sandbox := vmkind.WorkerSandbox(req.GetRunId())
+	if shared || sandbox || vmkind.IsSignIn(req.GetRunId()) {
 		leave, turnErr := r.turn(ctx, l.Team.String()+"/"+req.GetRunId())
 		if turnErr != nil {
 			return nil, status.FromContextError(turnErr).Err()
@@ -362,6 +368,8 @@ func (r *Residents) madeUnderOrder(ctx context.Context, l *workercheck.Link, run
 		return record, fmt.Sprintf("the session has no VM of generation %d on this machine", generation), nil
 	case record.Admission.Under != workercheck.UnderOrder || record.EndsAt.IsZero():
 		return record, "the session's VM was not made under a serve order, to end at a time this machine recorded", nil
+	case !r.authorizedSandbox(l, record):
+		return record, "this link cannot start that sandbox", nil
 	}
 	// A call with no operation asks for the answer to an earlier one.
 	create, err := r.teams.Call(ctx, &hostpb.CallRequest{OpId: orderCallID(record, "create"), RunId: record.Session, Generation: record.Generation})
@@ -375,6 +383,23 @@ func (r *Residents) madeUnderOrder(ctx context.Context, l *workercheck.Link, run
 }
 
 var errUntaken = status.Error(codes.Unavailable, "this machine cannot take the call")
+
+func (r *Residents) authorizedSandbox(l *workercheck.Link, record workercheck.VMRecord) bool {
+	kind, sandbox := vmkind.WorkerSandbox(record.Session)
+	if !sandbox {
+		return true
+	}
+	a := record.Admission
+	return r.teams.WorkerSandboxes() && string(kind) == record.Kind && !record.Unmade &&
+		a.Under == workercheck.UnderOrder && a.CreateID != "" && a.CreateID == record.Grant &&
+		(kind != vmkind.Assistant || record.Generation == 1) && r.now().Before(record.EndsAt) && r.assigned(l, a)
+}
+
+func (r *Residents) assigned(l *workercheck.Link, under workercheck.Admission) bool {
+	return slices.ContainsFunc(r.sessions.worker.DialTargets(), func(t workercheck.DialTarget) bool {
+		return t.Team == l.Team && !t.Withdrawn && t.Ref == under.GrantID && t.Seq == under.Seq && t.Epoch == under.Epoch && t.Epoch == l.Epoch
+	})
+}
 
 // stands is nil while the create the checks wrote down as record may still
 // make or first start its VM, asked at the moment it would: this machine
@@ -393,10 +418,7 @@ func (r *Residents) stands(l *workercheck.Link, record workercheck.VMRecord) err
 	if err != nil || held.Grant != record.Grant || held.Generation != record.Generation {
 		return errors.New("the session's record is no longer of this create on its controller's link")
 	}
-	under := record.Admission
-	if !slices.ContainsFunc(r.sessions.worker.DialTargets(), func(t workercheck.DialTarget) bool {
-		return t.Team == l.Team && !t.Withdrawn && t.Ref == under.GrantID && t.Seq == under.Seq && t.Epoch == under.Epoch && t.Epoch == l.Epoch
-	}) {
+	if !r.assigned(l, record.Admission) {
 		return errors.New("the team's serve order is not the one the create was admitted under")
 	}
 	if !r.now().Before(record.EndsAt) {

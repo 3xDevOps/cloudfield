@@ -60,14 +60,15 @@ func (p *Provider) receive(dir string, b hostvm.Binding, image Image) (path stri
 		// Only such a file is given, and its digest is checked at its use.
 		return "", nil, errors.New("worker disks: an image named by its blocks is a file on this filesystem")
 	}
-	if err = image.writeRaw(tmp); err != nil {
+	if err = image.WriteRaw(tmp); err != nil {
 		return "", nil, err
 	}
 	return tmp.Name(), remove, nil
 }
 
-// writeRaw consumes the image and closes the new disk even on error.
-func (image Image) writeRaw(disk *os.File) error {
+// WriteRaw writes Data sparsely to a new empty disk and verifies its
+// length and SHA-256. It closes disk on every return, including failure.
+func (image Image) WriteRaw(disk *os.File) error {
 	sum := sha256.New()
 	// One byte more than the image has is read, so a longer one is seen.
 	n, copyErr := copySparse(disk, sum, io.LimitReader(image.Data, image.Size+1))
@@ -256,12 +257,16 @@ func (p *Provider) Discard(ctx context.Context, b hostvm.Binding) error {
 // bindRecord publishes b's record, which is what makes its disks ready:
 // last, whole, and never over another.
 func bindRecord(root string, b hostvm.Binding) error {
-	if err := os.MkdirAll(statePath(root, b.Run, b.Generation), 0o700); err != nil {
+	return recordOf(b).bind(root)
+}
+
+func (r record) bind(root string) error {
+	if err := os.MkdirAll(statePath(root, r.Run, r.Generation), 0o700); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(recordOf(b))
+	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	return publishNew(recordPath(root, b.Run), raw)
+	return publishNew(recordPath(root, r.Run), raw)
 }

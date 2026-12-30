@@ -72,7 +72,13 @@ func (s *Scheduler) recordStartingAssistant(member domain.MemberID, cid runtime.
 // dropStartingAssistant destroys cid, the container a start took, and
 // then the start record; a failed destroy keeps the record.
 func (s *Scheduler) dropStartingAssistant(ctx context.Context, member domain.MemberID, cid runtime.ID) error {
-	if err := s.destroyTerminalContainer(ctx, cid); err != nil {
+	var err error
+	if workers := s.workerAssistants(); workers != nil {
+		err = workers.RemoveWorkerAssistant(ctx, member, cid)
+	} else {
+		err = s.destroyTerminalContainer(ctx, cid)
+	}
+	if err != nil {
 		return fmt.Errorf("scheduler: destroy the assistant container: %w", err)
 	}
 	return removeRecord(assistantStartRecord(s.cfg.AssistantDir, member))
@@ -102,6 +108,10 @@ func (s *Scheduler) setReadyAssistant(member domain.MemberID, r *readyAssistant)
 // no exec and nothing of any earlier container but the mounts every
 // assistant container has.
 func (s *Scheduler) PrepareAssistantContainer(ctx context.Context, member domain.MemberID) error {
+	// A worker reserves a fresh VM for the current launch only.
+	if s.workerAssistants() != nil {
+		return nil
+	}
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
@@ -199,7 +209,7 @@ func (s *Scheduler) takeAssistantContainer(ctx context.Context, member domain.Me
 		return cid, err
 	}
 	if err = s.recordStartingAssistant(member, cid); err != nil {
-		return "", errors.Join(err, s.destroyTerminalContainer(ctx, cid))
+		return "", errors.Join(err, s.dropStartingAssistant(ctx, member, cid))
 	}
 	return cid, nil
 }

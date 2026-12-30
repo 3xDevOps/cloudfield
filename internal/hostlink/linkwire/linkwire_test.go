@@ -39,6 +39,38 @@ func TestAHeaderTakesExactlyTheImagesOfItsStep(t *testing.T) {
 	}
 }
 
+func TestDraftHeader(t *testing.T) {
+	fresh := Header{Op: OpDraft, Run: "terminal-" + strings.Repeat("a", 32), Generation: 1, Create: "editor"}
+	restore := fresh
+	restore.Generation = 2
+	restore.State = ImageOf(64<<30, sha256.Sum256([]byte("draft")))
+	for _, h := range []Header{fresh, restore} {
+		var buf bytes.Buffer
+		if err := WriteHeader(&buf, h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadHeader(&buf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, change := range []func(*Header){
+		func(h *Header) { h.Run = "assistant-" + strings.Repeat("a", 32) },
+		func(h *Header) { h.Generation = 1 },
+		func(h *Header) { h.State = nil },
+		func(h *Header) { h.State = ImageOf(1, [32]byte{}) },
+		func(h *Header) { h.Pack = h.State },
+		func(h *Header) { h.Checkout = []byte{1} },
+		func(h *Header) { h.Dirs = []string{"draft"} },
+		func(h *Header) { h.Base = h.State },
+	} {
+		h := restore
+		change(&h)
+		if h.Check() == nil {
+			t.Errorf("accepted %+v", h)
+		}
+	}
+}
+
 func TestEnvironmentHeader(t *testing.T) {
 	image := ImageOf(4, sha256.Sum256([]byte("data")))
 	h := Header{Op: OpEnvironment, Run: "run-1", Generation: 1, Create: "create-1", Checkout: []byte{1},

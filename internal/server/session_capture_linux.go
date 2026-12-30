@@ -2,13 +2,13 @@ package server
 
 import (
 	"context"
-	"github.com/cloudfield-ai/cloudfield/internal/harness/native"
 	"os"
 	"path/filepath"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/harness/native"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )

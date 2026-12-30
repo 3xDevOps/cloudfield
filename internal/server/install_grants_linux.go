@@ -108,6 +108,8 @@ func (i *installations) checkEditor(ctx context.Context, tx *sql.Tx, a assistant
 }
 
 const installTables = `
+CREATE TABLE IF NOT EXISTS editor_captures(
+ operation TEXT PRIMARY KEY, evidence BLOB NOT NULL, removed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS install_grants(
  cluster TEXT, team TEXT, scope TEXT, subject TEXT, revision INTEGER NOT NULL,
  terms BLOB NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,

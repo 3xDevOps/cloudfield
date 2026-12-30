@@ -582,6 +582,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	if cfg.Workers != nil {
+		if cfg.Workers.SandboxImage != "" && !cfg.AssistantSandbox {
+			return nil, errors.New("server: worker sandboxes require the isolated Assistant")
+		}
 		if !cfg.DurableCommits || stateObjects == nil {
 			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
 		}

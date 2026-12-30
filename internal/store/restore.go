@@ -45,15 +45,23 @@ func ControllerEpoch(dataDir string) (uint64, error) {
 // RestoreBeforeCheckout marks a launch with no branch to reopen.
 const RestoreBeforeCheckout = "the backup was taken before checkout finished. Start a new session."
 
-// ReconcileRestore runs on an unpublished copy. A failure discards the
-// whole copy, including any committed changes to individual sessions.
-func (d *DB) ReconcileRestore(ctx context.Context, target string) error {
+// CheckIntegrity verifies a restored database without changing it.
+func (d *DB) CheckIntegrity(ctx context.Context) error {
 	var result string
 	if err := d.db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
 		return fmt.Errorf("check restored database: %w", err)
 	}
 	if result != "ok" {
 		return fmt.Errorf("restored database integrity_check: %s", result)
+	}
+	return nil
+}
+
+// ReconcileRestore runs on an unpublished copy. A failure discards the
+// whole copy, including any committed changes to individual sessions.
+func (d *DB) ReconcileRestore(ctx context.Context, target string) error {
+	if err := d.CheckIntegrity(ctx); err != nil {
+		return err
 	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {

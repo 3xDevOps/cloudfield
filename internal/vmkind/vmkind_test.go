@@ -22,6 +22,19 @@ func TestOnlyAnOpaqueNameIsASignIns(t *testing.T) {
 	}
 }
 
+func TestWorkerSandboxNames(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	for name, want := range map[string]Kind{
+		"terminal-" + id: Terminal, "assistant-" + id: Assistant,
+		id: "", "run-" + id: "", "assistant-next-" + id: "", "terminal-" + id[:31]: "",
+		"assistant-" + id + "0": "", "terminal-" + strings.ToUpper(id): "", "assistant-../" + id: "",
+	} {
+		if got, ok := WorkerSandbox(name); got != want || ok != (want != "") {
+			t.Errorf("WorkerSandbox(%q) = %q, %v", name, got, ok)
+		}
+	}
+}
+
 func TestTableListsWhatEachKindHas(t *testing.T) {
 	type has struct {
 		agent, home, login, coord bool

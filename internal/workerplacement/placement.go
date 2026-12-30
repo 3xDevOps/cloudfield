@@ -91,11 +91,10 @@ type Scope struct {
 // memory ceilings are those of the create call's spec, as the worker reads
 // them.
 type Want struct {
-	// Session is the whole run ID, and for a sign-in the name of its VM
-	// (vmkind.IsSignIn).
+	// Session is the whole run ID or the opaque name of a worker VM.
 	Session    string
 	Generation int64
-	// Kind is vmkind.Session where it is empty, or vmkind.SignIn.
+	// Kind defaults to vmkind.Session.
 	Kind  vmkind.Kind
 	Class string
 	// EndBy is the latest the VM may still exist on the worker.
@@ -252,11 +251,17 @@ func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec, s
 	if err != nil {
 		return fail(err)
 	}
-	r, err := p.reserve(ctx, want, shape, digest, spec.GetImageDigest(), staged && p.cfg.Holder != nil)
+	_, sandbox := vmkind.WorkerSandbox(want.Session)
+	if sandbox && (p.cfg.check == nil || p.cfg.Holder == nil) {
+		return fail(ErrOff)
+	}
+	r, err := p.reserve(ctx, want, shape, digest, spec.GetImageDigest(), (staged || sandbox) && p.cfg.Holder != nil)
 	if err != nil {
 		return fail(err)
 	}
 	switch {
+	case sandbox && !r.Held:
+		return fail(ErrReserved)
 	case staged && r.Create.State == statusDone:
 		if err = p.limits(ctx, r); err != nil {
 			return fail(err)
@@ -325,6 +330,14 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 	}
 	if err = p.cfg.Scope.refuses(r); err != nil {
 		return nil, err
+	}
+	if kind, sandbox := vmkind.WorkerSandbox(session); sandbox {
+		if p.cfg.check == nil || p.cfg.Holder == nil {
+			return nil, ErrOff
+		}
+		if !r.Held || r.HoldID == "" || r.Request.Kind != string(kind) || (kind == vmkind.Assistant && generation != 1) {
+			return nil, ErrReserved
+		}
 	}
 	switch {
 	case r.Closed && r.Create.State != statusDone:
@@ -503,10 +516,13 @@ func (w Want) vm(spec *hostpb.HostSpec) (placementv1.Shape, string, error) {
 		named = strings.HasPrefix(w.Session, "run-")
 	case vmkind.SignIn:
 		named = vmkind.IsSignIn(w.Session)
+	case vmkind.Terminal, vmkind.Assistant:
+		kind, ok := vmkind.WorkerSandbox(w.Session)
+		named = ok && kind == w.Kind && (kind != vmkind.Assistant || w.Generation == 1)
 	}
 	switch {
 	case !named || w.Generation < 1:
-		return placementv1.Shape{}, "", errors.New("worker placement: a create is of a generation, from 1, of a session named by its whole run ID or of a sign-in named by its own")
+		return placementv1.Shape{}, "", errors.New("worker placement: a create needs a name and generation for its VM kind")
 	case shape.CPUMillis < 1 || shape.MemoryBytes < 1:
 		return placementv1.Shape{}, "", errors.New("worker placement: a VM made on a worker has a CPU and a memory ceiling")
 	}
