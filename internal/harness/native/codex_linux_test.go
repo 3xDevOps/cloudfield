@@ -35,6 +35,9 @@ func codexFixture(t *testing.T, dir string) (*os.Root, *sql.DB) {
  thread_section_id TEXT,section_position INTEGER,section_entered_at_ms INTEGER,project_id TEXT,daybreak_enabled BOOLEAN,creator_user_id TEXT,creator_account_id TEXT);
  CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE thread_dynamic_tools(thread_id TEXT);
+ CREATE TABLE thread_read_receipts(thread_id TEXT PRIMARY KEY,first_unread_turn TEXT,revision TEXT NOT NULL,last_published_turn TEXT);
+ CREATE TABLE thread_attachments(thread_id TEXT);
+ CREATE TABLE session_model_ids(session_id TEXT);
  PRAGMA journal_mode=WAL;`)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +112,10 @@ func TestCodexHistory(t *testing.T) {
 				if err := src.WriteFile(rel, []byte(data), 0600); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := db.Exec("INSERT INTO threads(id,rollout_path,cwd,archived,created_at_ms,title) VALUES(?,?,?,?,?,?)", id, path.Join(c.Home, rel), c.Cwd, i, 1767323045000, "saved task"); err != nil {
+				if _, err := db.Exec(`INSERT INTO threads(id,rollout_path,cwd,archived,created_at_ms,title,
+					created_at,updated_at,source,model_provider,sandbox_policy,approval_mode)
+					VALUES(?,?,?,?,?,?,1767323045,1767323046,'vscode','local','{}','on-request')`,
+					id, path.Join(c.Home, rel), c.Cwd, i, 1767323045000, "saved task"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -263,5 +269,114 @@ func TestCodexExchange(t *testing.T) {
 		if th.valid(c) {
 			t.Fatal("unsupported exchange")
 		}
+	}
+}
+
+func TestCodexPaginatedConversation(t *testing.T) {
+	const thread = "00000000-0000-4000-8000-000000000001"
+	const turn = "00000000-0000-4000-8000-000000000002"
+	const rev = "00000000-0000-4000-8000-000000000003"
+	const dir = ".codex/sessions/2026/01/02"
+	const rel = dir + "/rollout-2026-01-02T03-04-05-" + thread + ".jsonl"
+	const stamp = "2026-01-02T03:04:05Z"
+	c := Codex{thread, "/workspace", "/home/member", false}
+	var log strings.Builder
+	for i, row := range []string{
+		`"type":"session_meta","payload":{"session_id":"THREAD","id":"THREAD","timestamp":"STAMP","cwd":"/workspace","runtime_workspace_roots":["/workspace"],"account_scoped":true,"originator":"test","cli_version":"0.173.0","source":"vscode","history_mode":"paginated","context_window":{"window_id":"window"},"base_instructions":{"text":"Brief","provenance":{"type":"model","model":"local"}}}`,
+		`"type":"event_msg","payload":{"type":"task_started","turn_id":"TURN","root_turn_id":"TURN","turn_attribution":{"turn_id":"TURN","root_turn_id":"TURN"}}`,
+		`"type":"world_state","payload":{"full":true,"state":{"environments":{"environments":{"local":{"cwd":"/workspace"}}},"skills":{"includeInstructions":false}}}`,
+		`"type":"turn_context","payload":{"turn_id":"TURN","root_turn_id":"TURN","model":"local","cwd":"/workspace","realtime_active":false}`,
+		`"type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"THREAD","thread_settings":{"model":"local","cwd":"/workspace","runtime_workspace_roots":["/workspace"]}}`,
+		`"type":"response_item","metadata":{"history_sequence":1,"user_input_order":0,"retained_source":{"id":{"message_id":"q","turn_id":"TURN","role":"user"},"complete":true}},"payload":{"type":"message","id":"q","role":"user","content":[{"type":"input_text","text":"hello"}],"internal_chat_message_metadata_passthrough":{"turn_id":"TURN","content_item_kinds":["user.text"]}}`,
+		`"type":"event_msg","payload":{"type":"item_completed","thread_id":"THREAD","turn_id":"TURN","item":{"type":"UserMessage","id":"question","content":[{"type":"text","text":"hello","text_elements":[]}]}}`,
+		`"type":"event_msg","payload":{"type":"item_completed","thread_id":"THREAD","turn_id":"TURN","item":{"type":"AgentMessage","id":"a","content":[{"type":"Text","text":"hi"}]}}`,
+		`"type":"response_item","metadata":{"history_sequence":2,"user_input_order":1,"retained_source":{"id":{"message_id":"a","turn_id":"TURN","role":"assistant"},"complete":true}},"payload":{"type":"message","id":"a","role":"assistant","status":"completed","content":[{"type":"output_text","text":"hi","annotations":[]}],"internal_chat_message_metadata_passthrough":{"turn_id":"TURN","content_item_kinds":["unknown"]}}`,
+		`"type":"token_usage_record","payload":{"thread_id":"THREAD","turn_id":"TURN","session_id":"THREAD","root_turn_id":"TURN","usage":{"total_tokens":2}}`,
+		`"type":"event_msg","payload":{"type":"task_complete","turn_id":"TURN","root_turn_id":"TURN","last_agent_message":"hi"}`,
+	} {
+		fmt.Fprintf(&log, `{"ordinal":%d,"timestamp":"%s",%s}`+"\n", i, stamp, row)
+	}
+	original := strings.NewReplacer("THREAD", thread, "TURN", turn, "STAMP", stamp).Replace(log.String())
+	src, db := codexFixture(t, ".codex")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(src.MkdirAll(dir, 0700))
+	must(src.WriteFile(rel, []byte(original), 0600))
+	_, err := db.Exec(`INSERT INTO threads(id,rollout_path,cwd,archived,created_at,updated_at,source,model_provider,title,sandbox_policy,approval_mode,history_mode)
+ VALUES(?,?,?,0,1767323045,1767323046,'vscode','local','hello','{}','on-request','paginated')`, thread, path.Join(c.Home, rel), c.Cwd)
+	must(err)
+	_, err = db.Exec("INSERT INTO thread_read_receipts VALUES(?,?,?,?),(?,?,?,?)", thread, turn, rev, turn, "unused", nil, "unrelated", nil)
+	must(err)
+	data, err := c.Capture(src)
+	must(err)
+	if bytes.Contains(data, []byte("unrelated")) {
+		t.Fatal("unexpected receipt")
+	}
+	for _, change := range []string{
+		"UPDATE threads SET history_mode='legacy'",
+		"UPDATE threads SET creator_user_id='user'",
+		"UPDATE threads SET creator_account_id='account'",
+		"UPDATE threads SET created_at=NULL",
+		"UPDATE thread_read_receipts SET first_unread_turn='other'",
+		"INSERT INTO thread_attachments SELECT id FROM threads",
+		"INSERT INTO session_model_ids SELECT id FROM threads",
+	} {
+		_, err = db.Exec(change)
+		must(err)
+		if _, err = c.Capture(src); err == nil {
+			t.Fatal("accepted inconsistent database", change)
+		}
+		_, err = db.Exec("UPDATE threads SET history_mode='paginated', creator_user_id=NULL, creator_account_id=NULL, created_at=1767323045; DELETE FROM session_model_ids; DELETE FROM thread_attachments")
+		must(err)
+		_, err = db.Exec("UPDATE thread_read_receipts SET first_unread_turn=? WHERE thread_id=?", turn, thread)
+		must(err)
+	}
+	event := codexThread{ID: thread, Rel: rel, Paginated: true, Receipt: &codexReadReceipt{Revision: rev}, Rollout: []byte(original)}
+	if !event.valid(c) {
+		t.Fatal("expected a completed exchange")
+	}
+	for _, pair := range [][2]string{
+		{`"account_scoped":true`, `"account_scoped":false`},
+		{`"ordinal":5`, `"ordinal":7`},
+		{`"complete":true`, `"complete":false`},
+		{`"UserMessage"`, `"Other"`},
+		{`"thread_id":"` + thread + `"`, `"thread_id":"other"`},
+		{`"text":"hi"`, `"text":"different"`},
+		{`"local":{"cwd":"/workspace"}`, `"local":{"cwd":"/elsewhere"}`},
+		{`"history_sequence":2`, `"history_sequence":4`},
+	} {
+		changed := strings.Replace(original, pair[0], pair[1], 1)
+		event.Rollout = []byte(changed)
+		if changed == original || event.valid(c) {
+			t.Fatal("unexpected record", pair[0])
+		}
+	}
+	if _, err = db.Exec("DELETE FROM thread_read_receipts"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Capture(src); err == nil {
+		t.Fatal("expected the read state")
+	}
+	must(db.Close())
+	must(src.Close())
+	must(os.RemoveAll(src.Name()))
+	occupied, other := codexFixture(t, ".codex")
+	_, err = other.Exec("INSERT INTO thread_read_receipts(thread_id,revision) VALUES('other','earlier')")
+	must(err)
+	must(other.Close())
+	if c.Restore(occupied, data, sha256.Sum256(data)) == nil {
+		t.Fatal("expected an empty destination")
+	}
+	dest, init := codexFixture(t, ".codex")
+	must(init.Close())
+	must(c.Restore(dest, data, sha256.Sum256(data)))
+	got, err := c.Capture(dest)
+	must(err)
+	if !bytes.Equal(data, got) {
+		t.Fatal("thread or read state changed")
 	}
 }

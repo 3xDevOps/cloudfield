@@ -122,3 +122,192 @@ func TestClaudeSidecars(t *testing.T) {
 		t.Fatal("accepted directory link")
 	}
 }
+
+// A fresh text turn with shortened built-in descriptions. Keep the
+// independent snapshots, request references and leaf in writer order.
+func claudeTextHistory(tui, resumed bool) string {
+	const (
+		session  = `"sessionId":"` + claudeID + `"`
+		stamp    = `"timestamp":"2026-01-01T00:00:00.000Z"`
+		version  = `"version":"2.1.358",` + stamp + `,` + session
+		node     = version + `,"cwd":"/workspace","isSidechain":false`
+		user     = `"11111111-1111-4111-8111-111111111111"`
+		attached = `"22222222-2222-4222-8222-222222222222"`
+		reply    = `"33333333-3333-4333-8333-333333333333"`
+		leaf     = `"44444444-4444-4444-8444-444444444444"`
+		end      = `"55555555-5555-4555-8555-555555555555"`
+		prompt   = `"66666666-6666-4666-8666-666666666666"`
+		req      = `"77777777-7777-4777-8777-777777777777"`
+		shape    = `"371e6aa5c8c74f12887b4ab3b83a52f4c38f243a9ad3526e877db21b9ba4edc2"`
+		blob     = `"c898e895307a78e5fd35991cccad79b925dd818d40b14341d31b76f5f47d0ac6"`
+		digest   = `"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"`
+		tool     = `{"name":"Read","description":"Read text","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"],"additionalProperties":false}}`
+	)
+	source := `"entrypoint":"sdk-cli","permissionMode":"default","promptSource":"sdk","turnOrigin":"sdk","rowSource":"local","sentAtMs":1`
+	query := "sdk"
+	rows := []string{
+		`{"type":"api-request-route","provider":"customEndpoint","credential":"key",` + session + `}`,
+		`{"type":"atis-latch","atis":"",` + session + `}`,
+	}
+	if tui {
+		source = `"entrypoint":"cli","permissionMode":"auto","origin":{"kind":"human"},"promptSource":"typed","turnOrigin":"human"`
+		query = "repl_main_thread"
+		rows = append(rows,
+			`{"type":"mode","mode":"normal",`+session+`}`,
+			`{"type":"permission-mode","permissionMode":"auto",`+session+`}`,
+			`{"type":"file-history-snapshot","messageId":`+user+`,"snapshot":{"messageId":`+user+`,"trackedFileBackups":{},`+stamp+`},"isSnapshotUpdate":false}`)
+	} else {
+		rows = append(rows,
+			`{"type":"queue-operation","operation":"enqueue","content":"Count lines",`+stamp+`,`+session+`}`,
+			`{"type":"queue-operation","operation":"dequeue",`+stamp+`,`+session+`}`)
+	}
+	rows = append(rows,
+		`{"type":"user","parentUuid":null,"uuid":`+user+`,`+node+`,`+source+`,"promptId":`+prompt+`,"turnPromptId":`+prompt+`,"turnPosition":{"promptIndex":1,"turnIndex":1},"message":{"role":"user","content":"Count lines"}}`,
+		`{"type":"attachment","parentUuid":`+user+`,"uuid":`+attached+`,`+node+`,"attachment":{"type":"environment","snapshot":{"workingDirectory":"/workspace","additionalWorkingDirectories":[],"platform":"linux"}},"rendered":[{"content":"Linux"}],"renderedRole":"system"}`,
+		`{"type":"api-request-shape",`+version+`,"shapeHash":`+shape+`,"shape":{"system":[{"type":"text","text":"Read text"}],"tools":[`+tool+`]}}`,
+		`{"type":"api-request-blob",`+session+`,"hash":`+blob+`,"message":{"role":"user","content":[{"type":"text","text":"Count lines"}]}}`,
+		`{"type":"api-request",`+version+`,"id":`+req+`,"shapeHash":`+shape+`,"querySource":"`+query+`","params":{"model":"example","max_tokens":100,"thinking":{"type":"adaptive","display":"omitted"}},"thread":{"type":"none"},"keep":0,"tail":[`+blob+`],"cacheControl":[{"path":["messages",0,"content",0],"value":{"type":"ephemeral"}}],"requestDigest":`+digest+`}`,
+		`{"type":"assistant","parentUuid":`+attached+`,"uuid":`+reply+`,`+node+`,"session_id":"`+claudeID+`","requestRef":`+req+`,"requestedModel":"example","madeBy":"model","message":{"role":"assistant","type":"message","content":[{"type":"text","text":"Three lines."}],"stop_reason":"end_turn","stop_details":null,"usage":{"input_tokens":4,"output_tokens":3,"output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"iterations":[],"fallback_credit":null}}}`,
+		`{"type":"attachment","parentUuid":`+reply+`,"uuid":`+leaf+`,`+node+`,"attachment":{"type":"prompt_snapshot","systemPrompt":["Read text"],"contextRendering":"announced","tools":[{"name":"Read","description":"Read text","schema":`+tool+`}]}}`)
+	last := leaf
+	if tui {
+		rows = append(rows, `{"type":"system","subtype":"turn_duration","durationMs":12,"messageCount":4,"parentUuid":`+leaf+`,"uuid":`+end+`,`+node+`}`)
+		last = end
+	}
+	rows = append(rows,
+		`{"type":"last-prompt","lastPrompt":"Count lines","leafUuid":`+last+`,`+session+`}`,
+		`{"type":"cost-state","modelUsage":{"example":{"inputTokens":4,"outputTokens":3}},`+session+`}`)
+	if resumed {
+		const (
+			nextUser    = `"88888888-8888-4888-8888-888888888888"`
+			nextReply   = `"99999999-9999-4999-8999-999999999999"`
+			nextRequest = `"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"`
+			firstAnswer = `"1cc931db707650e6674f86f934b65c6bc21f3526ea7b99fe36ee8a1c024429ef"`
+			nextPrompt  = `"ed7a097e6bba7cb34e05d179f89e8ca3754c80d3fd63bee5e1975e4305353e41"`
+		)
+		if tui {
+			rows = append(rows,
+				`{"type":"file-history-snapshot","messageId":`+nextUser+`,"snapshot":{"messageId":`+nextUser+`,"trackedFileBackups":{},`+stamp+`},"isSnapshotUpdate":false}`)
+		}
+		rows = append(rows,
+			`{"type":"user","parentUuid":`+last+`,"uuid":`+nextUser+`,`+node+`,`+source+`,"message":{"role":"user","content":"Count again"}}`,
+			`{"type":"api-request",`+version+`,"id":`+nextRequest+`,"shapeHash":`+shape+`,"querySource":"`+query+`","params":{"model":"example","max_tokens":100,"thinking":{"type":"adaptive","display":"omitted"}},"thread":{"type":"none"},"keep":0,"tail":[`+blob+`,`+firstAnswer+`,`+nextPrompt+`],"requestDigest":`+digest+`}`,
+			`{"type":"assistant","parentUuid":`+nextUser+`,"uuid":`+nextReply+`,`+node+`,"requestRef":`+nextRequest+`,"requestedModel":"example","message":{"role":"assistant","content":[{"type":"text","text":"Three again."}]}}`,
+			`{"type":"last-prompt","lastPrompt":"Count again","leafUuid":`+nextReply+`,`+session+`}`)
+	}
+	return strings.Join(rows, "\n") + "\n"
+}
+
+func TestClaudeTextHistory(t *testing.T) {
+	for _, data := range []string{claudeTextHistory(false, false), claudeTextHistory(true, false), claudeTextHistory(false, true), claudeTextHistory(true, true)} {
+		src := home(t)
+		putClaude(t, src, mainLog, data)
+		putClaude(t, src, ".claude/history.jsonl", "other prompts")
+		scope := Scope{Run: "run", Team: "team", Worker: "worker", ControllerRevision: 1, Attempt: 1, Generation: 1, Image: [32]byte{1}, Mode: "tui", Adapter: "claude", Schema: 1, NativeID: claudeID, CWD: "/workspace"}
+		f, pin, err := Capture(src, scope)
+		if err != nil {
+			t.Fatal("capture text history", err)
+		}
+		dst := home(t)
+		if err = f.Restore(dst, scope, pin); err != nil {
+			t.Fatal(err)
+		}
+		got, err := dst.ReadFile(mainLog)
+		if err != nil || string(got) != data || len(f.Objects) != 1 {
+			t.Fatal("changed history", err)
+		}
+	}
+}
+
+func TestClaudeUnsupportedRecords(t *testing.T) {
+	for _, tc := range []struct{ from, to string }{
+		{`"mode":"normal"`, `"mode":"unknown"`},
+		{`"session_id":"` + claudeID + `"`, `"session_id":""`},
+		{`"session_id":"` + claudeID + `"`, `"session_id":null`},
+		{`"type":"api-request-blob"`, `"type":"api-request-blob","unknown":false`},
+		{`"display":"omitted"`, `"display":"unknown"`},
+		{`"path":["messages",0`, `"path":["messages",1`},
+		{`"schema":{"name":"Read"`, `"schema":{"name":"Write"`},
+		{`"credential":"key"`, `"credential":"key","headers":{}`},
+		{`"text":"Three lines."`, `"text":"Two lines."`},
+		{`"content":"Count again"`, `"content":"Other prompt"`},
+		{`"permissionMode":"auto"`, `"permissionMode":"bypassPermissions"`},
+		{`"credential":"key"`, `"credential":"unknown"`},
+		{`"atis":""`, `"atis":"unknown"`},
+		{`"sessionId":"` + claudeID, `"sessionId":"` + otherClaude},
+		{`"session_id":"` + claudeID, `"session_id":"` + otherClaude},
+		{`"messageId":"1111`, `"messageId":"9999`},
+		{`"trackedFileBackups":{}`, `"trackedFileBackups":{"../file":{}}`},
+		{`"type":"environment"`, `"type":"file"`},
+		{`"workingDirectory":"/workspace"`, `"workingDirectory":"/other"`},
+		{`"additionalWorkingDirectories":[]`, `"additionalWorkingDirectories":["/other"]`},
+		{`"renderedRole":"system"`, `"renderedRole":"tool"`},
+		{`"name":"Read"`, `"name":"Unknown"`},
+		{`"file_path":{"type":"string"}`, `"file_path":{"type":"string","command":"run"}`},
+		{`"thread":{"type":"none"}`, `"thread":{"type":"other"}`},
+		{`"tail":["c`, `"tail":["x`},
+		{`"requestRef":"7`, `"requestRef":"9`},
+		{`"web_fetch_requests":0`, `"web_fetch_requests":1`},
+		{`"iterations":[]`, `"iterations":[{"type":"unknown"}]`},
+		{`"thinking_tokens":0`, `"thinking_tokens":0,"thinking_tokens":1`},
+		{`"type":"text","text":"Three`, `"type":"tool_use","text":"Three`},
+		{`"type":"prompt_snapshot"`, `"type":"prompt_snapshot","hooks":[]`},
+		{`"subtype":"turn_duration"`, `"subtype":"unknown"`},
+		{`"leafUuid":"5555`, `"leafUuid":"9999`},
+		{`"operation":"dequeue"`, `"operation":"unknown"`},
+		{`"content":"Count lines"`, `"content":"other"`},
+	} {
+		data := claudeTextHistory(true, true)
+		if !strings.Contains(data, tc.from) {
+			data = claudeTextHistory(false, true)
+		}
+		bad := strings.Replace(data, tc.from, tc.to, 1)
+		if data == bad {
+			t.Fatal("missing fixture field", tc.from)
+		}
+		src := home(t)
+		putClaude(t, src, mainLog, bad)
+		if _, err := CaptureClaude(src, claudeID, "/workspace"); err == nil {
+			t.Fatal("accepted", tc.to)
+		}
+		h := ClaudeHistory{mainLog: []byte(bad)}
+		dst := home(t)
+		if h.RestoreClaude(dst, claudeID, "/workspace", h.Digest()) == nil {
+			t.Fatal("restored", tc.to)
+		}
+		if _, err := dst.Stat(".claude"); !os.IsNotExist(err) {
+			t.Fatal("wrote before validation", tc.to)
+		}
+	}
+}
+
+func TestClaudeAttachmentData(t *testing.T) {
+	const environment = `{"type":"environment","snapshot":{"workingDirectory":"/workspace","additionalWorkingDirectories":[],"platform":"linux"}}`
+	for _, tc := range []struct {
+		attachment string
+		valid      bool
+	}{
+		{`{"type":"model","identity":{"modelId":"example"},"text":"Model information"}`, true},
+		{`{"type":"date","date":"2026-01-01"}`, true},
+		{`{"type":"session_context","context":{}}`, true},
+		{`{"type":"total_tokens_reminder","text":"Usage"}`, true},
+		{`{"type":"auto_mode","stopOwnProgramsOnly":true,"bypass":false}`, true},
+		{`{"type":"remote_session_change","url":null,"managedCommit":false,"managedPr":false}`, true},
+		{`{"type":"deferred_tools_delta","addedNames":["McpTaskCheck"],"addedLines":["McpTaskCheck: Check task"]}`, true},
+		{`{"type":"agent_listing_delta","addedTypes":["Explore"],"builtInTypes":["Explore"],"addedLines":["Explore"],"isInitial":true}`, true},
+		{`{"type":"skill_listing","content":"Review","skillCount":1,"isInitial":true,"names":["code-review"],"digests":["1234567890abcdef"]}`, true},
+		{`{"type":"session_context","context":{"env":{}}}`, false},
+		{`{"type":"auto_mode","stopOwnProgramsOnly":true,"bypass":true}`, false},
+		{`{"type":"remote_session_change","url":"https://example.com/"}`, false},
+		{`{"type":"deferred_tools_delta","addedNames":["WebFetch"],"addedLines":["WebFetch"],"pendingMcpServers":["other"]}`, false},
+		{`{"type":"agent_listing_delta","addedTypes":["Other"],"builtInTypes":["Other"],"addedLines":["Other"],"isInitial":true}`, false},
+		{`{"type":"skill_listing","content":"Other","skillCount":1,"isInitial":true,"names":["other"],"digests":["1234567890abcdef"]}`, false},
+	} {
+		src := home(t)
+		data := strings.Replace(claudeTextHistory(true, false), environment, tc.attachment, 1)
+		putClaude(t, src, mainLog, data)
+		if _, err := CaptureClaude(src, claudeID, "/workspace"); (err == nil) != tc.valid {
+			t.Errorf("attachment %s: %v", tc.attachment, err)
+		}
+	}
+}

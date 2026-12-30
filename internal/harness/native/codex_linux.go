@@ -41,6 +41,13 @@ type codexThread struct {
 	Archived                int
 	Rollout                 []byte
 	Fields                  []any
+	Paginated               bool              `json:",omitempty"`
+	Receipt                 *codexReadReceipt `json:",omitempty"`
+}
+
+type codexReadReceipt struct {
+	First, Last *string
+	Revision    string
 }
 
 const threadFields = "created_at,updated_at,source,model_provider,title,sandbox_policy,approval_mode,tokens_used,has_user_event,archived_at,cli_version,first_user_message,agent_nickname,agent_role,model,reasoning_effort,agent_path,created_at_ms,updated_at_ms,thread_source,preview,recency_at,recency_at_ms,name,originator,git_sha,git_branch,memory_mode,is_pinned,daybreak_enabled"
@@ -53,6 +60,27 @@ type codexDB struct {
 
 func (db *codexDB) Close() error {
 	return errors.Join(db.Conn.Close(), db.pool.Close())
+}
+
+// A paginated thread can be marked read, unread from the start, or unread
+// from a particular turn. The CLI distinguishes NULL from an empty string.
+func (t *codexThread) readReceipt(ctx context.Context, tx *sql.Tx) error {
+	var ok bool
+	err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM main.sqlite_schema WHERE type='table' AND rootpage>0
+		 AND name IN ('thread_read_receipts','thread_attachments','session_model_ids'))=3
+		AND NOT EXISTS (SELECT 1 FROM thread_attachments WHERE thread_id=?)
+		AND NOT EXISTS (SELECT 1 FROM session_model_ids WHERE session_id=?)`, t.ID, t.ID).Scan(&ok)
+	if err != nil || !ok {
+		return errors.Join(errCodex, err)
+	}
+	var r codexReadReceipt
+	err = tx.QueryRowContext(ctx, `SELECT first_unread_turn,last_published_turn,revision
+		FROM thread_read_receipts WHERE thread_id=?`, t.ID).Scan(&r.First, &r.Last, &r.Revision)
+	if err == nil {
+		t.Receipt = &r
+	}
+	return err
 }
 
 func (c Codex) database(ctx context.Context, home *os.Root, restore bool) (*codexDB, error) {
@@ -183,18 +211,33 @@ func (t codexThread) valid(c Codex) bool {
 	first := true
 	user := false
 	var turn string
+	var page codexPage
+	fields, depth := codexField, 8
+	if t.Paginated {
+		fields, depth = codexPageField, 9
+	}
 	for line := range bytes.SplitSeq(bytes.TrimSuffix(t.Rollout, []byte("\n")), []byte("\n")) {
 		var e struct {
 			Timestamp time.Time
 			Ordinal   *uint64
 			Type      string
 			Payload   json.RawMessage
+			Metadata  *codexMessageMetadata
 		}
-		if !exactFields(json.NewDecoder(bytes.NewReader(line)), 0, codexField) {
+		if !exactFields(json.NewDecoder(bytes.NewReader(line)), depth, fields) {
 			return false
 		}
 		if !decode(line, &e) || e.Timestamp.IsZero() {
 			return false
+		}
+		if e.Metadata != nil && (!t.Paginated || e.Type != "response_item") {
+			return false
+		}
+		if t.Paginated {
+			if e.Ordinal == nil || *e.Ordinal != page.ordinal {
+				return false
+			}
+			page.ordinal++
 		}
 		if first {
 			var m struct {
@@ -207,24 +250,37 @@ func (t codexThread) valid(c Codex) bool {
 				Provider     string `json:"model_provider"`
 				Version      string `json:"cli_version"`
 				Source       json.RawMessage
-				SessionID    string                 `json:"session_id"`
-				Parent       string                 `json:"parent_thread_id"`
-				History      string                 `json:"history_mode"`
-				Memory       string                 `json:"memory_mode"`
-				ThreadSource string                 `json:"thread_source"`
-				Instructions *struct{ Text string } `json:"base_instructions"`
-				Roots        []string               `json:"runtime_workspace_roots"`
-				Tools        []json.RawMessage      `json:"dynamic_tools"`
-				Capabilities []json.RawMessage      `json:"selected_capability_roots"`
-				Scoped       bool                   `json:"account_scoped"`
-				Attached     bool                   `json:"attached_thread"`
+				SessionID    string `json:"session_id"`
+				Parent       string `json:"parent_thread_id"`
+				History      string `json:"history_mode"`
+				Memory       string `json:"memory_mode"`
+				ThreadSource string `json:"thread_source"`
+				Instructions *struct {
+					Text       string
+					Provenance *struct{ Type, Model string }
+				} `json:"base_instructions"`
+				Window *struct {
+					ID string `json:"window_id"`
+				} `json:"context_window"`
+				Roots        []string          `json:"runtime_workspace_roots"`
+				Tools        []json.RawMessage `json:"dynamic_tools"`
+				Capabilities []json.RawMessage `json:"selected_capability_roots"`
+				Scoped       bool              `json:"account_scoped"`
+				Attached     bool              `json:"attached_thread"`
 			}
 			if e.Type != "session_meta" || !decode(e.Payload, &m) || m.ID != t.ID || m.Cwd != c.Cwd || m.Timestamp.IsZero() || m.Version != "0.173.0" || m.Originator == "" {
 				return false
 			}
 			if m.SessionID != "" && m.SessionID != c.ID || m.Parent != "" && m.Parent != t.Parent ||
-				m.History != "" && m.History != "legacy" || m.Scoped || m.Attached || len(m.Tools) != 0 || len(m.Capabilities) != 0 ||
+				m.Attached || len(m.Tools) != 0 || len(m.Capabilities) != 0 ||
 				len(m.Roots) > 1 || len(m.Roots) == 1 && m.Roots[0] != c.Cwd {
+				return false
+			}
+			if t.Paginated {
+				if m.History != "paginated" || !m.Scoped || m.SessionID != c.ID || m.Window == nil || m.Window.ID == "" {
+					return false
+				}
+			} else if m.History != "" && m.History != "legacy" || m.Scoped || m.Window != nil || m.Instructions != nil && m.Instructions.Provenance != nil {
 				return false
 			}
 			if t.Parent == "" {
@@ -252,6 +308,12 @@ func (t codexThread) valid(c Codex) bool {
 		}
 		switch e.Type {
 		case "world_state":
+			if t.Paginated {
+				if turn == "" || !validCodexWorld(e.Payload, c.Cwd) {
+					return false
+				}
+				continue
+			}
 			var world struct {
 				Full  *bool
 				State map[string]json.RawMessage
@@ -260,6 +322,12 @@ func (t codexThread) valid(c Codex) bool {
 				return false
 			}
 		case "turn_context":
+			if t.Paginated {
+				if turn == "" || !validCodexContext(e.Payload, turn, page.root, c.Cwd) {
+					return false
+				}
+				continue
+			}
 			var context struct {
 				Cwd, Model, Effort, Summary string
 				Turn                        string          `json:"turn_id"`
@@ -279,6 +347,14 @@ func (t codexThread) valid(c Codex) bool {
 				return false
 			}
 			switch event.Type {
+			case "thread_settings_applied":
+				if !t.Paginated || turn == "" || !validCodexSettings(e.Payload, t.ID, c.Cwd) {
+					return false
+				}
+			case "item_completed":
+				if !t.Paginated || turn == "" || !page.completed(e.Payload, t.ID, turn) {
+					return false
+				}
 			case "user_message":
 				var msg struct {
 					Type, Message string
@@ -287,7 +363,7 @@ func (t codexThread) valid(c Codex) bool {
 					Local         []string          `json:"local_images"`
 					Elements      []json.RawMessage `json:"text_elements"`
 				}
-				if !decode(e.Payload, &msg) || msg.Message == "" || len(msg.Images)+len(msg.Local)+len(msg.Elements)+len(msg.Audio) != 0 {
+				if t.Paginated || !decode(e.Payload, &msg) || msg.Message == "" || len(msg.Images)+len(msg.Local)+len(msg.Elements)+len(msg.Audio) != 0 {
 					return false
 				}
 				user = true
@@ -296,19 +372,27 @@ func (t codexThread) valid(c Codex) bool {
 					Type, Message, Phase, Delivery string
 					Citation                       *json.RawMessage `json:"memory_citation"`
 				}
-				if !decode(e.Payload, &msg) || msg.Message == "" || msg.Citation != nil {
+				if t.Paginated || !decode(e.Payload, &msg) || msg.Message == "" || msg.Citation != nil {
 					return false
 				}
 			case "task_started":
 				var start struct {
-					Type    string
-					Turn    string `json:"turn_id"`
-					Root    string `json:"root_turn_id"`
-					Started *int64 `json:"started_at"`
-					Window  *int64 `json:"model_context_window"`
-					Mode    string `json:"collaboration_mode_kind"`
+					Type        string
+					Turn        string            `json:"turn_id"`
+					Root        string            `json:"root_turn_id"`
+					Started     *int64            `json:"started_at"`
+					Window      *int64            `json:"model_context_window"`
+					Mode        string            `json:"collaboration_mode_kind"`
+					Attribution *codexAttribution `json:"turn_attribution"`
 				}
 				if !decode(e.Payload, &start) || turn != "" || start.Turn == "" {
+					return false
+				}
+				if t.Paginated {
+					if !page.start(start.Turn, start.Root, start.Attribution) {
+						return false
+					}
+				} else if start.Attribution != nil {
 					return false
 				}
 				turn = start.Turn
@@ -327,6 +411,12 @@ func (t codexThread) valid(c Codex) bool {
 				if !decode(e.Payload, &end) || turn == "" || turn != end.Turn || end.Error != nil {
 					return false
 				}
+				if t.Paginated {
+					if !page.answered || page.reply != end.Last || end.Root != page.root {
+						return false
+					}
+					user = true
+				}
 				turn = ""
 			case "token_count":
 				var count struct {
@@ -340,7 +430,17 @@ func (t codexThread) valid(c Codex) bool {
 			default:
 				return false
 			}
+		case "token_usage_record":
+			if !t.Paginated || turn == "" || !validCodexUsage(e.Payload, t.ID, c.ID, turn, page.root) {
+				return false
+			}
 		case "response_item":
+			if t.Paginated {
+				if turn == "" || !page.message(e.Payload, e.Metadata, turn) {
+					return false
+				}
+				continue
+			}
 			var item struct {
 				Type, Role, ID, Status, Phase string
 				Content                       []struct{ Type, Text string }
@@ -362,7 +462,7 @@ func (t codexThread) valid(c Codex) bool {
 			return false
 		}
 	}
-	return user && turn == ""
+	return user && turn == "" && (t.Receipt != nil) == t.Paginated && page.validReceipt(t.Receipt)
 }
 
 // Capture reads one tree in a single SQLite snapshot. The caller must stop
@@ -388,14 +488,26 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 	for i := 0; i < len(tree); i++ {
 		t := &tree[i]
 		var file, cwd string
-		dst := []any{&file, &cwd, &t.Archived}
+		dst := []any{&file, &cwd, &t.Archived, &t.Paginated}
 		t.Fields = make([]any, strings.Count(threadFields, ",")+1)
 		for j := range t.Fields {
 			dst = append(dst, &t.Fields[j])
 		}
-		err = tx.QueryRowContext(ctx, "SELECT rollout_path,cwd,archived,"+threadFields+" FROM threads WHERE id=? AND history_mode='legacy' AND attached_thread_parent_id IS NULL AND git_origin_url IS NULL AND thread_section_id IS NULL AND section_position IS NULL AND section_entered_at_ms IS NULL AND project_id IS NULL AND creator_user_id IS NULL AND creator_account_id IS NULL AND NOT EXISTS (SELECT 1 FROM thread_dynamic_tools WHERE thread_id=threads.id)", t.ID).Scan(dst...)
+		err = tx.QueryRowContext(ctx, `SELECT rollout_path,cwd,archived,history_mode='paginated',`+threadFields+`
+			FROM threads WHERE id=? AND history_mode IN ('legacy','paginated')
+			AND created_at IS NOT NULL AND updated_at IS NOT NULL AND source IS NOT NULL
+			AND model_provider IS NOT NULL AND title IS NOT NULL AND sandbox_policy IS NOT NULL AND approval_mode IS NOT NULL
+			AND attached_thread_parent_id IS NULL AND git_origin_url IS NULL
+			AND thread_section_id IS NULL AND section_position IS NULL AND section_entered_at_ms IS NULL
+			AND project_id IS NULL AND creator_user_id IS NULL AND creator_account_id IS NULL
+			AND NOT EXISTS (SELECT 1 FROM thread_dynamic_tools WHERE thread_id=threads.id)`, t.ID).Scan(dst...)
 		if err != nil {
 			return nil, err
+		}
+		if t.Paginated {
+			if err = t.readReceipt(ctx, tx); err != nil {
+				return nil, err
+			}
 		}
 		metadata -= len(file) + len(cwd)
 		for _, field := range t.Fields {
@@ -508,7 +620,11 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) (err error) 
 	}
 	defer func() { _ = tx.Rollback() }()
 	var count int
-	if err = tx.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM threads)+(SELECT count(*) FROM thread_spawn_edges)").Scan(&count); err != nil {
+	query := "SELECT (SELECT count(*) FROM threads)+(SELECT count(*) FROM thread_spawn_edges)+(SELECT count(*) FROM thread_dynamic_tools)"
+	if slices.ContainsFunc(tree, func(t codexThread) bool { return t.Paginated }) {
+		query += "+(SELECT count(*) FROM thread_read_receipts)+(SELECT count(*) FROM thread_attachments)+(SELECT count(*) FROM session_model_ids)"
+	}
+	if err = tx.QueryRowContext(ctx, query).Scan(&count); err != nil {
 		return err
 	}
 	if count != 0 {
@@ -528,9 +644,18 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) (err error) 
 		}
 	}
 	for _, t := range tree {
-		args := append([]any{t.ID, path.Join(c.Home, t.Rel), c.Cwd, t.Archived}, t.Fields...)
-		if _, err = tx.ExecContext(ctx, "INSERT INTO threads(id,rollout_path,cwd,archived,"+threadFields+") VALUES (?"+strings.Repeat(",?", len(args)-1)+")", args...); err != nil {
+		mode := "legacy"
+		if t.Paginated {
+			mode = "paginated"
+		}
+		args := append([]any{t.ID, path.Join(c.Home, t.Rel), c.Cwd, t.Archived, mode}, t.Fields...)
+		if _, err = tx.ExecContext(ctx, "INSERT INTO threads(id,rollout_path,cwd,archived,history_mode,"+threadFields+") VALUES (?"+strings.Repeat(",?", len(args)-1)+")", args...); err != nil {
 			return err
+		}
+		if r := t.Receipt; r != nil {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO thread_read_receipts(thread_id,first_unread_turn,revision,last_published_turn) VALUES(?,?,?,?)", t.ID, r.First, r.Revision, r.Last); err != nil {
+				return err
+			}
 		}
 		if t.Parent != "" {
 			if _, err = tx.ExecContext(ctx, "INSERT INTO thread_spawn_edges(parent_thread_id,child_thread_id,status) VALUES(?,?,?)", t.Parent, t.ID, t.Status); err != nil {
