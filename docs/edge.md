@@ -273,8 +273,10 @@ before [linking](#signing-in-and-linking) a suggested server.
 ### Recovering a GitHub account
 
 After securing your GitHub account, ask the edge operator to
-[block the account](#operator-commands) to end browser sessions, device
-access and pending sign-ins. Confirm the account ID together before
+[block the account](#operator-commands) to end browser sessions and
+pending sign-ins. Existing connections can stay open. Direct access
+can last up to 24 hours. Have each server admin revoke lost or unfamiliar
+devices immediately. Confirm the account ID together before
 the operator unblocks it. Sign in again from a trusted device.
 
 Check each linked server separately, including its connectors.
