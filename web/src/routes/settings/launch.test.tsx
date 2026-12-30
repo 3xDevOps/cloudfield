@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { LaunchDefaultsResult } from '@/lib/types'
 import { LaunchDefaultsSection } from '@/routes/settings/launch'
 import { useStore } from '@/store'
+import { useAllowForNow } from '@/store/allow-for-now'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { fakeApi, serverInfo } from '@/test/fixtures'
 
@@ -88,6 +89,44 @@ describe('saved launch defaults settings', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('your setting is "allow" now, not "ask"; read it again')
     // A refusal reads the setting again, so the switch shows what another tab chose.
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('shows the launch choice separately from the live member setting', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts'] }
+    show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 }, launch_permission_prompts: 'allow' }, info)
+    expect((await screen.findByRole('switch', { name: 'Always allow tool requests' })).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(/New sessions use your saved choice/).textContent).toBe('New sessions use your saved choice, Always allow. Changing this setting replaces it.')
+    expect(screen.getByText(/^Off.*sessions that follow this setting.*waits in Needs you.*Details → Permission prompts/)).toBeDefined()
+    expect(screen.queryByText(/every tool request sent to Cloudfield waits/)).toBeNull()
+  })
+
+  it('separates a saved launch choice from a timer while the member setting is off', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts', 'allow-for-now'] }
+    show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 }, launch_permission_prompts: 'allow' }, info)
+    await screen.findByText(/New sessions use your saved choice/)
+    const now = new Date().toISOString()
+    act(() => useAllowForNow.setState({ result: {
+      active: true, denied: false, now, set_at: now, set_by: info.member.id, revision: 'current', client: 'dashboard',
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(), sessions: 0, pending: 0,
+    } }))
+    expect(screen.getByText(/^Off\. Check Details/)).toBeDefined()
+    expect(screen.getByText(/New sessions use your saved choice/).textContent).toContain('Always allow')
+    expect(screen.getByText(/Always allow for now overrides Ask me/)).toBeDefined()
+    act(() => useAllowForNow.setState(useAllowForNow.getInitialState(), true))
+    expect(screen.getByText(/^Off.*waits in Needs you/)).toBeDefined()
+  })
+
+  it('points to session exceptions after turning off a saved Always allow', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts'] }
+    const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 1 }, launch_permission_prompts: 'allow' }, info)
+    const toggle = await screen.findByRole('switch', { name: 'Always allow tool requests' })
+    expect(screen.getByText(/^On by default.*sessions that follow this setting/)).toBeDefined()
+    expect(screen.getByText(/New sessions use your saved choice/).textContent).toContain('Always allow')
+    vi.mocked(client.permissionPromptsSet).mockResolvedValue({ state: 'ask', sessions: 1 })
+    vi.mocked(client.launchDefaultsGet).mockResolvedValue({ ...saved, permission_prompts: { state: 'ask', sessions: 1 } })
+    await userEvent.click(toggle)
+    await waitFor(() => expect(screen.queryByText(/New sessions use your saved choice/)).toBeNull())
+    expect(screen.getByText(/^Off.*sessions that follow this setting.*Details → Permission prompts/)).toBeDefined()
   })
 
   it('defaults to allow and offers to include existing sessions and custom commands', async () => {

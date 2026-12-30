@@ -9,6 +9,21 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
+func TestSizeRequestAndSessionNeeds(t *testing.T) {
+	t.Parallel()
+	run := &domain.Run{Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, Activity: domain.ActivityWorking}
+	inputs := []domain.RunInputRequest{
+		{ID: "size-1", SessionID: domain.SizeSessionID, Kind: "permission", For: "member-b"},
+		{ID: "p1", SessionID: "s1", Kind: "permission"},
+	}
+	if got := needsOf(run, inputs[:1], false); len(got) != 0 {
+		t.Errorf("got %d session needs, want none", len(got))
+	}
+	if got := needsOf(run, inputs, false); len(got) != 1 || got[0].answer != "p1" {
+		t.Errorf("got %d session needs, want just p1", len(got))
+	}
+}
+
 func TestNeedOf(t *testing.T) {
 	t.Parallel()
 	parked := func(activity domain.RunActivity, reason string, edit ...func(*domain.Run)) *domain.Run {

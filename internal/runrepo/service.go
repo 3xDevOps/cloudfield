@@ -38,6 +38,9 @@ type Execution struct {
 	// NoOptionalLocks runs git with GIT_OPTIONAL_LOCKS=0, so a read such as
 	// status refreshes no index in the checkout.
 	NoOptionalLocks bool
+	// ConnectorPublish uses the reviewed push URL for both the remote
+	// branch read and the push.
+	ConnectorPublish bool
 }
 
 type Service struct{ exec ExecFunc }

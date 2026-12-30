@@ -39,6 +39,7 @@ import { createViewContextSlice, type ViewContextSlice } from '@/store/view-cont
 import { createWatchesSlice, type WatchesSlice } from '@/store/watches'
 import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/workflow-signals'
 import { createAttentionItemsSlice, type AttentionItemsSlice } from '@/store/attention-items'
+import { poppedView } from '@/lib/pop-out'
 import { useKeptAnswers } from '@/store/kept'
 import {
   createUiSlice,
@@ -310,7 +311,8 @@ export function createRootStore() {
         storage: storage && {
           ...storage,
           setItem: (name: string, value: StorageValue<PersistedState>) => {
-            if (shallow(value.state, written)) return
+            // A popped-out window reads what the dashboard kept and writes none of its own layout over it.
+            if (poppedView || shallow(value.state, written)) return
             storage.setItem(name, value)
             written = value.state
           },

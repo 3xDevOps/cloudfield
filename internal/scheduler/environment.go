@@ -66,7 +66,7 @@ type EnvironmentPlan struct {
 	// LoginID is the added login of theirs mounted, empty for the default.
 	LoginMember domain.MemberID
 	LoginID     domain.LoginID
-	// SecretEnv names the workspace secrets in Env.
+	// SecretEnv names the workspace secrets, and a login's API key, in Env.
 	SecretEnv []string
 	// Egress is OwnEgress or Confined; OwnEgress is the run's own egress
 	// control, from its workspace or an Isolated login.
@@ -369,6 +369,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			logins, loginErr := s.addedLoginMounts(run, member.ID, profile, home, env, purpose, isolated)
 			if loginErr != nil {
 				return nil, loginErr
+			}
+			if purpose != EnvironmentPurposeLogin && profile.Name == "claude" && env[claudeAPIKey] != "" {
+				plan.SecretEnv = append(plan.SecretEnv, claudeAPIKey)
 			}
 			if confined {
 				logins = withoutAccountConfig(logins, profile, home)

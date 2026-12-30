@@ -96,12 +96,22 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodWatchUpdate:         scopeWrite,
 	protocol.MethodWatchDelete:         scopeWrite,
 	protocol.MethodAssistantAsk:        scopeWrite,
+	protocol.MethodMemberAllowForNow:   scopeControl,
 	protocol.MethodRunKill:             scopeControl,
 	protocol.MethodRunClose:            scopeControl,
+	protocol.MethodRunGitPush:          scopeControl,
 	protocol.MethodRunPRCreate:         scopeControl,
 	protocol.MethodRunPRMerge:          scopeControl,
 	protocol.MethodRunModeSwitch:       scopeControl,
 	protocol.MethodRunHandoff:          scopeControl,
+}
+
+// Public scopes describe the checkboxes. Keep the consent version local
+// to the connector, including when it starts an Assistant conversation.
+func publicConnectorScopes(scopes []string) []string {
+	return slices.DeleteFunc(slices.Clone(scopes), func(s string) bool {
+		return s != ConnectorScopeRead && s != ConnectorScopeWrite && s != ConnectorScopeControl
+	})
 }
 
 // ConnectorScopes are the scopes, any one of which lets a connector call
@@ -132,7 +142,9 @@ func connectorScopeRefusal(ctx context.Context, method string) *protocol.Error {
 // scopeRefusal refuses method to connector id unless it holds one of
 // scopes.
 func scopeRefusal(id connIdentity, method string, scopes []string) *protocol.Error {
-	if slices.ContainsFunc(scopes, func(s string) bool { return slices.Contains(id.scopes, s) }) {
+	if (!protocol.NeedsControlV2(method) || slices.Contains(id.scopes, protocol.ConnectorControlV2)) &&
+		(!protocol.NeedsControlV3(method) || slices.Contains(id.scopes, protocol.ConnectorControlV3)) &&
+		slices.ContainsFunc(scopes, func(s string) bool { return slices.Contains(id.scopes, s) }) {
 		return nil
 	}
 	boxes := make([]string, len(scopes))

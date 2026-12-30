@@ -1,5 +1,6 @@
 // Package workeradmission is the controller's decision on whether a link from
-// a worker may carry this team's work. Nothing calls it yet.
+// a worker may carry this team's work. The controller configures Control
+// with the team's scope and pinned reader when it enables worker sessions.
 //
 // A link is admitted only against a complete team view that the pinned
 // current-state reader confirmed as current since this process started, that

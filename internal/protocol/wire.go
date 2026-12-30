@@ -77,10 +77,11 @@ type Run struct {
 	// AutoAllowLostBy is the member whose choice the server turned off
 	// because they may no longer steer the session, while that off is
 	// the session's own.
-	AutoAllow       *AutoAllow `json:"auto_allow,omitempty"`
-	AutoAllowOff    string     `json:"auto_allow_off,omitempty"`
-	AutoAllowLostBy string     `json:"auto_allow_lost_by,omitempty"`
-	LaunchedBy      string     `json:"launched_by,omitempty"`
+	AllowForNow     *AllowForNow `json:"allow_for_now,omitempty"`
+	AutoAllow       *AutoAllow   `json:"auto_allow,omitempty"`
+	AutoAllowOff    string       `json:"auto_allow_off,omitempty"`
+	AutoAllowLostBy string       `json:"auto_allow_lost_by,omitempty"`
+	LaunchedBy      string       `json:"launched_by,omitempty"`
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through.
 	Via    string `json:"via,omitempty"`
@@ -757,6 +758,12 @@ type RunLaunchParams struct {
 	// The server records the kind of client with the choice.
 	PermissionPrompts string `json:"permission_prompts,omitempty"`
 	Client            string `json:"client,omitempty"`
+	// RememberPermissionPrompts is dashboard-only. With no permission_prompts
+	// it resets the launch choice to follow the member setting.
+	RememberPermissionPrompts bool `json:"remember_permission_prompts,omitempty"`
+	// ExpectedPermissionPrompts checks the choice shown by New session
+	// when it follows a saved choice or the member setting.
+	ExpectedPermissionPrompts string `json:"expected_permission_prompts,omitempty"`
 	// Empty means the caller's own account.
 	AccountMemberID string `json:"account_member_id,omitempty"`
 	// Login names the caller's default or added login. Empty uses their preferred login.

@@ -10,8 +10,8 @@ import (
 // unfinished, one line each, empty when there is none: schedules, watches
 // that are still checked or whose result or notice is not delivered yet,
 // notices waiting for a digest, launches and subsessions that wait to
-// start, calls to worker hosts without an answer, connectors whose access
-// has not lapsed by now, and questions that time out.
+// start, calls to worker hosts without an answer, active connectors and
+// questions that time out.
 func (d *DB) SleepHolds(ctx context.Context, now time.Time) ([]string, error) {
 	at, err := encodeTime(now)
 	if err != nil {
@@ -27,7 +27,7 @@ func (d *DB) SleepHolds(ctx context.Context, now time.Time) ([]string, error) {
 		UNION ALL SELECT 'launches waiting to start', COUNT(*) FROM launch_intents WHERE state IN ('waiting', 'starting')
 		UNION ALL SELECT 'subsessions waiting to start', COUNT(*) FROM run_children WHERE state IN ('queued', 'launching')
 		UNION ALL SELECT 'calls to worker hosts without an answer', COUNT(*) FROM host_ops WHERE state IN (?, ?)
-		UNION ALL SELECT 'connectors', COUNT(*) FROM connectors WHERE refresh_expires_at > ?
+		UNION ALL SELECT 'connectors', COUNT(*) FROM connectors WHERE refresh_expires_at > ? AND `+connectorDeviceActive+`
 		UNION ALL SELECT 'questions with a deadline', COUNT(*) FROM questions
 			WHERE state = 'open' AND deadline IS NOT NULL
 			  AND run_id IN (SELECT id FROM visible_runs WHERE `+liveRunStatus+`)`,

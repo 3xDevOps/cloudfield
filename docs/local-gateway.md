@@ -134,18 +134,34 @@ the gateway. Use **More > Forward a port…** for other services.
 A session forward reaches servers listening on the
 session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 
-On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
-local preview shared with the agent. If a server browser is already open,
-**Desktop** opens the site afresh; it doesn't copy logins or form
-entries. **Annotate** picks elements on the shared page. **Take control** gives
-you control. Click outside the pane to give it back. **Server browser**, closing
-the pane or disconnecting ends the local preview. The server browser has its
-own tabs and cookies. Use it for sites outside the session.
+In the desktop app, **Browser** runs the page on your computer and shares it
+with the agent. It opens the site you last had open in that session, or the
+only site there is; with several, pick one the first time. If the server
+browser already shows a site of the session and nobody is driving it, the site
+opens afresh on your computer, without its logins or form entries. Scroll,
+click and type as in any browser. **Annotate** picks elements on the shared
+page, which still scrolls while you pick. While the agent drives, **Take
+control** gives you control. Click outside the pane to give it back.
+
+To use the server browser instead, open **Browser actions** (the three dots)
+and choose **Server browser**. The session stays on it until you choose
+**This computer** or restart the app. Closing the pane or disconnecting ends the
+local preview. The server browser has its own tabs and cookies. Use it for
+sites outside the session.
+
+To work on a larger screen, choose **Open Browser in its own window** in the
+pane's header. Changes and Terminal have the same button, in the desktop app
+and in a browser that allows pop-ups. The view moves: its button in the session
+brings the window up, and **Move back to session** or closing the window returns
+it. Annotations and review comments you haven't sent move with it. A site in
+Browser opens afresh in the new window. In the desktop app, closing the
+dashboard closes its windows too.
 
 The shared desktop preview only loads resources from this session's forwarded
 sites. If a site uses a separate API, forward its port too. For third-party
 services, CDN assets, popups or workers, use the server browser or open the
-local link in your own browser. When you restart a development server, wait
+local link in your own browser. When a page asks for something from another
+site, a notice names that site and offers **Open in the server browser**. When you restart a development server, wait
 for its address to return in **Ports**, then reload the page if needed.
 
 The agent can see and operate the shared preview, not a separate tab you open
@@ -781,7 +797,21 @@ calls below; a server without it drops `always` and asks, and refuses a
 | The same with `"always":"member"` | Answers, then turns the caller's own setting on: every session they launched and own, and every one they launch later. When something else still decides for that session (its own `off`, a parent's, or another member's choice), also turns the session itself on, as `"always":"session"` does: it covers the sessions under it and replaces their own choices, and turning the setting off later does not turn it off |
 | `run.auto_allow.set` `{"run_id":"...","state":"on"\|"off"\|"inherit","was":"on"\|"off"\|"inherit"}`; Steer | Sets the session's own choice, or with `inherit`, which only the session's owner may send, removes it so the session follows its parent or its owner's setting. Returns `{"run": Run}` |
 | `member.permission_prompts.set` `{"state":"ask"\|"allow","was":"ask"\|"allow","client":"dashboard"}`; Launch | Sets the caller's own setting. An unset member gets `allow` without `set_at`. Older servers deleted the row on Ask. After upgrade, those members get the new default until they choose Ask again. The server now stores Ask. The change affects future ACP cards of running sessions, not their native flags. Returns `{"state","set_at","sessions"}`; `sessions` counts the caller's running Enhanced sessions turning it on covers |
-| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask leaves eligible ACP tool requests for a person; native launch settings are unchanged. Omitted, a new session uses the launcher's setting |
+| `run.launch` with `"permission_prompts":"allow"\|"ask"` | Records the choice on the new session in Standard, Enhanced or Background. Ask leaves eligible ACP tool requests for a person. Native launch settings stay unchanged. Omitted, a new session uses the saved launch choice, then the launcher's setting. |
+| `run.launch` with `"remember_permission_prompts":true` and `"client":"dashboard"` | Saves the chosen `permission_prompts` for the caller's future launches after a successful start. Omitting `permission_prompts` here resets the launch choice and uses the member setting immediately. |
+| `run.launch` with `"expected_permission_prompts":"ask"\|"allow"\|"auto"` | Without `permission_prompts`, checks the displayed choice at admission, including after waiting for room. A reset checks the underlying member setting. `auto` means the implicit default. A mismatch refuses the launch with a conflict (`permission_prompts_changed`). |
+
+Send `remember_permission_prompts` or `expected_permission_prompts`
+only when `server.info` lists
+`remember-permission-prompts`. The dashboard requests a save only for a deliberate
+pick. A refusal, a replay or a launch still waiting for room saves nothing.
+The server orders choices by when it received each request, even for
+launches that waited. Each saved Ask
+or Always allow applies as a session choice on independent launches,
+including templates. The Assistant and connectors without `control`
+apply a saved Ask. For a saved Always allow they follow the member
+setting, so a saved choice grants them no new authority. Neither can
+save a launch choice.
 
 - `always` goes only with the `allow_once` option of a pending agent
   permission request to use a tool. With a sudo request, a question, a link
@@ -813,7 +843,7 @@ calls below; a server without it drops `always` and asks, and refuses a
   With `ask` eligible requests wait in **Needs you** for a person. Non-ACP
   Background has no Cloudfield tool approval layer.
 - A session's own tools cannot reach any of these methods, and `child.start`
-  refuses `permission_prompts`. A subsession inherits the parent's choice
+  refuses `permission_prompts` and `remember_permission_prompts`. A subsession inherits the parent's choice
   at launch
   ([Modes](harnesses.md#modes-and-what-the-session-container-does)).
 
@@ -875,17 +905,39 @@ Custom command definitions receive no new implicit automatic answers.
 `launched_by` is the member who
 launched it, empty on a
 session from before launchers were recorded, which no member setting covers.
-`launch.defaults.get` returns the caller's setting as `permission_prompts`;
-implicit `allow` has no `set_at`.
+`launch.defaults.get` returns the caller's live setting as `permission_prompts`.
+Implicit `allow` has no `set_at`. The optional `launch_permission_prompts`
+is the saved New session choice, `ask` or `allow`. Changing the live setting
+or choosing Always allow in all my sessions clears the launch choice.
+`launch.defaults.set` leaves both alone.
 Each change is a `note` on the session's timeline, written after the change
 is saved, so a call that returns a note error still took effect. So is each
 automatic answer, which is not given when its note cannot be written, with
 the request's title as the agent sent it, or `Permission requested` when it
 sent none. A handoff's own timeline entry stands for the `off` it sets, and
 a change on a session for the choices it removes below it. An answer with
-`always`, a launch with `permission_prompts` and the two set methods are in
+`always`, a launch with `permission_prompts` or `remember_permission_prompts`
+(including a reset), and the two set methods are in
 the audit history. The answered request item in the
 session's history carries `auto: {by, from}`.
+
+With the `allow-for-now` feature, `member.allow_for_now` with `{}` reads
+the caller's [timer](enhanced-sessions.md#allow-tools-for-a-limited-time).
+The result has `active`, `denied` (server policy), `revision`, server time
+`now`, the number of eligible open `sessions` and their `pending` request
+count. An active timer adds `hours`, `set_by`, `set_at`, `expires_at` and
+`client`. Times are RFC 3339. Covered session snapshots carry the last
+four fields in `allow_for_now`. The ordinary `auto_allow` fields describe
+the underlying choice.
+
+For each change pass the latest `revision` as `was`. The dashboard also
+sends `"client":"dashboard"`. These calls return the same result as a
+read. Read again after a conflict or lost response.
+
+| Method | Change |
+| --- | --- |
+| `member.allow_for_now` | `"state":"on"` requires Launch and `"confirm":true`. Set `hours` to 1, 8 (default) or 24. An active timer cannot be extended. `"state":"off"` ends it early. A connector needs a current `control` grant even to read and must specify 1 or 8 hours to start the timer. |
+| `server.allow_for_now` | Super admin only, unavailable to connectors. Send `"confirm":true` and `"denied":true` to end and block all timers, or `"denied":false` to permit new timers. |
 
 `run.launch` takes an optional `extra_workspace_ids`:
 other workspaces checked out at `/repos/<name>` in the session. An empty id, the primary workspace or a repeated
@@ -2142,7 +2194,9 @@ The dashboard also calls these methods through the same route:
 | `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `auto_update` is when the server applies a release by itself: `off`, `idle` or `available`; `prompt` is the release an `off` server asks its super admins to apply, and `auto_update_note` is `off` or `dropped` on a server that updated itself before the setting existed, until a super admin chooses. `pending.by_server` marks an update the server scheduled itself and `pending.rule` the setting it applies under, `last.rule` the one the previous update applied under, `waiting.starting` how many sessions have not finished launching, `waiting.retry_at` the earliest the server tries again after it took an attempt back, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
 | `server.auto_update_set` | `{"auto_update":"off"\|"idle"\|"available"}`; super admin only | `{"auto_update":"off","previous":"idle","retired":"v0.9.0-nightly.14"}`. `retired` is the update the server had scheduled itself, cleared because the setting is now `off`; it is not declined, so the next check prompts for it. The call clears `auto_update_note`, and the server takes the release its last check found under the new setting at once, unless scheduling that release is failing, which keeps to its backoff |
 | `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything. |
+| `system.resource_map` | `{}` | `ResourceMapResult` reports cores, memory bytes and disk bytes for session VMs. Read it only with the `resource-map` feature. Check `unavailable` before using totals. [Resource map](insights.md#resource-map) explains which details you can see. |
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
+| `run.size.request` | `{"run_id":"...","size":"mem-32","reason":"The build needs more memory."}` | `RunSizeSetResult`. Requires the `session-sizes` feature and a person who can steer the session. An accepted request still needs [restart consent](failure-handling.md#needs-you). |
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or resume one (a handoff is not checked), and how many the member with the most owns now; an open session with no sandbox does not count. A launch or the resume of an ended session past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin`, with `data` `{"holding":[{"run_id":"...","title":"..."}]}`, the member's sessions that hold a sandbox and the caller may kill, least recently used first, the title falling back to the task; the start of a sandbox for an open session fails as a start, with that message as its sandbox error ([environments.md](environments.md#live-sessions-per-member)) |
@@ -2155,6 +2209,7 @@ The dashboard also calls these methods through the same route:
 | `agent.list` | `{"account_member_id":"<member-id>"}` (must identify the caller or be empty) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"unwindable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents; `installed` reads the caller's `~/.local/bin`. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced, and `unwindable` whether `run.unwind` can take its Enhanced sessions back to an earlier message. |
 | `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes ended sessions whose sandbox is not yet removed. This check reserves nothing. |
 | `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. `{"agent":"claude","workspace_id":"<workspace-id>"}` also asks what signs Claude Code in there whatever the login. | `paid_by` answers `workspace_id`: a workspace or server variable or `~/.claude/settings.json`, or `""` for none. Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"`. |
+| `agent.login.use_at_limit` | `{"agent":"claude","login_id":"default","use_at_limit":false}` | `{}`. Only the owner can set this on a Claude subscription login. Use the ID and optional `use_at_limit` from `agent.login.list`. See [Usage credits](agents.md#usage-credits). |
 | `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. `replace` set to `default`, with no `name`, signs the default login in where `agent.list` gives `sign_in_sandbox`. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
 | `agent.login.remove` | `{"agent":"codex","login_id":"<login-id>"}` | Removes the caller's named login and its files when unused. |
 | `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation or a Codex session using the default path (an ended one until its sandbox is removed) returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
@@ -3354,7 +3409,7 @@ authority.
 | `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one) | `{"unit_path":"...","note":"..."}` |
 | `daemon.status` | `{}` | `{"installed":bool,"unit_path":"..."}` |
 | `forward.watch` | `{"run_id":"<run-id>"}` | Start discovering websites for a running session. |
-| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. |
+| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. With `"keep_stopped":true`, refuse a port whose forwarding was turned off instead of turning it on again. |
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
@@ -3909,7 +3964,7 @@ the server snapshot from loading.
   app directory on its own.
 - `update.status` reports that rebuild: `phase` is `idle` before any
   rebuild has run in this process, then the `gui build --json` phases
-  (`downloading` for the prebuilt Windows app; `unpacking`, `fetching
+  (`downloading` for the prebuilt app; `unpacking`, `fetching
   node`, `installing dependencies`, `packaging` for a build from source;
   then `installing`), then `done` or `error`. `lines_tail` carries the last 20
   lines of the build's own output, and `error` the build's own message. A

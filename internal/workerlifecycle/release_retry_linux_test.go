@@ -2,16 +2,21 @@ package workerlifecycle
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
@@ -42,27 +47,54 @@ func keptReleaseAs(t *testing.T, id string, earlier, confirmed bool) (f *fixture
 		return workercapture.Admitted{}, errors.New("no such session")
 	}
 
-	at := testNow.Add(-time.Minute)
-	disk := artifact.Digest{9}
-	inventory := workerrelease.Inventory{Worker: "worker-a", Booted: true, Stopped: true, Wake: 7, Disk: disk, Checkouts: []domain.RunID{testRun}}
+	ctx := t.Context()
+	root := t.TempDir()
+	db, err := storetest.OpenDurable(filepath.Join(root, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ws := &domain.Workspace{Name: "project", BaseBranch: "main"}
+	if err = db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	member := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err = db.CreateMember(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{ID: testRun, WorkspaceID: ws.ID, MemberID: member.ID, Task: "trial", Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunRunning, Machine: "worker-a", VMGeneration: 1}
+	if err = db.CreateRunWithID(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	f.life.cfg.DB = db
+	f.life.cfg.Objects, err = artifact.Open(root, "tlocal", [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const state, checkout = "stopped state", "parked checkout"
+	inventory := workerrelease.Inventory{Worker: run.Machine, Booted: true, Stopped: true, Wake: 7, Disk: sha256.Sum256([]byte(state)), Checkouts: []domain.RunID{testRun}}
 	bound, err := workerrelease.InventoryDigest(inventory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	op = workerrelease.Operation{
-		ID: id, Epoch: 1, Wake: 7, InventoryDigest: bound,
-		Request: workerrelease.Request{
-			Worker: "worker-a", Team: "tlocal", Controller: "c", CreateID: "create-1", Run: testRun, Generation: 1,
-			Admission: workercheck.Admission{
-				Under: workercheck.UnderOrder, GrantID: "order-ref", Epoch: 1, Seq: 5, CreateID: "create-1",
-				CreatedAt: signed.At(testNow.Add(-time.Hour)),
-			},
-			Receipts: []artifact.Receipt{
-				{Run: testRun, Generation: 1, Wake: 7, Kind: "state", Manifest: artifact.Digest{1}, Size: 100, At: at, Clean: true, Disk: disk},
-				{Run: testRun, Generation: 1, Wake: 7, Checkout: testRun, Kind: "park", Manifest: artifact.Digest{2}, Size: 50, At: at},
-			},
+	request, err := workercapture.Capture(ctx, db, f.life.cfg.Objects, workercapture.Admitted{
+		Statement: placementv1.Statement{
+			Worker: run.Machine, Team: "tlocal", Controller: "c", CreateID: "create-1", Session: string(testRun), Generation: 1,
+			Under: workercheck.UnderOrder, Epoch: 1, Seq: 5,
 		},
+		OrderRef: "order-ref", Admission: workercheck.Admission{
+			Under: workercheck.UnderOrder, GrantID: "order-ref", Epoch: 1, Seq: 5, CreateID: "create-1",
+			CreatedAt: signed.At(testNow.Add(-time.Hour)),
+		},
+	}, workercapture.Snapshot{
+		Inventory: inventory, At: testNow.Add(-time.Minute), Dirs: []string{"home"}, Clean: true, Readable: true,
+		Checkout: sha256.Sum256([]byte(checkout)), CheckoutSize: int64(len(checkout)),
+	}, workercapture.Images{State: strings.NewReader(state), Checkout: strings.NewReader(checkout)})
+	if err != nil {
+		t.Fatal(err)
 	}
+	op = workerrelease.Operation{ID: id, Epoch: 1, Wake: 7, InventoryDigest: bound, Request: request}
 	_, err = kept.Deliver(t.Context(), op, inventory, func(_ context.Context, sent workerrelease.Operation) (workerrelease.Confirmation, error) {
 		if confirmed {
 			return confirmRelease(sent)

@@ -137,7 +137,7 @@ func TestAQueuedLaunchRecordsOnlyLocalShortages(t *testing.T) {
 		runs := &recordingStarts{startsOnMachines: startsOnMachines{fakeRuns: e.runs}}
 		e.srv.cfg.Runs = runs
 		params := protocol.RunLaunchParams{Task: "queued", WorkspaceID: string(e.ws.ID), Harness: "claude", MachineID: protocol.RunMachineServer, Wait: true}
-		in, _, perr := e.srv.waitForRoom(t.Context(), e.member.ID, "", params, domain.RunLimits{}, tc.err, nil)
+		in, _, perr := e.srv.waitForRoom(t.Context(), e.member.ID, "", params, domain.RunLimits{}, tc.err, nil, time.Now())
 		if perr != nil || in == nil || runs.ask.Run != in.ID || runs.ask.LocalRefusal != tc.local {
 			t.Fatalf("after %v: %+v, %v", tc.err, runs.ask, perr)
 		}

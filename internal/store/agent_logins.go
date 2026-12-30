@@ -32,6 +32,10 @@ type AgentLoginStore interface {
 	// which names each of them once; ErrConflict otherwise.
 	OrderAgentLogins(ctx context.Context, member domain.MemberID, agent string, ids []domain.LoginID) error
 	SetAgentLoginAutomatic(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error
+	// AgentLoginUseAtLimit defaults to true, including for the home login
+	// before the member adds a second login.
+	AgentLoginUseAtLimit(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) (bool, error)
+	SetAgentLoginUseAtLimit(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error
 	// AgentLoginOwner returns the member who holds the added login id of
 	// agent; ErrNotFound when none does.
 	AgentLoginOwner(ctx context.Context, agent string, id domain.LoginID) (domain.MemberID, error)
@@ -168,6 +172,9 @@ func (d *DB) DeleteAgentLogin(ctx context.Context, member domain.MemberID, agent
 		if rowErr := requireRow(res, "remove login"); rowErr != nil {
 			return rowErr
 		}
+		if _, err := tx.ExecContext(ctx, clearLoginLimitOptOut, member, agent, id); err != nil {
+			return err
+		}
 		return dropLoneDefault(ctx, tx, member, agent)
 	})
 	if err != nil {
@@ -224,14 +231,53 @@ func (d *DB) SetAgentLoginAutomatic(ctx context.Context, member domain.MemberID,
 	})
 }
 
-// dropLoneDefault removes member's default login row when it is their only
-// one with every setting as it starts, so a member with no added login and
-// nothing changed keeps no row, as before they added one. A setting its
-// owner changed keeps the row holding that choice.
+// Only Automatic off needs a row for a lone default login.
 func dropLoneDefault(ctx context.Context, tx *sql.Tx, member domain.MemberID, agent string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id = ?3 AND automatic = 1
 		AND NOT EXISTS (SELECT 1 FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id <> ?3)`, member, agent, domain.DefaultLogin)
 	return err
+}
+
+func agentLoginUseAtLimit(ctx context.Context, q queryRower, member domain.MemberID, agent string, id domain.LoginID) (bool, error) {
+	var on bool
+	err := q.QueryRowContext(ctx, `SELECT NOT EXISTS (
+		SELECT 1 FROM agent_login_limit_opt_outs WHERE member_id = ?1 AND agent = ?2 AND login_id = ?3)
+		FROM members WHERE id = ?1 AND merged_into = '' AND ?2 <> ''
+		AND (?3 = ?4 OR EXISTS (SELECT 1 FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id = ?3))`,
+		member, agent, id, domain.DefaultLogin).Scan(&on)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return on, err
+}
+
+func (d *DB) AgentLoginUseAtLimit(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) (bool, error) {
+	on, err := agentLoginUseAtLimit(ctx, d.db, member, agent, id)
+	if err != nil {
+		return false, fmt.Errorf("store: read login use at limit: %w", err)
+	}
+	return on, nil
+}
+
+const clearLoginLimitOptOut = `DELETE FROM agent_login_limit_opt_outs WHERE member_id = ? AND agent = ? AND login_id = ?`
+
+func (d *DB) SetAgentLoginUseAtLimit(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error {
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		current, err := agentLoginUseAtLimit(ctx, tx, member, agent, id)
+		if err != nil || current == on {
+			return err
+		}
+		query := clearLoginLimitOptOut
+		if !on {
+			query = `INSERT INTO agent_login_limit_opt_outs (member_id, agent, login_id) VALUES (?, ?, ?)`
+		}
+		_, err = tx.ExecContext(ctx, query, member, agent, id)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("store: set login use at limit: %w", err)
+	}
+	return nil
 }
 
 func (d *DB) AgentLoginOwner(ctx context.Context, agent string, id domain.LoginID) (domain.MemberID, error) {
@@ -311,6 +357,12 @@ func mergeAgentLogins(ctx context.Context, tx *sql.Tx, survivor, absorbed domain
 			}
 			next++
 		}
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM agent_login_limit_opt_outs WHERE member_id = ? AND login_id = ?`, absorbed, domain.DefaultLogin); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_login_limit_opt_outs SET member_id = ? WHERE member_id = ?`, survivor, absorbed); err != nil {
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM agent_logins WHERE member_id = ?`, absorbed)
 	return err

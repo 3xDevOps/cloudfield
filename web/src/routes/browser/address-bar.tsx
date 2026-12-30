@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { Cable } from '@/components/icons'
@@ -9,8 +9,9 @@ import { cn, surface } from '@/lib/utils'
 
 /** Shows the page's address until someone types; what they type then stays
  * until it is submitted, dropped with Escape, or the page moves on while the
- * field is not focused. While it has focus it offers the run's listening
- * ports that match what is typed. */
+ * field is not focused. Pressed, typed in or stepped through with an arrow
+ * key, it offers the run's listening ports that match; focus alone, which the
+ * pane gives it as it opens, offers nothing. */
 export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpened, place, trailing, loading, compact = false }: {
   /** The page's address. */
   url: string
@@ -42,9 +43,18 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
   const focused = useRef(false)
   const pressedIn = useRef(false)
   const shown = going || url
+  const [resting, setResting] = useState(true)
+  // At rest a narrow field keeps the host and port in view, which the scheme would push out of it.
+  const atRest = compact && resting ? shown.replace(/^http:\/\//, '') : shown
   useEffect(() => {
     if (!focused.current) setDraft(null)
   }, [url])
+
+  // The scheme comes back with focus, which has already selected what stood without it.
+  useLayoutEffect(() => {
+    if (compact && !resting) input.current?.select()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resting])
 
   const typed = (draft ?? '').trim().replace(/^https?:\/\//i, '')
   const offers = offering && !going ? ports.filter((port) => portAddress(port).includes(typed)) : []
@@ -88,7 +98,7 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
         autoCorrect="off"
         spellCheck={false}
         placeholder={compact ? 'Address' : 'localhost:3000'}
-        value={draft ?? shown}
+        value={draft ?? atRest}
         disabled={disabled}
         className={cn('h-7 rounded-full coarse:h-11', place && 'pl-8', trailing && 'pr-22')}
         onChange={(event) => {
@@ -98,17 +108,21 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
         }}
         onFocus={(event) => {
           focused.current = true
-          setOffering(true)
           setChosen(null)
+          setResting(false)
           event.currentTarget.select()
         }}
         onBlur={() => {
           focused.current = false
+          setResting(true)
           setOffering(false)
         }}
         // A press that focuses the field places a caret after onFocus has
         // selected the address, so the selection is made again on release.
-        onMouseDown={(event) => { pressedIn.current = document.activeElement !== event.currentTarget }}
+        onMouseDown={(event) => {
+          pressedIn.current = document.activeElement !== event.currentTarget
+          setOffering(true)
+        }}
         onMouseUp={(event) => {
           const field = event.currentTarget
           if (pressedIn.current && field.selectionStart === field.selectionEnd) field.select()

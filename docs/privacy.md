@@ -1167,7 +1167,7 @@ Otherwise selection checks a personal access token, Bedrock keys,
 dropped. Personal access tokens, Bedrock and other unsupported modes
 require a new sign-in.
 
-[Named Codex logins](agents.md#named-codex-logins), Claude Code Console,
+[Named Codex logins](agents.md#named-codex-logins), Claude Code Console and API key logins,
 assistant sign-ins and agents outside the table stay out. Sign in again
 where supported. Agents added with `cfd agent add --login` are listed
 without reading their files. Workspace secrets, server keys and your
@@ -1411,8 +1411,9 @@ The server checks that digest before launch.
 
 | File | Contents |
 | --- | --- |
-| `credentials.json` | Subscription tokens, empty for Console |
+| `credentials.json` | Subscription tokens, empty for Console and API key logins |
 | `anthropic/` | Console profile and token |
+| `api-key.json` | Console API key, only in a login that holds one |
 | `identity.json` | Reported kind, plan, email and organization. The server drops fields over 256 bytes or containing a control character. It does not verify the remaining claims. |
 
 Signing in again keeps the previous `anthropic/` in

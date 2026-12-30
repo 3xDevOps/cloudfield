@@ -777,6 +777,13 @@ its parent, says to ask it with `cloudfield-internal ask` before asking the
 user and has no subsession line; a session with extra repositories (`--repo`)
 gets a line naming them.
 
+The card tells agents to try the session browser first for viewing
+pages, checking the UI and taking screenshots. Run
+`cloudfield-internal skill browser` to get started. Let the repository's
+automated browser tests launch their own browser. For long commands use
+`cloudfield-internal skill terminal`. The card also points to terminal
+captures when `dev.terminal.screenshot` is available.
+
 A feature line appears only where the session has the feature: terminals and
 Git with `dev.terminal.start`, the browser with `dev.browser.open`,
 subsessions with `child.start`, peer messages with `coord.send`, the inbox
@@ -1443,8 +1450,7 @@ cloudfield-internal size
 {"schema_version":"v3","ok":true,"result":{"size":"base","sizes":[{"name":"base","vcpus":8,"memory_bytes":8589934592}],"episodes":[{"kind":"memory","limit":8589934592,"count":3,"first_at":"2026-12-18T09:00:00Z","last_at":"2026-12-18T09:04:10Z","told":true}]}}
 ```
 
-- `size` is the session's size. Every session has `base`, the only size a
-  server has.
+- `size` is the session's size. Every session starts at `base`.
 - `sizes` lists each size with the ceilings a sandbox of this session is
   created with now ([Resource limits](environments.md#resource-limits-and-launch-admission)).
   A sandbox created before an admin changed the server's limits keeps the
@@ -1452,6 +1458,14 @@ cloudfield-internal size
 - `episodes` are the limits the session ran into, oldest first, one per
   kind and limit. For `memory`, `limit` is bytes and `count` the processes
   killed there. `told` says the notice for it was written.
+
+On a server with [`session-sizes`](server-admin.md#server-options) set,
+the session can request a listed size over its own coordination socket.
+For example, `run.size.set` takes
+`{"size":"mem-32","reason":"The build needs more memory."}`.
+An `accepted` outcome means the request was recorded. Only the people
+asked in [Needs you](failure-handling.md#needs-you) can approve a restart.
+A live subsession sharing the VM prevents the change.
 
 With `limit-notices` off, `size` fails with
 `run.size: limit notices are off on this server (limit-notices)` and code

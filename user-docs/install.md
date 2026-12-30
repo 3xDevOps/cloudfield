@@ -8,10 +8,9 @@ to open the same projects and sessions.
 Run this command in a terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --role client
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
 ```
 
-Follow the installer’s instructions to add `~/.local/bin` to your PATH.
 Open Cloudfield from your applications if it doesn’t start.
 
 ## Windows

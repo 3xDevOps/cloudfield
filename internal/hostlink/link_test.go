@@ -70,8 +70,9 @@ type fakePrimary struct {
 	// bulks gets each bulk connection the same way.
 	bulks chan *ssh.ServerConn
 	// copies gets connections whose copy channel opens are left unanswered.
-	copies   chan *ssh.ServerConn
-	copyBusy atomic.Bool
+	copies    chan *ssh.ServerConn
+	copyBusy  atomic.Bool
+	copyOpens chan ssh.NewChannel
 }
 
 func give[T any](c chan T, v T) {
@@ -133,6 +134,10 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
 		if nc.ChannelType() == hostproto.ChannelCopy {
+			if p.copyOpens != nil {
+				give(p.copyOpens, nc)
+				continue
+			}
 			if p.copyBusy.Load() {
 				_ = nc.Reject(ssh.ResourceShortage, "busy")
 				continue

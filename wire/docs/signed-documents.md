@@ -34,13 +34,12 @@ for it. It never takes either from the document.
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
 | A worker's own key | `worker-join`, `worker-report`, [`worker-resource-subscribe` and `worker-resource-sample`](resources.md) |
-| A certified worker | [`usage-record`](#the-usage-record), [`worker-inventory`, `worker-inventory-request`](worker-inventory.md) |
+| A certified worker | [`usage-record`](#the-usage-record), [`delivery-record`](#the-delivery-record), [`worker-inventory`, `worker-inventory-request`](worker-inventory.md) |
 
-This module defines the payloads of [team limits](limits.md),
-`placement-grant`,
-[`placement-lease`](#the-placement-lease),
-[`lease-create`](#the-create-statement) and `usage-record`. Each kind has
-its own signature context.
+Each kind has its own signature context. The payloads covered below
+include `placement-grant`, [`placement-lease`](#the-placement-lease),
+[`lease-create`](#the-create-statement), `usage-record` and `delivery-record`.
+See [team limits](limits.md) for the limits payload.
 
 ## Reading one
 
@@ -56,15 +55,18 @@ In this order:
    reader would write for the same values.
 5. Apply the kind's own rules: who it is for, its version, its times.
 
-A time is UTC to the second, as `2027-01-15T08:00:00Z`. No other form is
-read. A reader allows 30 seconds between its clock and the signer's.
+Timestamps use UTC seconds, as in `2027-01-15T08:00:00Z`. Delivery record
+fields ending in `_ns` use integer Unix nanoseconds. Apply the kind's
+clock rules. `signed.ClockTolerance` is 30 seconds where used. Snapshot
+admission, for example, requires an unexpired view.
 
 `signed.Open` does steps 1 to 3 and `signed.Decode` step 4.
 
 ## The placement grant
 
-A worker creates nothing without a placement grant, and uses each grant
-once. Package `placement/v1` holds it. Its payload, in order:
+A placement grant authorizes one create. Standing documents can authorize
+a create instead, as described below. Package `placement/v1` defines the
+grant. Its payload, in order:
 
 | Field | Meaning |
 | --- | --- |
@@ -87,13 +89,13 @@ once. Package `placement/v1` holds it. Its payload, in order:
 
 ### What a worker checks
 
-A worker takes its own id and cell, and the team and controller of the link
-a create arrived on, from what it pinned when it joined. It takes none of
-them from the request. With those it refuses a grant when:
+Take worker and cell from local configuration and team and controller
+from the authenticated link. Never take these from the create request.
+For a new create, refuse a grant when:
 
-- no placement key it pinned signed it, or its `key_id` is not that key's;
+- no trusted placement key signed it, or its `key_id` is not that key's;
 - `cell`, `worker`, `team` or `controller` is not its own;
-- `epoch` is below the highest it has seen for the team;
+- `epoch` differs from the link epoch;
 - `session`, `kind` or `class` is not what the create asks for;
 - `generation` is not above the highest it holds for `session`;
 - the create asks for more CPU or memory than `shape`, or would end after
@@ -101,14 +103,21 @@ them from the request. With those it refuses a grant when:
 - its clock is more than 30 seconds before `issued_at` or after `create_by`;
 - it has used `grant_id` before.
 
-`Grant.Check` makes each check from the third on but the last, given the
-highest epoch the worker has seen and the lowest generation it still takes.
-The grant ids it has used are in the worker's own journal.
+`placementv1.Open` checks the signature and key ID. `Grant.Check` checks
+scope, minimum epoch, request, minimum generation, shape, end and times.
+The worker checks the exact link epoch and its journal. The reference
+bare VM worker requires both `cell` and `class` to be empty.
 
-The worker writes the grant id to disk before it creates anything. A create
-that repeats an earlier one exactly, with the same grant, gets the earlier
-answer and creates nothing. The same grant with any other request is
-refused.
+The fleet worker also checks team policy. Refuse a `limits_seq` above
+the sequence held, settings or limits requiring a newer reader, a hold,
+limits not yet in force or a shape exceeding the team's CPU or memory
+limit. Use local limits if configured when no team document is held and
+`limits_seq` is zero.
+
+Persist the grant ID on disk before creating. Refuse reuse for a different
+request. An exact retry may return `repeat` without creating again. The
+fleet worker rechecks the time window. The bare VM worker requires its
+created entry to remain.
 
 ## The placement lease
 
@@ -134,9 +143,9 @@ The envelope's size bounds how many workers a lease names.
 
 ### What a worker checks
 
-A worker refuses a lease when:
+For a new create, a worker refuses a lease when:
 
-- no placement key it pinned signed it, or its `key_id` is not that key's;
+- no trusted placement key signed it, or its `key_id` is not that key's;
 - `cell` is not its own, or `workers` does not name it;
 - `team` is not the team of the link the create arrived on, or `epoch` is
   not exactly the epoch of that link's team certificate;
@@ -144,8 +153,8 @@ A worker refuses a lease when:
 - its clock is more than 30 seconds before `issued_at` or after `not_after`;
 - it has seen a lease for the team at that epoch with a higher `seq`, or
   another lease with the same `seq`;
-- the team already holds `residents` sandboxes of the class on it, not
-  counting the one a repeated create made.
+- the team already holds `residents` sandboxes of the class on it,
+  excluding the session being created or replaced.
 
 `Lease.Check` makes the second to the fifth check and returns the
 worker's own `residents`. The highest `seq` seen and the count of the
@@ -183,7 +192,7 @@ document does not name. Its payload, in order:
 ### What a worker checks
 
 A worker takes the controller's key from the team certificate of the link
-the create arrived on. It refuses a statement when:
+the create arrived on. For a new create it refuses a statement when:
 
 - that key did not sign it, or `controller` is not that key spelled as
   above;
@@ -201,10 +210,10 @@ the create arrived on. It refuses a statement when:
 - it has used `create_id` before.
 
 `OpenStatement` makes the first check and `Statement.Check` each of the
-rest but the last. The worker writes the create id to disk before it
-creates anything, as it does a grant id, and answers a repeat the same
-way. It then checks the shape against the team's limits and its own room,
-which no statement vouches for.
+rest but the last. The worker checks the journal for a repeat. For a new
+admission it checks the signed shape against team limits and, under a
+lease, checks the resident cap. It records the create ID before starting
+work. A statement alone guarantees no capacity.
 
 A usage record for work created under a serve order names that order in
 `grant_id` by the SHA-256, in lowercase hex, of its envelope as the worker
@@ -228,8 +237,9 @@ The payload has these fields in order.
 | `disk_bytes` | Session disk footprint at the end. Omit a missing reading and keep a measured zero |
 | `previous` | Lowercase hex SHA-256 of the preceding envelope, empty for the first record |
 
-Keep one chain per worker, team, session and attempt. To accept an interval,
-the reader must complete all four steps.
+Keep one chain per worker, team, session and attempt. A reader must
+complete all four steps. The `usage/v1` library supplies `Verify` for
+step 2 only.
 
 1. Build the expected scope from the verified placement and limits. Use
    the worker ID from that placement. Select the key from a verified
@@ -245,3 +255,54 @@ the reader must complete all four steps.
    later than the reader's clock plus `signed.ClockTolerance` (30 seconds).
 4. Store the signed envelope and advance the head together only if the
    stored head still matches the one used to verify it.
+
+## The delivery record
+
+Use [`delivery/v1`](../delivery/v1/record.go) to report how much of one
+reservation a session used. The worker signs the [payload](../delivery/v1/testdata/record.json)
+as `delivery-record`. A record grants no permission to run.
+
+Each interval includes `start_ns` and excludes `end_ns`. Keep both as
+64-bit integers. Rounding each interval loses short sessions.
+
+| Fields in order | Meaning |
+| --- | --- |
+| `v` | Format version 1 |
+| `worker` through `limits_seq` | Same placement fields as a usage record. A delivery needs a positive limits revision |
+| `authority`, `cluster`, `stream` | Issuer, originating cluster and the session's stream across workers |
+| `vm`, optional `parent` | VM running the session. A helper has its own session and stream and names its parent here |
+| `controller_generation`, `owner_epoch` | The controller generation and owner allowed to run the session |
+| `reservation`, `budget_grant`, `budget_epoch`, `not_after_ns` | Reservation, its share of the allowance, revision and expiry |
+| `granted`, `first_sequence`, `last_sequence` | Reserved interval and the inclusive sequence range expected for it |
+| Optional `usage_sha256` | Lowercase hex SHA-256 of the matching signed usage envelope |
+| `sequence`, `mode` | Sequence from 1 and actual execution mode. Use `standard` even during a shadow trial, or `idle` without execution |
+| `covered` | Window the worker has finished observing. Its end is the new watermark |
+| Optional `delivered` | Execution inside that window. Omit for `idle`. Split the record at a break in execution |
+| `previous` | Lowercase hex SHA-256 of the preceding delivery envelope, empty for the first |
+
+1. Select the certified worker and build the expected scope from trusted
+   placement, limits and reservation records. Check that the issuer reserved
+   disjoint allowances across workers. For a linked usage record, verify it
+   separately and check its placement, state and coverage before supplying
+   its digest.
+2. Keep one head per authority, cluster, team, session and stream. Start with
+   `deliveryv1.Head{WatermarkNS: start}` using the expected first instant.
+   Carry that head across a move. End the source window at the committed
+   ownership change and start the new owner's window there. Before signing
+   the next record, have the controller revise the remaining sequence range
+   for any additional breaks in execution or shorten the grant to the
+   handoff time. The reader must obtain the revised end and last sequence
+   independently of the worker. Neither revision can change an accepted
+   interval, extend the grant or reopen a completed window.
+   If the controller commits the move exactly at the watermark, verify
+   that the source reservation ended there. The first record of the new
+   owner then follows the last accepted record directly. Do not insert an
+   empty interval.
+3. Call `deliveryv1.Verify` with the envelope, worker public key, expected
+   scope, head and current time. Require certificate and ownership coverage
+   for the entire window. Clock tolerance never extends the reservation.
+4. Commit the envelope and head together if the stored head still matches.
+   Ignore `ErrReplay` for the last envelope. Compare older retries with
+   their stored envelopes. Hold conflicts or missing sequences for
+   reconciliation. Finalize the reservation only after the last expected
+   sequence reaches the end of the reserved interval.
