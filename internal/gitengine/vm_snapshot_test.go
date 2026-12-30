@@ -482,3 +482,34 @@ func TestVMRecordsHeadWhenFilesStayTheSame(t *testing.T) {
 	gitOutput(t, r.checkout, append(strings.Fields(testAuthor), "commit", "-q", "--allow-empty", "-m", "same files")...)
 	record()
 }
+
+func TestRecoverTornSnapshotInterval(t *testing.T) {
+	for _, ref := range []string{snapshotInflightParentRef, snapshotInflightTreeRef, snapshotInflightFreshRef} {
+		t.Run(filepath.Base(ref), func(t *testing.T) {
+			const run = "run-torn"
+			e, checkout := gitFilesCheckout(t, "ws-torn", run)
+			store, err := e.snapshotStorePath(run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = e.initSnapshotStore(t.Context(), run, checkout, store); err != nil {
+				t.Fatal(err)
+			}
+			base := gitOutput(t, store, "rev-parse", "refs/cloudfield/base")
+			gitOutput(t, store, "update-ref", ref, base)
+			gitOutput(t, store, "update-ref", snapshotInflightUpstreamRef, base)
+			gitOutput(t, store, "pack-refs", "--all")
+			writeTestFile(t, filepath.Join(store, "packed-refs.new"))
+			writeTestFile(t, filepath.Join(store, "packed-refs.lock"))
+			writeTestFile(t, filepath.Join(store, ref+".lock"))
+			tree := mktree(t, store, "")
+			got, err := e.recordWatchSnapshot(t.Context(), 0, run, "", "", func() (string, bool, error) { return tree, true, nil }, nil)
+			if err != nil || got != tree {
+				t.Fatalf("record = %s, %v", got, err)
+			}
+			if refs := gitOutput(t, store, "for-each-ref", "refs/cloudfield/inflight/", snapshotUpstreamRef); refs != "" {
+				t.Fatalf("stale interval metadata: %s", refs)
+			}
+		})
+	}
+}
