@@ -28,7 +28,8 @@ import (
 type saveRuntime struct {
 	*acpRuntime
 
-	saveMu sync.Mutex
+	saveMu      sync.Mutex
+	saveBounded bool
 	// saved holds the state each saved container was saved from.
 	saved   map[runtime.ID]string
 	saveErr error
@@ -128,6 +129,7 @@ func (r *saveRuntime) Save(ctx context.Context, id runtime.ID) error {
 		return err
 	}
 	r.saveMu.Lock()
+	_, r.saveBounded = ctx.Deadline()
 	saving, release, saveErr := r.saving, r.release, r.saveErr
 	r.saveMu.Unlock()
 	if saving != nil {
@@ -700,6 +702,12 @@ func TestAColdStartWhoseReattachFailsNotesTheLostProcesses(t *testing.T) {
 	}
 	if !sr.isSaved(e.cid(t, run.ID)) {
 		t.Fatal("the cold-started VM was not saved again")
+	}
+	sr.saveMu.Lock()
+	bounded := sr.saveBounded
+	sr.saveMu.Unlock()
+	if !bounded {
+		t.Fatal("saving after failed wake had no deadline")
 	}
 	note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
 	if !strings.Contains(note, "Processes and terminals that were running were stopped") || !strings.HasSuffix(note, "another kernel") {
