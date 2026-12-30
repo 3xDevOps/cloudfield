@@ -72,8 +72,8 @@ var (
 	}
 	modelInt8 = artifact{
 		name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", dest: "model",
-		sha256: "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714", size: 482440461,
-		files: []string{"encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"},
+		sha256: "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775", size: 482423982,
+		files: []string{"encoder.int8.onnx", "encoder.int8.weights", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"},
 	}
 	modelFP16 = artifact{
 		name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp16", dest: "model",
