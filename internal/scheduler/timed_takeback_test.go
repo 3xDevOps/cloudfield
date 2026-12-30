@@ -487,24 +487,13 @@ func TestARestartedTimedReleaseTakenBackStopsTheCaptureVMAndWakesFromDisk(t *tes
 	ctx := t.Context()
 	run := e.finishedAsleep(t, 2*time.Hour)
 	cid := e.cid(t, run)
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run]
-	sc, seen, asleep := entry.sidecar(), sandboxInstance(entry), entry.asleepSince
-	e.sched.mu.Unlock()
-	if err := e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
+	sc := e.interruptedTimed(t, run, protocol.SandboxStepRemove)
 	vr.setRestoreErr(errors.New("the saved memory does not load"))
 	if err := vr.BootForCapture(ctx, cid); err != nil {
 		t.Fatal(err)
 	}
 	vr.EndCapture(cid)
 	vr.setRestoreErr(nil)
-	now := time.Now().UTC()
-	sc.Ending = &endIntent{
-		Kind: endKindReleasing, Prefix: "wip: ", Step: protocol.SandboxStepRemove, Reason: timedFinishedReason,
-		Timed: &timedIntent{Rule: timedFinished, Due: now.Add(-time.Minute), Sandbox: seen, Asleep: asleep, Base: now.Add(time.Hour)},
-	}
 	if err := e.sched.writeSidecar(sc); err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +509,7 @@ func TestARestartedTimedReleaseTakenBackStopsTheCaptureVMAndWakesFromDisk(t *tes
 		return got != nil && got.end == nil && got.endDone == nil && strings.HasPrefix(got.timedHold, "F6: ")
 	})
 	s2.mu.Lock()
-	entry = s2.runs[run]
+	entry := s2.runs[run]
 	f := sleepFlags{saved: entry.asleepSaved, running: entry.asleepRunning, halted: entry.asleepHalted, held: entry.asleepHeld}
 	s2.mu.Unlock()
 	if f != (sleepFlags{}) {
@@ -583,24 +572,13 @@ func TestARestartDuringTheProofOfARestoredVMHaltsItInMemory(t *testing.T) {
 	ctx := t.Context()
 	run := e.finishedAsleep(t, 2*time.Hour)
 	cid := e.cid(t, run)
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run]
-	sc, seen, asleep := entry.sidecar(), sandboxInstance(entry), entry.asleepSince
-	e.sched.mu.Unlock()
-	if err := e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
+	sc := e.interruptedTimed(t, run, protocol.SandboxStepSave)
 	if err := vr.BootForCapture(ctx, cid); err != nil {
 		t.Fatal(err)
 	}
 	vr.EndCapture(cid)
 	if c, err := vr.get(cid); err != nil || containerState(c) != "paused" || vr.CaptureCold(cid) {
 		t.Fatalf("the restored VM is %v, cold %v; want it running its session, frozen", err, vr.CaptureCold(cid))
-	}
-	now := time.Now().UTC()
-	sc.Ending = &endIntent{
-		Kind: endKindReleasing, Prefix: "wip: ", Step: protocol.SandboxStepSave, Reason: timedFinishedReason,
-		Timed: &timedIntent{Rule: timedFinished, Due: now.Add(-time.Minute), Sandbox: seen, Asleep: asleep, Base: now.Add(time.Hour)},
 	}
 	if err := e.sched.writeSidecar(sc); err != nil {
 		t.Fatal(err)
@@ -614,7 +592,7 @@ func TestARestartDuringTheProofOfARestoredVMHaltsItInMemory(t *testing.T) {
 		return got != nil && got.end == nil && got.endDone == nil && got.timedHold == "F5: one tree has no copy"
 	})
 	s2.mu.Lock()
-	entry = s2.runs[run]
+	entry := s2.runs[run]
 	f := sleepFlags{saved: entry.asleepSaved, running: entry.asleepRunning, halted: entry.asleepHalted, held: entry.asleepHeld}
 	s2.mu.Unlock()
 	if f != (sleepFlags{running: true, halted: true}) {

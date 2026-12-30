@@ -13,6 +13,7 @@ import (
 // carry.Reads (carryViewer), with the function that reads it.
 var readsSessionText = map[string]string{
 	protocol.MethodRunGet:                "runSnapshot: WireRun, Inputs; runGet: each pull request's title and head (Text, Head); lastInterruption: transcriptRefusal",
+	protocol.MethodRunSizeRequest:        "runSizeRequest: person and transcriptRefusal",
 	protocol.MethodRunConsole:            "runConsole: owner in person and transcriptRefusal",
 	protocol.MethodRunList:               "runSnapshot: WireRun, Inputs; listRuns: carrySearcher",
 	protocol.MethodRunArchive:            "runSnapshot: WireRun, Inputs",
@@ -71,6 +72,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodCoordMessagesList:     "coordMessagesList: WireMessage",
 	protocol.MethodRunReportGet:          "runReportGet: WireReport",
 	protocol.MethodInsightsGet:           "insightsGet: Reason, Task, Title, Model",
+	protocol.MethodSystemResourceMap:     "systemResourceMap: Title for each visible session and helper",
 	protocol.MethodSystemStats:           "systemStats: Title",
 	protocol.MethodWatchCreate:           "watchMethod: carriedWatches",
 	protocol.MethodWatchList:             "watchMethod: carriedWatches",
@@ -117,7 +119,7 @@ func init() {
 			protocol.MethodAgentInstall, protocol.MethodAgentList, protocol.MethodAgentModels, protocol.MethodAgentRegister,
 			protocol.MethodAgentRemove, protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic,
 			protocol.MethodAgentLoginCancel, protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder,
-			protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult,
+			protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginUseAtLimit,
 			protocol.MethodAccountList, protocol.MethodAccountUsage,
 			protocol.MethodAssistantAccount,
 		},
@@ -217,7 +219,7 @@ func init() {
 			protocol.MethodRunWake, protocol.MethodRunConversation, protocol.MethodRunInject, protocol.MethodRunCaptureFeedback,
 			protocol.MethodRunInputAnswer, protocol.MethodRunInputRespond, protocol.MethodRunACPCancel, protocol.MethodRunACPSetOption, protocol.MethodRunOptionSet,
 			protocol.MethodRunChildrenAllow, protocol.MethodRunSubscriptionList, protocol.MethodRunHeld,
-			protocol.MethodPermissionPromptsSet, protocol.MethodSyncConflict, protocol.MethodCarryLift, protocol.MethodCarryLiftUndo,
+			protocol.MethodPermissionPromptsSet, protocol.MethodMemberAllowForNow, protocol.MethodServerAllowForNow, protocol.MethodSyncConflict, protocol.MethodCarryLift, protocol.MethodCarryLiftUndo,
 			protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest,
 			protocol.MethodLaunchWaitingList, protocol.MethodLaunchWaitingCancel,
 			protocol.MethodRunRoomList, protocol.MethodRunRoomPost, protocol.MethodRunRoomStatus, protocol.MethodRunRoomDecide,

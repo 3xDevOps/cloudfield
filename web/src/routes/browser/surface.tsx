@@ -7,7 +7,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { api, browserStreamURL } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
-import type { DevBrowserActionParams, DevBrowserFrameMetadata, DevBrowserPage, DevControlFence, DevStreamResponse } from '@/lib/types'
+import type { DevBrowserActionParams, DevBrowserElement, DevBrowserFrameMetadata, DevBrowserPage, DevControlFence, DevStreamResponse } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { decodeBrowserFrame, framePoint, sameFrameTarget, type BrowserFrame } from './frames'
 
@@ -24,6 +24,8 @@ export interface BrowserSurfaceHandle {
   frame: () => DevBrowserFrameMetadata | null
   /** A copy of the pixels on screen, which later frames do not change. */
   snapshot: () => HTMLCanvasElement | null | Promise<HTMLCanvasElement | null>
+  /** Reads the element at a point without the server, where the page runs on this computer. */
+  inspect?: (point: { x: number; y: number }) => Promise<{ element?: DevBrowserElement }>
 }
 
 /** What the pointer does while the page is being annotated. Every call reads

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { DevArtifact, DevBrowserConsoleEntry, DevBrowserElement, DevBrowserNetworkEntry, RoomMessage } from '@/lib/types'
 import { fenced } from '@/routes/diff/review'
+import { interruptedSend, poppedView, registerCarrier } from '@/lib/pop-out'
 import { useStore } from '@/store'
 import { pruneRuns } from '@/store/runs'
 
@@ -259,3 +260,28 @@ export function feedbackMessage(notes: Note[], logs: LogEntry[]): string {
     logBlock('Failed requests', logs.filter((entry) => entry.kind === 'network')),
   ].filter(Boolean).join('\n\n')
 }
+
+interface Carried {
+  feedback?: Pick<Feedback, 'notes' | 'logs' | 'error'>
+  onServer: boolean
+  preset: string | null
+}
+
+registerCarrier<Carried>('browser', {
+  take: (runID) => {
+    const s = useStore.getState()
+    const settings = { onServer: s.browserOnServer[runID] === true, preset: s.browserPresets[runID] ?? null }
+    const { notes, logs, error, sending } = feedback(runID)
+    // The dashboard stays to see its own send through; a window that is going cannot.
+    if (notes.length + logs.length === 0 || (sending && !poppedView)) return settings
+    patchFeedback(runID, { notes: [], logs: [], error: undefined, sending: undefined })
+    return { ...settings, feedback: { notes, logs, error: sending ? interruptedSend : error } }
+  },
+  put: (runID, { feedback: carried, onServer, preset }) => {
+    useStore.getState().setBrowserOnServer(runID, onServer)
+    useStore.getState().setBrowserPreset(runID, preset)
+    if (!carried) return
+    const held = feedback(runID)
+    patchFeedback(runID, { notes: [...held.notes, ...carried.notes], logs: [...held.logs, ...carried.logs], error: carried.error })
+  },
+})

@@ -79,11 +79,12 @@ type runMeta struct {
 	// RecordsWatch marks a VM checkout made by a server whose diff watch
 	// writes vmWatchedFile; an older server's left no record of its watch.
 	RecordsWatch bool `json:"records_watch,omitempty"`
-	// Head is the commit a VM checkout reopened on a new disk puts its
-	// branch at on its first boot, and Cut the commit that disk is cut
-	// from, Base when empty. Both stay until the session first starts there.
-	Head string `json:"head,omitempty"`
-	Cut  string `json:"cut,omitempty"`
+	// Head is the commit a VM checkout puts its branch at on its first
+	// boot, Cut the commit its disk was cut from (Base when empty). Only
+	// a fresh launch over an earlier mirror disk advances the base refs.
+	Head    string `json:"head,omitempty"`
+	Cut     string `json:"cut,omitempty"`
+	Advance bool   `json:"advance,omitempty"`
 	// ResetAfter is the confined sandbox whose writes to the checkout's git
 	// settings a start that was not confined replaced (ResetCarriedGit).
 	// ResetSettings and ResetExclude are what a VM checkout's next boot puts

@@ -98,6 +98,9 @@ type ConnectorStore interface {
 	// not lapsed at now, oldest first.
 	ListConnectors(ctx context.Context, member domain.MemberID, now time.Time) ([]*Connector, error)
 	DeleteConnector(ctx context.Context, id string) error
+	RevokeConnectorByAdmin(ctx context.Context, owner domain.MemberID, id string) error
+	ListConnectorSignOuts(ctx context.Context, member domain.MemberID, now time.Time) ([]*ConnectorSignOut, error)
+	DismissConnectorSignOut(ctx context.Context, member domain.MemberID, id string, now time.Time) error
 }
 
 var _ ConnectorStore = (*DB)(nil)
@@ -146,8 +149,8 @@ func (d *DB) CreateConnector(ctx context.Context, c *Connector, tokens Connector
 		return fmt.Errorf("store: begin create connector: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM connectors WHERE refresh_expires_at <= ?`, created); err != nil {
-		return fmt.Errorf("store: delete lapsed connectors: %w", err)
+	if err := expireConnectors(ctx, tx, created); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO connectors (id, member_id, device_id, provider, subject, client_id, client_name, redirect_host, resource, scopes,
@@ -187,20 +190,19 @@ func (d *DB) ConnectorByRefresh(ctx context.Context, hash string, now time.Time)
 	if err != nil {
 		return nil, fmt.Errorf("store: get connector by refresh token: %w", err)
 	}
-	return nil, revokeReused(ctx, d.db, hash, at)
-}
-
-// rotatedTokenStore reads and deletes inside or outside a transaction.
-type rotatedTokenStore interface {
-	execer
-	queryRower
+	return nil, d.revokeReused(ctx, nil, hash, at)
 }
 
 // revokeReused answers for hash, a refresh token a connector rotated away
 // and unlapsed at at: ErrRefreshJustRotated within RefreshReuseGrace of
 // the rotation, and otherwise a RefreshReusedError once it deleted the
 // connector. A hash no connector rotated away is ErrNotFound.
-func revokeReused(ctx context.Context, q rotatedTokenStore, hash string, at int64) error {
+// It commits tx only on revocation.
+func (d *DB) revokeReused(ctx context.Context, tx *sql.Tx, hash string, at int64) error {
+	var q queryRower = d.db
+	if tx != nil {
+		q = tx
+	}
 	var id string
 	var rotated int64
 	err := q.QueryRowContext(ctx,
@@ -214,10 +216,23 @@ func revokeReused(ctx context.Context, q rotatedTokenStore, hash string, at int6
 	case decodeTime(at).Sub(decodeTime(rotated)) < RefreshReuseGrace:
 		return ErrRefreshJustRotated
 	}
+	if tx == nil {
+		if tx, err = d.db.BeginTx(ctx, nil); err != nil {
+			return fmt.Errorf("store: begin revoke connector: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO connector_signouts (id, member_id, client_name, redirect_host, signed_out_at, reason)
+		SELECT id, member_id, client_name, redirect_host, ?, 'reused' FROM connectors WHERE id = ? AND `+connectorDeviceActive, at, id); err != nil {
+		return fmt.Errorf("store: record connector sign-out: %w", err)
+	}
 	reused := &RefreshReusedError{Connector: id}
-	err = q.QueryRowContext(ctx, `DELETE FROM connectors WHERE id = ? RETURNING member_id, client_name`, id).Scan(&reused.Member, &reused.Client)
+	err = tx.QueryRowContext(ctx, `DELETE FROM connectors WHERE id = ? RETURNING member_id, client_name`, id).Scan(&reused.Member, &reused.Client)
 	switch {
 	case err == nil:
+		if err = tx.Commit(); err != nil {
+			return fmt.Errorf("store: commit revoke connector: %w", err)
+		}
 		return reused
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
@@ -243,18 +258,14 @@ func (d *DB) RotateConnector(ctx context.Context, id, prev string, next Connecto
 		`INSERT INTO connector_rotated_tokens (refresh_hash, connector_id, rotated_at, expires_at)
 		 SELECT refresh_hash, id, ?, refresh_expires_at FROM connectors WHERE id = ? AND refresh_hash = ?`, at, id, prev))
 	if errors.Is(err, ErrNotFound) {
-		if err = revokeReused(ctx, tx, prev, at); errors.Is(err, ErrRefreshReused) {
-			if cerr := tx.Commit(); cerr != nil {
-				return fmt.Errorf("store: commit revoke connector: %w", cerr)
-			}
-		}
-		return err
+		return d.revokeReused(ctx, tx, prev, at)
 	}
 	if err != nil {
 		return fmt.Errorf("store: rotate connector: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE connectors SET access_hash = ?, access_expires_at = ?, refresh_hash = ?, refresh_expires_at = ? WHERE id = ?`,
+		`UPDATE connectors SET access_hash = ?, access_expires_at = ?, refresh_hash = ?, refresh_expires_at = ?,
+			notice_push = 0, notice_sink = 0 WHERE id = ?`,
 		next.Access, accessExpires, next.Refresh, refreshExpires, id); err != nil {
 		return fmt.Errorf("store: rotate connector: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -300,7 +311,8 @@ func (d *DB) ListConnectors(ctx context.Context, member domain.MemberID, now tim
 		return nil, fmt.Errorf("store: list connectors: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT `+connectorCols+` FROM connectors WHERE member_id = ? AND refresh_expires_at > ? ORDER BY created_at, id`,
+		`SELECT `+connectorCols+` FROM connectors WHERE member_id = ? AND refresh_expires_at > ? AND `+connectorDeviceActive+
+			` ORDER BY created_at, id`,
 		member, at)
 	if err != nil {
 		return nil, fmt.Errorf("store: list connectors: %w", err)

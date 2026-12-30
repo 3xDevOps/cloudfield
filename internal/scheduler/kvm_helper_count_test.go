@@ -145,6 +145,17 @@ func (a *agentStarts) of(run domain.RunID) (string, bool) {
 // stand-in and the member a test's. It skips unless
 // CLOUDFIELD_HELPER_STARTS_FULL=1.
 func TestKVMHelperTwentyStarts(t *testing.T) {
+	kvmHelperTwentyStarts(t, 1<<30)
+}
+
+// The session and four helpers each hold 200 MiB before the cost of
+// starting their agents. Repeat the same launches with room for that cost.
+func TestKVMHelperTwentyStarts2GiB(t *testing.T) {
+	kvmHelperTwentyStarts(t, 2<<30)
+}
+
+func kvmHelperTwentyStarts(t *testing.T, memory int64) {
+	t.Helper()
 	if os.Getenv(helperStartsEnv) != "1" {
 		t.Skipf("twenty starts beside a session and twenty in VMs of their own take several minutes; set %s=1", helperStartsEnv)
 	}
@@ -152,7 +163,7 @@ func TestKVMHelperTwentyStarts(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(logged))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	e, vms, parent, first, cid, _ := kvmHelperPair(t)
+	e, vms, parent, first, cid, _ := kvmHelperPair(t, func(cfg *Config) { cfg.RunMemoryBytes = memory })
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
 	defer cancel()
 	// end returns once run reads ended and, beside the session, its place
@@ -172,9 +183,28 @@ func TestKVMHelperTwentyStarts(t *testing.T) {
 		})
 	}
 	end(first.ID)
+	guestKills := func(n int) uint64 {
+		t.Helper()
+		probe, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		events, guest, err := vms.MemoryEvents(probe, cid)
+		if err != nil || !guest || events.LimitBytes != uint64(memory) {
+			t.Fatalf("shared start %d: memory events %+v, guest %t, %v, want a guest limit of %d bytes", n, events, guest, err, memory)
+		}
+		return events.OOMKills
+	}
 	turnStart := func(it acphost.Item) bool { return it.Kind == acphost.KindTurnStart }
 	start := func(n int, opts domain.LaunchOptions) (*domain.Run, time.Duration) {
 		t.Helper()
+		if opts.HelperHost != "" {
+			before := guestKills(n)
+			// A kill during initialization can leave no first turn to time.
+			defer func() {
+				if after := guestKills(n); after != before {
+					t.Errorf("shared start %d at %d GiB: guest OOM kills went from %d to %d", n, memory>>30, before, after)
+				}
+			}()
+		}
 		began := time.Now()
 		run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP, opts)
 		if err != nil {

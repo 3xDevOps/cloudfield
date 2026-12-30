@@ -239,7 +239,7 @@ describe('login list', () => {
           account_member_id: alice.id,
           login: params.login,
           providers: params.login === 'lgn-console0001'
-            ? [{ provider: 'claude' as const, status: 'unsupported' as const, windows: [], checked_at: '2026-11-26T10:00:00Z', error: 'an Anthropic Console sign-in is billed by the API and has no usage windows' }]
+            ? [{ provider: 'claude' as const, status: 'unsupported' as const, windows: [], checked_at: '2026-11-26T10:00:00Z', error: 'an Anthropic Console sign-in or API key is billed by the API and has no usage windows' }]
             : [],
         }
       }),

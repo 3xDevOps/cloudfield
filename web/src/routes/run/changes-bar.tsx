@@ -1,9 +1,10 @@
-import { createPortal } from 'react-dom'
 import { useEffect, useId, useRef } from 'react'
-import { ChevronRight, FileDiff } from '@/components/icons'
+import { ChevronRight, FileDiff, RotateCw, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
+import { CalloutRow } from '@/components/ui/callout'
+import { noticeFold } from '@/components/ui/notice-actions'
 import { api } from '@/lib/api'
+import { clockTime } from '@/lib/format'
 import { chevronTurn, cn } from '@/lib/utils'
 import { ChangedFileRow } from '@/routes/diff/file-list'
 import { Counts } from '@/routes/diff/patch-view'
@@ -22,19 +23,30 @@ export function ChangesNote({ run, go }: { run: RunRecord; go: RunNavigation['go
   if (run.status === 'merged' || run.status === 'abandoned') return null
   if (!snapshot && error) {
     return (
-      <Callout tone="failed" actions={<Button size="sm" variant="secondary" onClick={() => void readPersistedDiff(useStore, api, run)}>Retry</Button>}>
-        {createPortal(<span className="sr-only" role="alert">Changes could not be read: {error}</span>, document.body)}
-        Changes could not be read: {error}
-      </Callout>
+      <CalloutRow
+        mark={<TriangleAlert />}
+        tone="failed"
+        title="Changes could not be read"
+        inline={error}
+        actions={<Button fold={noticeFold} size="sm" variant="secondary" onClick={() => void readPersistedDiff(useStore, api, run)}><RotateCw aria-hidden />Retry</Button>}
+      >
+        <p className="font-code">{error}</p>
+      </CalloutRow>
     )
   }
   if (!snapshot?.notCurrent) return null
+  const { since, error: failure, reported } = snapshot.notCurrent
   return (
-    <Callout tone="failed" actions={<Button size="sm" variant="secondary" onClick={() => go('changes', undefined, { diff: 'current' })}>Review</Button>}>
-      {createPortal(<span className="sr-only" role="status">{notCurrentLine(snapshot.notCurrent)} {snapshot.notCurrent.reported}</span>, document.body)}
-      <span className="[text-wrap:pretty]">{notCurrentLine(snapshot.notCurrent)}</span>
-      <SessionReported text={snapshot.notCurrent.reported} />
-    </Callout>
+    <CalloutRow
+      mark={<TriangleAlert />}
+      tone="failed"
+      title="Diff not current"
+      inline={<>since {clockTime(since)}: {failure}</>}
+      actions={<Button fold={noticeFold} size="sm" variant="secondary" onClick={() => go('changes', undefined, { diff: 'current' })}><FileDiff aria-hidden />Review</Button>}
+    >
+      <p>{notCurrentLine(snapshot.notCurrent)}</p>
+      <SessionReported text={reported} />
+    </CalloutRow>
   )
 }
 

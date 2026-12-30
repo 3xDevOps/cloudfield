@@ -192,11 +192,9 @@ func (m Manifest) AssetURL(name string) string {
 	return base + "/releases/download/" + m.Version + "/" + name
 }
 
-// DesktopAssetName names the prebuilt Windows desktop app for goarch:
-// electron-builder's win-unpacked directory, zipped with its contents at the
-// root.
-func DesktopAssetName(goarch string) string {
-	return "cloudfield-desktop-windows-" + goarch + ".zip"
+// DesktopAssetName names the release ZIP for a desktop platform.
+func DesktopAssetName(goos, goarch string) string {
+	return "cloudfield-desktop-" + goos + "-" + goarch + ".zip"
 }
 
 // Download streams the asset name into f, checks it against the size and

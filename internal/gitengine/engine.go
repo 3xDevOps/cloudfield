@@ -227,9 +227,9 @@ type Engine struct {
 	// preparing counts the background preparations of checkout disks. Close
 	// waits for them to stop; a build already started outlives them.
 	preparing sync.WaitGroup
-	// prepareNext is the newest base commit of each workspace whose
-	// checkout disks are being prepared. mu guards it.
-	prepareNext map[domain.WorkspaceID]string
+	// prepareNext is the latest request for each workspace preparing
+	// checkout disks. mu guards it.
+	prepareNext map[domain.WorkspaceID]checkoutPreparation
 	// refused is the last publish of each checkout refused at its
 	// workspace's bound. mu guards it.
 	refused map[domain.RunID]packRefusal
@@ -314,7 +314,7 @@ func New(cfg Config) (*Engine, error) {
 		compactBudget:      compactBudget,
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
-		prepareNext:        make(map[domain.WorkspaceID]string),
+		prepareNext:        make(map[domain.WorkspaceID]checkoutPreparation),
 		searches:           make(chan struct{}, maxSearches),
 		refused:            make(map[domain.RunID]packRefusal),
 		publishIdle:        publishIdleTimeout,

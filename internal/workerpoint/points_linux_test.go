@@ -202,13 +202,18 @@ func (f *trial) after(d time.Duration) { f.now = f.now.Add(d) }
 // lose removes one stored object from the controller's disk.
 func (f *trial) lose(t *testing.T, id artifact.Digest) {
 	t.Helper()
+	if err := os.Remove(f.objectPath(t, id)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *trial) objectPath(t *testing.T, id artifact.Digest) string {
+	t.Helper()
 	files, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(id[:])))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("the stored object: %v, %v", files, err)
 	}
-	if err = os.Remove(files[0]); err != nil {
-		t.Fatal(err)
-	}
+	return files[0]
 }
 
 // reopen is the controller after a restart, over the same files.

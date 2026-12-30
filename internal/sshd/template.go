@@ -174,7 +174,8 @@ func (s *Server) templateLaunch(ctx context.Context, member domain.MemberID, par
 		if replayOnly {
 			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: no session was launched under idempotency_key %q", protocol.MethodTemplateLaunch, key)}
 		}
-		launched, err := svc.Launch(ctx, workspace, p.Name, member, p.Params, version, created)
+		opts := domain.LaunchOptions{Created: created, LoginOwner: signInsInPerson(ctx)}
+		launched, err := svc.Launch(ctx, workspace, p.Name, member, p.Params, version, opts)
 		if err != nil {
 			return nil, templateError(err)
 		}

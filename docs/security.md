@@ -530,10 +530,16 @@ still applies. Use **Ask me** when you need to review such requests.
 - **Not an agent.** A session's own tools, MCP tools, hooks and
   `cloudfield-internal` reach the server through the session's coordination
   socket, which serves none of these calls. `child.start` refuses
-  `permission_prompts`, and the assistant is refused. A connector turns it
-  on only with an answer or a launch, each needing its `control` scope, and
-  cannot change the member setting or the saved launch choice
+  `permission_prompts`, and the assistant is refused. A connector with
+  `control` can enable it with an answer or a launch and can start or
+  stop a timer for its member. It cannot change the member setting or the saved launch choice
   ([Always allow](local-gateway.md#always-allow)).
+- **Timed approval.** [Always allow for now](enhanced-sessions.md#allow-tools-for-a-limited-time)
+  can override **Ask me** in open and new sessions. A member must be able
+  to launch to start a timer. Its maximum duration is 24 hours in the
+  dashboard or CLI and 8 hours per activation through a connector. A
+  super admin can end and block timers server-wide. Saved settings
+  remain in effect when the timer ends.
 - **When it answers.** Each request is decided as it arrives, an implicit
   default as much as an explicit choice: only while the member whose choice
   decides may still steer that session and nobody else holds its control.
@@ -617,6 +623,14 @@ reads a login to learn its usage, its kind and whether it is signed out; no RPC
 returns its content but a [sign-ins export](privacy.md#sign-ins) you make,
 encrypted. `agent.login.list` gives an added login's signed-out
 reason as `problem`, the words a launch on it is refused with.
+
+A login's Console API key is in `api-key.json` in that directory, which no
+container mounts. A session on the login gets the key in its environment as
+`ANTHROPIC_API_KEY`, where the agent, its commands and anyone who can message
+the session can read it, and the last 20 characters in its copy of Claude
+Code's configuration, which marks the key approved. Claude Code can back those
+characters up in your home. The full key is not written there, because a backup
+would outlive the login.
 
 On a server that runs sessions as VMs (`session-runtime vm`), the sign-in
 runs in a VM of its own, and a session's login files reach its guest
@@ -1770,7 +1784,8 @@ which acts as the session without sending calls through the hosted edge.
   ([workspace access](teams.md#workspace-access)). The optional `write` and
   `control` permissions start unchecked. `write` can start agents, send
   messages and change team memory. `control` can approve requests, stop
-  sessions, transfer control and **open and merge pull requests** where
+  sessions, transfer control, **push session branches** and **open and
+  merge pull requests** where
   repository permissions allow. Text a client reads may influence its next
   action. A connector serves only its scopes' tools, and the
   server checks every call's method against its scopes, a permission decision

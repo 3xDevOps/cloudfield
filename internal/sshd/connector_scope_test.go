@@ -19,6 +19,14 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
+func TestConnectorListOnlyShowsPublicScopes(t *testing.T) {
+	scopes := []string{ConnectorScopeRead, protocol.ConnectorControlV2, ConnectorScopeWrite, ConnectorScopeControl, protocol.ConnectorControlV3, "private"}
+	c := &store.Connector{Scopes: slices.Clone(scopes)}
+	if got := connectorToWire(c).Scopes; !slices.Equal(got, []string{"read", "write", "control"}) || !slices.Equal(c.Scopes, scopes) {
+		t.Fatalf("listed scopes %v, stored scopes %v", got, c.Scopes)
+	}
+}
+
 func TestConnectorMethodScopesNameRegisteredMethods(t *testing.T) {
 	for method := range connectorMethodScopes {
 		if _, ok := methodHandlers[method]; !ok {
@@ -93,6 +101,10 @@ func TestConnectorScopesGateEachMethod(t *testing.T) {
 		{"write scope writes", connector(write), protocol.MethodRunPause, run, ""},
 		{"write scope cannot stop", connector(write), protocol.MethodRunKill, run, "run.kill needs the control scope, which ChatGPT connector con-test was not granted"},
 		{"write scope cannot merge", connector(write), protocol.MethodRunPRMerge, run, "run.pr.merge needs the control scope"},
+		{"earlier control grant", connector(all), protocol.MethodRunGitPush, run, "run.git.push needs the control scope"},
+		{"read scope cannot push", connector(read), protocol.MethodRunGitPush, run, "run.git.push needs the control scope"},
+		{"write scope cannot push", connector(write), protocol.MethodRunGitPush, run, "run.git.push needs the control scope"},
+		{"control scope cannot list remotes", connector(all), protocol.MethodRunGitStatus, run, "run.git.status: ChatGPT connector con-test cannot call this method"},
 		{"control scope stops", connector(all), protocol.MethodRunKill, run, ""},
 		{"unlisted audit history", connector(all), protocol.MethodAuditList, nil, "audit.list: ChatGPT connector con-test cannot call this method"},
 		{"write scope cannot complete a live session", connector(write), protocol.MethodRunReview, review(e.run.ID, protocol.RunReviewComplete),

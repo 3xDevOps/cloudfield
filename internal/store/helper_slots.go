@@ -56,7 +56,7 @@ type HelperSlotStore interface {
 	// VM already holds room live slots, and ErrConflict when run has a
 	// slot that is not removed, when either session is on the other side
 	// of a live slot (a helper hosts none and a host is none), or when the
-	// two sessions have different owners.
+	// two sessions have different owners or either has started a resize.
 	PlaceHelper(ctx context.Context, run, host domain.RunID, generation uint64, incarnation string, room int, now time.Time) (*HelperSlot, error)
 	GetHelperSlot(ctx context.Context, run domain.RunID) (*HelperSlot, error)
 	// MoveHelperSlot sets the state of the slot of run's life incarnation,
@@ -101,7 +101,11 @@ func (d *DB) PlaceHelper(ctx context.Context, run, host domain.RunID, generation
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	var crossed bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM helper_slots WHERE state <> 'removed' AND (run_id IN (?1, ?2) OR host_run_id = ?1))`, run, host).Scan(&crossed); err != nil {
+	// AdvanceSizeOp checks the same exclusion from the other side.
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM helper_slots
+		WHERE state <> 'removed' AND (run_id IN (?1, ?2) OR host_run_id = ?1))
+		OR EXISTS (SELECT 1 FROM run_size_ops WHERE run_id IN (?1, ?2) AND ended_at IS NULL AND state <> 'pending')`,
+		run, host).Scan(&crossed); err != nil {
 		return nil, fmt.Errorf("store: place helper %s: %w", run, err)
 	}
 	if crossed {

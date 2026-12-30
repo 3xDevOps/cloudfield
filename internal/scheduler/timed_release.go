@@ -31,8 +31,9 @@ type ReturnProof interface {
 }
 
 const (
-	timedFinished = "finished"
-	timedHelper   = "helper"
+	timedRemoteHold = "F5: the sandbox is on another machine, and this server cannot prove that the work there is saved"
+	timedFinished   = "finished"
+	timedHelper     = "helper"
 
 	// timedRecheck is how long a sandbox past its time that something
 	// holds waits to be judged again, and timedRetry how long one whose
@@ -133,7 +134,7 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 	case !f.proof:
 		hold = "F5: this server cannot prove that the work is saved"
 	case f.remote:
-		hold = "F5: the sandbox is on another machine, and this server cannot prove that the work there is saved"
+		hold = timedRemoteHold
 	case f.latch != "":
 		hold = "F6: " + f.latch
 	case !f.returns:
@@ -393,7 +394,7 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 	if err != nil {
 		// What cannot be read holds.
 		s.mu.Unlock()
-		s.timedHeld(e, "the session could not be read: "+err.Error(), timedRecheck)
+		s.timedHeld(e, "the session could not be read: "+err.Error(), timedRecheck, nil)
 		return false
 	}
 	e.timedBase = latest(e.timed.Finished, e.lastUsed, e.timed.Work)
@@ -432,7 +433,7 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 		return false
 	}
 	if hold != "" {
-		s.timedHeld(e, hold, timedRecheck)
+		s.timedHeld(e, hold, timedRecheck, nil)
 		return false
 	}
 	var cid runtime.ID
@@ -602,14 +603,28 @@ func cpuBusy(ring []cpuReading, now time.Time) bool {
 
 // timedHeld records that hold keeps e's sandbox past its time, logs it
 // when it is news, and sets the next check wait from now.
-func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration) {
+func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration, intent *timedIntent) {
 	s.mu.Lock()
 	news := e.timedHold != hold
 	e.timedHold, e.timedCheck = hold, s.cfg.Now().Add(wait)
 	rule, due := e.timed.Rule, e.timed.Due
 	s.mu.Unlock()
-	if news {
-		s.logTimed("held", e.runID, rule, due, "reason", hold)
+	if !news {
+		return
+	}
+	// A restart with the timers off keeps only the release's intent.
+	// Account for the missed deadline before retiring it.
+	off := intent != nil && due.IsZero()
+	if off {
+		rule, due = intent.Rule, intent.Due
+	}
+	if due.IsZero() {
+		slog.Warn("scheduler: timed release", "run", e.runID, "reason", hold)
+		return
+	}
+	s.logTimed("held", e.runID, rule, due, "reason", hold)
+	if off {
+		s.logTimed("off", e.runID, rule, due)
 	}
 }
 
@@ -634,6 +649,8 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 			return "F3: the sandbox ran since the check"
 		case latest(entry.lastUsed, entry.timed.Work).After(t.Base):
 			return "F2: the session was used or its sandbox worked since the check"
+		case holdsCardLocked(entry) || len(entry.pendingInputs) > 0 || len(entry.sudo) > 0:
+			return "F3: a request waits for a person"
 		case !saved:
 			return "F5: the session's work could not be committed and published"
 		case s.cfg.WorkProof == nil:
@@ -663,31 +680,41 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		// The check that recorded this release asked before it, and a
 		// restart or a change of the settings may lie between.
 		returns := s.returnStill(ctx, entry.runID)
-		// A report can be read or a new instruction delivered while the
-		// sandbox is being saved, without waking the helper.
-		var helperHold string
-		if t.Rule == timedHelper {
-			r, readErr := s.readTimed(ctx, entry)
-			if readErr != nil {
-				helperHold = "F2: the helper report could not be checked: " + readErr.Error()
-			} else if r.rule != timedHelper || r.after == 0 || !latest(cmp.Or(r.handed, r.reportedAt), t.Base).Add(r.after).Equal(t.Due) {
-				helperHold = "F2: the helper's release time changed during the check"
-			}
-		}
+		// A restart can change either timer. A helper's report can
+		// also be delivered or followed by a new instruction.
+		read, readErr := s.readTimed(ctx, entry)
+		working := s.agentAtWork(entry)
 		s.mu.Lock()
 		if s.runs[entry.runID] != entry || !entry.releasingLocked() {
 			s.mu.Unlock()
 			return false, false
 		}
+		facts := s.timedFactsLocked(entry, read)
+		// This release holds the lifecycle lock and is itself the end
+		// in progress. A clock correction may put the deadline ahead again.
+		facts.change = ""
+		now := s.cfg.Now()
+		due, changed := judgeTimed(facts, now)
 		var need *needsPark
 		park := errors.As(err, &need) && s.images != nil && s.parks != nil && ctx.Err() == nil
 		switch hold = check(); {
 		case hold != "":
 		case err != nil && !park:
 			hold = "F5: " + err.Error()
-		case helperHold != "":
-			// A delivery moves the deadline without failing the work proof.
-			hold, wait = helperHold, timedRecheck
+		case readErr != nil:
+			hold, wait = "the session could not be read: "+readErr.Error(), timedRecheck
+			if t.Rule == timedHelper {
+				hold = "F2: the helper report could not be checked: " + readErr.Error()
+			}
+		case read.rule != t.Rule || due.IsZero() || !due.Equal(t.Due) || now.Before(due):
+			hold, wait = "F2: the session changed since its timed release was due", timedRecheck
+			if t.Rule == timedHelper {
+				hold = "F2: the helper's release time changed during the check"
+			}
+		case changed != "":
+			hold, wait = changed, timedRecheck
+		case working:
+			hold, wait = "F3: the agent's work", timedRecheck
 		case returns != nil:
 			hold = "F6: " + returns.Error()
 		default:
@@ -720,7 +747,7 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		slog.Warn("scheduler: record that a timed release was taken back", "run", entry.runID, "error", err)
 	}
 	s.mu.Unlock()
-	s.timedHeld(entry, hold, wait)
+	s.timedHeld(entry, hold, wait, &t)
 	s.publishSleep(entry)
 	return false, startAfter
 }

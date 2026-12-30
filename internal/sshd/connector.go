@@ -421,7 +421,7 @@ func (s *Server) checkReviewer(account edgeproto.Account, m *domain.Member) erro
 
 func connectorToWire(c *store.Connector) protocol.Connector {
 	out := protocol.Connector{ID: c.ID, MemberID: string(c.Member), ClientID: c.ClientID, ClientName: c.ClientName, RedirectHost: c.RedirectHost,
-		DeviceID: string(c.Device), Resource: c.Resource, Scopes: c.Scopes, CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339)}
+		DeviceID: string(c.Device), Resource: c.Resource, Scopes: publicConnectorScopes(c.Scopes), CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339)}
 	if c.LastUsedAt != nil {
 		out.LastUsedAt = c.LastUsedAt.UTC().Format(time.RFC3339)
 	}
@@ -433,7 +433,8 @@ func (s *Server) connectorList(ctx context.Context, member domain.MemberID, _ js
 	if perr != nil {
 		return nil, perr
 	}
-	list, err := cs.ListConnectors(ctx, member, time.Now())
+	now := time.Now()
+	list, err := cs.ListConnectors(ctx, member, now)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -449,13 +450,27 @@ func (s *Server) connectorList(ctx context.Context, member domain.MemberID, _ js
 	}
 	out := protocol.ConnectorListResult{Connectors: make([]protocol.Connector, 0, len(list)), URL: connectorURL, UniversalURL: universal,
 		SignIn: universal != "" && connectorURL == universal}
+	if notice := s.noticeFor(notices, connectorURL); notice != nil {
+		out.URLRetired = notice.State == edgeproto.NoticeRetired
+	}
 	if edge := s.currentEdgeOwner(); universal != "" && edge != nil {
 		for _, o := range edge.RelayOrigins() {
 			out.UniversalURLs = append(out.UniversalURLs, o+edgeproto.PathUniversalMCP)
 		}
 	}
+	if signInsInPerson(ctx) {
+		lost, err := cs.ListConnectorSignOuts(ctx, member, now)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		for _, c := range lost {
+			out.SignedOut = append(out.SignedOut, protocol.ConnectorSignOut{ID: signOutPrefix + c.ID,
+				ClientName: c.ClientName, RedirectHost: c.RedirectHost, Reason: c.Reason, SignedOutAt: c.At.UTC().Format(time.RFC3339)})
+		}
+	}
 	for _, c := range list {
 		wire := connectorToWire(c)
+		wire.ExpiresAt = c.RefreshExpiresAt.UTC().Format(time.RFC3339)
 		wire.Notice = s.noticeFor(notices, c.Resource)
 		// The edge offers the universal URL only to an account it lists
 		// for this server.
@@ -467,9 +482,13 @@ func (s *Server) connectorList(ctx context.Context, member domain.MemberID, _ js
 	return out, nil
 }
 
+// The ID of a sign-out must never revoke a grant, even on an older server
+// that ignores the dismiss flag.
+const signOutPrefix = "signed-out-"
+
 func (s *Server) connectorRevoke(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodConnectorRevoke
-	p, perr := decodeParams[protocol.ConnectorRevokeParams](params)
+	p, perr := decodeParams[protocol.ConnectorDismissParams](params)
 	if perr != nil {
 		return nil, perr
 	}
@@ -482,6 +501,20 @@ func (s *Server) connectorRevoke(ctx context.Context, member domain.MemberID, pa
 	}
 	unknown := &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
 		"%s: no connector %s; cloudfield mcp lists yours", method, p.ConnectorID)}
+	if p.Dismiss {
+		id, ok := strings.CutPrefix(p.ConnectorID, signOutPrefix)
+		if !ok || !signInsInPerson(ctx) {
+			return nil, unknown
+		}
+		if err := cs.DismissConnectorSignOut(ctx, member, id, time.Now()); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, unknown
+			}
+			return nil, rpcError(err)
+		}
+		noteChange(ctx)
+		return struct{}{}, nil
+	}
 	c, err := cs.GetConnector(ctx, p.ConnectorID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, unknown
@@ -495,7 +528,12 @@ func (s *Server) connectorRevoke(ctx context.Context, member domain.MemberID, pa
 	if perr := ownFromAssistant(ctx, member, c.Member, connectorOthers); perr != nil {
 		return nil, perr
 	}
-	if err := cs.DeleteConnector(ctx, c.ID); err != nil {
+	if c.Member == member {
+		err = cs.DeleteConnector(ctx, c.ID)
+	} else {
+		err = cs.RevokeConnectorByAdmin(ctx, c.Member, c.ID)
+	}
+	if err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)

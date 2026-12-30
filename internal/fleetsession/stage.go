@@ -36,8 +36,8 @@ var (
 )
 
 // Staged runs keep, which carries out one step of a stage for the create b
-// names, for the controller of l, and returns keep's error. It is not a
-// Host call, and nothing carries one to it yet.
+// names, for the controller of l, and returns keep's error. The worker
+// calls Staged at commit and, for steps with images, before reading them.
 //
 // The team is l's, and b must name it. Staged waits the turn the session's
 // creates, exports and releases take and keeps it until keep has returned,

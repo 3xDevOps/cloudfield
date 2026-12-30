@@ -201,6 +201,34 @@ func TestForwardSiteRestoresManuallySelectedAPI(t *testing.T) {
 	}
 }
 
+// Opening an address must not turn on what the member turned off in Ports; the switch there still does.
+func TestForwardSiteKeepsAStoppedSiteOffUnlessAskedToStart(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+	}))
+	defer server.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+	g := newVerbGateway(t, &siteBackend{server: server.Listener.Addr()}, cli.Config{})
+	defer func() { _ = g.Close() }()
+	site := fmt.Sprintf(`{"target":"run:one","port":%d}`, port)
+	open := fmt.Sprintf(`{"target":"run:one","port":%d,"keep_stopped":true}`, port)
+	if w := do(g, http.MethodPost, "/local/v1/forward.site", open, true); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if w := do(g, http.MethodPost, "/local/v1/forward.stop", site, true); w.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", w.Code, w.Body)
+	}
+	if w := do(g, http.MethodPost, "/local/v1/forward.site", open, true); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "is turned off") {
+		t.Fatalf("open after stop: %d %s", w.Code, w.Body)
+	}
+	if _, ok := g.local.forward.Lookup("run:one", port); ok {
+		t.Fatal("opening an address turned a stopped forward on")
+	}
+	if w := do(g, http.MethodPost, "/local/v1/forward.site", site, true); w.Code != http.StatusOK {
+		t.Fatalf("switch on: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestForwardSiteMonitorsOnlyTheRequestedPort(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
