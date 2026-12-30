@@ -713,6 +713,7 @@ func main() {
     # A disappearing installed file leaves Get-FileHash with no output.
     $wrapper = Join-Path $root 'unreadable.ps1'
     [IO.File]::WriteAllText($wrapper, @'
+Set-StrictMode -Version 2.0
 function Get-FileHash {
     [CmdletBinding()]
     param($LiteralPath, $Algorithm)
