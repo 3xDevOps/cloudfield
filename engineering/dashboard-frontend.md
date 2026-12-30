@@ -6940,8 +6940,9 @@ gateway lists the `run.repos` method.
 gateway and the server-hosted tailnet gateway serve it in the same bundle. It shows the
 session's own Chromium, which the server starts beside the session's container in the
 same network namespace, so `http://localhost:3000` is the app in the session, not
-the phone or laptop looking at it. The desktop can instead host the session's
-shared browser locally for a forwarded site. It keeps guests in a separate
+the phone or laptop looking at it. The desktop app instead hosts the session's
+shared browser locally for a forwarded site; see [Desktop
+preview](#desktop-preview) below. It keeps guests in a separate
 partition and connects the session's browser operations over `/ws/dev/preview`.
 A separate tab opened at the local address never joins that connection.
 No debugging/CDP endpoint is exposed to the dashboard.
@@ -6980,10 +6981,11 @@ and **Open in my browser** and your avatar taking their own room first:
   actions**, and that button carries a short red stroke instead of the count.
 - **Viewport**, a chip at the address field's end that opens a menu: **Fit the
   pane**, **Desktop** 1280 × 800, **Tablet** 820 × 1180, **Phone** 390 × 844.
-  In a toolbar narrower than 580px (760px with Desktop | Server browser) the
+  In a toolbar narrower than 580px the
   same choices head the **Browser actions** menu instead.
 - **Browser actions**: **New page**, **Screenshot**, **Release control**
-  while this tab drives, **Close page…** and **Reset browser…**.
+  while this tab drives, **Close page…** and **Reset browser…**. In the desktop
+  app it also holds **This computer** and **Server browser**, where the page runs.
 - Who is driving, when it is not nobody; see Control below.
 
 A second page or a popup adds a `tablist` named "Pages" under the toolbar;
@@ -7005,7 +7007,8 @@ typed without one, because the server accepts absolute `http(s)` URLs and
 `about:blank` only: `localhost`, `*.localhost`, an IPv4 literal or a bracketed
 IPv6 literal becomes `http://`, any other host `https://`, and an address
 that already has a scheme is sent as typed. There is no search fallback and
-no history. Focus selects the whole address. What is being typed is kept
+no history. Focus selects the whole address. In a toolbar narrower than 380px
+the field leaves `http://` out until it has focus, so the port stays in view. What is being typed is kept
 until it is submitted, dropped with Escape, or the page moves on while the
 field is not focused. Enter navigates the selected page, or opens the first
 one. Enter pressed while another action is still in flight runs when that
@@ -7018,8 +7021,10 @@ message and leaves the typed address in the field:
 dev.browser.navigate: browser: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3000/
 ```
 
-With a page open, the focused field is a `combobox` that offers the listening
-ports whose address contains what is typed, in a `listbox` under it. Up and
+With a page open, the field is a `combobox` that offers the listening
+ports whose address contains what is typed, in a `listbox` under it. A press on
+the field, typing or an arrow key brings the offers up; focus alone, which the
+pane gives the field as it opens, does not. Up and
 Down choose one, Enter or a press opens it, and Escape drops the offers with
 the draft. With no page open the pane already lists them.
 
@@ -7050,6 +7055,29 @@ still require the exact port. See [Forwarding a port](../docs/local-gateway.md#f
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
 `cloudfield forward <session-id> <port>` beside **Copy the command**.
+
+<a id="desktop-preview"></a>**Desktop preview** (`preview-host.ts`, `preview-surface.tsx`, `desktop/preview.js`).
+On the desktop the pane opens without being asked, once per mount: the page the
+server browser shows when it is a forwarded site nobody else drives, else the
+address this window last had open for the session (`lastAddress`, in
+`sessionStorage`), else the only forwarded site. `browserOnServer` in the store
+holds the sessions a member moved to the server browser. A preview that ran for
+30 seconds and lost its connection is opened again; one that fails sooner falls
+back to the server browser.
+
+- The guest takes native input whenever nobody else drives, lease or not, so a
+  wheel or a click never waits for a round trip. Its focus takes the lease in
+  the background. The server's `release-input`, or any command that is not a
+  read and not this pane's own, makes the guest inert before the command runs,
+  until the lease names nobody else.
+- While annotating, the guest is inert and the layer over it hands wheels on
+  through `sendInputEvent`, so they glide as they do on the page. Inspection,
+  resizing and scroll positions go straight to the shell; only the agent's and
+  the toolbar's commands pass through the server.
+- The guest renders at the screen's density. Captures are resized to one image
+  pixel per CSS pixel, which the server checks.
+- `blocked_host` is the first host outside the forwards the document asked for.
+  The pane names it and offers the server browser.
 
 **Control.** Input to the page is serialized by one lease per session browser
 (`dev.control.*`, surface `browser`). The server fences every mutation by the

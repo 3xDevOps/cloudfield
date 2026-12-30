@@ -134,18 +134,26 @@ the gateway. Use **More > Forward a port…** for other services.
 A session forward reaches servers listening on the
 session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 
-On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
-local preview shared with the agent. If a server browser is already open,
-**Desktop** opens the site afresh; it doesn't copy logins or form
-entries. **Annotate** picks elements on the shared page. **Take control** gives
-you control. Click outside the pane to give it back. **Server browser**, closing
-the pane or disconnecting ends the local preview. The server browser has its
-own tabs and cookies. Use it for sites outside the session.
+In the desktop app, **Browser** runs the page on your computer and shares it
+with the agent. It opens the site you last had open in that session, or the
+only site there is; with several, pick one the first time. If the server
+browser already shows a site of the session and nobody is driving it, the site
+opens afresh on your computer, without its logins or form entries. Scroll,
+click and type as in any browser. **Annotate** picks elements on the shared
+page, which still scrolls while you pick. While the agent drives, **Take
+control** gives you control. Click outside the pane to give it back.
+
+To use the server browser instead, open **Browser actions** (the three dots)
+and choose **Server browser**. The session stays on it until you choose
+**This computer** or restart the app. Closing the pane or disconnecting ends the
+local preview. The server browser has its own tabs and cookies. Use it for
+sites outside the session.
 
 The shared desktop preview only loads resources from this session's forwarded
 sites. If a site uses a separate API, forward its port too. For third-party
 services, CDN assets, popups or workers, use the server browser or open the
-local link in your own browser. When you restart a development server, wait
+local link in your own browser. When a page asks for something from another
+site, a notice names that site and offers **Open in the server browser**. When you restart a development server, wait
 for its address to return in **Ports**, then reload the page if needed.
 
 The agent can see and operate the shared preview, not a separate tab you open
@@ -3392,7 +3400,7 @@ authority.
 | `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one) | `{"unit_path":"...","note":"..."}` |
 | `daemon.status` | `{}` | `{"installed":bool,"unit_path":"..."}` |
 | `forward.watch` | `{"run_id":"<run-id>"}` | Start discovering websites for a running session. |
-| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. |
+| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. With `"keep_stopped":true`, refuse a port whose forwarding was turned off instead of turning it on again. |
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
