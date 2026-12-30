@@ -28,6 +28,7 @@ func TestWorkerEnvironmentOnSelectedLink(t *testing.T) {
 	e, _ := configuredEvidenceSite(t, func(cfg *WorkerSessions) {
 		cfg.HoldPath, cfg.FinalizePath = "/test/hold", "/test/finalize"
 		cfg.Environment = func(context.Context, string, string) (string, error) { return digest, nil }
+		cfg.EnvironmentDefaults = func(context.Context, string, string, string) ([]string, string, error) { return nil, "", nil }
 		cfg.LaunchEnvironment = func(_ context.Context, r workerplacement.Reservation, image, got string) (WorkerEnvironment, error) {
 			if image != "cloudfield/standard:1" || got != digest || r.ImageDigest != digest || r.Worker != "w1" || !r.Held ||
 				!r.Request.IssuedAt.IsZero() || r.Create.State != "" {

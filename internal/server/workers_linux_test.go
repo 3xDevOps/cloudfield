@@ -767,6 +767,10 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 		t.Fatal("environment selection started with no dispatch check")
 	}
 	publishing.CheckEnvironment = func(context.Context, workerplacement.Reservation) error { return nil }
+	if _, err = startWorkerSessions(publishing, dir, site.policy, db, objects, git, homes); err == nil {
+		t.Fatal("environment selection started without verified image defaults")
+	}
+	publishing.EnvironmentDefaults = func(context.Context, string, string, string) ([]string, string, error) { return nil, "", nil }
 	publishing.Selector = &signInBed{t: t}
 	if _, err = startWorkerSessions(publishing, dir, site.policy, db, objects, git, homes); err == nil {
 		t.Fatal("explicit selector started without its holder")

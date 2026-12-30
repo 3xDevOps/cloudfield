@@ -71,6 +71,10 @@ type WorkerSessions struct {
 	// workerplacement.Parts.
 	Selector workerplacement.Selector
 	Holder   workerplacement.Holder
+	// EnvironmentDefaults returns the verified image defaults for the
+	// exact publication before selection. Missing evidence is an error
+	// even when the image has no defaults.
+	EnvironmentDefaults func(ctx context.Context, run, image, digest string) (env []string, workingDir string, err error)
 	// Limits refuses a VM the team may not have. Nil reads the team's
 	// signed limits, without which nothing is created.
 	Limits func(context.Context, workerplacement.Scope, workerplacement.Request) error

@@ -10,10 +10,12 @@ import (
 	"maps"
 	"net"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -86,6 +88,9 @@ type EnvironmentStager interface {
 	// Environment names image by the digest run's machine holds, or refuses
 	// a saved image that has not reached that machine.
 	Environment(ctx context.Context, run, image string) (string, error)
+	// EnvironmentDefaults supplies configuration that the raw disk
+	// cannot carry. Joined machines read it from their local image.
+	EnvironmentDefaults(ctx context.Context, run, image, digest string) ([]string, string, error)
 }
 
 // SessionSleeper pauses a worker session and keeps its state disk before
@@ -766,6 +771,24 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	if e, ok := stager.(EnvironmentStager); ok {
 		if hs.ImageDigest, err = e.Environment(ctx, run, spec.Image); err != nil {
 			return nil, nil, nil, fmt.Errorf("vm runtime: %w", err)
+		}
+		env, dir, defaultsErr := e.EnvironmentDefaults(ctx, run, spec.Image, hs.ImageDigest)
+		if defaultsErr != nil {
+			return nil, nil, nil, fmt.Errorf("vm runtime: saved image defaults: %w", defaultsErr)
+		}
+		if dir != "" && (!path.IsAbs(dir) || strings.ContainsRune(dir, 0) || !utf8.ValidString(dir)) {
+			return refuse("an invalid image working directory")
+		}
+		for _, entry := range env {
+			if strings.IndexByte(entry, '=') < 1 || strings.ContainsRune(entry, 0) || !utf8.ValidString(entry) {
+				return refuse("an invalid image environment entry")
+			}
+		}
+		if len(env) != 0 {
+			hs.Env = overrideEnv(env, hs.Env)
+		}
+		if hs.WorkingDir == "" {
+			hs.WorkingDir = dir
 		}
 	}
 	lister, listed := stager.(StateDirStager)

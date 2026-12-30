@@ -502,8 +502,9 @@ type workerSessions struct {
 	joined       bool
 	timedRelease bool
 	// environment is Config.Workers.Environment.
-	environment       func(ctx context.Context, run, image string) (string, error)
-	launchEnvironment func(context.Context, workerplacement.Reservation, string, string) (WorkerEnvironment, error)
+	environment         func(ctx context.Context, run, image string) (string, error)
+	launchEnvironment   func(context.Context, workerplacement.Reservation, string, string) (WorkerEnvironment, error)
+	environmentDefaults func(context.Context, string, string, string) ([]string, string, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
 	// of the binary this process was started from; nil where none was
 	// given.
@@ -543,13 +544,13 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	if cfg.SignIns && (cfg.HoldPath == "" || cfg.FinalizePath == "") {
 		return nil, errors.New("sign-ins on workers need the selection service's hold and finalize paths")
 	}
-	if cfg.LaunchEnvironment != nil || cfg.CheckEnvironment != nil {
+	if cfg.LaunchEnvironment != nil || cfg.CheckEnvironment != nil || cfg.EnvironmentDefaults != nil {
 		held := cfg.HoldPath != "" && cfg.FinalizePath != ""
 		if cfg.Selector != nil {
 			held = cfg.Holder != nil
 		}
-		if cfg.Joined || !held || cfg.Environment == nil || cfg.LaunchEnvironment == nil || cfg.CheckEnvironment == nil {
-			return nil, errors.New("shared worker environments need a held selection, an image resolver and launch checks")
+		if cfg.Joined || !held || cfg.Environment == nil || cfg.LaunchEnvironment == nil || cfg.CheckEnvironment == nil || cfg.EnvironmentDefaults == nil {
+			return nil, errors.New("shared worker environments need a held selection, a verified image with defaults and launch checks")
 		}
 	}
 	dataDir, err := filepath.Abs(dataDir)
@@ -594,7 +595,8 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	}
 	s := &workerSessions{
 		workers: w, db: db, recovery: recovery, kept: kept, packs: &checkoutPacks{dir: packs}, git: git,
-		launchEnvironment: cfg.LaunchEnvironment,
+		launchEnvironment:   cfg.LaunchEnvironment,
+		environmentDefaults: cfg.EnvironmentDefaults,
 		// The git engine starts after this does.
 		basePack: func(ctx context.Context, ws domain.WorkspaceID, base string, out io.Writer) error {
 			engine := git()

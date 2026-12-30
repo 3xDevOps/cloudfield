@@ -746,7 +746,15 @@ func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
 
 type environmentHosts struct {
 	*builtHosts
-	digests map[string]string
+	digests  map[string]string
+	defaults func(string, string, string) ([]string, string, error)
+}
+
+func (h environmentHosts) EnvironmentDefaults(_ context.Context, run, image, digest string) ([]string, string, error) {
+	if h.defaults == nil {
+		return nil, "", nil
+	}
+	return h.defaults(run, image, digest)
 }
 
 func (h environmentHosts) Environment(_ context.Context, run, image string) (string, error) {
@@ -774,7 +782,7 @@ func TestAStagedSessionNamesItsSavedEnvironment(t *testing.T) {
 		"a saved one, uncopied": {map[string]string{"cloudfield/member-a:1": ""}, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hosts := environmentHosts{newStagerHosts(), c.digests}
+			hosts := environmentHosts{builtHosts: newStagerHosts(), digests: c.digests}
 			spec := stagedSessionSpec(t)
 			if c.digests != nil {
 				spec.Image = "cloudfield/member-a:1"
@@ -794,6 +802,49 @@ func TestAStagedSessionNamesItsSavedEnvironment(t *testing.T) {
 			}
 			if got := hosts.specs[0].GetImageDigest(); got != c.want {
 				t.Errorf("image digest = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestStagedEnvironmentDefaults(t *testing.T) {
+	const image = "cloudfield/member-a:1"
+	digest := strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		name, dir, sessionDir, wantDir string
+		env                            []string
+		err                            error
+		refuse                         bool
+	}{
+		{"defaults", "/app", "", "/app", []string{"A=one", "A=two", "B=base"}, nil, false},
+		{"override", "/app", "/work", "/work", []string{"A=two", "B=base"}, nil, false},
+		{"missing", "", "", "", nil, errors.New("unavailable"), true},
+		{"relative", "app", "/work", "", nil, nil, true},
+		{"invalid", "", "", "", []string{"oops"}, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hosts := environmentHosts{builtHosts: newStagerHosts(), digests: map[string]string{image: digest}}
+			hosts.defaults = func(run, ref, sum string) ([]string, string, error) {
+				if run != "run-a" || ref != image || sum != digest {
+					t.Fatal("different selection")
+				}
+				return tc.env, tc.dir, tc.err
+			}
+			spec := stagedSessionSpec(t)
+			spec.Image, spec.WorkingDir, spec.Env["B"] = image, tc.sessionDir, "session"
+			_, err := stagedRuntime(t, hosts).Create(t.Context(), spec)
+			if tc.refuse {
+				if err == nil || len(hosts.sent()) != 0 {
+					t.Fatalf("create sent with incomplete defaults: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := hosts.specs[0]
+			if got.GetWorkingDir() != tc.wantDir || runtime.EnvValue(got.GetEnv(), "A") != "two" || runtime.EnvValue(got.GetEnv(), "B") != "session" {
+				t.Fatal("selected spec did not preserve the image defaults and the session overrides")
 			}
 		})
 	}

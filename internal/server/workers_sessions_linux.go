@@ -299,6 +299,16 @@ func (h workerHosts) Environment(ctx context.Context, run, image string) (string
 	return h.s.environment(ctx, run, image)
 }
 
+func (h workerHosts) EnvironmentDefaults(ctx context.Context, run, image, digest string) ([]string, string, error) {
+	if h.s.launchEnvironment == nil {
+		return nil, "", nil
+	}
+	if h.s.environmentDefaults == nil || digest == "" {
+		return nil, "", errWorkerEnvironment
+	}
+	return h.s.environmentDefaults(ctx, run, image, digest)
+}
+
 // Serve serves the home and the sockets files and ports name to the
 // sandbox of generation of run. The streams are given the sum of spec,
 // the spec that create sent and files and ports were read with, and never
