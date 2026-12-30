@@ -44,6 +44,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
 
 const (
@@ -500,6 +501,8 @@ type workerSessions struct {
 	lifetime     time.Duration
 	joined       bool
 	timedRelease bool
+	// confirmRelease runs for both ordinary and timed releases.
+	confirmRelease releasev1.Confirm
 	// environment is Config.Workers.Environment.
 	environment func(ctx context.Context, run, image string) (string, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
@@ -533,6 +536,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	git func() *gitengine.Engine, homes sessionHomes) (workerLinks, error) {
 	if cfg.Joined != (cfg.Fleet != nil) {
 		return nil, errors.New("sessions on joined machines need what assigns those machines, and no other sessions take it")
+	}
+	if cfg.TimedRelease && cfg.ConfirmRelease == nil {
+		return nil, errors.New("timed release on workers requires confirmation of recovery copies")
 	}
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
@@ -601,7 +607,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}})
 		},
 		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, timedRelease: cfg.TimedRelease,
-		environment: cfg.Environment, fleet: cfg.Fleet,
+		environment: cfg.Environment, fleet: cfg.Fleet, confirmRelease: cfg.ConfirmRelease,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
@@ -645,7 +651,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return a, admitErr
 		},
-		DB: db, Objects: objects, Kept: kept,
+		DB: db, Objects: objects, Kept: kept, BeforeRelease: s.beforeRelease,
 		Lost: s.lost, Replacement: s.replacement,
 		Now: time.Now,
 	}); err != nil {

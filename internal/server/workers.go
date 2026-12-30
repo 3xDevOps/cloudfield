@@ -17,6 +17,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
 
 // WorkerSessions is what a controller creates its team's sessions on
@@ -70,6 +71,10 @@ type WorkerSessions struct {
 	// TimedRelease allows the scheduler to release a sleeping session
 	// through its worker. Joined machines never take this path.
 	TimedRelease bool
+	// ConfirmRelease checks the required copies after local approval and
+	// before every release send, including an ordinary end. TimedRelease
+	// requires this trusted callback in addition to Mark.
+	ConfirmRelease releasev1.Confirm
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one

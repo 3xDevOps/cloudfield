@@ -15,6 +15,7 @@ when it gains a dependency outside the list in that file.
 | `placement/v1` | The placement grant, which lets a worker create one thing, and the placement lease and create statement that stand in for it | [docs/signed-documents.md](docs/signed-documents.md#the-placement-grant) |
 | `usage/v1` | A worker's signed state interval for one session attempt | [docs/signed-documents.md](docs/signed-documents.md#the-usage-record) |
 | `delivery/v1` | The part of a reservation a worker delivered to one session | [docs/signed-documents.md](docs/signed-documents.md#the-delivery-record) |
+| `release/v1` | The recovery records a controller confirms before each release attempt | [Capture and Confirm](release/v1/capture.go) |
 | `inventory/v1` | What a worker tells its fleet service it holds | [docs/worker-inventory.md](docs/worker-inventory.md) |
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
