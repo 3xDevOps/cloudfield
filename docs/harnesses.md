@@ -99,8 +99,10 @@ cloudfield workspace env set --workspace app --secret ANTHROPIC_API_KEY
 cloudfield workspace env list --workspace app
 ```
 
-To keep a Claude Code key to yourself, [add it as a login](agents.md#add-a-login):
-choose **Anthropic Console**, then **Create an API key**.
+To use a Claude Code key only in your own sessions,
+[add it as a login](agents.md#add-a-login): choose **Anthropic Console**, then
+**Create an API key**. Anyone who can message one of those sessions can still
+read the key ([security.md](security.md#several-logins)).
 
 Use [Codex key sign-in](#codex) for a saved Codex login.
 The agent sections below list server variables from
