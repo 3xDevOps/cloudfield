@@ -1425,15 +1425,17 @@ that copy is lost.
 3. Update again.
 
 An error ending in `rollback incomplete: <error>` means a file could not be
-put back. A restart refuses the failed release. Restore the binaries listed
-in `<data-dir>/server-update/swap.json` from the exact `from_version` release.
-The previous release retries the database restore on startup.
+put back. Stop the service with `sudo systemctl stop cloudfield-server`.
+If the database restore failed, [restore the snapshot](#restore-the-update-snapshot)
+**before** replacing any binaries. Older releases can skip the restore on
+startup. If only a binary restore failed, leave the database in place.
+Restore every binary listed in `<data-dir>/server-update/swap.json` from
+the exact `from_version` release while the service is stopped.
 
 ### Restore the update snapshot
 
-If the snapshot and database are on different filesystems or the final
-rename failed, stop the service with `sudo systemctl stop cloudfield-server`.
-Keep it stopped. Back up the data directory and any external database,
+For a failed rename or a snapshot on another filesystem, keep the service
+stopped throughout the restore. Back up the data directory and any external database,
 including remaining WAL files. After a failed rename the WAL may already
 be gone. Do not open the failed database.
 
@@ -1460,7 +1462,7 @@ test "$(sqlite3 -readonly "$target" 'PRAGMA integrity_check')" = ok
 )
 ```
 
-After both checks pass and the previous binaries are back, run
+After both checks pass, restore the previous binaries as listed above. Run
 `sudo systemctl start cloudfield-server` and check `cfd server update --status`.
 
 ## A server stop that takes long
