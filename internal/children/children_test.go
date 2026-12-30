@@ -1142,6 +1142,15 @@ func TestNoticesSurviveAFailedDelivery(t *testing.T) {
 	first := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "first"})
 	h.settle()
 	h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "second"})
+	run := domain.RunID(first.RunID)
+	for _, outcome := range []store.CoordOutcome{store.CoordOutcomeBlocked, store.CoordOutcomeSuccess} {
+		if err := h.db.AppendCoordReport(h.ctx, &store.CoordReport{WorkspaceID: h.ws.ID, RunID: run, Outcome: outcome, Summary: string(outcome), IdempotencyKey: string(outcome)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.db.SupersedeCoordTerminalReport(h.ctx, run); err != nil {
+		t.Fatal(err)
+	}
 	h.mail.fail = true
 	now := time.Now()
 	if _, err := h.db.UpdateRunStatus(h.ctx, domain.RunID(first.RunID), domain.RunFailed, "agent exited 1", "", nil, &now); err != nil {
