@@ -4,7 +4,7 @@
 #     sh scripts/chatgpt-plugin.sh dist/cloudfield-chatgpt-plugin.zip [package dir]
 #
 # Checks plugin.json and mcp.json against OpenAI's submission limits
-# (docs/chatgpt-plugin.md), copies the listing icons from web/public/icons/,
+# (engineering/chatgpt-plugin.md), copies the listing icons from web/public/icons/,
 # and refuses a package OpenAI would reject. A field still set to a
 # "PLACEHOLDER:" value is printed as a warning: the ZIP uploads as a draft but
 # cannot be submitted for review until it is replaced. Needs jq and python3.
@@ -74,7 +74,7 @@ $problems"
 
 jq -r 'paths(type == "string") as $p | select(getpath($p) | startswith("PLACEHOLDER:")) | $p | map(tostring) | join(".")' "$src/plugin.json" |
 	while IFS= read -r field; do
-		echo "chatgpt-plugin: warning: $field is a placeholder; replace it before submitting (docs/chatgpt-plugin.md)" >&2
+		echo "chatgpt-plugin: warning: $field is a placeholder; replace it before submitting (engineering/chatgpt-plugin.md)" >&2
 	done
 
 # A test case may name a tool another change is still adding; review fails

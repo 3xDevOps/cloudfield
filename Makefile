@@ -540,11 +540,11 @@ android-cli:
 		sh scripts/go-notices.sh "$$dir/cloudfield-notices.txt" android $(foreach pair,$(ANDROID_CLI_ABIS),$(word 2,$(subst :, ,$(pair)))) && \
 		cat web/dist/third-party-notices.txt >> "$$dir/cloudfield-notices.txt"'
 
-# The ChatGPT plugin directory package (docs/chatgpt-plugin.md).
+# The ChatGPT plugin directory package (engineering/chatgpt-plugin.md).
 chatgpt-plugin:
 	sh scripts/chatgpt-plugin.sh $(DIST)/cloudfield-chatgpt-plugin.zip
 
-# The Claude connector directory listing (docs/claude-connector.md).
+# The Claude connector directory listing (engineering/claude-connector.md).
 claude-connector:
 	sh scripts/claude-connector.sh $(DIST)/cloudfield-claude-connector
 

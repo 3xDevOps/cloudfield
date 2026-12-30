@@ -5,7 +5,7 @@
 #     sh scripts/claude-connector.sh dist/cloudfield-claude-connector [package dir]
 #
 # Checks listing.json against Anthropic's submission limits
-# (docs/claude-connector.md), and writes listing.json and icon.png to the
+# (engineering/claude-connector.md), and writes listing.json and icon.png to the
 # output directory. A field still set to a "PLACEHOLDER:" value is printed as
 # a warning: the listing cannot be submitted until it is replaced. Needs jq.
 set -eu
@@ -73,7 +73,7 @@ $problems"
 
 jq -r 'paths(type == "string") as $p | select(getpath($p) | startswith("PLACEHOLDER:")) | $p | map(tostring) | join(".")' "$src/listing.json" |
 	while IFS= read -r field; do
-		echo "claude-connector: warning: $field is a placeholder; replace it before submitting (docs/claude-connector.md)" >&2
+		echo "claude-connector: warning: $field is a placeholder; replace it before submitting (engineering/claude-connector.md)" >&2
 	done
 
 icon=$root/$(jq -r .icon "$src/listing.json")
