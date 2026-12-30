@@ -887,7 +887,9 @@ Where the instructions go:
   short brief when the launch carries the card; see
   [mcp-bridge.md](mcp-bridge.md#registration).
 
-Provisioning a coordinated session records the instruction route as a `note` entry in
+With coordination on, Standard sessions record the instruction route at
+provisioning. Enhanced sessions record it when a fresh conversation opens.
+Look for a `note` entry in
 `cloudfield timeline --workspace <workspace>`: `session instructions: system prompt`,
 `developer instructions` (Standard Codex), `instructions file`, `first message`,
 or `SessionStart hook and MCP server instructions` (Standard with no route
@@ -1731,7 +1733,7 @@ most 1024 bytes; the title takes up to 120 bytes of its first nonempty line. `--
 path of at most 512 bytes and repeats up to 20 times; gitleaks scans the
 file names with the text. `--supersedes <id>` replaces a note; an
 agent may replace only an unpinned note an agent wrote, with text no
-other live note holds. Only the originating session can replace an agent’s member-scope note. `--scope me` makes
+other live note holds. For a member-scope note, the agent must also be in the session that wrote it. `--scope me` makes
 it a member-scope note: a member who pins it with `cfd memory pin <id>`
 gets it in their own sessions' briefs only. Flags may come before or
 after the text; put `--` before text that starts with a dash. The server
@@ -2560,9 +2562,11 @@ failure or blocked report reaches its parent's inbox with kind `report`:
 its summary (carried work can restrict what the parent reads), `report_body` is the report's body when it has
 one, and `correlation_id` is the report ID. It uses the same durable delivery and
 acknowledgement as peer messages; if the inbox is full, report publication
-retries until it fits. A turn that ends without a success,
-failure or blocked report forwards the subsession's
-last message, cut to fit the 4 KiB mail with its heading, to the parent as a provisional report, which names the session's
+retries until it fits. When a turn ends without a success, failure or
+blocked report, Cloudfield waits 15 seconds. It skips forwarding if a
+new turn starts or the subsession is still waiting. An `answered` report
+allows forwarding. The parent gets the last message as a provisional
+report, cut to fit the 4 KiB mail with its heading. It names the session's
 last `needs-input`, `waiting` or `answered` report if it made one; the subsession's own later
 success, failure or blocked report retires it while unread. A Standard
 subsession forwards Claude Code's and Codex's last message; pi, oh-my-pi and
@@ -3015,10 +3019,9 @@ held, nor is a `!command` or `/compact`, which the app-server lists as a
 `completed` turn with no agent message. A session that was idle before a
 server restart is not asked again after it. If the read fails, the turn is
 not held and the server logs the error. If admission refuses the reminder,
-the turn ends as it would have. The server sends the reminder only while the
-app-server lists no turn in progress: if one has started by then, such as a
-follow-up queued in the terminal, the first turn ends as it would have and
-the new one owes its own report. In tests, Codex 0.167.2 took a `turn/start` during a
+the turn ends as it would have. If the app-server reports a turn
+in progress at the next check, the server skips the reminder. The new
+turn owes its own report. In tests, Codex 0.167.2 took a `turn/start` during a
 turn as input to that turn, so a turn that starts between that check and the
 reminder's `turn/start` takes the reminder and ends as the reminder's turn.
 Background sessions, and Standard sessions of other agents, are not held.
