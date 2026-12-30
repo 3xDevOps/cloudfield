@@ -919,8 +919,7 @@ prerelease and can create its tag.
    bypass. Verify the release maintainer's role in **Settings → Rules**
    and grant the required bypass separately if necessary.
 6. **The nightly key pair.** `internal/selfupdate/keys.go` already
-   contains a public key in `nightlyKeys`. Confirm the matching secret is
-   available in the nightly environment. Generate replacement Ed25519 keys
+   contains a public key in `nightlyKeys`. Generate replacement Ed25519 keys
    offline ([Release signing](docs/security.md#release-signing)). Merge
    a new public key in a reviewed pull request and distribute trust to
    clients before switching keys. The nightly `signing-key` job checks
@@ -936,6 +935,7 @@ prerelease and can create its tag.
    - **Settings → Environments → New environment**, named `nightly`:
      deployment branches limited to `main`, no required reviewers, and the
      signing secret named in [nightly.yml](.github/workflows/nightly.yml).
+     Check that this secret matches a key in `nightlyKeys`.
      Keep the release signing key out of this
      environment. Never store either signing key at repository level.
    - For pruning, grant this repository **Admin** under **Package settings →
