@@ -139,6 +139,17 @@ func publicReasonWithoutNotes(reason string) string {
 			}
 		}
 	}
+	// Strip only the VM launch wrappers, after setup output is redacted
+	// and before the length cap can cut the guest's diagnosis.
+	start := strings.TrimPrefix(reason, "provisioning: ")
+	if cause, ok := strings.CutPrefix(start, "start container: "); ok {
+		cause = strings.TrimPrefix(cause, runtime.ErrStartLater.Error()+": ")
+		if boot, ok := strings.CutPrefix(cause, "vm runtime: VM "); ok {
+			if _, detail, ok := strings.Cut(boot, " failed to boot: "); ok && detail != "" {
+				reason = "provisioning: " + detail
+			}
+		}
+	}
 	// Drop the scheduler wrapper before eliding a long image error so the
 	// registry reference fits alongside the refusal at the end.
 	if detail, ok := strings.CutPrefix(reason, "provisioning: scheduler: image user: "); ok && utf8.RuneCountInString(reason) > maxPublicRunStatusReason {

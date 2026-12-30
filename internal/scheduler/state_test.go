@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cloudfield-ai/cloudfield/internal/carry"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
@@ -319,6 +320,24 @@ func TestACleanupDiagnosticIsDurableAndLeavesTheOutcomeAlone(t *testing.T) {
 		if err != nil || row.Status != domain.RunCompleted || row.Reason != reason ||
 			!row.OutcomeUnseen || row.FinishedAt == nil || !row.FinishedAt.Equal(finished) {
 			t.Fatalf("cleanup diagnostic mutated durable outcome: %+v, %v", row, err)
+		}
+	}
+}
+
+func TestPublicBootFailureLeadsWithGuestError(t *testing.T) {
+	guest := "mount the checkout: " + strings.Repeat("x", 190) + ": permission denied"
+	for _, prefix := range []string{"provisioning: start container: " + runtime.ErrStartLater.Error() + ": ", "start container: "} {
+		boot := prefix + "vm runtime: VM run-test failed to boot: "
+		long := publicRunStatusReason(boot + strings.Repeat("界", 300) + ": permission denied")
+		if !strings.Contains(long, " ... ") || utf8.RuneCountInString(long) > maxPublicRunStatusReason || carry.SessionReason(long, "") {
+			t.Errorf("elided boot error must remain server text: %q", long)
+		}
+		want := "provisioning: " + guest
+		if got := publicRunStatusReason(boot + guest); got != want {
+			t.Errorf("public boot error = %q, want %q", got, want)
+		}
+		if got := publicRunStatusReason(boot + "setup script exited 17: private"); got != "provisioning: setup script exited 17" {
+			t.Errorf("public setup error = %q", got)
 		}
 	}
 }
