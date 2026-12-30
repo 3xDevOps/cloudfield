@@ -18,7 +18,7 @@ If it is missing from the search path, check the install location below
 before reinstalling. Check the version and reuse a working client.
 
 If it is missing, confirm the computer, OS and permission to install the
-the CLI and, on Mac or Linux, the desktop app. The Windows CLI can
+CLI and, on Mac or Linux, the desktop app. The Windows CLI can
 open the dashboard in a browser.
 
 - On macOS or Linux run this as the user.
