@@ -249,14 +249,14 @@ export function ConsoleDetail({ id, use }: { id: string; use: ConsoleUse }) {
   if (use === 'add') {
     return (
       <p id={id} className="text-ui-sm text-muted">
-        If Claude Code asks how to sign in, either choice works. {optionName('Sign in with your Console account')} creates no API key. {optionName('Create an API key')} saves one, which Cloudfield keeps with this login. Either way the API bills each request.
+        If Claude Code asks how to sign in, either choice works. {optionName('Sign in with your Console account')} creates no API key. {optionName('Create an API key')} creates one, which Cloudfield keeps with this login.
       </p>
     )
   }
   if (use === 'again-key') {
     return (
       <p id={id} className="text-ui-sm text-muted">
-        If Claude Code asks how to sign in, choose {optionName('Create an API key')}: this login holds an API key, and the new key replaces it here. The old key works until you delete it in the Anthropic Console.
+        If Claude Code asks how to sign in, choose {optionName('Create an API key')}. The new key replaces the one this login holds. The old key keeps working until you delete it in the Anthropic Console.
       </p>
     )
   }
