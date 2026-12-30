@@ -39,8 +39,8 @@ func TestProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := p.Save(ctx, src, scope, previous, strings.NewReader(log)); err != nil || again != ref {
-		t.Fatal("retry", err)
+	if again, saveErr := p.Save(ctx, src, scope, previous, strings.NewReader(log)); saveErr != nil || again != ref {
+		t.Fatal("retry", saveErr)
 	}
 	next, err := p.Save(ctx, src, scope, ref.Pin, strings.NewReader(log))
 	if err != nil || next.Pin == ref.Pin {
@@ -114,9 +114,9 @@ func TestProfiles(t *testing.T) {
 	empty := Profile{Home: home(t)}
 	for _, entry := range entries {
 		path := filepath.Join(folder, entry.Name())
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatal(readErr)
 		}
 		if err = os.WriteFile(path, data[:len(data)-1], 0600); err != nil {
 			t.Fatal(err)

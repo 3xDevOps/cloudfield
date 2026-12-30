@@ -95,9 +95,11 @@ func (w workerCapture) Stage(ctx context.Context, c artifact.Capture) error {
 	}
 	ref, err := w.s.captureNative(ctx, db, r, w.intent, artifact.Point{}, artifact.Digest{})
 	if err != nil {
-		return fmt.Errorf("scheduler: stage native session: %w", err)
+		err = fmt.Errorf("scheduler: stage native session: %w", err)
+	} else {
+		err = db.StageWorkerProfile(ctx, w.intent, c, checkoutKeys(r), candidates, ref)
 	}
-	return db.StageWorkerProfile(ctx, w.intent, c, checkoutKeys(r), candidates, ref)
+	return errors.Join(err, w.pruneNative(ctx, db))
 }
 
 // Approve checks the operation and both copies of the checkout before
@@ -147,9 +149,11 @@ func (w workerCapture) Approve(ctx context.Context, op workerrelease.Operation, 
 	}
 	ref, err := w.s.captureNative(ctx, db, r, i, point, decision)
 	if err != nil {
-		return none, fmt.Errorf("scheduler: verify native session: %w", err)
+		err = fmt.Errorf("scheduler: verify native session: %w", err)
+	} else {
+		err = db.DecideWorkerProfile(ctx, i, q.Receipts[0], candidates, digest, ref)
 	}
-	if err = db.DecideWorkerProfile(ctx, i, q.Receipts[0], candidates, digest, ref); err != nil {
+	if err = errors.Join(err, w.pruneNative(ctx, db)); err != nil {
 		return none, err
 	}
 	return digest, nil

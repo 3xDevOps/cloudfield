@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -25,6 +26,18 @@ import (
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
+
+type measuredEditor struct {
+	draftterminal.Publications
+	snapshot draft.Snapshot
+}
+
+func (m measuredEditor) Snapshot(context.Context, *sql.Tx, draft.Request) (draft.Snapshot, error) {
+	return m.snapshot, nil
+}
+func (measuredEditor) Enqueue(context.Context, *sql.Tx, draft.Request, int64) error {
+	return errInstallScope
+}
 
 func TestSelectedPublication(t *testing.T) {
 	t.Run("launch", func(t *testing.T) { testSelectedPublication(t, "launch") })
@@ -112,19 +125,37 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	}
 	s, workers := start()
 	must(s.GrantInstallEditor(ctx, editor))
-	must(s.GrantInstallLaunch(ctx, launch))
-
 	// The Assistant turn ends before the session selects its environment.
-	op := approveTestInstall(t, s, editor, edit)
+	job := approveTestInstall(t, s, editor, edit)
+	attachEditor(t, s, job, true)
+	must(s.RunInstallEditors(ctx))
+	finish := job.Edit
+	finish.Operation, finish.Action, finish.Expected = "finish", "finish", edit.Generation
+	launch.Launch.Finish = finish
+	must(s.GrantInstallCompletion(ctx, edit, finish, []string{}, ""))
+	must(s.GrantInstallLaunch(ctx, launch))
+	publisher, err := s.installs.publisher(ctx, edit, launch)
+	must(err)
+	drafts, err := draft.New(ctx, s.installs.db, measuredEditor{publisher.Source, snapshot})
+	must(err)
+	tx, err := s.installs.db.BeginTx(ctx, nil)
+	must(err)
+	defer func() { _ = tx.Rollback() }()
+	result, err := publisher.Complete(ctx, tx, drafts, finish)
+	must(err)
+	if result.Status != "published" || result.Digest != launch.ImageDigest {
+		t.Fatal("publication", result)
+	}
+	must(tx.Commit())
+	if _, _, _, _, err = s.InstallApproval(ctx, edit); err == nil {
+		t.Fatal("reopened completed job")
+	}
+
 	exec := func(query string, args ...any) {
 		t.Helper()
 		_, execErr := s.installs.db.ExecContext(ctx, query, args...)
 		must(execErr)
 	}
-	outcome := mustJSON(t, map[string]any{"Schema": 1, "Operation": op, "Generation": 1, "Status": "published", "Digest": launch.ImageDigest, "UncompressedBytes": snapshot.Total})
-	exec("UPDATE install_jobs SET result=? WHERE id=?", outcome, edit.Operation)
-	exec("UPDATE drafts SET editor='',published=generation,total=?,digest=?", snapshot.Total, launch.ImageDigest)
-
 	deny := func(reason, image, digest string) {
 		t.Helper()
 		got, launchErr := workers.LaunchEnvironment(ctx, chosen, image, digest)

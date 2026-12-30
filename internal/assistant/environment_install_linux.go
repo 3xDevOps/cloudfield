@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
@@ -50,22 +51,37 @@ func (s *Service) RequestInstall(ctx context.Context, actor domain.MemberID, req
 }
 
 func (s *Service) bindInstallTool(m *member, srv *tools.Server, adapter string) {
-	srv.ProposeInstall = func(ctx context.Context, proposal tools.InstallProposal) (string, error) {
+	srv.ProposeInstall = func(ctx context.Context, proposal tools.InstallProposal) (tools.InstallReply, error) {
 		if proposal.Adapter != adapter || !proposal.Persistent {
-			return "", ErrInstallDenied
+			return tools.InstallReply{}, ErrInstallDenied
 		}
 		m.mu.Lock()
 		turn := m.running
 		sent := m.sentOn != nil && m.sentOn.tools == srv && m.sentOn == m.liveLocked() && m.trustedInstallTurnLocked()
 		m.mu.Unlock()
 		if !sent {
-			return "", ErrInstallDenied
+			return tools.InstallReply{}, ErrInstallDenied
 		}
+		// A pending install can only be decided in this exact turn.
+		changes, stop := m.updates()
+		defer stop()
 		card, err := s.requestInstall(ctx, m.id, turn, proposal.InstallRequest)
 		if err != nil {
-			return "", err
+			return tools.InstallReply{}, err
 		}
-		return card.ID, nil
+		for card.State == protocol.AssistantCardPending {
+			select {
+			case <-ctx.Done():
+				return tools.InstallReply{}, ctx.Err()
+			case <-changes:
+			case <-time.After(time.Until(card.ExpiresAt)):
+			}
+			card, err = s.cfg.Installs.Card(ctx, m.id, card.ID)
+			if err != nil {
+				return tools.InstallReply{}, err
+			}
+		}
+		return tools.InstallReply{ID: card.ID, State: card.State}, nil
 	}
 }
 

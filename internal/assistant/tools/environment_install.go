@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
-const MethodInstall = "environment.install.v1"
+const MethodInstall = coordtransport.MethodEnvironmentInstall
 
 type InstallRequest struct {
 	Persistent bool   `json:"persistent"`
@@ -37,10 +38,10 @@ func (s *Server) install(ctx context.Context, raw json.RawMessage) (json.RawMess
 	if decoder.Decode(&request) != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "invalid environment install request"}
 	}
-	id, err := s.ProposeInstall(ctx, request)
+	out, err := s.ProposeInstall(ctx, request)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "environment install unavailable"}
 	}
-	reply, _ := json.Marshal(InstallReply{ID: id, State: protocol.AssistantCardPending})
+	reply, _ := json.Marshal(out)
 	return reply, nil
 }

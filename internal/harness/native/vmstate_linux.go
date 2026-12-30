@@ -22,8 +22,8 @@ const (
 // ReadVM exposes a disposable copy of the Codex database on a stopped,
 // immutable raw state disk. The caller retains the disk.
 func ReadVM(ctx context.Context, disk *os.File, consume func(*os.Root) error) (err error) {
-	if err := ctx.Err(); err != nil {
-		return err
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return cancelErr
 	}
 	if disk == nil || consume == nil {
 		return errCodex
@@ -72,9 +72,9 @@ func ReadVM(ctx context.Context, disk *os.File, consume func(*os.Root) error) (e
 		if entry.Flags != ext4Regular {
 			return errCodex
 		}
-		data, err := image.read(entry.Inode, false, remaining)
-		if err != nil {
-			return err
+		data, readErr := image.read(entry.Inode, false, remaining)
+		if readErr != nil {
+			return readErr
 		}
 		if name == codexState && len(data) == 0 {
 			return errCodex
@@ -182,8 +182,8 @@ func (v *vmStateImage) read(number uint32, dir bool, limit int64) ([]byte, error
 	data := make([]byte, size)
 	var end int64
 	for _, e := range extents {
-		if err := v.ctx.Err(); err != nil {
-			return nil, err
+		if cancelErr := v.ctx.Err(); cancelErr != nil {
+			return nil, cancelErr
 		}
 		start := int64(e.Block) * bs
 		count := int64(e.GetLen())

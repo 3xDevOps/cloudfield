@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS install_reservations(
 CREATE TABLE IF NOT EXISTS install_editors(
  operation TEXT PRIMARY KEY, route BLOB NOT NULL, job BLOB NOT NULL,
  session TEXT NOT NULL, generation INTEGER NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
- retained INTEGER NOT NULL DEFAULT 0,
+ retained INTEGER NOT NULL DEFAULT 0, staged INTEGER NOT NULL DEFAULT 0,
  UNIQUE(session,generation));
 CREATE TABLE IF NOT EXISTS install_destinations(
  session TEXT, generation INTEGER, selection BLOB NOT NULL,

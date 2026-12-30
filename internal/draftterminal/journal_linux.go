@@ -58,11 +58,24 @@ func (j *SQLiteJournal) Claim(ctx context.Context, t Transfer) error {
 	return j.record(ctx, t, claimDestination, nil)
 }
 
+// PendingStage resumes only an identical, unacknowledged upload. Its
+// caller serializes uploads and fences the acknowledged destination in
+// Current. The worker must bind repeated transfers to one immutable disk.
+type PendingStage struct{ *SQLiteJournal }
+
+func (p PendingStage) Claim(ctx context.Context, t Transfer) error {
+	if t.Target.Worker == "" || t.Target.Generation <= t.Target.Source.Generation {
+		return errMismatch
+	}
+	return p.record(ctx, t, resumeDestination, nil)
+}
+
 type journalAction int
 
 const (
 	retain journalAction = iota
 	claimDestination
+	resumeDestination
 	readLatest
 )
 
@@ -199,10 +212,23 @@ func (j *SQLiteJournal) recordTx(ctx context.Context, tx *sql.Tx, t Transfer, ac
 	if action == readLatest {
 		return nil
 	}
-	if action == claimDestination {
+	if action == claimDestination || action == resumeDestination {
 		full, marshalErr := json.Marshal(t)
 		if marshalErr != nil {
 			return marshalErr
+		}
+		if action == resumeDestination {
+			var saved []byte
+			err = tx.QueryRowContext(ctx, "SELECT transfer FROM draft_claims WHERE cluster=? AND team=? AND run=? AND generation=?", t.Cluster, t.Team, r.Session, t.Target.Generation).Scan(&saved)
+			if err == nil {
+				if !bytes.Equal(saved, full) {
+					return errMismatch
+				}
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO draft_claims(cluster,team,run,generation,transfer) VALUES(?,?,?,?,?)", t.Cluster, t.Team, r.Session, t.Target.Generation, full); err != nil {
 			return err

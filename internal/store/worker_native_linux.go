@@ -55,16 +55,18 @@ func (w workerCapture) latestNative() *binding.Ref {
 	return w.Prior
 }
 
-func (d *DB) PreviousNative(ctx context.Context, run domain.RunID) (*binding.Ref, error) {
-	var ref *binding.Ref
+// NativeSelection returns the current candidate or decision and the last
+// committed profile, even after placement advances to the next generation.
+func (d *DB) NativeSelection(ctx context.Context, run domain.RunID) (*binding.Ref, *binding.Ref, error) {
+	var current, committed *binding.Ref
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		w, err := readNativeCapture(ctx, tx, run)
 		if err == nil {
-			ref = w.latestNative()
+			current, committed = w.Native, w.latestNative()
 		}
 		return err
 	})
-	return ref, err
+	return current, committed, err
 }
 
 // A zero digest asks for the reservation while the worker is stopped.

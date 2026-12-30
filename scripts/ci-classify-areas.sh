@@ -90,7 +90,7 @@ vm() {
 		internal/*/kvm*_test.go | internal/runtime/session.go | internal/runtime/stream.go | \
 		internal/runtime/managed_exec.go | internal/runtime/docker_image.go | internal/runtime/docker_cgroup.go | \
 		internal/*/vm*.go | internal/*/*_vm.go | internal/*/*_vm_test.go | go.mod | go.sum | \
-		internal/scheduler/acp_end.go | internal/scheduler/acp_keeper.go | \
+		internal/harness/native/* | internal/scheduler/acp_end.go | internal/scheduler/acp_keeper.go | \
 		vm.mk | .github/workflows/kvm.yml | cmd/cloudfield-server/vm.go)
 		return 0
 		;;

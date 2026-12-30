@@ -106,9 +106,9 @@ func (p Profiles) capture(ctx context.Context, src Profile, scope Scope) (Frozen
 		default:
 			return Frozen{}, artifact.Digest{}, errCodex
 		}
-		f, err := checkedProfileFile(rootfs.Open(db, name))
-		if err != nil {
-			return Frozen{}, artifact.Digest{}, err
+		f, openErr := checkedProfileFile(rootfs.Open(db, name))
+		if openErr != nil {
+			return Frozen{}, artifact.Digest{}, openErr
 		}
 		if err = errors.Join(writeProfileFile(ctx, tmp, name, f), f.Close()); err != nil {
 			return Frozen{}, artifact.Digest{}, err
@@ -236,18 +236,18 @@ func readFrozen(ctx context.Context, ref Ref, open func(string) (*os.File, error
 		if _, ok := frozen.Objects[file.Digest]; ok {
 			continue
 		}
-		data, err := read(hex.EncodeToString(file.Digest[:]), file.Size)
-		if err != nil {
-			return Frozen{}, err
+		data, readErr := read(hex.EncodeToString(file.Digest[:]), file.Size)
+		if readErr != nil {
+			return Frozen{}, readErr
 		}
 		frozen.Objects[file.Digest] = data
 	}
 	want := 1 + len(frozen.Objects)
 	var history io.Reader
 	if ref.Scope.ACPHistory != (artifact.Digest{}) {
-		f, err := checkedProfileFile(open("items.jsonl"))
-		if err != nil {
-			return Frozen{}, err
+		f, openErr := checkedProfileFile(open("items.jsonl"))
+		if openErr != nil {
+			return Frozen{}, openErr
 		}
 		defer func() { _ = f.Close() }()
 		history = profileReader{ctx, f}

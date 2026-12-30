@@ -18,8 +18,8 @@ func vmStateDisk(t *testing.T, source string) *os.File {
 	}
 	name := filepath.Join(t.TempDir(), "state.raw")
 	cmd := exec.CommandContext(t.Context(), mkfs, "-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-d", source, name, "8192")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("mke2fs: %v: %s", err, out)
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		t.Fatalf("mke2fs: %v: %s", runErr, out)
 	}
 	disk, err := os.Open(name)
 	if err != nil {
@@ -61,9 +61,9 @@ func TestReadVM(t *testing.T) {
 						t.Fatalf("files: %v, %v", entries, err)
 					}
 					for _, e := range entries {
-						info, err := e.Info()
-						if err != nil || info.Mode() != 0600 {
-							t.Fatalf("staged file: %v, %v", info, err)
+						info, infoErr := e.Info()
+						if infoErr != nil || info.Mode() != 0600 {
+							t.Fatalf("staged file: %v, %v", info, infoErr)
 						}
 					}
 					c := Codex{id, "/tmp", "/home/member", true}

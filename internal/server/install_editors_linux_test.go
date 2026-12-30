@@ -32,12 +32,17 @@ type editorSite struct {
 func makeEditor(t *testing.T, clean bool) (*editorSite, draftterminal.Edit) {
 	t.Helper()
 	s, e, job := newApprovedEditor(t)
+	return attachEditor(t, s, job, clean), e
+}
+
+func attachEditor(t *testing.T, s *Server, job assistant.InstallJob, clean bool) *editorSite {
+	t.Helper()
 	w := &editorSite{s: s, job: job}
 	w.route = EditorRoute{WorkerCreate: WorkerCreate{Worker: "one", OrderRef: "order", Session: job.Edit.Session, Generation: 7, CreateID: "create"}, Wake: 4}
 	w.target = workerrecovery.Target{Source: editorSource(job.Edit, w.route), Worker: "two", Generation: 8}
 	w.point = artifact.Point{Capture: artifact.Capture{Run: domain.RunID(job.Edit.Session), Generation: 7, Wake: 4, At: time.Now().UTC(), Clean: clean}, Size: 4, Disk: sha256.Sum256([]byte("disk"))}
 	s.installs.bindEditors(w, t.TempDir())
-	return w, e
+	return w
 }
 
 func (w *editorSite) ReserveEditor(_ context.Context, job assistant.InstallJob) (EditorRoute, error) {
@@ -215,6 +220,19 @@ func TestEditorRecovery(t *testing.T) {
 	if s.StageInstall(ctx, e, wrong) == nil {
 		t.Fatal("wrong destination")
 	}
+	// Simulate a restart after claim and before the upload.
+	p, err := s.installs.publisher(ctx, e, InstallLaunchGrant{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer, err := p.Journal.Latest(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer.Target = target
+	if err = p.Journal.Claim(ctx, transfer); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.StageInstall(ctx, e, target); err != nil {
 		t.Fatal("stage", err)
 	}
@@ -225,8 +243,11 @@ func TestEditorRecovery(t *testing.T) {
 	if err = s.installs.db.QueryRowContext(ctx, "SELECT transfer FROM draft_claims WHERE run=?", w.job.Edit.Session).Scan(&full); err != nil {
 		t.Fatal(err)
 	}
-	var transfer draftterminal.Transfer
-	if err = json.Unmarshal(full, &transfer); err != nil {
+	var stored draftterminal.Transfer
+	if err = json.Unmarshal(full, &stored); err != nil || stored != transfer {
+		t.Fatal(err)
+	}
+	if _, err = s.installs.db.ExecContext(ctx, "UPDATE install_editors SET staged=0 WHERE operation=?", e.Operation); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.RevokeInstallGrant(ctx, "edit", e.Member, w.job.Edit.AuthorizationRevision); err != nil {

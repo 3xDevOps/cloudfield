@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/harness/native"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
@@ -20,10 +21,10 @@ func nativeSessions(cfg Config, objects *artifact.Folder) (string, func(context.
 	dir := filepath.Join(cfg.DataDir, "native")
 	state := cfg.Workers.StateDir
 	return dir, func(ctx context.Context, i store.WorkerCaptureIntent, p artifact.Point, consume func(*os.Root) error) (err error) {
-		if objects == nil || state == "" || p.Run != i.Run || p.Generation != i.Generation || p.Wake != i.Wake || p.Live || p.Manifest == (artifact.Digest{}) {
+		if objects == nil || state == "" || !guest.ValidCheckoutKey(string(i.Run)) || p.Run != i.Run || p.Generation != i.Generation || p.Wake != i.Wake || p.Live || p.Manifest == (artifact.Digest{}) {
 			return store.ErrConflict
 		}
-		tmp, err := os.MkdirTemp(dir, ".read-")
+		tmp, err := os.MkdirTemp(filepath.Join(dir, string(i.Run)), ".read-")
 		if err != nil {
 			return err
 		}

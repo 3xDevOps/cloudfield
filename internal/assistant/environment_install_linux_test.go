@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,6 +29,9 @@ import (
 
 func TestEnvironmentInstallSocket(t *testing.T) {
 	ctx := t.Context()
+	if !slices.Contains(coordtransport.ConfirmedMethods, tools.MethodInstall) {
+		t.Fatal("install transport timeout does not cover approval")
+	}
 	w := newIdleWorldWithStore(t, storetest.OpenDurable)
 	var installs *EnvironmentInstalls
 	current := func(ctx context.Context, tx *sql.Tx, actor domain.MemberID) (InstallAccess, error) {
@@ -88,21 +92,38 @@ func TestEnvironmentInstallSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = session.Close() }()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_environment_install", Arguments: request})
-	if err != nil || result.IsError {
-		t.Fatal("missing proposal", err)
+	decide := func(approve bool, state string) string {
+		t.Helper()
+		var result *mcp.CallToolResult
+		done := make(chan error, 1)
+		go func() {
+			var callErr error
+			result, callErr = session.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_environment_install", Arguments: request})
+			done <- callErr
+		}()
+		id := pendingCards(t, w.svc, w.svc.member(w.member))[0].ID
+		if jobs, err := installs.Pending(ctx); err != nil || len(jobs) != 0 {
+			t.Fatal("work before approval", err)
+		}
+		select {
+		case err := <-done:
+			t.Fatal("install returned before the member decided", err)
+		default:
+		}
+		if err := w.svc.Confirm(ctx, w.member, id, approve); err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(t, done); err != nil || result.IsError {
+			t.Fatal("missing decision", err)
+		}
+		reply, ok := result.StructuredContent.(map[string]any)
+		if !ok || len(reply) != 2 || reply["state"] != state || reply["id"] != id {
+			t.Fatalf("expected the %s card in the install reply", state)
+		}
+		return id
 	}
-	reply, ok := result.StructuredContent.(map[string]any)
-	id, _ := reply["id"].(string)
-	if !ok || len(reply) != 2 || reply["state"] != protocol.AssistantCardPending || id == "" {
-		t.Fatal("unexpected proposal reply")
-	}
-	if jobs, err := installs.Pending(ctx); err != nil || len(jobs) != 0 {
-		t.Fatal("work before approval", err)
-	}
-	if err := w.svc.Confirm(ctx, w.member, id, true); err != nil {
-		t.Fatal(err)
-	}
+	decide(false, protocol.AssistantCardDeclined)
+	id := decide(true, protocol.AssistantCardRunning)
 	if jobs, err := installs.Pending(ctx); err != nil || len(jobs) != 1 || jobs[0].Operation != id {
 		t.Fatal("missing approved edit", err)
 	}

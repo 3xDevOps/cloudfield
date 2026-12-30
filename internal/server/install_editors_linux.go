@@ -114,7 +114,8 @@ func (i *installations) currentEditor(ctx context.Context, tx *sql.Tx, r draft.R
 			return 0, workerrecovery.Target{}, err
 		}
 		var editor string
-		if err = tx.QueryRowContext(ctx, `SELECT editor FROM drafts WHERE cluster=? AND team=? AND member=? AND draft=? AND generation=?`, r.Cluster, r.Team, r.Member, r.Draft, t.Generation).Scan(&editor); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT d.editor FROM drafts d JOIN install_editors e ON e.operation=?
+ WHERE e.staged=0 AND d.cluster=? AND d.team=? AND d.member=? AND d.draft=? AND d.generation=?`, r.Operation, r.Cluster, r.Team, r.Member, r.Draft, t.Generation).Scan(&editor); err != nil {
 			return 0, workerrecovery.Target{}, err
 		}
 		if !removed || editor != "" || t.Target.Generation <= route.Generation {
@@ -282,5 +283,7 @@ func (s *Server) StageInstall(ctx context.Context, e draftterminal.Edit, target 
 	if i == nil || i.editors == nil {
 		return errInstallScope
 	}
+	i.dispatch.Lock()
+	defer i.dispatch.Unlock()
 	return i.stageInstall(ctx, e, target, i.scratch, i.editors.StageEditor)
 }

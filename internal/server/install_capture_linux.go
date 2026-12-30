@@ -35,7 +35,15 @@ func (i *installations) stageInstall(ctx context.Context, edit draftterminal.Edi
 	}
 	t.Target = target
 	a := draftterminal.Adapter{Owner: edit.Owner, Objects: i.objects, Journal: p.Journal, Scratch: scratch}
-	return a.Stage(ctx, t, install)
+	if i.editors == nil {
+		return a.Stage(ctx, t, install)
+	}
+	a.Journal = draftterminal.PendingStage{SQLiteJournal: p.Journal}
+	if err = a.Stage(ctx, t, install); err != nil {
+		return err
+	}
+	var done int
+	return i.db.QueryRowContext(ctx, "UPDATE install_editors SET staged=1 WHERE operation=? AND retained=1 AND staged=0 RETURNING staged", edit.Operation).Scan(&done)
 }
 
 // RetainedInstall gives the image collector a clean capture of a pending

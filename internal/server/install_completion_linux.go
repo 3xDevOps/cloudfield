@@ -99,8 +99,16 @@ func interruptAuthority(stop draft.Request) assistant.InstallAuthority {
 
 func (i *installations) approvedFinish(ctx context.Context, tx *sql.Tx, e draftterminal.Edit) (assistant.InstallJob, installCompletion, error) {
 	var c installCompletion
-	job, err := i.installs.Pickup(ctx, tx, e)
+	// ApplyTx reauthorizes after Finish has cleared the active editor.
+	// The original job and grant must still match on both reads.
+	job, removed, err := editorJob(ctx, tx, e)
 	if err != nil {
+		return assistant.InstallJob{}, c, err
+	}
+	if !removed {
+		return assistant.InstallJob{}, c, errInstallScope
+	}
+	if err = i.installs.CheckEdit(ctx, tx, job); err != nil {
 		return assistant.InstallJob{}, c, err
 	}
 	if err = i.readGrant(ctx, tx, "finish", e.Operation, &c); err != nil {
@@ -126,6 +134,13 @@ func (s *Server) InstallApproval(ctx context.Context, e draftterminal.Edit) (ass
 	live, c, err := i.approvedFinish(ctx, tx, e)
 	if err != nil {
 		return job, draft.Request{}, nil, "", err
+	}
+	pending, err := i.installs.Pickup(ctx, tx, e)
+	if err != nil {
+		return job, draft.Request{}, nil, "", err
+	}
+	if pending != live {
+		return job, draft.Request{}, nil, "", errInstallScope
 	}
 	if err = tx.Commit(); err != nil {
 		return job, draft.Request{}, nil, "", err

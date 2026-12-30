@@ -8,6 +8,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/harness/native"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
@@ -16,7 +17,7 @@ import (
 // VerifySessionCapture checks the session work and profile of a timed
 // release on an immutable copy. Worker and disk checks are separate.
 func VerifySessionCapture(ctx context.Context, dataDir string, c releasev1.Capture) error {
-	if c.Challenge != ([32]byte{}) || c.PauseID == "" || c.PauseSeq <= 0 || c.OperationDigest == ([32]byte{}) || c.Tree == ([32]byte{}) || c.Carry == ([32]byte{}) {
+	if !guest.ValidCheckoutKey(c.Run) || c.Challenge != ([32]byte{}) || c.PauseID == "" || c.PauseSeq <= 0 || c.OperationDigest == ([32]byte{}) || c.Tree == ([32]byte{}) || c.Carry == ([32]byte{}) {
 		return store.ErrConflict
 	}
 	root, err := OpenCutRoot(dataDir)
@@ -65,7 +66,7 @@ func VerifySessionCapture(ctx context.Context, dataDir string, c releasev1.Captu
 	if ref.Pin != c.Native || ref.Scope.Attempt != c.PauseSeq {
 		return store.ErrConflict
 	}
-	open := func(rel string) (*os.File, error) { return OpenCutFile(root, filepath.Join("native", rel)) }
+	open := func(rel string) (*os.File, error) { return OpenCutFile(root, filepath.Join("native", c.Run, rel)) }
 	if previous != nil {
 		if err = native.VerifyCopy(ctx, *previous, open); err != nil {
 			return err

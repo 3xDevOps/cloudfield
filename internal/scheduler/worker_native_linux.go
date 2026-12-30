@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
@@ -82,11 +84,85 @@ func (s *Scheduler) nativeHome(run *domain.Run, launch NativeLaunch) (*os.Root, 
 	}
 	defer func() { _ = parent.Close() }()
 	home, err := rootfs.OpenRoot(parent, rel)
-	raw, _ := json.Marshal([]string{string(run.HomeMember()), run.Account().String(), launch.Guest, rel})
+	account := run.Account()
+	// A personal Claude session keeps the same conversation home when
+	// its owner switches the paying login while the guest is released.
+	if run.Harness == "claude" && account.Member == run.MemberID && run.HomeMember() == run.MemberID {
+		account = account.Default()
+	}
+	raw, _ := json.Marshal([]string{string(run.HomeMember()), account.String(), launch.Guest, rel})
 	return home, sha256.Sum256(raw), err
 }
 
-func (s *Scheduler) withNative(ctx context.Context, db *store.DB, run *domain.Run, i store.WorkerCaptureIntent, point artifact.Point, ref *native.Ref, resume bool) error {
+func (s *Scheduler) nativeProfiles(run domain.RunID) (native.Profiles, error) {
+	root, err := s.openNativeRoot(run)
+	if err != nil {
+		return native.Profiles{}, err
+	}
+	defer func() { _ = root.Close() }()
+	name := string(run)
+	if err = root.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return native.Profiles{}, err
+	}
+	info, err := root.Lstat(name)
+	if err != nil || !info.IsDir() {
+		return native.Profiles{}, errors.Join(store.ErrConflict, err)
+	}
+	if err = fsyncDir(s.cfg.NativeDir); err != nil {
+		return native.Profiles{}, err
+	}
+	return native.Profiles{Dir: filepath.Join(s.cfg.NativeDir, name)}, nil
+}
+
+// ReleaseStopped holds the session through each save and database write.
+// Reread the selection even after a failed write, whose commit is uncertain.
+func (w workerCapture) pruneNative(ctx context.Context, db *store.DB) error {
+	if w.s.cfg.NativeDir == "" {
+		return nil
+	}
+	run := w.intent.Run
+	current, _, err := db.NativeSelection(ctx, run)
+	if err != nil {
+		return err
+	}
+	root, err := w.s.openNativeRoot(run)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := rootfs.OpenRoot(root, string(run))
+	if errors.Is(err, os.ErrNotExist) && current == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() {
+			continue
+		}
+		var pin artifact.Digest
+		if pin.UnmarshalText([]byte(name)) == nil {
+			if current != nil && (pin == current.Pin || pin == current.Previous) {
+				continue
+			}
+		} else if !strings.HasPrefix(name, ".profile-") && !strings.HasPrefix(name, ".sqlite-") && !strings.HasPrefix(name, ".resume-") && !strings.HasPrefix(name, ".read-") {
+			continue
+		}
+		if err = dir.RemoveAll(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Scheduler) withNative(ctx context.Context, db *store.DB, run *domain.Run, i store.WorkerCaptureIntent, point artifact.Point, ref *native.Ref, previous *native.Ref, resume bool) error {
 	source, ok := s.cfg.WorkerSessions.(nativeLaunches)
 	if !ok || s.cfg.PTY == nil || !run.Mode.Interactive() || run.ACP != (run.Mode == domain.LaunchACP) {
 		return store.ErrConflict
@@ -139,9 +215,9 @@ func (s *Scheduler) withNative(ctx context.Context, db *store.DB, run *domain.Ru
 	if resume {
 		scope.Attempt = ref.Scope.Attempt
 	} else {
-		pause, state, err := db.WorkerCallStatus(ctx, run.ID, i.Generation)
-		if err != nil {
-			return err
+		pause, state, pauseErr := db.WorkerCallStatus(ctx, run.ID, i.Generation)
+		if pauseErr != nil {
+			return pauseErr
 		}
 		if launch.CreateID != i.CreateID || pause.Op != "pause" || state != store.HostOpDone || pause.ID == "" || pause.Seq <= 0 {
 			return store.ErrConflict
@@ -150,13 +226,22 @@ func (s *Scheduler) withNative(ctx context.Context, db *store.DB, run *domain.Ru
 	}
 	if point.Manifest == (artifact.Digest{}) {
 		ref.Scope = scope
-		if scope.CodexVM {
-			return nil
-		}
 	} else if ref.Scope != scope {
 		return store.ErrConflict
 	}
-	profiles := native.Profiles{Dir: s.cfg.NativeDir}
+	profiles, err := s.nativeProfiles(run.ID)
+	if err != nil {
+		return err
+	}
+	if previous != nil {
+		if err = profiles.Verify(ctx, *previous); err != nil {
+			return err
+		}
+		ref.Previous = previous.Pin
+	}
+	if scope.CodexVM && point.Manifest == (artifact.Digest{}) {
+		return nil
+	}
 	use := func(vm *os.Root) error {
 		src := native.Profile{Home: home, VM: vm}
 		if resume {
@@ -165,11 +250,11 @@ func (s *Scheduler) withNative(ctx context.Context, db *store.DB, run *domain.Ru
 		if ref.Pin != (artifact.Digest{}) {
 			return profiles.Check(ctx, src, *ref, log)
 		}
-		saved, err := profiles.Save(ctx, src, scope, ref.Previous, log)
-		if err == nil {
+		saved, saveErr := profiles.Save(ctx, src, scope, ref.Previous, log)
+		if saveErr == nil {
 			*ref = saved
 		}
-		return err
+		return saveErr
 	}
 	if !scope.CodexVM {
 		return use(nil)
@@ -205,20 +290,14 @@ func (s *Scheduler) captureNative(ctx context.Context, db *store.DB, run *domain
 	var previous *native.Ref
 	var err error
 	if point.Manifest == (artifact.Digest{}) {
-		previous, err = db.PreviousNative(ctx, run.ID)
+		_, previous, err = db.NativeSelection(ctx, run.ID)
 	} else {
 		ref, previous, err = db.WorkerNativePair(ctx, i, digest)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if previous != nil {
-		if err = (native.Profiles{Dir: s.cfg.NativeDir}).Verify(ctx, *previous); err != nil {
-			return nil, err
-		}
-		ref.Previous = previous.Pin
-	}
-	if err := s.withNative(ctx, db, run, i, point, &ref, false); err != nil {
+	if err := s.withNative(ctx, db, run, i, point, &ref, previous, false); err != nil {
 		return nil, err
 	}
 	return &ref, nil
@@ -267,5 +346,5 @@ func (s *Scheduler) ResumeWorkerNative(ctx context.Context, id domain.RunID, wor
 	if err = s.cfg.StateObjects.CheckState(ctx, point); err != nil {
 		return err
 	}
-	return s.withNative(ctx, db, run, i, point, &ref, true)
+	return s.withNative(ctx, db, run, i, point, &ref, nil, true)
 }

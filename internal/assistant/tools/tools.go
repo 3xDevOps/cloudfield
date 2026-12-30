@@ -134,8 +134,8 @@ type Confirmer func(ctx context.Context, c protocol.AssistantConfirmation) error
 type Server struct {
 	Caller  Caller
 	Confirm Confirmer
-	// ProposeInstall issues a one-time card on a member's live socket.
-	ProposeInstall func(context.Context, InstallProposal) (string, error)
+	// ProposeInstall waits for the member to decide a one-time card.
+	ProposeInstall func(context.Context, InstallProposal) (InstallReply, error)
 	// Member is the member the socket belongs to; "mine" in a run.list
 	// request selects their runs.
 	Member string

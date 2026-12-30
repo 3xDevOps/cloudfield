@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -60,7 +59,7 @@ func testInstallEditor(t *testing.T, db *store.DB, images InstallImages) (*Insta
 	return control, editor, draftterminal.Edit{Owner: owner, Draft: "draft", Generation: 1, Operation: "install-example"}
 }
 
-func approveTestInstall(t *testing.T, s *Server, editor InstallEditorGrant, edit draftterminal.Edit) json.RawMessage {
+func approveTestInstall(t *testing.T, s *Server, editor InstallEditorGrant, edit draftterminal.Edit) assistant.InstallJob {
 	t.Helper()
 	ctx := t.Context()
 	sum := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -83,7 +82,16 @@ func approveTestInstall(t *testing.T, s *Server, editor InstallEditorGrant, edit
 	if out, decideErr := cards.Decide(ctx, editor.Member, edit.Operation, true); decideErr != nil || out.Status != "editing" {
 		t.Fatal(out, decideErr)
 	}
-	return raw
+	tx, err := s.installs.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	job, err := s.installs.installs.Pickup(ctx, tx, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
 }
 
 func newApprovedEditor(t *testing.T) (*Server, draftterminal.Edit, assistant.InstallJob) {
@@ -111,17 +119,7 @@ func newApprovedEditor(t *testing.T) (*Server, draftterminal.Edit, assistant.Ins
 	if err = s.GrantInstallEditor(ctx, editor); err != nil {
 		t.Fatal(err)
 	}
-	approveTestInstall(t, s, editor, edit)
-	tx, err := s.installs.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	job, err := s.installs.installs.Pickup(ctx, tx, edit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s, edit, job
+	return s, edit, approveTestInstall(t, s, editor, edit)
 }
 
 func TestInstallCapture(t *testing.T) {

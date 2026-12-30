@@ -44,13 +44,13 @@ func (p Profiles) Resume(ctx context.Context, dst Profile, ref Ref, history io.R
 			return err
 		}
 	} else {
-		frozen, err := p.load(ctx, ref)
-		if err != nil {
-			return err
+		frozen, loadErr := p.load(ctx, ref)
+		if loadErr != nil {
+			return loadErr
 		}
-		_, file, err := frozen.verifiedFiles(ref.Scope, sha256.Sum256(frozen.Record))
-		if err != nil {
-			return err
+		_, file, verifyErr := frozen.verifiedFiles(ref.Scope, sha256.Sum256(frozen.Record))
+		if verifyErr != nil {
+			return verifyErr
 		}
 		var threads []codexThread
 		if file.Path != "threads.json" || json.Unmarshal(frozen.Objects[file.Digest], &threads) != nil {
@@ -93,9 +93,9 @@ func (p Profiles) Resume(ctx context.Context, dst Profile, ref Ref, history io.R
 			if !errors.Is(err, fs.ErrExist) {
 				return err
 			}
-			info, err := parent.Lstat(leaf)
-			if err != nil || !info.IsDir() {
-				return errors.Join(errManifest, err)
+			info, statErr := parent.Lstat(leaf)
+			if statErr != nil || !info.IsDir() {
+				return errors.Join(errManifest, statErr)
 			}
 			return nil
 		}
