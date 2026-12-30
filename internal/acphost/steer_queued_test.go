@@ -558,3 +558,47 @@ func TestConcurrentSteerCannotCancelEarlierWrite(t *testing.T) {
 	stop()
 	<-done
 }
+
+func TestSteerQueuedExpiresBehindNoticeAndDrainsOnce(t *testing.T) {
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	var taken atomic.Int32
+	s, rec := startMock(t, a.mockAgent, Config{Take: func(string) error {
+		taken.Add(1)
+		return nil
+	}})
+	reports := queueBehindFirst(t, s, a, "queued")
+	notice := make(chan error, 1)
+	func() {
+		s.conn.w.mu.Lock()
+		defer s.conn.w.mu.Unlock()
+		go func() {
+			_, err := s.SteerNotice(t.Context(), "notice")
+			notice <- err
+		}()
+		waitFor(t, "the notice to reserve the write", func() bool {
+			if !s.conn.steerWrite.TryLock() {
+				return true
+			}
+			s.conn.steerWrite.Unlock()
+			return false
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		if _, err := s.SteerQueued(ctx, "queued"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("queued steer = %v, want deadline exceeded", err)
+		}
+		if taken.Load() != 0 || s.State().Queued != 1 {
+			t.Errorf("before drain: taken %d, queued %d", taken.Load(), s.State().Queued)
+		}
+	}()
+	if err := <-notice; err != nil {
+		t.Error(err)
+	}
+	close(a.release)
+	rec.waitIdle(t)
+	a.await(t, "prompt first", "steer notice", "prompt queued")
+	if err := reports["queued"].next(t); err != nil || taken.Load() != 1 {
+		t.Fatalf("drain: taken %d, delivery %v", taken.Load(), err)
+	}
+	reports["queued"].none(t)
+}

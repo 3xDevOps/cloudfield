@@ -527,6 +527,11 @@ func (c *Conn) steer(ctx context.Context, blocks []acp.ContentBlock, tag string)
 	if err := c.steerWrite.LockContext(ctx); err != nil {
 		return "", err
 	}
+	return c.steerReserved(ctx, blocks, tag)
+}
+
+// steerReserved releases steerWrite when the write finishes or the call fails.
+func (c *Conn) steerReserved(ctx context.Context, blocks []acp.ContentBlock, tag string) (string, error) {
 	var stop func() bool
 	if kept, ok := c.w.WriteCloser.(keeperWriter); ok {
 		stop = context.AfterFunc(ctx, kept.AbortWrite)
