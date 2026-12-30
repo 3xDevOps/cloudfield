@@ -287,6 +287,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
           : saved
         return {
           identityKey,
+          agentModels: {},
           ...(files && { fileTabs: files.tabs, activeFileKey: files.active }),
           launchDefaults: s.savedLaunchDefaults[identityKey] ?? {},
           runViewMemory,

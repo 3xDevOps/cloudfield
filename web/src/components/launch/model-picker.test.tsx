@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { api } from '@/lib/api'
@@ -224,5 +224,18 @@ describe('ModelPicker', () => {
 
     expect(api.agentModels).not.toHaveBeenCalled()
     expect(onChange).toHaveBeenCalledWith('typed')
+  })
+
+  it('loads the model list again when the first identity arrives during discovery', async () => {
+    useStore.setState({ agentModels: {}, identityKey: null, hydrated: false })
+    let answer!: (result: AgentModelsResult) => void
+    vi.mocked(api.agentModels).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const { trigger } = setup()
+    await waitFor(() => expect(api.agentModels).toHaveBeenCalledTimes(1))
+
+    act(() => useStore.getState().setIdentityKey('member:example'))
+    await act(async () => answer({ ...discovered, default_label: 'Earlier model' }))
+    await waitFor(() => expect(trigger.textContent).toBe('Agent default / Sonnet 4.5'))
+    expect(api.agentModels).toHaveBeenCalledTimes(2)
   })
 })
