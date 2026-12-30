@@ -410,12 +410,13 @@ can linger ten minutes. Resume during that interval reuses the layer.
 On final power-off or removal of stopped or saved state, Cloudfield can
 copy changes into the [shared cache](environment-home.md#tool-caches).
 Only the layer being copied stays under `<data dir>/vm/images/tmp`.
-A new session may need to rebuild.
+If the copy exceeds 20 GiB, Cloudfield drops the shared cache. The next
+session starts with an empty cache.
 
 | If the cache stays old | Reason |
 | --- | --- |
 | No new copy | Isolated session, unchanged free blocks and inodes, forced shutdown, newer shared copy, restart or reuse before copying finished. |
-| Disk pressure | A copy would leave less than the growth threshold plus 4 GiB after pending writes. A copy over 20 GiB is dropped. |
+| Disk pressure | A copy would leave less than the growth threshold plus 4 GiB after pending writes. |
 | `vmimage: promote cache: skipped: another cache is being copied, and the store copies one at a time` | Concurrent stops do not queue copies. |
 | `disks still read through 3 caches of the pool, which holds at most 3` | Wait for VMs using older copies to stop. Existing extra copies remain while in use. |
 
@@ -503,7 +504,7 @@ the same member. Keep builds and tests out of it.
 | Shell | `/bin/sh -ec` as the session user in `/workspace`, with merged output. Extra repositories from `cloudfield session --repo` live under `/repos/<workspace name>`. The primary script gets `CLOUDFIELD_RUN_ID` and `CLOUDFIELD_WORKSPACE_ID`. |
 | `E: Unable to locate package` | Refresh the standard image’s package lists first, for example `sudo apt-get update && sudo apt-get install -y libpq-dev`. Root access uses the image’s sudo. |
 | `sudo: an isolated session cannot run commands as root` | Remove sudo steps for Isolated sessions or install the dependency in the saved image. |
-| `runtime: setup script exited 1` | Launch fails and Cloudfield removes the sandbox. Check `setup script output:` in the CLI or **New session**. Fix the first error, upload and retry. The launcher gets the last 16 KiB after exact secret masking. Docker can log the script and masked output on failure. |
+| `runtime: setup script exited 1` | Launch fails and Cloudfield removes the sandbox. Check `setup script output:` in the CLI or **New session**. Fix the first error, upload and retry. The launcher gets the last 16 KiB after exact secret masking. On Docker hosts, the server logs the script as written and masks the output on failure. |
 | Remove setup | `cloudfield workspace env script --workspace web --clear` prints `setup script removed`. |
 
 ### Variables
