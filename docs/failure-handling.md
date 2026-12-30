@@ -3238,6 +3238,10 @@ The count stops once it passes the limit, so `<n>` can be lower than the
 total; a refusal that counted the whole staged tree says `holds <n> bytes`
 instead.
 
+Before staging a live patch or Files diff, the server checks that the
+changed files fit on the filesystem holding the scratch index (under
+`TMPDIR` when set).
+
 A diff snapshot, a live patch and a Files diff do not refuse for a file
 that alone is over 128 MiB and that the checkout's own index does not track:
 they leave it out, never read it, and stage everything else. Such a file is
