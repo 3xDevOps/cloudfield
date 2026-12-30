@@ -37,8 +37,9 @@ func behindTurnRoom(t *testing.T, e *testEnv, run *domain.Run) (send func(string
 	t.Cleanup(func() { _ = room.Close() })
 	return send, func() {
 		ahead.Store(int64(collab.QueuedBehindTurnAfter + time.Second))
-		// The next scan starts only after the previous pass has recorded its notices.
-		target := passes.Load() + 2
+		// The first scan may already have read the old clock. The third
+		// starts after the second has finished recording notices.
+		target := passes.Load() + 3
 		waitFor(t, "a complete notice pass", func() bool { return passes.Load() >= target })
 	}
 }
