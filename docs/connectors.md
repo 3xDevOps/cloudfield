@@ -59,11 +59,12 @@ For remote access, follow the steps for your client below.
 ### Add it in Claude
 
 1. Open [Claude connectors](https://claude.ai/settings/connectors).
-   Under **Customize → Connectors**, choose **Add custom connector**.
-   On Team or Enterprise, have an Owner add it under **Organization settings
-   → Connectors** first. Choose **Web** if prompted.
-2. Enter `Cloudfield` and the URL. Leave advanced settings empty. Choose
-   **Add**. Check the connector list, then choose **Connect** for your
+   On Team or Enterprise, have an Owner add Cloudfield under
+   **Organization settings → Connectors**. Members skip to step 2.
+   On a personal plan, choose **Customize → Connectors → Add custom connector**.
+   Choose **Web** if prompted. Enter `Cloudfield` and the URL.
+   Leave advanced settings empty and choose **Add**.
+2. Find Cloudfield in the connector list and choose **Connect** for your
    account. [Claude's instructions](https://claude.com/docs/connectors/custom/add-unlisted)
    cover plan limits, including one custom connector on Free.
 3. Continue with [Authorize read access](#authorize-read-access).
@@ -215,7 +216,7 @@ repositories first. Use `cloudfield_launch_options` before
 | `task`, `harness` | Explicit fields override [saved choices](teams.md#saved-launch-choices), then server defaults. Check `saved.invalid`, `unknown` or `saved_error`. For `harness is required: you have no saved agent` name an available agent. `saved_defaults: "ignore"` bypasses saved launch choices. Prompt settings still apply. |
 | `mode`, `model` | `tui` Standard, `headless` Background, `acp` Enhanced. Query `models` with an agent name for IDs. Omit model for defaults. Check refused models after startup. |
 | `permission`, `children` | Check [root, default or isolated](security.md#permission-tiers) and whether the agent can launch [subsessions](teams.md#subsessions). Use `on` or `off` for children or omit for your setting. |
-| `permission_prompts` | Pass `ask` to review eligible tool requests or `allow` with `control` to approve them. [Timed approvals](#questions-and-approvals) can override `ask`. Either choice applies to one launch. Omit the field to use your saved **New session** choice, then your [member setting](local-gateway.md#always-allow). Without `control`, a saved **Always allow** falls back to the member setting. A saved **Ask me** still applies. On v0.14.0, omission uses the member setting. The default allows eligible requests only for built-in agents in bypass mode without a server command override. Native launch settings stay the same. Standard and non-ACP Background lack this approval layer. |
+| `permission_prompts` | Pass `ask` to review eligible tool requests or `allow` with `control` to approve them. [Timed approvals](#questions-and-approvals) can override `ask`. Either choice applies to one launch. Omit the field to use your saved **New session** choice, then your [member setting](local-gateway.md#always-allow). Without `control`, a saved **Always allow** falls back to the member setting. A saved **Ask me** still applies. On v0.14.0, omission uses the member setting. By default, Enhanced allows eligible requests for built-in agents without a server command override. For Claude Code, Codex and Gemini CLI, this stops if the agent refuses or leaves bypass mode. Background over ACP allows eligible requests unless the policy is **Ask me**. Native launch settings stay the same. Standard and non-ACP Background lack this approval layer. |
 | `extra_workspace_ids`, `linear_issue_url`, `branch` | Include only needed repositories. Omit the issue to use the first Linear link in the task. An explicit branch gets no prefix. Otherwise the agent names it. |
 | `template` | Supply only `workspace_id`, template name, `params`, `template_version` and `idempotency_key` as needed. Inspect required placeholders and `untrusted` tasks/defaults. Pass the listed version to reject changes. The template sets its own choices. A saved prompt choice still applies under the same `control` rules as above. |
 | `launch` receipt | Check ID, workspace, agent, mode, model, account, repositories, child setting, tier, origin and link. New receipts report `defaults_applied`, `defaults_skipped` and `defaults_unchecked`. Replays can omit them. For `unknown param` check server compatibility before retrying. |
