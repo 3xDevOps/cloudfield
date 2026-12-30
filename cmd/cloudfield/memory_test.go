@@ -149,7 +149,7 @@ func TestParseMemoryRejectsBadInputBeforeAnyRPC(t *testing.T) {
 }
 
 func TestMemoryBriefEmpty(t *testing.T) {
-	if !strings.Contains(memoryUsage, "for workspace admins only") {
+	if !strings.Contains(memoryUsage, "only workspace admins may preview another member's brief") {
 		t.Fatal(memoryUsage)
 	}
 	c, _ := memoryControl(t, protocol.MethodMemoryBrief, protocol.MemoryBriefResult{})

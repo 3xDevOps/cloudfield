@@ -33,8 +33,8 @@ commands:
                                                            note, puts it in yours only
   unpin   ID                                               take a note out of briefs
   rm      ID | --run RUN                                   delete a note, or every note a session wrote
-  brief   [--member M]                                     print the brief a new session gets, byte for byte; --member is
-                                                           for workspace admins only`
+  brief   [--member M]                                     print the brief a new session gets, byte for byte
+                                                           only workspace admins may preview another member's brief`
 
 // memoryCall is a parsed memory command, run once connected.
 type memoryCall func(c *protocol.Client, w io.Writer) error
@@ -250,7 +250,7 @@ func parseMemory(args []string) (memoryCall, error) {
 			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "brief":
-		member := fs.String("member", "", "whose brief: member ID or display name (default: yours; another member requires workspace administration rights)")
+		member := fs.String("member", "", "whose brief: member ID or display name (default: yours; only workspace admins may preview another member's brief)")
 		if words, err := memoryArgs(fs, args[1:]); err != nil || len(words) > 0 {
 			return nil, usage(cmp.Or(err, errors.New("brief takes no arguments")))
 		}
