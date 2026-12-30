@@ -32,7 +32,7 @@ import type {
   UsageResult,
   Workspace,
 } from '@/lib/types'
-import type { AssistantStatus } from '@/lib/assistant-types'
+import type { AssistantConfirmation, AssistantStatus } from '@/lib/assistant-types'
 import type { StateContext } from '@/lib/needs-you'
 import { toRecord, type RunRecord, type RunsLeft } from '@/store/runs'
 
@@ -1209,3 +1209,17 @@ export function systemStats(over: Partial<SystemStatsResult> = {}): SystemStatsR
 
 /** An idle assistant whose Use the Assistant switch is on, so its surfaces show. */
 export const assistantOn: AssistantStatus = { state: 'idle', agents: [], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }
+
+export function environmentInstallCard(now = Date.now()) {
+  const expires = Math.floor(now / 1000) + 600
+  return {
+    id: 'sample-card', method: 'environment.install.v1', state: 'pending', summary: '',
+    created_at: new Date(now).toISOString(), expires_at: new Date(expires * 1000).toISOString(),
+    params: {
+      ID: 'sample-card', Cluster: 'sample-cluster', Team: 'sample-team', Session: 'sample-session', Member: alice.id,
+      ControllerRevision: 1, MembershipRevision: 2, PermissionRevision: 3,
+      Draft: 'Tools', Generation: 7, Action: 'install', Package: 'sample-tool', Version: '1.2.3', Expires: expires,
+      Digest: 'a'.repeat(64), ArgumentDigest: '5ff939683fb2575c81e0b291586ecead59c417d7645233cecd44e5857536cc82',
+    },
+  } satisfies AssistantConfirmation
+}

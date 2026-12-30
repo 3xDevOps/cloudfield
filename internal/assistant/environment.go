@@ -79,7 +79,10 @@ func (op environmentOperation) confirmation(trustedTurn bool, now time.Time) (*p
 	if err != nil {
 		return nil, err
 	}
-	return &protocol.AssistantConfirmation{ID: op.ID, Method: "environment.install.v1", Params: params, ExpiresAt: time.Unix(op.Expires, 0), CreatedAt: now}, nil
+	return &protocol.AssistantConfirmation{
+		ID: op.ID, Method: "environment.install.v1", Params: params,
+		State: protocol.AssistantCardPending, ExpiresAt: time.Unix(op.Expires, 0), CreatedAt: now,
+	}, nil
 }
 
 func (s *Service) environmentCard(ctx context.Context, m *member, op environmentOperation, persistent bool) (*Card, error) {
