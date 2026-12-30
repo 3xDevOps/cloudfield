@@ -36,7 +36,7 @@ func newEnvironmentRecords(ctx context.Context, db *sql.DB, current func(context
  CREATE TABLE IF NOT EXISTS install_jobs(
  id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, result BLOB);
  CREATE TABLE IF NOT EXISTS install_queue(
- id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL);
+ id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, placing INTEGER NOT NULL CHECK(placing IN (0,1)));
  CREATE INDEX IF NOT EXISTS install_unfinished ON install_jobs(id) WHERE result IS NULL;
  CREATE TABLE IF NOT EXISTS install_recent(member TEXT PRIMARY KEY, id TEXT NOT NULL);`)
 	return environmentRecords{time.Now, current}, err
@@ -123,7 +123,7 @@ func (r environmentRecords) claimInstall(ctx context.Context, tx *sql.Tx, op env
 		return err
 	}
 	// Earlier jobs cannot acquire this marker on restart.
-	_, err = tx.ExecContext(ctx, "INSERT INTO install_queue(id,payload,generation) VALUES(?,?,?)", op.ID, raw, generation)
+	_, err = tx.ExecContext(ctx, "INSERT INTO install_queue(id,payload,generation,placing) VALUES(?,?,?,0)", op.ID, raw, generation)
 	return err
 }
 

@@ -29,7 +29,7 @@ type editorSite struct {
 	target                       workerrecovery.Target
 	stale, lose, checkpoint      bool
 	holds, runs, removes, stages int
-	abandons                     int
+	placed                       bool
 }
 
 func makeEditor(t *testing.T, clean bool) (*editorSite, draftterminal.Edit) {
@@ -53,14 +53,14 @@ func (w *editorSite) ReserveEditor(_ context.Context, job assistant.InstallJob) 
 		return EditorRoute{}, errInstallScope
 	}
 	w.holds++
+	w.placed = true
 	return w.route, nil
 }
-func (w *editorSite) abandonEditorHold(_ context.Context, job assistant.InstallJob) error {
+func (w *editorSite) editorPlacement(job assistant.InstallJob) (bool, error) {
 	if job != w.job {
-		return errInstallScope
+		return false, errInstallScope
 	}
-	w.abandons++
-	return nil
+	return w.placed, nil
 }
 func (w *editorSite) CheckEditor(_ context.Context, tx *sql.Tx, job assistant.InstallJob, r EditorRoute, x draftterminal.Transfer) (int64, error) {
 	if tx == nil || job != w.job || r != w.route || w.stale {
@@ -186,6 +186,25 @@ func TestEditorExpiry(t *testing.T) {
 	})
 }
 
+func TestEditorPlacementRetry(t *testing.T) {
+	w, e := makeEditor(t, true)
+	w.stale = true
+	if err := w.s.RunInstallEditors(t.Context()); err == nil || w.holds != 1 || w.runs != 0 {
+		t.Fatal("expected a hold only", err)
+	}
+	w.holds, w.placed, w.stale = 0, false, false
+	if err := w.s.RunInstallEditors(t.Context()); err == nil {
+		t.Fatal("expected to wait for the original placement")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(time.Unix(w.job.Edit.Expires, 0)))
+		if err := w.s.RunInstallEditors(t.Context()); err == nil {
+			t.Fatal("expected to keep the pending job")
+		}
+		w.checkExpiry(t, e, w.job.Edit.Session, true)
+	})
+}
+
 func TestEditorExpiryRequiresProof(t *testing.T) {
 	for name, change := range map[string]string{
 		"missing":     "DELETE FROM install_queue",
@@ -211,8 +230,8 @@ func TestEditorExpiryRequiresProof(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
 				time.Sleep(time.Until(time.Unix(w.job.Edit.Expires, 0)))
-				if err := w.s.RunInstallEditors(ctx); err == nil || w.abandons != 0 {
-					t.Fatalf("abandoned %d holds, error %v", w.abandons, err)
+				if err := w.s.RunInstallEditors(ctx); err == nil {
+					t.Fatal("expected the draft to remain busy")
 				}
 				w.checkExpiry(t, e, w.job.Edit.Session, name != "missing" && name != "lost route")
 				if pending, err := w.s.installs.installs.Pending(ctx); err != nil || len(pending) != 1 || pending[0] != e {

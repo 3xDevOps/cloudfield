@@ -281,27 +281,24 @@ func (i *EnvironmentInstalls) Pending(ctx context.Context) ([]draftterminal.Edit
 	return edits, rows.Err()
 }
 
-// Queued requires positive evidence that no reservation has consumed the job.
-func (i *EnvironmentInstalls) Queued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, error) {
+// MarkPlacing records the attempt before the placer can contact a holder.
+// A retry must find the same session's durable placement request.
+func (i *EnvironmentInstalls) MarkPlacing(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit, recorded bool) error {
+	var id string
+	return tx.QueryRowContext(ctx, `UPDATE install_queue SET placing=1
+ WHERE id=? AND generation=? AND placing=? AND payload=(SELECT payload FROM install_jobs WHERE id=? AND result IS NULL)
+ RETURNING id`, edit.Operation, edit.Generation, recorded, edit.Operation).Scan(&id)
+}
+
+func (i *EnvironmentInstalls) takeQueued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit, reserve bool) (InstallJob, error) {
 	job, err := i.Pickup(ctx, tx, edit)
 	if err != nil {
 		return InstallJob{}, err
 	}
 	var id string
-	if err = tx.QueryRowContext(ctx, `SELECT id FROM install_queue JOIN install_jobs USING(id,generation,payload)
- WHERE id=? AND generation=? AND result IS NULL`, edit.Operation, edit.Generation).Scan(&id); err != nil {
-		return InstallJob{}, err
-	}
-	return job, nil
-}
-
-func (i *EnvironmentInstalls) takeQueued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, error) {
-	job, err := i.Queued(ctx, tx, edit)
-	if err != nil {
-		return InstallJob{}, err
-	}
-	var id string
-	if err = tx.QueryRowContext(ctx, "DELETE FROM install_queue WHERE id=? RETURNING id", edit.Operation).Scan(&id); err != nil {
+	if err = tx.QueryRowContext(ctx, `DELETE FROM install_queue
+ WHERE id=? AND generation=? AND (placing=0 OR ?) AND payload=(SELECT payload FROM install_jobs WHERE id=? AND result IS NULL)
+ RETURNING id`, edit.Operation, edit.Generation, reserve, edit.Operation).Scan(&id); err != nil {
 		return InstallJob{}, err
 	}
 	return job, nil
@@ -318,7 +315,7 @@ func (i *EnvironmentInstalls) ExpireQueued(ctx context.Context, edit drafttermin
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.takeQueued(ctx, tx, edit)
+	job, err := i.takeQueued(ctx, tx, edit, false)
 	if err != nil {
 		return err
 	}
@@ -359,7 +356,7 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 		return InstallJob{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.takeQueued(ctx, tx, edit)
+	job, err := i.takeQueued(ctx, tx, edit, true)
 	if err != nil {
 		return InstallJob{}, err
 	}

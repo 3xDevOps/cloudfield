@@ -24,7 +24,7 @@ func NewWorkerInstallController(cluster, team string, grants *InstallGrants) (*I
 
 type installWorkers interface {
 	EditorWorkers
-	abandonEditorHold(context.Context, assistant.InstallJob) error
+	editorPlacement(assistant.InstallJob) (bool, error)
 	ReserveRecoveryEditor(context.Context, assistant.InstallJob, workerrecovery.Session) (workerrecovery.Target, error)
 }
 
@@ -47,45 +47,56 @@ func (i *installations) cancelEditorHold(ctx context.Context, tx *sql.Tx, job as
 	if conflict {
 		return errInstallScope
 	}
-	return i.editors.abandonEditorHold(ctx, job)
-}
-
-func (s *Server) abandonEditorHold(_ context.Context, job assistant.InstallJob) error {
-	w, err := s.editorWorkers()
+	recorded, err := i.editors.editorPlacement(job)
 	if err != nil {
 		return err
 	}
-	_, held, err := w.placer.Reservation(job.Edit.Session, 1)
-	if err != nil {
-		return err
-	}
-	if held {
+	if recorded {
 		return errInstallScope
 	}
 	return nil
 }
 
+func (s *Server) editorPlacement(job assistant.InstallJob) (bool, error) {
+	w, err := s.editorWorkers()
+	if err != nil {
+		return false, err
+	}
+	_, recorded, err := w.placer.Reservation(job.Edit.Session, 1)
+	return recorded, err
+}
+
 // The placer reads this same store. Hold outside the transaction, then
 // verify both the approval and the selected worker inside the final fence.
 func (i *installations) holdEditor(ctx context.Context, edit draftterminal.Edit) (func(context.Context, *sql.Tx, assistant.InstallJob) error, error) {
-	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := i.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.installs.Queued(ctx, tx, edit)
+	job, err := i.installs.Pickup(ctx, tx, edit)
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
 	if job.Edit.Expires <= time.Now().Unix() {
+		if err = tx.Rollback(); err != nil {
+			return nil, err
+		}
 		if err = i.installs.ExpireQueued(ctx, edit, i.cancelEditorHold); err != nil {
 			return nil, err
 		}
 		i.server.assistant.InstallChanged(domain.MemberID(edit.Member))
 		return nil, errEditorExpired
+	}
+	recorded, err := i.editors.editorPlacement(job)
+	if err != nil {
+		return nil, err
+	}
+	if err = i.installs.MarkPlacing(ctx, tx, edit, recorded); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
 	}
 	route, err := i.editors.ReserveEditor(ctx, job)
 	if err != nil {
