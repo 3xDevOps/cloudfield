@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -122,6 +123,13 @@ func TestRedeliveredMessagesCarryTheNewSandboxLineOnce(t *testing.T) {
 	line := e.sched.newSandboxLine(row, gitengine.Reopened{{Key: run, How: gitengine.ReopenAtTip, At: "0123456789abcdef", Published: "0123456789abcdef"}}, true)
 	if err := e.sched.acp.session(run).Notice("info", "New sandbox", strings.TrimPrefix(line, fromCloudfield)); err != nil {
 		t.Fatal(err)
+	}
+	// The previous server logged the first prompt before its keeper saw it.
+	log := e.sched.acp.session(run).Log()
+	for _, item := range []acphost.Item{{Kind: acphost.KindTurnStart, Turn: 2}, {Kind: acphost.KindMessage, Turn: 2, Message: &acphost.Message{Role: "user", Text: messages[0].Body, PromptTag: messages[0].ID, Complete: true}}} {
+		if err := log.Append(&item); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := e.restartACP(t)
 	startRoom(t, e, s, run)
