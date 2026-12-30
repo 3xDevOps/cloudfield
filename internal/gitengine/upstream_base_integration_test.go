@@ -345,3 +345,52 @@ func TestPublishedBaseRejectsMissingObject(t *testing.T) {
 		t.Fatalf("stored base error = %v, want git error naming %s", err, missing)
 	}
 }
+
+func TestWatchRecoversFromUnreadableBaseAtStart(t *testing.T) {
+	for _, kind := range []string{"missing parent", "published tree"} {
+		t.Run(kind, func(t *testing.T) {
+			r := newUpstreamRun(t)
+			r.commitOwn(t, "own.txt")
+			r.finalDiff(t)
+			var path, missing string
+			if kind == "missing parent" {
+				tree := gitc(t, r.checkout, "rev-parse", "HEAD^{tree}")
+				missing = gitc(t, r.checkout, "commit-tree", tree, "-m", "lost")
+				tip := gitc(t, r.checkout, "commit-tree", tree, "-p", missing, "-m", "upstream")
+				gitc(t, r.checkout, "update-ref", "refs/remotes/origin/main", tip)
+				path = filepath.Join(r.checkout, ".git", "objects", missing[:2], missing[2:])
+			} else {
+				path = filepath.Join(r.checkout+snapshotStoreSuffix, snapshotUpstreamRef)
+				missing = strings.Repeat("a", len(r.fork))
+			}
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == "missing parent" {
+				if err = os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFile(t, path, missing+"\n")
+			}
+			if err = r.e.StartDiffWatch(t.Context(), "ws1", r.run); err != nil {
+				t.Fatalf("start watch: %v", err)
+			}
+			r.e.SnapshotNow(t.Context(), r.run)
+			ev, ok := nextEvent(t, r.diffs, time.Second)
+			if !ok {
+				t.Fatal("watch did not report the missing object")
+			}
+			if state := ev.Payload.(events.RunDiffPayload).NotCurrent; state == nil || !strings.Contains(state.Error, missing) {
+				t.Fatalf("not current = %+v, want git error naming %s", state, missing)
+			}
+			if err = os.WriteFile(path, saved, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.finalDiff(t); got.NotCurrent != nil || got.Base != r.fork {
+				t.Fatalf("recovered diff = %+v", got)
+			}
+		})
+	}
+}
