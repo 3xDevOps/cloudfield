@@ -175,6 +175,77 @@ func (w *editorSite) checkExpiry(t *testing.T, e draftterminal.Edit, editor stri
 	}
 }
 
+func TestEditorRetryAfterReleasedHoldNeedsFreshSession(t *testing.T) {
+	site, edit := makeEditor(t, true)
+	i := site.s.installs
+	job := site.job
+	site.route.Generation, site.route.Wake = 1, 1
+	site.holdBeforeExpiry(t, edit)
+	site.canRelease = true
+	var editor InstallEditorGrant
+	tx, err := i.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = i.readGrant(t.Context(), tx, "edit", edit.Member, &editor)
+	_ = tx.Rollback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards, err := assistant.NewEnvironmentInstalls(t.Context(), i.db, func(ctx context.Context, tx *sql.Tx, member domain.MemberID) (assistant.InstallAccess, error) {
+		live, accessErr := i.access(ctx, tx, member)
+		live.TrustedTurn, live.Turn, live.Door = true, "retry", protocol.AssistantDoorPhone
+		return live, accessErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		time.Sleep(time.Until(time.Unix(job.Edit.Expires, 0)))
+		if runErr := site.s.RunInstallEditors(ctx); runErr != nil || !site.released || !site.placed {
+			t.Fatal("expected a released hold with a recorded placement", runErr)
+		}
+		site.checkExpiry(t, edit, "", false, 1)
+		approve := func(id string) (draft.Result, error) {
+			t.Helper()
+			op := struct {
+				assistant.InstallAuthority
+				Draft, ID, Action, Package, Version, Digest, ArgumentDigest string
+				Generation, Expires                                         int64
+			}{editor.InstallAuthority, edit.Draft, id, "install", job.Package, job.Version, job.Digest,
+				job.Edit.ArgumentDigest, edit.Generation, time.Now().Add(10 * time.Minute).Unix()}
+			if _, err := i.db.ExecContext(ctx, "INSERT INTO install_cards(id,terms,door,turn_id,created_ns) VALUES(?,?,?,?,?)",
+				id, mustJSON(t, op), protocol.AssistantDoorPhone, "retry", time.Now().UnixNano()); err != nil {
+				t.Fatal(err)
+			}
+			return cards.Decide(ctx, editor.Member, id, true)
+		}
+		next := edit
+		next.Operation = "install-retry"
+		out, err := approve(next.Operation)
+		if !errors.Is(err, assistant.ErrInstallDenied) {
+			t.Fatalf("expected refusal for the released session, got %+v, error %v", out, err)
+		}
+		if pending, listErr := i.installs.Pending(ctx); listErr != nil || len(pending) != 0 {
+			t.Fatalf("unexpected pending edits after refusal: %+v, error %v", pending, listErr)
+		}
+		site.checkExpiry(t, next, "", false, 1)
+
+		editor.PermissionRevision++
+		editor.Session = "terminal-" + strings.Repeat("b", 32)
+		if err = site.s.GrantInstallEditor(ctx, editor); err != nil {
+			t.Fatal(err)
+		}
+		next.Operation, next.Generation = "install-fresh", edit.Generation+1
+		out, err = approve(next.Operation)
+		if err != nil || out.Status != "editing" || out.Generation != next.Generation {
+			t.Fatalf("expected an edit under the new grant, got %+v, error %v", out, err)
+		}
+		site.checkExpiry(t, next, editor.Session, true, 1)
+	})
+}
+
 func TestEditorExpiry(t *testing.T) {
 	t.Run("unplaced", func(t *testing.T) { testEditorExpiry(t, false) })
 	t.Run("held", func(t *testing.T) { testEditorExpiry(t, true) })

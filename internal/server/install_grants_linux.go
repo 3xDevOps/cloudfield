@@ -231,6 +231,7 @@ func (i *installations) access(ctx context.Context, tx *sql.Tx, member domain.Me
 		return assistant.InstallAccess{}, assistant.ErrInstallDenied
 	}
 	a.Granted = true
+	a.WorkerEditor = i.editors != nil
 	return a, nil
 }
 

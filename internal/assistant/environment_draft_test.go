@@ -80,6 +80,7 @@ func TestEnvironmentDraft(t *testing.T) {
 	if _, err = db.Exec("DELETE FROM install_jobs"); err != nil {
 		t.Fatal(err)
 	}
+	live.WorkerEditor = true
 	for i := 0; i < 3; i++ {
 		if i == 2 {
 			if err = db.Close(); err != nil {

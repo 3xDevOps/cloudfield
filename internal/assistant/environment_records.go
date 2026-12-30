@@ -17,6 +17,7 @@ type InstallAccess struct {
 	InstallAuthority
 	Turn, Door                        string
 	Granted, TrustedTurn, OutsideRead bool
+	WorkerEditor                      bool
 }
 
 // The server resolves the current member and grant against the same snapshot.
@@ -79,6 +80,19 @@ func (r environmentRecords) load(ctx context.Context, tx *sql.Tx, id string, app
 	expected, err := op.confirmation(live.TrustedTurn, r.now())
 	if err != nil || string(expected.Params) != string(raw) || live.InstallAuthority != op.InstallAuthority || !live.Granted || live.OutsideRead || live.Turn != turn || turn == "" || turn == flushEntry || live.Door != door || Door(door).Door != door {
 		return environmentOperation{}, ErrInstallDenied
+	}
+	if live.WorkerEditor {
+		// A worker's first placement is keyed by session and generation one.
+		// Its journal survives release, so a new edit needs a fresh session.
+		var used bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM install_jobs
+ WHERE id<>? AND json_extract(CAST(payload AS TEXT),'$.Session')=?)`, op.ID, op.Session).Scan(&used)
+		if err != nil {
+			return environmentOperation{}, err
+		}
+		if used {
+			return environmentOperation{}, ErrInstallDenied
+		}
 	}
 	return op, nil
 }

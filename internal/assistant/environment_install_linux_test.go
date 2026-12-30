@@ -306,6 +306,13 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	if err = s.Confirm(ctx, m.id, id, true); !errors.Is(err, ErrNoConfirmation) {
 		t.Fatal("duplicate approval")
 	}
+	live.WorkerEditor = true
+	live.PermissionRevision++
+	if _, issueErr := propose(); !errors.Is(issueErr, ErrInstallDenied) {
+		t.Fatal("expected a new worker session for the next proposal", issueErr)
+	}
+	live.PermissionRevision--
+	live.WorkerEditor = false
 	stale := issue()
 	if out, staleErr := installs.Decide(ctx, m.id, stale, true); staleErr != nil || out.Failure != "stale" {
 		t.Fatal("expected a stale revision", staleErr)
