@@ -478,16 +478,19 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	if err != nil {
 		return "", false, nil, err
 	}
-	if held.none() {
-		// Counting every file needs no staging index, so a refusal leaves
-		// the store untouched.
-		if _, err = e.checkCaptureBounds(ctx, run, checkout, "", held, limit, limitErr, false); err != nil {
-			return "", false, nil, err
-		}
-	}
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return "", false, nil, err
+	}
+	before, err := storeLooseObjects(ctx, store, true)
+	if err != nil {
+		return "", false, nil, err
+	}
+	if held.none() {
+		// Counting every file needs no staging index, so a refusal needs no store initialization.
+		if _, err = e.checkCaptureBounds(ctx, run, checkout, "", held, limit, limitErr, false); err != nil {
+			return "", false, nil, err
+		}
 	}
 	if err = e.initSnapshotStore(ctx, run, checkout, store); err != nil {
 		return "", false, nil, err
@@ -515,10 +518,6 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 		if leftOut, err = e.checkCaptureBounds(ctx, run, checkout, index, held, limit, limitErr, true); err != nil {
 			return "", false, nil, err
 		}
-	}
-	before, err := storeLooseObjects(store)
-	if err != nil {
-		return "", false, nil, err
 	}
 	if err = e.stageCheckout(ctx, checkout, index, leftOut); err != nil {
 		return "", false, nil, err
@@ -552,22 +551,44 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 }
 
 // storeLooseObjects is the size of each loose object in store, by id.
-func storeLooseObjects(store string) (map[string]int64, error) {
+func storeLooseObjects(ctx context.Context, store string, clean bool) (map[string]int64, error) {
 	objects := filepath.Join(store, "objects")
 	sizes := map[string]int64{}
 	folders, err := os.ReadDir(objects)
+	if clean && errors.Is(err, os.ErrNotExist) {
+		return sizes, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: list the objects of %s: %w", store, err)
 	}
 	for _, folder := range folders {
-		if len(folder.Name()) != 2 || !folder.IsDir() {
+		pack := folder.Name() == "pack"
+		if !folder.IsDir() || len(folder.Name()) != 2 && !(clean && pack) {
 			continue
 		}
 		files, readErr := os.ReadDir(filepath.Join(objects, folder.Name()))
 		if readErr != nil {
 			return nil, fmt.Errorf("gitengine: list the objects of %s: %w", store, readErr)
 		}
+		prefix := "tmp_obj_"
+		if pack {
+			prefix = "tmp_pack_"
+		}
 		for _, file := range files {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			// Only the snapshot lock holder writes objects. A killed Git can
+			// leave temporary files large enough to fail the disk preflight.
+			if clean && strings.HasPrefix(file.Name(), prefix) && file.Type().IsRegular() {
+				if err := os.Remove(filepath.Join(objects, folder.Name(), file.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return nil, fmt.Errorf("gitengine: discard interrupted object: %w", err)
+				}
+				continue
+			}
+			if pack {
+				continue
+			}
 			if info, infoErr := file.Info(); infoErr == nil && info.Mode().IsRegular() {
 				sizes[folder.Name()+file.Name()] = info.Size()
 			}
@@ -586,7 +607,7 @@ func (e *Engine) copiedBytes(ctx context.Context, store string, held heldContent
 	if e.view == nil || held.none() {
 		return 0, nil
 	}
-	after, err := storeLooseObjects(store)
+	after, err := storeLooseObjects(ctx, store, false)
 	if err != nil {
 		return 0, err
 	}
