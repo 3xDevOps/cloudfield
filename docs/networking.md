@@ -388,6 +388,8 @@ It needs:
 
 - The server-hosted dashboard. `cfd gui` does not offer the switch. The
   [desktop app](install.md#desktop-app) shows its own notification while open.
+  When its local gateway restarts, the app checks pending Assistant cards
+  and unread mentions again.
 - A browser with Web Push: Chrome, Edge and Firefox on a computer or Android,
   Safari on a Mac. On an iPhone or iPad it works only in the dashboard added to
   the home screen, on iOS 16.4 or later. The

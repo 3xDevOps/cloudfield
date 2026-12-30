@@ -904,3 +904,29 @@ test('a mention older than a full list stays, and does not alert again when it i
   assert.ok(shown[0].closed)
   assert.equal(badge, 99)
 })
+
+test('a fresh gateway syncs cards and mentions despite stalled reads on the previous gateway', async (t) => {
+  const signals = []
+  const stale = socket
+  const held = Promise.withResolvers()
+  const fetch = t.mock.method(globalThis, 'fetch', async (_, init) => {
+    signals.push(init.signal)
+    return held.promise
+  })
+  stale.onmessage({ data: JSON.stringify({ ok: true }) })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(signals.length, 2)
+  stale.onmessage({ data: JSON.stringify({ ok: true }) })
+  fetch.mock.restore()
+  notify.start('127.0.0.1:2', 'http://127.0.0.1:2/?token=t', () => {}, () => {})
+  cards = [{ id: 'new', state: 'pending', summary: 'Current card' }]
+  mentions = [mention('new')]
+  socket.onmessage({ data: JSON.stringify({ ok: true }) })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(shown.length, 2)
+  assert.ok(signals.every((signal) => signal.aborted))
+  stale.onclose()
+  held.resolve({ ok: true, json: async () => ({ confirmations: [], mentions: [] }) })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(shown.every((notification) => !notification.closed))
+})
