@@ -369,31 +369,35 @@ func TestAdoptionBetweenTurnsKeepsLiveTasksWorking(t *testing.T) {
 }
 
 func TestAdoptionKeepsIdleStopReason(t *testing.T) {
-	m := newMockAgent(t, loadFixture(t, "claude"))
-	path := t.TempDir() + "/run.items.jsonl"
-	log, err := OpenLog(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: "refusal"}} {
-		if err := log.Append(&it); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	_, rec := startMock(t, m, Config{LogPath: path, Adopt: &Adoption{
-		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(),
-	}})
-	waitFor(t, "the adopted state", func() bool {
-		rec.mu.Lock()
-		defer rec.mu.Unlock()
-		return len(rec.turns) > 0
-	})
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if got := rec.turns[0]; got.Working || got.Reason != "" || got.RestoredStop != "refusal" {
-		t.Fatalf("adopted state %+v, want idle after refusal", got)
+	for _, tc := range []struct{ stop, want string }{{"refusal", "refusal"}, {"error", ""}} {
+		t.Run(tc.stop, func(t *testing.T) {
+			m := newMockAgent(t, loadFixture(t, "claude"))
+			path := t.TempDir() + "/run.items.jsonl"
+			log, err := OpenLog(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: tc.stop}} {
+				if err := log.Append(&it); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := log.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, rec := startMock(t, m, Config{LogPath: path, Adopt: &Adoption{
+				Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(),
+			}})
+			waitFor(t, "the adopted state", func() bool {
+				rec.mu.Lock()
+				defer rec.mu.Unlock()
+				return len(rec.turns) > 0
+			})
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			if got := rec.turns[0]; got.Working || got.Reason != "" || got.RestoredStop != tc.want {
+				t.Fatalf("adopted state %+v, want idle with restored stop %q", got, tc.want)
+			}
+		})
 	}
 }

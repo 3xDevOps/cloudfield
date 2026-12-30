@@ -339,6 +339,7 @@ func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 		warning  string
 		activity domain.RunActivity
 	}{
+		{"restored refusal", state(acphost.TurnState{RestoredStop: "refusal"}), acpStoppedReason + "refusal", "", domain.ActivityNeedsYou},
 		{"background work", state(acphost.TurnState{Working: true, Reason: "background", Tasks: 1, Agents: 1, Warning: warning}),
 			"working in background: 1 task", warning, domain.ActivityWaitingAgents},
 		{"interrupted", state(acphost.TurnState{Reason: "interrupted", Warning: warning}), domain.InterruptedReason, warning, domain.ActivityWaiting},

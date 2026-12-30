@@ -110,7 +110,7 @@ func (s *Session) adopt(openTurn bool) error {
 			var stop string
 			last, _, _ := s.log.state()
 			if started.Seq > 0 && !started.Autonomous && started.Epoch == last.Epoch {
-				if end := LastItem(s.log, KindTurnEnd); end.Seq > started.Seq && end.Turn == started.Turn {
+				if end := LastItem(s.log, KindTurnEnd); end.Seq > started.Seq && end.Turn == started.Turn && end.StopReason != "error" {
 					stop = end.StopReason
 				}
 			}
