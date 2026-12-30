@@ -94,7 +94,7 @@ func TestTheBootMessageIsHeldAgainAfterARestartBeforeTheAgentStarted(t *testing.
 	if err := os.WriteFile(file, []byte("unsaved"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	sc.Starting = &startIntent{Step: protocol.SandboxStepStart, Boot: m.ID, Reopened: gitengine.Reopened{{Key: ended.ID, How: gitengine.ReopenAtTip}}}
+	sc.Starting = &startIntent{Step: protocol.SandboxStepStart, Boot: m.ID, Reopened: gitengine.Reopened{{Key: ended.ID, Path: e.git.checkoutPath(ended.ID), How: gitengine.ReopenAtTip}}}
 	if err := e.sched.writeSidecar(sc); err != nil {
 		t.Fatal(err)
 	}

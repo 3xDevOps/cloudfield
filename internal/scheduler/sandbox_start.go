@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"slices"
@@ -848,6 +849,7 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 		return false
 	}
 	if built {
+		drop := sc.Starting.Reopened
 		cid := runtime.ID(sc.ContainerID)
 		if cid == "" {
 			found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(r.ID))
@@ -862,9 +864,22 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 				s.recoverUnstarted(ctx, r)
 				return true
 			}
-			// A container can write into its checkout before the agent step
-			// reaches the sidecar. Only undo checkouts no sandbox could use.
-		} else if err := s.cfg.Git.DropReopenedCheckout(ctx, sc.Starting.Reopened); err != nil {
+			// A container can write before the agent step reaches the sidecar.
+			// Only an empty host directory is known to hold no work.
+			drop = slices.DeleteFunc(drop, func(c gitengine.ReopenedCheckout) bool {
+				if c.How == gitengine.ReopenReused || !s.cfg.Git.HostCheckout(c.Key) {
+					return true
+				}
+				dir, err := os.Open(c.Path)
+				if err != nil {
+					return true
+				}
+				defer dir.Close()
+				_, err = dir.Readdirnames(1)
+				return !errors.Is(err, io.EOF)
+			})
+		}
+		if err := s.cfg.Git.DropReopenedCheckout(ctx, drop); err != nil {
 			slog.Warn("scheduler: recovery: remove the checkouts of a sandbox that did not start", "run", r.ID, "error", err)
 		}
 		s.removeSandboxFiles(r.ID)
