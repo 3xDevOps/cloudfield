@@ -157,6 +157,9 @@ only [inside Assistant turns](#ask-your-assistant).
 | Combined checks | Launch with `permission_prompts: allow` needs control as well as write. Input permissions need control, ordinary input answers write, unmatched requests can require both. Closing a live session outside pending success review requires control. |
 | Never delegated | Member roles, revoking connectors, changing launch defaults and unlisted methods. Use Cloudfield yourself. |
 
+Connectors added before scopes existed have `read`, `write` and `control`.
+Check Settings and [reduce permissions](#change-permissions) if needed.
+
 To publish a session branch or manage timed approvals with a connector
 added before the consent page named that action,
 [change permissions](#change-permissions) and check
@@ -414,6 +417,10 @@ Revocation blocks the next request and refresh, even in an open client.
 It leaves earlier results, audit entries, changes and launched sessions
 intact. Removing the client entry alone leaves server access active.
 
+Revoking a connector leaves automatic approvals in place. If it had
+`control`, check **Status** and use **Turn off now** to stop an unwanted
+timer. Review **Details → Permission prompts** in each affected session.
+
 1. Open **Settings → Connections → MCP connectors**. Match the address
    and client. Select **Revoke** and confirm. Check that the entry
    disappears and the next request needs authentication.
@@ -425,7 +432,7 @@ intact. Removing the client entry alone leaves server access active.
 | All | Revocation, member removal, 30 days without refreshing, switching edges or loss of the authorized address. You may revoke yours. A super admin can revoke any with `cfd mcp revoke ID` on their computer. Other IDs appear unknown. |
 | Code from a device | Revoking that device also ends access. |
 | Code over a tailnet | No device. Access can outlive the ability to sign in. Find the ID in the audit and revoke explicitly or remove the member. |
-| Edge GitHub sign-in | No device. Unlinking or deleting the authorizing identity cuts access. This login cannot mint device pairing, Slack link or claim codes. |
+| Edge GitHub sign-in | No device. Unlinking or deleting the authorizing identity cuts access. This login cannot mint connector pairing, Slack link or claim codes. |
 
 ## Sign in again
 
