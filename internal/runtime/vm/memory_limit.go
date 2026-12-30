@@ -63,11 +63,29 @@ func (e *engine) setMemoryLimit(ctx context.Context, key string, bytes int64) er
 	if err != nil {
 		return err
 	}
-	if st.Active || rec.Saved {
+	lingering := rec.Exited && len(rec.CheckoutDisks) != 0
+	if rec.Saved || e.flag(e.captured, key) || (st.Active && !lingering) {
 		return fmt.Errorf("vm runtime: VM %s runs or holds saved state; only a stopped VM takes a new memory limit", key)
 	}
 	if !rec.session() || len(rec.HelperEnv) != 0 || len(rec.HelperAddr) != 0 {
 		return fmt.Errorf("vm runtime: %s requires an unshared session VM", key)
+	}
+	if st.Active {
+		// Main exited but Git still serves the checkout. As in startLocked,
+		// finish the shutdown on the old limit and keep the cache for boot.
+		if e.groupFrozen(key) {
+			return fmt.Errorf("vm runtime: VM %s: %w", key, ErrGroupFrozen)
+		}
+		if err := e.shutDown(ctx, rec, false); err != nil {
+			return fmt.Errorf("vm runtime: power off VM %s: %w", key, err)
+		}
+		up, err := e.running(ctx, key)
+		if err != nil {
+			return err
+		}
+		if up {
+			return fmt.Errorf("vm runtime: VM %s is still running after its power-off", key)
+		}
 	}
 	if rec.SwapMiB == 0 {
 		rec.SwapMiB = rec.MemoryMiB
