@@ -207,3 +207,22 @@ func TestLandedReportsBrokenBaseRef(t *testing.T) {
 		t.Fatalf("broken base ref = %v, %v, want read error", merged, err)
 	}
 }
+
+func TestLandedDistinguishesMissingAndCorruptTip(t *testing.T) {
+	r := newLandedRepo(t, map[string]string{"base": "base"})
+	r.git("push", "-q", r.repo, "main")
+	tip := strings.Repeat("a", 40)
+	if merged, err := r.e.Landed(t.Context(), landedWS, "main", tip, ""); merged || err != nil {
+		t.Fatalf("missing tip = %v, %v, want not landed", merged, err)
+	}
+	dir := filepath.Join(r.repo, "objects", tip[:2])
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, tip[2:]), []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if merged, err := r.e.Landed(t.Context(), landedWS, "main", tip, ""); merged || err == nil {
+		t.Fatalf("corrupt tip = %v, %v, want read error", merged, err)
+	}
+}
