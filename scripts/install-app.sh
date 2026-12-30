@@ -9,5 +9,6 @@ if ! CLOUDFIELD_APP_INSTALL=1 sh "$tmp/install.sh" --client --role client --bin-
 	cat "$tmp/log" >&2
 	exit 1
 fi
-grep '^cloudfield install: warning:' "$tmp/log" >&2 || :
+sed -n '/^cloudfield install: warning: the desktop app is installed but did not open:/,$ { $!p; d; }
+  /^cloudfield install: warning:/p' "$tmp/log" >&2
 tail -n 1 "$tmp/log"

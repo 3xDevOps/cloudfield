@@ -1183,9 +1183,8 @@ client)
 		[ "$gui_built" = yes ] || die "$gui_failure"
 		if open_app; then
 			echo "Cloudfield installed and opened. Sign in to connect."
-		elif [ -n "$open_failure" ]; then
-			die "$open_failure"
 		else
+			[ -z "$open_failure" ] || say "warning: the desktop app is installed but did not open: $open_failure"
 			echo "Cloudfield installed. Open it from your applications to sign in."
 		fi
 		exit 0

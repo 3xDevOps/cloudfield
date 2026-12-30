@@ -793,6 +793,12 @@ DISPLAY=:0 CLOUDFIELD_TTY="$faketty" sh "$script" --role none >"$out" 2>&1 || fa
 not_opened
 
 # A launch that fails is reported with its own error and fails nothing.
+reset "app install succeeds when the launcher fails"
+CLOUDFIELD_APP_INSTALL=1 STUB_OPEN_FAILS=1 DISPLAY=:0 CLOUDFIELD_TTY="$faketty" sh "$script" --client --role client >"$out" 2>&1 || fail "installer exited non-zero"
+printed "warning: the desktop app is installed but did not open:"
+printed "exited 2: gio: cannot open \\the app"
+ends_with "Cloudfield installed. Open it from your applications to sign in."
+
 reset "--role client whose app does not open"
 STUB_OPEN_FAILS=1 DISPLAY=:0 CLOUDFIELD_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 ran "gio launch $home/.local/share/applications/cloudfield-desktop.desktop"
