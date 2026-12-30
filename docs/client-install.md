@@ -16,7 +16,7 @@ The client command is `cloudfield` or `cfd`. On the server, use
 For the Linux machine that runs your sessions, start with
 [Install the server](quickstart.md#1-install-the-server).
 
-On your Linux or macOS computer, install the command-line client (CLI)
+On Linux or macOS 13 or newer, install the command-line client (CLI)
 and [desktop app](#desktop-app). On Windows, use [PowerShell](#windows-install-script).
 
 You need `curl` and either `sha256sum` or `shasum`. For signature checks,
@@ -275,6 +275,9 @@ The [edge image](edge.md#in-a-container) is
 see [Build from source](../CONTRIBUTING.md#build-from-source).
 
 ## Desktop app
+
+The desktop app requires macOS 13 or newer on a Mac. On macOS 12, use
+`cloudfield gui` to open the dashboard in your browser.
 
 If you have the CLI, install or rebuild the dashboard in its own window.
 The app starts `cloudfield gui` with your CLI's access. On Linux the

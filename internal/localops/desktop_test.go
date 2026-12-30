@@ -14,6 +14,17 @@ import (
 	"testing/fstest"
 )
 
+func TestDesktopElectron45DependencyUpgrade(t *testing.T) {
+	if err := checkDesktopMacOS("12.7.6"); err == nil || !strings.Contains(err.Error(), "cloudfield gui") {
+		t.Fatalf("macOS 12: %v", err)
+	}
+	for _, version := range []string{"13.0", "15.1.1", "26.0"} {
+		if err := checkDesktopMacOS(version); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestInstallDesktopLinuxRegistersLauncher(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("linux layout uses unix permissions")

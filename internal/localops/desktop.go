@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -367,6 +368,18 @@ func DesktopFrom(built string) DesktopSource {
 // from process.resourcesPath.
 const cliBindingFile = "resources/cloudfield-cli.json"
 
+func checkDesktopMacOS(version string) error {
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return fmt.Errorf("localops: parse macOS version %q: %w", version, err)
+	}
+	if n < 13 {
+		return errors.New("localops: the desktop app requires macOS 13 or newer. Run cloudfield gui to open the dashboard in a browser")
+	}
+	return nil
+}
+
 // InstallDesktop puts the app src provides into the application directory
 // desktopLayout picks for goos, records cliPath as the CLI it launches, and
 // registers a launcher so the desktop environment lists it. home is the
@@ -378,6 +391,15 @@ const cliBindingFile = "resources/cloudfield-cli.json"
 // install at app.Superseded is removed after the new app is in place, so a
 // failed copy never costs the last working install.
 func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon []byte) (DesktopApp, error) {
+	if runtime.GOOS == "darwin" && goos == "darwin" {
+		version, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output()
+		if err != nil {
+			return DesktopApp{}, fmt.Errorf("localops: read macOS version: %w", err)
+		}
+		if err := checkDesktopMacOS(strings.TrimSpace(string(version))); err != nil {
+			return DesktopApp{}, err
+		}
+	}
 	app, err := desktopLayout(goos, home)
 	if err != nil {
 		return DesktopApp{}, err
