@@ -154,9 +154,12 @@ func (s *Service) withdraw(ctx context.Context, member domain.MemberID, n *store
 			fmt.Sprintf("Delivered, then withdrawing it failed after %d attempts; the server stopped before the last result was saved", n.PushAttempts))
 	}
 	// A newer need shares the notification, so a clear would hide it.
-	current, _, err := s.currentNeeds(ctx, w)
+	current, held, err := s.currentNeeds(ctx, w)
 	if err != nil {
 		return fmt.Errorf("notice %s: %w", n.ID, err)
+	}
+	if held {
+		return nil
 	}
 	if len(current) > 0 {
 		return s.settle(ctx, w, n, store.WatchPushNone, n.PushAttempts, nil, protocol.WatchStatusWithdrawn, "Replaced by a newer need")

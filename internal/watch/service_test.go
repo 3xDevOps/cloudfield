@@ -1300,6 +1300,39 @@ func TestDeliveredNeedIsWithdrawnWhenItEnds(t *testing.T) {
 	}
 }
 
+func TestWithdrawalRetryWaitsForHeldNeeds(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.bob)
+	run := h.run(h.ada, "Rotate the keys")
+	w := h.watch(h.bob, runTarget(run)).Watch
+	h.runs.ask(run.ID, "q1", "Rotate prod too?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.eventually("the push", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusDelivered })
+
+	h.settle()
+	h.runs.ask(run.ID, "q2", "Rotate staging too?")
+	h.runs.hold(run.ID, true)
+	n := h.notices(w.ID)[0]
+	if err := h.db.SetWatchPush(h.ctx, n.ID, store.WatchPushWithdraw, 1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	n = h.notices(w.ID)[0]
+	if err := h.svc.withdraw(h.ctx, h.bob.ID, n); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.notices(w.ID)[0]; got.PushState != store.WatchPushWithdraw || got.PushAttempts != 1 {
+		t.Fatalf("withdrawal during hold = %s after %d attempts", got.PushState, got.PushAttempts)
+	}
+	h.runs.hold(run.ID, false)
+	if err := h.svc.withdraw(h.ctx, h.bob.ID, n); err != nil {
+		t.Fatal(err)
+	}
+	if got := pushOf(h.notices(w.ID)[0]); got.Detail != "Replaced by a newer need" || phone.received.Load() != 1 {
+		t.Fatalf("after hold: %+v, device received %d pushes", got, phone.received.Load())
+	}
+}
+
 // A move's claim holds a run's needs while they can still come back: its
 // delivered push stays, and a request still open when the claim is given
 // up is not announced twice.
