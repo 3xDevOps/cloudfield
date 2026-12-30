@@ -948,6 +948,9 @@ for pair in cloudfield:cfd cloudfield-server:cfd-server; do
 	if [ ! -e "${BIN_DIR}/${target}" ]; then
 		continue
 	fi
+	if [ "$target" = cloudfield ] && [ ! -e "$link" ] && [ "$(readlink "$link" 2>/dev/null)" = aether ]; then
+		$sudo rm "$link"
+	fi
 	if [ -e "$link" ] || [ -L "$link" ]; then
 		[ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/${target}" ] || taken="${taken} ${pair#*:}"
 		continue
@@ -1176,6 +1179,17 @@ server)
 	;;
 client)
 	run_gui_build && gui_built=yes || true
+	if [ "${CLOUDFIELD_APP_INSTALL:-}" = 1 ]; then
+		[ "$gui_built" = yes ] || die "$gui_failure"
+		if open_app; then
+			echo "Cloudfield installed and opened. Sign in to connect."
+		elif [ -n "$open_failure" ]; then
+			die "$open_failure"
+		else
+			echo "Cloudfield installed. Open it from your applications to sign in."
+		fi
+		exit 0
+	fi
 	check_path
 	[ "$gui_built" = no ] || open_app || true
 	;;

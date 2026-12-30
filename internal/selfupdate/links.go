@@ -48,6 +48,14 @@ func Link(dir string) error {
 		if runtime.GOOS == "windows" {
 			err = writeShim(dir, bin, link)
 		} else {
+			path := filepath.Join(dir, link)
+			if target, _ := os.Readlink(path); link == "cfd" && target == "aether" {
+				if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
+					if err := os.Remove(path); err != nil {
+						return err
+					}
+				}
+			}
 			_, err = Symlink(dir, bin, link)
 		}
 		switch {

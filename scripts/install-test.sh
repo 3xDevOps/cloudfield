@@ -695,6 +695,15 @@ not_opened() {
 	not_printed "did not open"
 }
 
+reset "app install repairs legacy link and opens"
+ln -s aether "$bindir/cfd"
+for pass in first second; do
+	DISPLAY=:0 CLOUDFIELD_TTY="$faketty" CLOUDFIELD_APP_INSTALL=1 sh "$script" --client --role client >"$out" 2>&1 || fail "$pass install"
+	[ "$(readlink "$bindir/cfd")" = cloudfield ] || fail "legacy link"
+	ends_with "Cloudfield installed and opened. Sign in to connect."
+done
+ran "gio launch $home/.local/share/applications/cloudfield-desktop.desktop"
+
 reset "--role client on a desktop opens the app"
 DISPLAY=:0 CLOUDFIELD_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 ran "gio launch $home/.local/share/applications/cloudfield-desktop.desktop"

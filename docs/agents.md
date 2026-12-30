@@ -83,7 +83,7 @@ curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scrip
 With the desktop app too (it downloads Electron and takes a few minutes):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --role client
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
 ```
 
 Check with `cloudfield version`. On Windows, follow
