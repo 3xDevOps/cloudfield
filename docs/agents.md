@@ -156,7 +156,7 @@ with those values.
 ### 5. Install and sign in the agent
 
 ```sh
-cloudfield agent add claude
+cloudfield agent add claude --enhanced
 ```
 
 The agent signs in inside the human's environment on the server. **Human:**
