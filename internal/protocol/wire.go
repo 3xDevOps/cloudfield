@@ -1365,7 +1365,8 @@ const (
 	AttachExitMembershipRevoked = 4
 	// Another tab took control or the lease lapsed; not a permission
 	// withdrawal, so the client may reconnect read-only.
-	AttachExitControlRevoked = 5
+	AttachExitControlRevoked    = 5
+	AttachExitMemberCheckFailed = 6
 )
 
 // RemoteExitError is a nonzero subsystem exit status, from SSH or the

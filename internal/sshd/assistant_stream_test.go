@@ -2,7 +2,10 @@ package sshd
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/assistant"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -27,5 +30,19 @@ func TestRefusedAssistantStreamCarriesTheReason(t *testing.T) {
 	}
 	if ack.Code != protocol.CodeInternal || ack.Error != "This conversation could not be read. Start a new conversation." {
 		t.Fatalf("refused ack = %+v, want the service's code and sentence", ack)
+	}
+}
+
+func TestAssistantMemberCheckStoreFailure(t *testing.T) {
+	var failing atomic.Bool
+	failing.Store(true)
+	s := Server{cfg: Config{Store: memberLookupFails{failing: &failing}, revalidateInterval: time.Millisecond}}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	ctx, revoke := context.WithCancelCause(ctx)
+	defer revoke(nil)
+	s.watchAssistantMembership(ctx, "member", revoke)
+	if !errors.Is(context.Cause(ctx), errAssistantMemberCheck) {
+		t.Fatal(context.Cause(ctx))
 	}
 }

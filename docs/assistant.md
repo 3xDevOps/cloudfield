@@ -1640,6 +1640,11 @@ What forgetting does not remove is listed in
 
 ## Troubleshooting
 
+If the server cannot verify your membership, the Assistant reconnects
+automatically. After repeated failures it shows **Offline. Retrying…**
+without the reason. If this persists, ask the server admin to check
+the database.
+
 A failed start shows **The assistant stopped** with the error and **Retry**.
 
 | Message | Fix |

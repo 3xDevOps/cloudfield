@@ -94,6 +94,8 @@ func acpEndClose(err error) (websocket.StatusCode, string) {
 		switch exit.Status {
 		case protocol.AttachExitSteerRevoked:
 			return websocket.StatusPolicyViolation, "steer permission withdrawn"
+		case protocol.AttachExitMemberCheckFailed:
+			return websocket.StatusInternalError, "member check failed"
 		case protocol.AttachExitMembershipRevoked:
 			return websocket.StatusPolicyViolation, "membership withdrawn"
 		}
