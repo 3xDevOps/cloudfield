@@ -822,7 +822,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		s.conn.delivered()
 		s.mu.Lock()
 	}
-	if err != nil && s.detached && (s.conn.closed() || s.lost) {
+	if err != nil && s.detached && (s.conn.closed() || s.conn.inputBroken() || s.lost) {
 		s.silent = true
 	}
 	s.resolveLocked(ack, err)

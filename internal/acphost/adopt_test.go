@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"testing"
 	"time"
@@ -365,5 +366,47 @@ func TestAdoptionBetweenTurnsKeepsLiveTasksWorking(t *testing.T) {
 	defer rec.mu.Unlock()
 	if !slices.Equal(rec.states, []string{"working:background"}) {
 		t.Fatalf("adopted states %v; want working:background", rec.states)
+	}
+}
+
+func TestDetachedAdoptionKeepsTheTurnOpenWhenItsWriteFails(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	cfg := Config{LogPath: adoptLog(t), Cwd: "/workspace", Logger: discard, Adopt: &Adoption{
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2,
+	}}
+	out, output := io.Pipe()
+	input, in := io.Pipe()
+	defer output.Close()
+	defer input.Close()
+	s, err := Start(t.Context(), out, in, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := input.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	s.Detach()
+	// Keep the RPC reader open until runTurn handles the write failure.
+	_, s.conn.w.output = io.Pipe()
+	_ = input.Close()
+	waitFor(t, "the adoption write to fail", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.ended != 0
+	})
+	if end := LastItem(s.Log(), KindTurnEnd); end.Turn == 2 {
+		t.Fatalf("detached turn already ended: %s", end.StopReason)
+	}
+	_ = output.Close()
+	<-s.Done()
+	m.onAdopt = func(*mockAgent) (any, *acp.RequestError) {
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	next, rec := startMock(t, m, cfg)
+	if reason := rec.waitIdle(t); reason != "end_turn" {
+		t.Fatalf("adopted turn ended %q, want end_turn", reason)
+	}
+	if end := LastItem(next.Log(), KindTurnEnd); end.Turn != 2 || end.StopReason != "end_turn" {
+		t.Fatalf("turn end = %+v", end)
 	}
 }
