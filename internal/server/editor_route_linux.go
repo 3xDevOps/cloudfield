@@ -29,6 +29,7 @@ type EditorWorkers interface {
 	ReserveEditor(context.Context, assistant.InstallJob) (EditorRoute, error)
 	CheckEditor(context.Context, assistant.InstallJob, EditorRoute, draftterminal.Transfer) (int64, error)
 	RunEditor(context.Context, assistant.InstallJob, EditorRoute) (artifact.Point, io.ReadCloser, error)
+	RemoveEditor(context.Context, assistant.InstallJob, EditorRoute) error
 	StageEditor(context.Context, workerrecovery.Target, workerrecovery.Restore) error
 }
 
@@ -68,4 +69,28 @@ func (i *installations) checkEditorRoute(ctx context.Context, tx *sql.Tx, job as
 		return errInstallScope
 	}
 	return nil
+}
+
+// RetainedEditor reads the source point committed by the journal. The
+// caller still checks the live worker and current permission in tx.
+func RetainedEditor(ctx context.Context, tx *sql.Tx, original draft.Request) (EditorRoute, error) {
+	route, err := reservedEditor(ctx, tx, original)
+	if err != nil {
+		return EditorRoute{}, err
+	}
+	var raw []byte
+	err = tx.QueryRowContext(ctx, "SELECT sequence,point FROM draft_points WHERE cluster=? AND team=? AND member=?", original.Cluster, original.Team, original.Member).Scan(&route.Sequence, &raw)
+	if err != nil {
+		return EditorRoute{}, err
+	}
+	var t draftterminal.Transfer
+	if json.Unmarshal(raw, &t) != nil || t.Version != 1 || t.Edit != editorEdit(original) || route.Sequence <= 0 ||
+		t.Target.Worker != "" || t.Target.Generation != 0 || t.Target.Source.Team != original.Team || t.Target.Source.Worker != route.Worker ||
+		string(t.Target.Source.Run) != route.Session || t.Target.Source.Generation != route.Generation ||
+		t.Point.Run != t.Target.Source.Run || t.Point.Generation != route.Generation || t.Point.Wake != route.Wake || t.Point.Live ||
+		t.Point.At.IsZero() || t.Point.Size <= 0 || t.Point.Disk == (artifact.Digest{}) || t.Point.Manifest == (artifact.Digest{}) {
+		return EditorRoute{}, errInstallScope
+	}
+	route.Point = t.Point
+	return route, nil
 }
