@@ -71,6 +71,15 @@ func (j *SQLiteJournal) Latest(ctx context.Context, e Edit) (Transfer, error) {
 	return j.latest(ctx, e, nil)
 }
 
+// Publishable returns a clean point for an active editor. It runs check
+// against the original edit in the same transaction as the writer fence.
+func (j *SQLiteJournal) Publishable(ctx context.Context, e Edit, check func(context.Context, *sql.Tx, draft.Request) error) (Transfer, error) {
+	if check == nil {
+		return Transfer{}, errMismatch
+	}
+	return j.latest(ctx, e, check)
+}
+
 type checkFinish func(context.Context, *sql.Tx, draft.Request) error
 
 func (j *SQLiteJournal) latest(ctx context.Context, e Edit, check checkFinish) (Transfer, error) {
@@ -137,7 +146,7 @@ func (j *SQLiteJournal) recordTx(ctx context.Context, tx *sql.Tx, t Transfer, ac
 		return errMismatch
 	}
 	if check != nil {
-		if editor == "" {
+		if editor == "" || !t.Point.Clean {
 			return errMismatch
 		}
 		if err = check(ctx, tx, r); err != nil {

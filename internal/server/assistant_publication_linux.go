@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
@@ -20,6 +21,9 @@ type installations struct {
 	db       *sql.DB
 	objects  *artifact.Folder
 	installs *assistant.EnvironmentInstalls
+	editors  installWorkers
+	scratch  string
+	dispatch sync.Mutex
 }
 
 var errInstallScope = errors.New("Environment publication unavailable")
@@ -32,6 +36,13 @@ func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, 
 	}
 	workers := *cfg.Workers
 	i := &installations{InstallController: c, server: s, objects: objects}
+	if c.workerEditors {
+		editors, ok := any(s).(installWorkers)
+		if !ok || !cfg.ControllerOnly || cfg.DataDir == "" {
+			return nil, errInstallScope
+		}
+		i.bindEditors(editors, cfg.DataDir)
+	}
 	workers.LaunchEnvironment = i.launchEnvironment
 	workers.CheckEnvironment = i.checkEnvironment
 	if err := workers.PublishOnLaunch(i.resolve); err != nil {
@@ -115,6 +126,15 @@ func (p installPublications) Authorize(ctx context.Context, tx *sql.Tx, r draft.
 	if err := p.installs.readGrant(ctx, tx, "launch", l.Pin.Session, &live); err != nil {
 		return err
 	}
+	if finish && p.installs.editors != nil {
+		_, c, err := p.installs.approvedFinish(ctx, tx, l.Edit)
+		if err != nil {
+			return err
+		}
+		if c.Request != r {
+			return errInstallScope
+		}
+	}
 	if live != p.grant {
 		return errInstallScope
 	}
@@ -164,9 +184,12 @@ func (i *installations) checkStage(ctx context.Context, g InstallLaunchGrant, ou
 }
 
 func (i *installations) interrupt(ctx context.Context, tx *sql.Tx, original, stop draft.Request) (assistant.InterruptGrant, error) {
-	a := assistant.InstallAuthority{Cluster: stop.Cluster, Team: stop.Team, Member: domain.MemberID(stop.Member), Session: stop.Session,
-		ControllerRevision: stop.ControllerRevision, PermissionRevision: stop.AuthorizationRevision, MembershipRevision: stop.MembershipRevision}
-	if _, err := i.checkIdentity(ctx, tx, a); err != nil {
+	if i.editors != nil {
+		if _, err := ReadInstallInterrupt(ctx, tx, original, stop); err != nil {
+			return assistant.InterruptGrant{}, err
+		}
+	}
+	if _, err := i.checkIdentity(ctx, tx, interruptAuthority(stop)); err != nil {
 		return assistant.InterruptGrant{}, err
 	}
 	return i.grants.Released(ctx, tx, original, stop)
@@ -195,7 +218,14 @@ func (s *Server) ReserveInstall(ctx context.Context, edit draftterminal.Edit) (a
 	if err != nil {
 		return assistant.InstallJob{}, nil, err
 	}
-	job, err := i.installs.Reserve(ctx, edit, i.reserve)
+	reserve := i.reserve
+	if i.editors != nil {
+		reserve, err = i.holdEditor(ctx, edit)
+		if err != nil {
+			return assistant.InstallJob{}, nil, err
+		}
+	}
+	job, err := i.installs.Reserve(ctx, edit, reserve)
 	if err != nil {
 		return assistant.InstallJob{}, nil, err
 	}

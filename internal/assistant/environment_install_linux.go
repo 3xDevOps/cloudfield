@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
@@ -17,11 +19,7 @@ import (
 
 // InstallRequest describes the proposed change. Identity, permission,
 // operation ID, digest of the arguments and deadline come from the server.
-type InstallRequest struct {
-	Persistent                      bool
-	Draft, Package, Version, Digest string
-	Generation                      int64
-}
+type InstallRequest = tools.InstallRequest
 
 // EnvironmentInstalls shares a database with the draft journal and worker.
 type EnvironmentInstalls struct {
@@ -48,6 +46,30 @@ func NewEnvironmentInstalls(ctx context.Context, db *sql.DB, current func(contex
 // RequestInstall runs only for the authenticated member's own Assistant
 // turn. A session-local install leaves the persistent environment alone.
 func (s *Service) RequestInstall(ctx context.Context, actor domain.MemberID, request InstallRequest) (*protocol.AssistantConfirmation, error) {
+	return s.requestInstall(ctx, actor, "", request)
+}
+
+func (s *Service) bindInstallTool(m *member, srv *tools.Server, adapter string) {
+	srv.ProposeInstall = func(ctx context.Context, proposal tools.InstallProposal) (string, error) {
+		if proposal.Adapter != adapter || !proposal.Persistent {
+			return "", ErrInstallDenied
+		}
+		m.mu.Lock()
+		turn := m.running
+		sent := m.sentOn != nil && m.sentOn.tools == srv && m.sentOn == m.liveLocked() && m.trustedInstallTurnLocked()
+		m.mu.Unlock()
+		if !sent {
+			return "", ErrInstallDenied
+		}
+		card, err := s.requestInstall(ctx, m.id, turn, proposal.InstallRequest)
+		if err != nil {
+			return "", err
+		}
+		return card.ID, nil
+	}
+}
+
+func (s *Service) requestInstall(ctx context.Context, actor domain.MemberID, turn string, request InstallRequest) (*protocol.AssistantConfirmation, error) {
 	if !request.Persistent {
 		return nil, nil
 	}
@@ -74,13 +96,16 @@ func (s *Service) RequestInstall(ctx context.Context, actor domain.MemberID, req
 	if err != nil {
 		return nil, err
 	}
+	if !live.Granted || !live.TrustedTurn || live.OutsideRead || turn != "" && live.Turn != turn {
+		return nil, ErrInstallDenied
+	}
 	op := environmentOperation{
 		InstallAuthority: live.InstallAuthority, ID: InstallCardPrefix + rand.Text(), Action: "install", Draft: request.Draft,
 		Package: request.Package, Version: request.Version, Digest: request.Digest,
 		Generation: request.Generation, Expires: records.now().Add(confirmTTL).Unix(),
 	}
 	op.ArgumentDigest = op.argumentDigest()
-	card, err := records.issue(ctx, tx, s, m, op)
+	card, err := records.issue(ctx, tx, s, m, op, live.Turn)
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +236,33 @@ func (i *EnvironmentInstalls) Cards(ctx context.Context, actor domain.MemberID) 
 type InstallJob struct {
 	Edit                     draft.Request
 	Package, Version, Digest string
+}
+
+// Pending lists unfinished edits, including those already reserved before
+// a restart. Only Reserve can grant work to a new editor.
+func (i *EnvironmentInstalls) Pending(ctx context.Context) ([]draftterminal.Edit, error) {
+	rows, err := i.db.QueryContext(ctx, `SELECT id,generation,payload FROM install_jobs JOIN install_cards USING(id)
+ WHERE result IS NULL AND claimed=1 AND decision=1 AND revoked=0 AND failure='' AND terms=payload
+ ORDER BY created_ns,id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var edits []draftterminal.Edit
+	for rows.Next() {
+		var id string
+		var generation int64
+		var raw []byte
+		if err = rows.Scan(&id, &generation, &raw); err != nil {
+			return nil, err
+		}
+		var op environmentOperation
+		if json.Unmarshal(raw, &op) != nil || op.ID != id || op.Generation+1 != generation {
+			return nil, ErrInstallDenied
+		}
+		edits = append(edits, op.reservation())
+	}
+	return edits, rows.Err()
 }
 
 // Reserve returns work only after the worker reservation commits. reserve

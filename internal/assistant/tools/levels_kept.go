@@ -48,6 +48,7 @@ func under(prefix, list string) string {
 // echo equal to its param, counts as outside text, and so does every
 // success reply of a method with no entry.
 var kept = map[string]fieldSet{
+	MethodInstall:                keepPaths("id state"),
 	protocol.MethodRunGet:        runResultKept,
 	protocol.MethodRunArchive:    runResultKept,
 	protocol.MethodRunClose:      runResultKept,

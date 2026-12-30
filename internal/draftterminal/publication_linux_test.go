@@ -99,7 +99,7 @@ func TestPublicationLaunch(t *testing.T) {
 		return out, applyErr
 	}}
 	const limit = 32_000_000_000
-	edit := func(g, size int64) Launch {
+	edit := func(g, size int64, clean bool) Launch {
 		t.Helper()
 		name := fmt.Sprint(g)
 		r := draft.Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1,
@@ -109,7 +109,7 @@ func TestPublicationLaunch(t *testing.T) {
 			t.Fatal(out, editErr)
 		}
 		e := Edit{owner, r.Draft, r.Operation, g}
-		x := Transfer{Version: 1, Edit: e, Target: route, Point: artifact.Point{Capture: artifact.Capture{Run: route.Source.Run, Generation: route.Source.Generation, At: time.Now().UTC()}, Disk: sha256.Sum256([]byte(name)), Size: int64(len(name))}}
+		x := Transfer{Version: 1, Edit: e, Target: route, Point: artifact.Point{Capture: artifact.Capture{Run: route.Source.Run, Generation: route.Source.Generation, At: time.Now().UTC(), Clean: clean}, Disk: sha256.Sum256([]byte(name)), Size: int64(len(name))}}
 		f.point, err = adapter.Retain(ctx, x, strings.NewReader(name))
 		if err != nil {
 			t.Fatal(err)
@@ -127,7 +127,7 @@ func TestPublicationLaunch(t *testing.T) {
 		f.images[g] = draft.Publication{Snapshot: draft.Snapshot{Seal: s, Total: size}, Disk: disk}
 		return Launch{Edit: e, Finish: f.finish, Pin: f.pin, Dir: filepath.Join(root, r.Session)}
 	}
-	first := edit(1, limit)
+	first := edit(1, limit, true)
 	good := f.images[1]
 	collect := func(*os.File) (draft.Inventory, error) {
 		image, ok := f.images[f.finish.Expected]
@@ -166,7 +166,7 @@ func TestPublicationLaunch(t *testing.T) {
 	if err != nil || out.Status != "pinned" || out.Total != limit || d.Path == "" {
 		t.Fatal(out, d, err)
 	}
-	second := edit(2, limit+1)
+	second := edit(2, limit+1, true)
 	over := f.images[2]
 	out, d, err = p.pin(ctx, second, over.Digest, collect)
 	if err != nil || out.Failure != "oversize" || out.Total != limit+1 || d.Path != "" {
@@ -178,7 +178,7 @@ func TestPublicationLaunch(t *testing.T) {
 	if point, latestErr := j.Latest(ctx, second.Edit); latestErr != nil || point != f.point {
 		t.Fatal(latestErr)
 	}
-	third := edit(3, 100)
+	third := edit(3, 100, true)
 	// Let a second call complete while this one is measuring.
 	overlap := func(root *os.File) (draft.Inventory, error) {
 		if winner, _, winnerErr := p.pin(ctx, third, f.images[3].Digest, collect); winnerErr != nil || winner.Status != "pinned" || winner.Replayed {
@@ -205,5 +205,10 @@ func TestPublicationLaunch(t *testing.T) {
 	f.pin.MembershipRevision++
 	if _, _, accessErr := p.Pin(ctx, first, good.Digest); !errors.Is(accessErr, errMismatch) {
 		t.Fatal(accessErr)
+	}
+	partial := edit(4, 100, false)
+	opened = f.open
+	if _, disk, pinErr := p.pin(ctx, partial, f.images[4].Digest, collect); !errors.Is(pinErr, errMismatch) || f.open != opened || disk.Path != "" {
+		t.Fatal("unexpected publication of an unclean capture", pinErr)
 	}
 }

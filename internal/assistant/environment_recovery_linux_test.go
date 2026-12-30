@@ -55,7 +55,8 @@ func (*installPublications) Program(context.Context, *sql.Tx, draft.Request, dra
 
 func TestEnvironmentRecovery(t *testing.T) {
 	ctx := t.Context()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "draft.db"))
+	path := filepath.Join(t.TempDir(), "draft.db")
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +83,22 @@ func TestEnvironmentRecovery(t *testing.T) {
 	if _, err = installs.Decide(ctx, op.Member, op.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	live.Turn, live.TrustedTurn = "", false
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installs, err = NewEnvironmentInstalls(ctx, db, records.current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := installs.Pending(ctx)
+	if err != nil || len(pending) != 1 || pending[0] != op.reservation() {
+		t.Fatal("missing approved edit after restart", err)
+	}
 	if _, err = db.Exec("CREATE TABLE worker_reservations(id TEXT PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +121,7 @@ func TestEnvironmentRecovery(t *testing.T) {
 	if job, changedErr := installs.Reserve(ctx, op.reservation(), changeEditor); changedErr == nil || job != (InstallJob{}) {
 		t.Fatal("pickup for a replaced editor")
 	}
-	job, err := installs.Reserve(ctx, op.reservation(), reserve)
+	job, err := installs.Reserve(ctx, pending[0], reserve)
 	if err != nil || job.Edit != op.edit() || job.Package != op.Package || job.Version != op.Version || job.Digest != op.Digest {
 		t.Fatal("worker did not receive the exact approved job", err)
 	}
@@ -131,7 +148,7 @@ func TestEnvironmentRecovery(t *testing.T) {
 	journal := pub.Journal
 	adapter := draftterminal.Adapter{Owner: owner, Objects: folder, Scratch: t.TempDir(), Journal: journal}
 	const data = "draft files"
-	point := artifact.Point{Capture: artifact.Capture{Run: route.Source.Run, Generation: 7, At: time.Now().UTC()}, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}
+	point := artifact.Point{Capture: artifact.Capture{Run: route.Source.Run, Generation: 7, At: time.Now().UTC(), Clean: true}, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}
 	x := draftterminal.Transfer{Version: 1, Edit: op.reservation(), Target: route, Point: point}
 	x, err = adapter.Retain(ctx, x, strings.NewReader(data))
 	if err != nil {

@@ -220,6 +220,11 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			must(err)
 			installs, err = NewEnvironmentInstalls(ctx, db, records.current)
 			must(err)
+			pending, err := installs.Pending(ctx)
+			must(err)
+			if len(pending) != 0 {
+				t.Fatal("still pending after completion")
+			}
 			cards, err := installs.Cards(ctx, op.Member)
 			must(err)
 			if len(cards) != 1 || cards[0].ID != op.ID {

@@ -5,12 +5,15 @@ package assistant
 import (
 	"context"
 
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 // EnvironmentInstalls requires the Linux draft worker.
 type EnvironmentInstalls struct{}
+
+func (*Service) bindInstallTool(*member, *tools.Server, string) {}
 
 func (*EnvironmentInstalls) Cards(context.Context, domain.MemberID) ([]protocol.AssistantConfirmation, error) {
 	return nil, ErrInstallDenied

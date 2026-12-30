@@ -5,15 +5,122 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
+	"github.com/cloudfield-ai/cloudfield/internal/contextlevel"
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
+	"github.com/cloudfield-ai/cloudfield/internal/mcpbridge"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
+
+func TestEnvironmentInstallSocket(t *testing.T) {
+	ctx := t.Context()
+	w := newIdleWorldWithStore(t, storetest.OpenDurable)
+	var installs *EnvironmentInstalls
+	current := func(ctx context.Context, tx *sql.Tx, actor domain.MemberID) (InstallAccess, error) {
+		a := InstallAccess{InstallAuthority: InstallAuthority{"cluster", "team", "editor", w.member, 4, 3, 2}, Granted: true}
+		err := w.svc.ObserveInstallTurn(ctx, tx, actor, &a)
+		return a, err
+	}
+	if err := w.db.AttachDraftJournal(ctx, func(db *sql.DB) error {
+		var err error
+		installs, err = NewEnvironmentInstalls(ctx, db, current)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.configure = func(c *Config) {
+		c.Installs, c.Sandbox, c.Contexts = installs, true, w.db
+		c.Levels = &contextlevel.Resolver{Trees: w.db, Logins: w.db}
+	}
+	var adapter atomic.Pointer[string]
+	w.host.onRequest = func(_ string, raw json.RawMessage) {
+		var params struct {
+			Servers []acp.McpServerStdio `json:"mcpServers"`
+		}
+		if json.Unmarshal(raw, &params) == nil && len(params.Servers) == 1 {
+			for _, e := range params.Servers[0].Env {
+				if e.Name == coordtransport.AssistantInstallEnv {
+					adapter.Store(&e.Value)
+				}
+			}
+		}
+	}
+	w.start()
+	first := adapter.Load()
+	if first == nil || *first == "" {
+		t.Fatal("missing adapter")
+	}
+	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), scheduler.AssistantToolSocket)
+	request := InstallRequest{Persistent: true, Draft: "draft", Package: "example", Version: "1", Digest: strings.Repeat("a", 64)}
+	propose := func(key string) error {
+		return coordtransport.Call(ctx, sock, tools.MethodInstall, tools.InstallProposal{InstallRequest: request, Adapter: key}, nil)
+	}
+	if propose(*first) == nil {
+		t.Fatal("proposal without a turn")
+	}
+	entry := w.running("one", Door(protocol.AssistantDoorPhone))
+	if propose("") == nil {
+		t.Fatal("proposal without an adapter")
+	}
+	t.Setenv(coordtransport.AssistantInstallEnv, *first)
+	toBridge, fromClient := io.Pipe()
+	toClient, fromBridge := io.Pipe()
+	go func() {
+		_ = mcpbridge.Run(ctx, mcpbridge.Config{Socket: sock, Assistant: true, In: toBridge, Out: fromBridge})
+	}()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
+	session, err := client.Connect(ctx, &mcp.IOTransport{Reader: toClient, Writer: fromClient}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "cloudfield_environment_install", Arguments: request})
+	if err != nil || result.IsError {
+		t.Fatal("missing proposal", err)
+	}
+	reply, ok := result.StructuredContent.(map[string]any)
+	id, _ := reply["id"].(string)
+	if !ok || len(reply) != 2 || reply["state"] != protocol.AssistantCardPending || id == "" {
+		t.Fatal("unexpected proposal reply")
+	}
+	if jobs, err := installs.Pending(ctx); err != nil || len(jobs) != 0 {
+		t.Fatal("work before approval", err)
+	}
+	if err := w.svc.Confirm(ctx, w.member, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := installs.Pending(ctx); err != nil || len(jobs) != 1 || jobs[0].Operation != id {
+		t.Fatal("missing approved edit", err)
+	}
+	if err := w.svc.Cancel(ctx, w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(entry.ID, protocol.AssistantQueueFailed)
+	w.running("two", Door(protocol.AssistantDoorPhone))
+	if *adapter.Load() == *first || propose(*first) == nil {
+		t.Fatal("proposal from an earlier adapter")
+	}
+	if err := w.db.MarkAssistantOutsideRead(ctx, w.member); err != nil {
+		t.Fatal(err)
+	}
+	if propose(*adapter.Load()) == nil {
+		t.Fatal("proposal after an outside read")
+	}
+}
 
 func TestEnvironmentInstallDecision(t *testing.T) {
 	ctx := t.Context()
@@ -87,6 +194,9 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	live.Granted = false
 	deny()
 	live.Granted = true
+	if _, err = s.requestInstall(ctx, m.id, "earlier", request); !errors.Is(err, ErrInstallDenied) {
+		t.Fatal("proposal from an earlier turn", err)
+	}
 	if cards, listErr := installs.Cards(ctx, m.id); listErr != nil || len(cards) != 0 {
 		t.Fatal("unexpected persistent state", listErr)
 	}
@@ -142,6 +252,9 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 	if card, cardErr := installs.Card(ctx, m.id, id); cardErr != nil || card.State != protocol.AssistantCardPending {
 		t.Fatal("decision survived rollback", cardErr)
 	}
+	if jobs, listErr := installs.Pending(ctx); listErr != nil || len(jobs) != 0 {
+		t.Fatal("job before approval", listErr)
+	}
 	if _, err = db.Exec("DROP TRIGGER unavailable"); err != nil {
 		t.Fatal(err)
 	}
@@ -177,6 +290,9 @@ func TestEnvironmentInstallDecision(t *testing.T) {
 		t.Fatal("expected a stale revision", staleErr)
 	}
 	pending := issue()
+	if jobs, listErr := installs.Pending(ctx); listErr != nil || len(jobs) != 1 || jobs[0].Operation != id || jobs[0].Generation != 1 {
+		t.Fatal("expected only the approved edit", listErr)
+	}
 	cards, err := s.openCards(ctx, m.id)
 	if err != nil || len(cards) != 3 || cards[0].ID != id || cards[0].State != protocol.AssistantCardRunning ||
 		cards[1].ID != stale || cards[1].EnvironmentResult == nil || cards[1].EnvironmentResult.Failure != "stale" ||

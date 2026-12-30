@@ -134,7 +134,9 @@ func call(t *testing.T, s *Server, method string, params any) (json.RawMessage, 
 // Every method the socket serves names the source of what its reply
 // holds, so a new method cannot be served without choosing it.
 func TestEveryMethodHasASourceRow(t *testing.T) {
-	served := (&Server{Access: true, Actions: true}).allowedMethods()
+	served := (&Server{Access: true, Actions: true, ProposeInstall: func(context.Context, InstallProposal) (string, error) {
+		return "", nil
+	}}).allowedMethods()
 	var missing []string
 	for _, m := range served {
 		if _, ok := sources[m]; !ok {

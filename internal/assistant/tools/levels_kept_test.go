@@ -17,6 +17,7 @@ import (
 
 // keptReplies are the reply type of each method kept declares.
 var keptReplies = map[string]any{
+	MethodInstall:                   InstallReply{},
 	protocol.MethodRunGet:           protocol.RunResult{},
 	protocol.MethodRunList:          protocol.RunListResult{},
 	protocol.MethodChangesList:      protocol.ChangesListResult{},

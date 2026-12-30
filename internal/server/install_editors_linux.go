@@ -1,0 +1,273 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/cloudfield-ai/cloudfield/internal/assistant"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/draft"
+	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
+)
+
+func NewWorkerInstallController(cluster, team string, grants *InstallGrants) (*InstallController, error) {
+	if cluster == "" || team == "" || grants == nil || grants.Observe == nil || grants.Images == nil || grants.Released == nil ||
+		grants.FenceEditor != nil || grants.Current != nil {
+		return nil, errInstallScope
+	}
+	return &InstallController{cluster: cluster, team: team, grants: *grants, workerEditors: true}, nil
+}
+
+type installWorkers interface {
+	EditorWorkers
+	ReserveRecoveryEditor(context.Context, assistant.InstallJob, workerrecovery.Session) (workerrecovery.Target, error)
+}
+
+func (i *installations) bindEditors(workers installWorkers, dir string) {
+	i.editors, i.scratch = workers, dir
+	i.grants.Current = i.currentEditor
+}
+
+// The placer reads this same store. Hold outside the transaction, then
+// verify both the approval and the selected worker inside the final fence.
+func (i *installations) holdEditor(ctx context.Context, edit draftterminal.Edit) (func(context.Context, *sql.Tx, assistant.InstallJob) error, error) {
+	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	job, err := i.installs.Pickup(ctx, tx, edit)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	route, err := i.editors.ReserveEditor(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, tx *sql.Tx, live assistant.InstallJob) error {
+		if live != job {
+			return errInstallScope
+		}
+		if err := i.recordReservation(ctx, tx, job); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(route)
+		if err != nil {
+			return err
+		}
+		work, err := json.Marshal(job)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO install_editors(operation,route,job,session,generation) VALUES(?,?,?,?,?)`,
+			job.Edit.Operation, raw, work, route.Session, route.Generation)
+		if err != nil {
+			return err
+		}
+		if err = i.checkEditorRoute(ctx, tx, job, route); err != nil {
+			return err
+		}
+		_, err = i.editors.CheckEditor(ctx, tx, job, route, draftterminal.Transfer{})
+		return err
+	}, nil
+}
+
+func editorSource(r draft.Request, route EditorRoute) workerrecovery.Session {
+	return workerrecovery.Session{Team: r.Team, Run: domain.RunID(r.Session), Worker: route.Worker, Generation: route.Generation}
+}
+
+func editorJob(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (assistant.InstallJob, bool, error) {
+	var job assistant.InstallJob
+	var raw []byte
+	var removed bool
+	if err := tx.QueryRowContext(ctx, "SELECT job,retained FROM install_editors WHERE operation=?", edit.Operation).Scan(&raw, &removed); err != nil {
+		return job, false, err
+	}
+	if json.Unmarshal(raw, &job) != nil || editorEdit(job.Edit) != edit {
+		return assistant.InstallJob{}, false, errInstallScope
+	}
+	return job, removed, nil
+}
+
+func (i *installations) currentEditor(ctx context.Context, tx *sql.Tx, r draft.Request, t draftterminal.Transfer) (int64, workerrecovery.Target, error) {
+	route, err := reservedEditor(ctx, tx, r)
+	if err != nil {
+		return 0, workerrecovery.Target{}, err
+	}
+	job, removed, err := editorJob(ctx, tx, t.Edit)
+	if err != nil {
+		return 0, workerrecovery.Target{}, err
+	}
+	if job.Edit != r || t.Target.Source != editorSource(r, route) || t.Point.Wake != route.Wake {
+		return 0, workerrecovery.Target{}, errInstallScope
+	}
+	if t.Target.Worker != "" {
+		var editor string
+		if err = tx.QueryRowContext(ctx, `SELECT editor FROM drafts WHERE cluster=? AND team=? AND member=? AND draft=? AND generation=?`, r.Cluster, r.Team, r.Member, r.Draft, t.Generation).Scan(&editor); err != nil {
+			return 0, workerrecovery.Target{}, err
+		}
+		if !removed || editor != "" || t.Target.Generation <= route.Generation {
+			return 0, workerrecovery.Target{}, errInstallScope
+		}
+	}
+	seq, err := i.editors.CheckEditor(ctx, tx, job, route, t)
+	if err != nil || seq <= 0 {
+		return 0, workerrecovery.Target{}, errors.Join(errInstallScope, err)
+	}
+	return seq, t.Target, nil
+}
+
+// RunInstallEditors reconciles one snapshot of the durable queue. Only
+// the first reservation consumes the edit. A retry uses the committed
+// worker and operation, including after a lost reply.
+func (s *Server) RunInstallEditors(ctx context.Context) error {
+	i := s.installs
+	if i == nil || i.editors == nil {
+		return errInstallScope
+	}
+	i.dispatch.Lock()
+	defer i.dispatch.Unlock()
+	edits, err := i.installs.Pending(ctx)
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, e := range edits {
+		if ctx.Err() != nil {
+			return errors.Join(failures, ctx.Err())
+		}
+		if err = i.runEditor(ctx, e); err != nil {
+			failures = errors.Join(failures, err)
+		}
+	}
+	return failures
+}
+
+func (i *installations) runEditor(ctx context.Context, e draftterminal.Edit) error {
+	var saved, done bool
+	err := i.db.QueryRowContext(ctx, "SELECT stopped,retained FROM install_editors WHERE operation=?", e.Operation).Scan(&saved, &done)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, _, err = i.server.ReserveInstall(ctx, e)
+	}
+	if err != nil || done {
+		return err
+	}
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	job, err := i.installs.Pickup(ctx, tx, e)
+	if err != nil {
+		return err
+	}
+	route, err := reservedEditor(ctx, tx, job.Edit)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if !saved {
+		point, disk, runErr := i.editors.RunEditor(ctx, job, route)
+		if runErr != nil {
+			return runErr
+		}
+		if disk == nil {
+			return errInstallScope
+		}
+		_, err = i.retainInstall(ctx, e, editorSource(job.Edit, route), point, disk)
+		if err = errors.Join(err, disk.Close()); err != nil {
+			return err
+		}
+		if _, err = i.db.ExecContext(ctx, "UPDATE install_editors SET stopped=1 WHERE operation=?", e.Operation); err != nil {
+			return err
+		}
+	}
+	return i.removeEditor(ctx, job, route)
+}
+
+func (i *installations) removeEditor(ctx context.Context, job assistant.InstallJob, route EditorRoute) error {
+	p, err := i.publisher(ctx, editorEdit(job.Edit), InstallLaunchGrant{})
+	if err != nil {
+		return err
+	}
+	defer i.objects.Hold()()
+	t, err := p.Journal.Latest(ctx, editorEdit(job.Edit))
+	if err != nil {
+		return err
+	}
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = i.checkEditorRoute(ctx, tx, job, route); err != nil {
+		return err
+	}
+	stopped, err := RetainedEditor(ctx, tx, job.Edit)
+	if err != nil {
+		return err
+	}
+	if stopped.Point != t.Point {
+		return errInstallScope
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if err = i.editors.RemoveEditor(ctx, job, stopped); err != nil {
+		return err
+	}
+	_, err = i.db.ExecContext(ctx, "UPDATE install_editors SET retained=1 WHERE operation=?", job.Edit.Operation)
+	return err
+}
+
+func (s *Server) PrepareInstallRecovery(ctx context.Context, e draftterminal.Edit) (workerrecovery.Target, error) {
+	var none workerrecovery.Target
+	i := s.installs
+	if i == nil || i.editors == nil {
+		return none, errInstallScope
+	}
+	p, err := i.publisher(ctx, e, InstallLaunchGrant{})
+	if err != nil {
+		return none, err
+	}
+	t, err := p.Journal.Latest(ctx, e)
+	if err != nil {
+		return none, err
+	}
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	job, removed, err := editorJob(ctx, tx, e)
+	if err != nil {
+		return none, err
+	}
+	var editor string
+	if err = tx.QueryRowContext(ctx, `SELECT editor FROM drafts WHERE cluster=? AND team=? AND member=? AND draft=? AND generation=?`, e.Cluster, e.Team, e.Member, e.Draft, e.Generation).Scan(&editor); err != nil {
+		return none, err
+	}
+	if !removed || editor != "" {
+		return none, errInstallScope
+	}
+	if err = tx.Commit(); err != nil {
+		return none, err
+	}
+	return i.editors.ReserveRecoveryEditor(ctx, job, t.Target.Source)
+}
+
+func (s *Server) StageInstall(ctx context.Context, e draftterminal.Edit, target workerrecovery.Target) error {
+	i := s.installs
+	if i == nil || i.editors == nil {
+		return errInstallScope
+	}
+	return i.stageInstall(ctx, e, target, i.scratch, i.editors.StageEditor)
+}

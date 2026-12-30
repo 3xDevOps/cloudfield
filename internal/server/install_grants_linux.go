@@ -53,6 +53,7 @@ type InstallGrants struct {
 type InstallController struct {
 	cluster, team string
 	grants        InstallGrants
+	workerEditors bool
 }
 
 func NewInstallController(cluster, team string, grants *InstallGrants) (*InstallController, error) {
@@ -113,6 +114,11 @@ CREATE TABLE IF NOT EXISTS install_grants(
  PRIMARY KEY(cluster,team,scope,subject));
 CREATE TABLE IF NOT EXISTS install_reservations(
  operation TEXT PRIMARY KEY, request BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS install_editors(
+ operation TEXT PRIMARY KEY, route BLOB NOT NULL, job BLOB NOT NULL,
+ session TEXT NOT NULL, generation INTEGER NOT NULL, stopped INTEGER NOT NULL DEFAULT 0,
+ retained INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(session,generation));
 CREATE TABLE IF NOT EXISTS install_destinations(
  session TEXT, generation INTEGER, selection BLOB NOT NULL,
  PRIMARY KEY(session,generation));`
@@ -176,10 +182,11 @@ func (s *Server) GrantInstallLaunch(ctx context.Context, g InstallLaunchGrant) e
 }
 
 // RevokeInstallGrant retires revisions through revision, including a grant
-// still in transit. The subject is the member for an edit or the run for a launch.
+// still in transit. The subject is a member for edit, a run for launch,
+// or the original edit operation for finish and interrupt.
 func (s *Server) RevokeInstallGrant(ctx context.Context, scope, subject string, revision int64) error {
 	i := s.installs
-	if i == nil || subject == "" || revision <= 0 || scope != "edit" && scope != "launch" {
+	if i == nil || subject == "" || revision <= 0 || scope != "edit" && scope != "launch" && scope != "finish" && scope != "interrupt" {
 		return errInstallScope
 	}
 	_, err := i.db.ExecContext(ctx, `INSERT INTO install_grants(cluster,team,scope,subject,revision,terms,revoked)
@@ -257,6 +264,13 @@ func (i *installations) checkLaunch(ctx context.Context, tx *sql.Tx, g InstallLa
 }
 
 func (i *installations) reserve(ctx context.Context, tx *sql.Tx, job assistant.InstallJob) error {
+	if err := i.recordReservation(ctx, tx, job); err != nil {
+		return err
+	}
+	return i.grants.FenceEditor(ctx, tx, job)
+}
+
+func (i *installations) recordReservation(ctx context.Context, tx *sql.Tx, job assistant.InstallJob) error {
 	request, err := json.Marshal(job.Edit)
 	if err != nil {
 		return err
@@ -264,7 +278,7 @@ func (i *installations) reserve(ctx context.Context, tx *sql.Tx, job assistant.I
 	if _, err = tx.ExecContext(ctx, "INSERT INTO install_reservations(operation,request) VALUES(?,?)", job.Edit.Operation, request); err != nil {
 		return err
 	}
-	return i.grants.FenceEditor(ctx, tx, job)
+	return nil
 }
 
 func (i *installations) current(ctx context.Context, tx *sql.Tx, r draft.Request, t draftterminal.Transfer) (int64, workerrecovery.Target, error) {

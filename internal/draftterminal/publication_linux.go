@@ -68,7 +68,7 @@ func (p Publisher) pin(ctx context.Context, l Launch, image string, collect func
 		l.Edit.Owner != r.Owner || l.Edit.Draft != r.Draft || l.Edit.Generation != r.Expected {
 		return draft.Result{}, vmimage.Disk{}, errMismatch
 	}
-	point, err := p.Journal.latest(ctx, l.Edit, source.check)
+	point, err := p.Journal.Publishable(ctx, l.Edit, source.check)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Another launch may have committed while we read the capture.
 		if out, disk, retryErr := store.PinProgram(ctx, l.Pin, l.Dir); retryErr != nil || out.Status != "pending" {

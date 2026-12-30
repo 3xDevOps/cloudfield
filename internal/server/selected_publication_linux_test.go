@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -23,7 +22,6 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
-	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
@@ -47,51 +45,27 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	db, err := storetest.OpenDurable(dbPath)
 	must(err)
 	defer func() { _ = db.Close() }()
-	member := &domain.Member{DisplayName: "editor", TailnetLogin: "editor@", Role: domain.RoleCollaborator}
-	must(db.CreateMember(ctx, member))
-	must(db.BindIdentity(ctx, &domain.Identity{Member: member.ID, Provider: "github", Subject: "10"}))
+	source := &stagedPublication{}
+	control, editor, edit := testInstallEditor(t, db, source)
+	owner := edit.Owner
 	ws := &domain.Workspace{Name: "project"}
 	must(db.CreateWorkspace(ctx, ws))
-	must(db.GrantWorkspace(ctx, ws.ID, member.ID, ""))
-	run := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "test", Harness: "fake", Branch: "work", Mode: domain.LaunchTUI, Status: domain.RunQueued}
+	must(db.GrantWorkspace(ctx, ws.ID, editor.Member, ""))
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: editor.Member, Task: "test", Harness: "fake", Branch: "work", Mode: domain.LaunchTUI, Status: domain.RunQueued}
 	must(db.CreateRun(ctx, run))
-	must(db.StartMembershipHistory(ctx))
-	_, changes, err := db.MembershipHistory(ctx, nil)
-	must(err)
-	if len(changes) != 1 || changes[0].After == nil {
-		t.Fatal("missing membership")
-	}
-	binding := changes[0]
-	owner := draft.Owner{Cluster: "cluster", Team: workersTeam, Member: string(member.ID)}
-	identity := InstallIdentity{Cluster: owner.Cluster, Team: owner.Team, Member: member.ID, Subject: binding.Subject, Binding: *binding.After, WriterGeneration: 2}
 	expires := time.Now().Add(time.Hour)
-	editor := InstallEditorGrant{InstallAuthority: assistant.InstallAuthority{Cluster: owner.Cluster, Team: owner.Team, Member: member.ID,
-		Session: "editor", ControllerRevision: identity.WriterGeneration, MembershipRevision: binding.Sequence, PermissionRevision: 3}, Expires: expires.Add(time.Hour).Unix()}
-	pin := draft.Request{Owner: owner, Version: 1, ControllerRevision: editor.ControllerRevision, MembershipRevision: binding.Sequence, AuthorizationRevision: 4,
-		Session: string(run.ID), Draft: "draft", Operation: "launch", Action: "pin", Scope: "launch", Expected: 1, ArgumentDigest: sum("launch"), Expires: expires.Unix()}
-	edit := draftterminal.Edit{Owner: owner, Draft: pin.Draft, Generation: 1, Operation: "install-example"}
+	pin := draft.Request{Owner: owner, Version: 1, ControllerRevision: editor.ControllerRevision, MembershipRevision: editor.MembershipRevision, AuthorizationRevision: 4,
+		Session: string(run.ID), Draft: edit.Draft, Operation: "launch", Action: "pin", Scope: "launch", Expected: 1, ArgumentDigest: sum("launch"), Expires: expires.Unix()}
 	launch := InstallLaunchGrant{Launch: draftterminal.Launch{Edit: edit, Pin: pin, Dir: filepath.Join(dir, "pin")}, EditorRevision: editor.PermissionRevision,
 		Image: "cloudfield/member-one:1", ImageDigest: sum(raw)}
 	snapshot, err := draft.NewSnapshot(draft.Seal{Owner: owner, Version: 1, Draft: pin.Draft, Generation: 1, Digest: launch.ImageDigest,
 		Complete: true, Verified: true, RootMount: 1, Files: []draft.SealedFile{{Path: "item", Device: 1, Inode: 1, Links: 1, Mount: 1, Size: 1, Ranges: []draft.FileRange{{Kind: "data", End: 1}}}}})
 	must(err)
 	disk := vmimage.ProgramVersion{Version: 1, Team: owner.Team, Member: owner.Member, Generation: 1, Size: int64(len(program)), Digest: sum(program)}
-	source := &stagedPublication{pin: pin, pub: draft.Publication{Session: pin.Session, Snapshot: snapshot, Disk: disk},
+	*source = stagedPublication{pin: pin, pub: draft.Publication{Session: pin.Session, Snapshot: snapshot, Disk: disk},
 		path: filepath.Join(dir, "program"), imagePath: filepath.Join(dir, "image")}
 	must(os.WriteFile(source.path, []byte(program), 0400))
 	must(os.WriteFile(source.imagePath, []byte(raw), 0400))
-	control, err := NewInstallController(owner.Cluster, owner.Team, &InstallGrants{
-		Images:      source,
-		Observe:     func(context.Context, domain.MemberID) (InstallIdentity, error) { return identity, nil },
-		FenceEditor: func(context.Context, *sql.Tx, assistant.InstallJob) error { return errInstallScope },
-		Released: func(context.Context, *sql.Tx, draft.Request, draft.Request) (assistant.InterruptGrant, error) {
-			return assistant.InterruptGrant{}, errInstallScope
-		},
-		Current: func(context.Context, *sql.Tx, draft.Request, draftterminal.Transfer) (int64, workerrecovery.Target, error) {
-			return 0, workerrecovery.Target{}, errInstallScope
-		},
-	})
-	must(err)
 	objects, err := artifact.Open(filepath.Join(dir, "objects"), owner.Team, [32]byte{1})
 	must(err)
 	site := newWorkerSite(t)
@@ -141,24 +115,12 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	must(s.GrantInstallLaunch(ctx, launch))
 
 	// The Assistant turn ends before the session selects its environment.
-	pkg := sum("package")
-	args := sum(fmt.Sprintf(`{"package":"example","version":"1","digest":%q}`, pkg))
-	op := struct {
-		assistant.InstallAuthority
-		Draft, ID, Action, Package, Version, Digest, ArgumentDigest string
-		Generation, Expires                                         int64
-	}{editor.InstallAuthority, edit.Draft, edit.Operation, "install", "example", "1", pkg, args, 0, editor.Expires}
-	turn := assistant.InstallAccess{InstallAuthority: editor.InstallAuthority, Granted: true, TrustedTurn: true, Turn: "turn", Door: assistant.Door("").Door}
-	cards, err := assistant.NewEnvironmentInstalls(ctx, s.installs.db, func(context.Context, *sql.Tx, domain.MemberID) (assistant.InstallAccess, error) { return turn, nil })
-	must(err)
+	op := approveTestInstall(t, s, editor, edit)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		_, execErr := s.installs.db.ExecContext(ctx, query, args...)
 		must(execErr)
 	}
-	exec("INSERT INTO install_cards(id,terms,door,turn_id,created_ns) VALUES(?,?,?,?,?)", edit.Operation, mustJSON(t, op), turn.Door, turn.Turn, time.Now().UnixNano())
-	_, err = cards.Decide(ctx, member.ID, edit.Operation, true)
-	must(err)
 	outcome := mustJSON(t, map[string]any{"Schema": 1, "Operation": op, "Generation": 1, "Status": "published", "Digest": launch.ImageDigest, "UncompressedBytes": snapshot.Total})
 	exec("UPDATE install_jobs SET result=? WHERE id=?", outcome, edit.Operation)
 	exec("UPDATE drafts SET editor='',published=generation,total=?,digest=?", snapshot.Total, launch.ImageDigest)

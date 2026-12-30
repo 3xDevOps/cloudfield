@@ -35,17 +35,18 @@ func newEnvironmentRecords(ctx context.Context, db *sql.DB, current func(context
  decision INTEGER, failure TEXT NOT NULL DEFAULT '', revoked INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS install_jobs(
  id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, result BLOB);
+ CREATE INDEX IF NOT EXISTS install_unfinished ON install_jobs(id) WHERE result IS NULL;
  CREATE TABLE IF NOT EXISTS install_recent(member TEXT PRIMARY KEY, id TEXT NOT NULL);`)
 	return environmentRecords{time.Now, current}, err
 }
 
-func (r environmentRecords) issue(ctx context.Context, tx *sql.Tx, s *Service, m *member, op environmentOperation) (*Card, error) {
+func (r environmentRecords) issue(ctx context.Context, tx *sql.Tx, s *Service, m *member, op environmentOperation, expectedTurn string) (*Card, error) {
 	origin, turn := m.turn()
 	card, err := s.environmentCard(ctx, m, op, true)
 	if err != nil {
 		return nil, err
 	}
-	if origin.Door != card.Origin.Door || turn == "" {
+	if origin.Door != card.Origin.Door || turn == "" || turn != expectedTurn {
 		return nil, ErrInstallDenied
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO install_cards(id,terms,door,turn_id,created_ns) VALUES(?,?,?,?,?)", op.ID, card.Params, origin.Door, turn, card.CreatedAt.UnixNano()); err != nil {
