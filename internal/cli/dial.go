@@ -247,7 +247,7 @@ func appendKnownHost(path, hostname string, remote net.Addr, key ssh.PublicKey) 
 	if _, err := fmt.Fprintln(f, line); err != nil {
 		return fmt.Errorf("cli: update known_hosts: %w", err)
 	}
-	fmt.Fprintf(os.Stderr, "cloudfield: trusting new host %s (%s) - added to %s\n",
-		hostname, ssh.FingerprintSHA256(key), path)
+	fmt.Fprintf(os.Stderr, "%s: trusting new host %s (%s) - added to %s\n",
+		SelfCommand(), hostname, ssh.FingerprintSHA256(key), path)
 	return nil
 }

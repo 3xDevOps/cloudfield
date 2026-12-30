@@ -1088,6 +1088,10 @@ the same way, with this text:
 this server has no edge, so nothing can renew the lease of device "laptop", which the edge last vouched for at 2026-12-10T09:00:00Z, and the server refuses it on direct and tailnet connections; a member with a tailnet login still signs in by it, and the server's admin can turn the edge back on with: sudo cloudfield-server config set edge-url <url> && sudo systemctl restart cloudfield-server (after edge leave, also claim the server again with: sudo cloudfield-server edge claim-code --admin <member id>)
 ```
 
+The client prefixes connection notices with `cfd:` when `cfd` on `PATH`
+runs this binary, otherwise with `cloudfield:`. The examples below use
+`cloudfield:`.
+
 A link with `--addr` and an edge shows that refusal on stderr, after
 `cloudfield: <address> refused this device's lease for direct connections:`,
 then `cloudfield: reached server <server id> through <edge> instead, which

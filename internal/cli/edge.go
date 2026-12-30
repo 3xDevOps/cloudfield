@@ -113,7 +113,7 @@ func DialLinked(ctx context.Context, cfg Config) (*ssh.Client, error) {
 		case errors.As(directErr, &refused):
 			directErr = refused.err
 		}
-		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead%s\n", directErr, cfg.ServerID, cfg.EdgeURL, renewed)
+		fmt.Fprintf(os.Stderr, "%s: %v\n%s: reached server %s through %s instead%s\n", SelfCommand(), directErr, SelfCommand(), cfg.ServerID, cfg.EdgeURL, renewed)
 		return client, nil
 	}
 	return nil, fmt.Errorf("cli: server %s is unreachable\n  direct: %w\n  edge: %w", cfg.ServerID, directErr, edgeErr)
@@ -161,7 +161,7 @@ func dialEdge(ctx context.Context, dir string, cfg Config, signer ssh.Signer) (*
 // through edge instead of the regional relay edge named, when it did.
 func reportFallback(nc *edgeclient.Conn, edge *edgeclient.Client, serverID string) {
 	if nc.Fallback != nil {
-		fmt.Fprintf(os.Stderr, "cloudfield: %v\ncloudfield: reached server %s through %s instead\n", nc.Fallback, serverID, edge.Host())
+		fmt.Fprintf(os.Stderr, "%s: %v\n%s: reached server %s through %s instead\n", SelfCommand(), nc.Fallback, SelfCommand(), serverID, edge.Host())
 	}
 }
 
