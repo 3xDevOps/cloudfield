@@ -302,6 +302,31 @@ func (s *Service) publishIDs(ctx context.Context, ids []string) error {
 	return nil
 }
 
+func (s *Service) beginReplay(queued []*store.RoomMessage, settled map[string]bool) map[domain.RunID]string {
+	last := make(map[domain.RunID]string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.replaying == nil {
+		s.replaying = make(map[domain.RunID]chan struct{})
+	}
+	for _, msg := range queued {
+		if msg.Cause == "" || settled[msg.ID] {
+			continue
+		}
+		last[msg.RunID] = msg.ID
+		if s.replaying[msg.RunID] == nil {
+			s.replaying[msg.RunID] = make(chan struct{})
+		}
+	}
+	for id, ch := range s.replaying {
+		if last[id] == "" {
+			close(ch)
+			delete(s.replaying, id)
+		}
+	}
+	return last
+}
+
 // settleAgentQueued settles the steers an earlier server process left queued
 // behind an agent turn: delivered when the agent's keeper reported they
 // reached the agent, sent again when the session was adopted and they did
@@ -329,9 +354,27 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 	// A run's later messages wait behind one left undecided, to keep their
 	// order.
 	undecided := map[domain.RunID]bool{}
+	last := s.beginReplay(queued, settled)
+	var finishedRun domain.RunID
+	release := func() {
+		if finishedRun != "" {
+			s.mu.Lock()
+			close(s.replaying[finishedRun])
+			delete(s.replaying, finishedRun)
+			s.mu.Unlock()
+			finishedRun = ""
+		}
+	}
+	defer release()
 	for _, msg := range queued {
+		release()
 		if settled[msg.ID] {
 			continue
+		}
+		if last[msg.RunID] == msg.ID {
+			// Release at the next iteration, after this delivery, including
+			// a paused session that needs a new prompt to wake.
+			finishedRun = msg.RunID
 		}
 		delivered, state := s.cfg.Reattached(msg.RunID)
 		var sends bool
@@ -502,7 +545,12 @@ func (s *Service) TakeBack(ctx context.Context, workspace domain.WorkspaceID, ru
 		return nil, fmt.Errorf("collab: take back message %s: %w", id, store.ErrNotFound)
 	case msg.ActorID != by:
 		return nil, fmt.Errorf("collab: take back message %s: only its author may: %w", id, store.ErrConflict)
-	case msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == "" || !s.cfg.TakeBackHeld(run, id) && !waking:
+	case msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == "":
+		return nil, fmt.Errorf("collab: take back message %s: it no longer waits for the agent: %w", id, store.ErrConflict)
+	case !s.cfg.TakeBackHeld(run, id) && !waking:
+		if msg.UpdatedAt.Before(s.bootAt) {
+			return nil, fmt.Errorf("collab: take back message %s: the session is recovering messages after a restart, try again: %w", id, store.ErrConflict)
+		}
 		return nil, fmt.Errorf("collab: take back message %s: it no longer waits for the agent: %w", id, store.ErrConflict)
 	}
 	// The session no longer holds it, so the row must say so whether or not

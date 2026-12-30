@@ -237,7 +237,9 @@ type Service struct {
 	// bootAt is when Start ran; steers queued before it are an earlier
 	// server process's.
 	bootAt time.Time
-	waker  Waker
+	// replaying keeps new prompts behind the last held message of their run.
+	replaying map[domain.RunID]chan struct{}
+	waker     Waker
 	// wakeTyped holds the notices whose line a wake typed and whose claim
 	// the store then failed: the next try claims one without typing again.
 	wakeTyped map[string]struct{}
@@ -312,6 +314,12 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 		if s.cfg.Reattached == nil {
 			dropErr = s.dropAgentQueued(ctx)
+		} else {
+			var queued []*store.RoomMessage
+			queued, dropErr = s.cfg.Store.ListAgentQueuedRoomMessages(ctx, s.bootAt)
+			if dropErr == nil {
+				s.beginReplay(queued, nil)
+			}
 		}
 	})
 	if dropErr != nil {
@@ -476,6 +484,19 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 			return Result{}, err
 		}
 		return Result{Message: msg, Receipt: ReceiptSent}, nil
+	}
+
+	s.mu.Lock()
+	replay, stopping := s.replaying[run.ID], s.stopping
+	s.mu.Unlock()
+	if replay != nil {
+		select {
+		case <-replay:
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-stopping:
+			return Result{}, ErrClosed
+		}
 	}
 
 	var (
