@@ -631,6 +631,7 @@ func TestVMWatchStartsBeforeTheFirstPackCheckFinishes(t *testing.T) {
 		return check.place != nil
 	})
 	start()
+	written := time.Now()
 	putFile(t, filepath.Join(checkout, "dir", "inner.txt"), "written during setup\n")
 	want := runCheckoutGit(t, checkout, "hash-object", "dir/inner.txt")
 	select {
@@ -639,21 +640,27 @@ func TestVMWatchStartsBeforeTheFirstPackCheckFinishes(t *testing.T) {
 	default:
 	}
 	release()
-	select {
-	case p := <-relay.diffs:
-		if p.NotCurrent != nil || p.Tree == "" || p.Head != runCheckoutGit(t, checkout, "rev-parse", "HEAD") {
-			t.Fatalf("first snapshot = %+v", p)
+	checkDiff := func(want string) {
+		t.Helper()
+		select {
+		case p := <-relay.diffs:
+			if p.NotCurrent != nil || p.Tree == "" || p.Head != runCheckoutGit(t, checkout, "rev-parse", "HEAD") {
+				t.Fatalf("snapshot = %+v", p)
+			}
+			if got := runCheckoutGit(t, checkout+snapshotStoreSuffix, "rev-parse", p.Tree+":dir/inner.txt"); got != want {
+				t.Fatalf("snapshot missed an edit: blob %s, want %s", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no diff for the edit")
 		}
-		store, err := e.snapshotStorePath(readerRun)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := runCheckoutGit(t, store, "rev-parse", p.Tree+":dir/inner.txt"); got != want {
-			t.Fatalf("first snapshot missed setup's edit: blob %s, want %s", got, want)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the watch did not catch up after the check")
 	}
+	checkDiff(want)
+	waitFor(t, func() bool {
+		changed, ok := e.LastFileChange(readerRun)
+		return ok && !changed.Before(written)
+	})
+	putFile(t, filepath.Join(checkout, "dir", "inner.txt"), "edited after setup\n")
+	checkDiff(runCheckoutGit(t, checkout, "hash-object", "dir/inner.txt"))
 }
 
 // TestADiffWatchWaitsOutAShortCheck has a pack's check outlast the 5 seconds

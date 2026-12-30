@@ -289,18 +289,15 @@ func (w *diffWatch) watchCheckout(ctx context.Context) error {
 	w.refresh = make(chan bool)
 	w.stopErrors = make(chan struct{})
 	go w.readWatchErrors()
-	if w.e.cfg.Relay != nil {
-		// Arm the root and Git metadata before setup can write. The first
-		// full snapshot covers edits below the root while Git checks the
-		// objects needed to find the non-ignored subdirectories.
-		err = w.addWatch(w.checkout, false)
-	} else {
+	// Watch each directory before setup can write into it. In a VM the
+	// loop prunes ignored subtrees once Git has checked the objects.
+	if w.e.cfg.Relay == nil {
 		if ignoreErr := w.loadIgnoreState(ctx); ignoreErr != nil {
 			slog.Warn("gitengine: cannot load git ignore state; watching all directories",
 				"run", string(w.run), "error", ignoreErr)
 		}
-		err = w.addRecursive(w.checkout)
 	}
+	err = w.addRecursive(w.checkout)
 	for _, dir := range []string{
 		filepath.Join(w.checkout, ".git"),
 		filepath.Join(w.checkout, ".git", "info"),
@@ -516,7 +513,7 @@ func (w *diffWatch) reconcileIgnoreState(ctx context.Context) {
 	} else {
 		slog.Debug("gitengine: refreshed git ignore state", "run", string(w.run))
 	}
-	if err := w.reconcileWatches(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := w.reconcileWatches(); err != nil && !errors.Is(err, fs.ErrNotExist) && w.ctx.Err() == nil {
 		slog.Warn("gitengine: diff watch cannot reconcile subtree; its changes may not produce snapshots",
 			"run", string(w.run), "error", err)
 	}
@@ -655,6 +652,9 @@ func (w *diffWatch) reachableDirs() (map[string]struct{}, error) {
 		reachable[path] = struct{}{}
 	}
 	err := filepath.WalkDir(w.checkout, func(path string, d fs.DirEntry, err error) error {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
 		if err != nil {
 			if path == w.checkout {
 				return err
@@ -682,12 +682,18 @@ func (w *diffWatch) reconcileWatches() error {
 		return err
 	}
 	for path := range w.watchedDirs {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
 		if _, keep := reachable[path]; keep {
 			continue
 		}
 		w.removeWatch(path)
 	}
 	for path := range reachable {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
 		if _, watched := w.watchedDirs[path]; watched {
 			continue
 		}
@@ -761,9 +767,13 @@ func (w *diffWatch) loop() {
 		defer w.closeWatcher()
 		fsEvents = w.watcher.Events
 		if w.e.cfg.Relay != nil {
-			ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
-			w.reconcileIgnoreState(ctx)
-			cancel()
+			select {
+			case <-w.done:
+			default:
+				ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
+				w.reconcileIgnoreState(ctx)
+				cancel()
+			}
 		}
 	}
 	w.arm(timer, time.Now())
