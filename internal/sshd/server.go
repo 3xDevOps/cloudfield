@@ -6,6 +6,7 @@ package sshd
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -834,7 +835,11 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 			s.spawn(func() { s.handleSession(connCtx, member, nc, abortConn) })
 		case "direct-tcpip":
 			if perr := s.upgradeRequired(connCtx); perr != nil {
-				rejectDirectTCPIP(nc, ssh.Prohibited, perr.Message)
+				message := perr.Message
+				if data, err := json.Marshal(perr); err == nil {
+					message = string(data)
+				}
+				rejectDirectTCPIP(nc, ssh.Prohibited, message)
 				continue
 			}
 			s.spawn(func() { s.handleDirectTCPIP(connCtx, member, nc, &forwards) })

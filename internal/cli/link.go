@@ -246,7 +246,7 @@ func Link(ctx context.Context, opts LinkOptions, prev Config) (LinkResult, error
 	if err != nil {
 		return LinkResult{}, err
 	}
-	info, err := serverInfo(ctx, conn)
+	info, err := ServerInfo(ctx, conn)
 	if err != nil {
 		_ = conn.Close()
 		return LinkResult{}, err
@@ -285,9 +285,9 @@ func UpgradeRequired(info protocol.ServerInfoResult) *protocol.Error {
 // went away.
 const serverInfoTimeout = 30 * time.Second
 
-// serverInfo calls server.info on conn, closing conn when ctx ends or the
+// ServerInfo calls server.info on conn, closing conn when ctx ends or the
 // server takes longer than serverInfoTimeout to answer.
-func serverInfo(ctx context.Context, conn *Conn) (protocol.ServerInfoResult, error) {
+func ServerInfo(ctx context.Context, conn *Conn) (protocol.ServerInfoResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, serverInfoTimeout)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })

@@ -2,10 +2,13 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
 const TerminalForwardTarget = "terminal"
@@ -29,6 +32,12 @@ func (c *Conn) Forward(target string, port uint32) (io.ReadWriteCloser, error) {
 	ch, reqs, err := c.openChannel(context.Background(), "direct-tcpip", ssh.Marshal(payload))
 	if err != nil {
 		var openErr *ssh.OpenChannelError
+		if errors.As(err, &openErr) && openErr.Reason == ssh.Prohibited {
+			var refusal protocol.Error
+			if json.Unmarshal([]byte(openErr.Message), &refusal) == nil && refusal.Code == protocol.CodeUpgradeRequired {
+				return nil, &refusal
+			}
+		}
 		if errors.As(err, &openErr) && openErr.Reason == ssh.UnknownChannelType {
 			return nil, errors.New("the server does not support port forwarding; " + ServerUpdateHint)
 		}

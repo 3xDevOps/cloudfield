@@ -404,6 +404,8 @@ func TestClientVersionGateGateway(t *testing.T) {
 	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
 	_, _, err = conn.RunSSH(string(e.run.ID))
 	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
+	_, err = conn.Forward(cli.RunForwardTarget(string(e.run.ID)), 8080)
+	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
 	_, err = conn.Sync(string(e.run.ID), false)
 	wantUpgradeRequired(t, err, "v0.8.0-alpha.2", gateRelease, gateFloor)
 

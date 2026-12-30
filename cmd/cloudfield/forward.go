@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,13 @@ func runForward(args []string) error {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	info, err := cli.ServerInfo(context.Background(), conn)
+	if err != nil {
+		return err
+	}
+	if refusal := cli.UpgradeRequired(info); refusal != nil {
+		return refusal
+	}
 
 	manager := localops.NewForwardManager()
 	defer manager.Close()
