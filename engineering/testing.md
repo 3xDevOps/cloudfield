@@ -1915,11 +1915,11 @@ server, so no other user may be able to replace it. A VM in the default run gets
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
-One test runs only when asked, three more variables shape the sleep and
-wake chains, and one sizes the git service test:
+Use these variables to select the longer tests and set their workloads.
 
 | Variable | Test |
 | --- | --- |
+| `CLOUDFIELD_VM_TEST_MEMORY_GROWTH=1` | Run `GOFLAGS=-v CLOUDFIELD_VM_TEST_MEMORY_GROWTH=1 make test-kvm KVM_RUN='^TestKVMMemoryGrowth$'` on a dedicated Cloud Hypervisor 55.0 host with room for a 24 GiB session, VM overhead and 4 GiB spare. A single writer fills 20 GiB. Each 4 GiB step from 16 to 20 to 24 GiB requires 10 seconds at or above 90% of the measured limit, room on the worker and room in a synthetic one-VM team. The test logs the verified limit or names the constraint that blocked growth. It checks its pages before and after an in-memory pause. File-backed save must be refused. |
 | `CLOUDFIELD_VM_TEST_LONG_CHAIN=<cycles>` and `CLOUDFIELD_VM_TEST_LONG_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeLongChain` saves and wakes one VM that many times, 110 at least, and fails if the median save or wake of the last 50 cycles is over 1.25 times that of cycles 11 to 60, the memory file after the last cycle over 1.25 times its size after cycle 50, or its extents over 100000. `gh workflow run kvm.yml --ref <branch> -f long_chain=300` runs it on a 2 GiB and an 8 GiB VM; give `make test-kvm` a `KVM_TIMEOUT` to match. |
 | `CLOUDFIELD_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
 | `CLOUDFIELD_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |

@@ -28,6 +28,9 @@ func (r *Runtime) MemoryLimit(_ context.Context, id runtime.ID) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if rec.Growth != nil {
+		return 0, fmt.Errorf("vm runtime: VM %s: the increase to %d MiB is unconfirmed", key, rec.Growth.TargetMiB)
+	}
 	return rec.MemoryMiB << 20, nil
 }
 
@@ -122,6 +125,7 @@ func (e *engine) setMemoryLimit(ctx context.Context, key string, bytes int64) er
 	if rec.SwapMiB == 0 {
 		rec.SwapMiB = rec.MemoryMiB
 	}
+	rec.Growth = nil
 	rec.MemoryMiB = mib
 	return e.store(rec)
 }
