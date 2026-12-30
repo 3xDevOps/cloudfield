@@ -422,6 +422,16 @@ while [ ! -f "$1" ]; do sleep 0.05; done`, "device-provider", approval)
 }
 
 func TestSupervisorReapsEscapedDescendants(t *testing.T) {
+	checkEscapedDescendants(t)
+}
+
+func TestLateKillTickReapsEscapedDescendants(t *testing.T) {
+	t.Setenv("CLOUDFIELD_DEVEXEC_LATE_KILL_TICK", "1")
+	checkEscapedDescendants(t)
+}
+
+func checkEscapedDescendants(t *testing.T) {
+	t.Helper()
 	for _, mode := range []string{"tree", "tree-exit", "zombie"} {
 		t.Run(mode, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "descendant.pid")

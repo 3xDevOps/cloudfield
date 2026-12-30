@@ -103,12 +103,13 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	state := State{CreationKey: key, ClaimToken: claim}
 	startup := time.NewTimer(StartupTimeout)
 	defer startup.Stop()
-	tick := time.NewTicker(20 * time.Millisecond)
+	const interval = 20 * time.Millisecond
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	var child *exec.Cmd
 	var stopAt time.Time
 	var killDeadline time.Time
-	var killing bool
+	var killing, finalReap bool
 	var rootReaped bool
 	var rootCode int
 	var nextHangUp time.Time
@@ -332,8 +333,14 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 					}
 				}
 			}
-			if !time.Now().Before(killDeadline) {
+			if finalReap {
 				return 125, errors.New("owned descendants did not exit after SIGKILL")
+			}
+			// A delayed tick may have sent an escaped child its first
+			// SIGKILL at the deadline. Give it one tick to exit.
+			if !time.Now().Before(killDeadline) {
+				finalReap = true
+				tick.Reset(interval)
 			}
 		}
 	}
