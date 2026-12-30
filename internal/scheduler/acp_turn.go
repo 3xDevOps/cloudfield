@@ -120,6 +120,8 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpTurnFailedReason + st.Failed.Error()}
 	case refusals != "":
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: refusals}
+	case st.RestoredStop != "":
+		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpIdleReason(st.RestoredStop)}
 	default:
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpIdleReason(st.Reason)}
 	}

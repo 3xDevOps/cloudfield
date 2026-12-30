@@ -225,8 +225,10 @@ type Config struct {
 // work is left. A restored session reports idle once it opens, with
 // "interrupted" when the previous connection left work unfinished.
 type TurnState struct {
-	Working bool
-	Reason  string
+	// RestoredStop describes an adopted idle turn without announcing its end again.
+	RestoredStop string
+	Working      bool
+	Reason       string
 	// Tasks counts the background tasks a background state waits for, and
 	// Agents those of them that are subagents or workflows.
 	Tasks  int
