@@ -404,3 +404,46 @@ func writeTestFile(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestCaptureChecksScratchFreeDisk(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws-scratch")
+	const run = "run-scratch"
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-scratch", run, "main", "capture", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp("/dev/shm", "capture-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	index, err := e.scratchIndex(t.Context(), dir, checkout, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := e.heldRepo(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free, err := disk.Free(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capacity, err := disk.Free(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := free + (1 << 20)
+	if size >= capacity {
+		t.Skip("need less space on scratch than checkout")
+	}
+	file := filepath.Join(checkout, "large")
+	writeTestFile(t, file)
+	if err := os.Truncate(file, int64(size)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.checkCaptureBounds(t.Context(), run, checkout, index, held, 1<<62, ErrSnapshotStorageLimit, false); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("capture preflight = %v, want storage limit", err)
+	}
+}

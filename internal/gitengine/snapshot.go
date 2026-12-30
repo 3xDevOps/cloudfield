@@ -105,7 +105,11 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	} else if got != run {
 		return nil, fmt.Errorf("gitengine: checkout %s does not match session %s", checkout, run)
 	}
-	free, err := disk.Free(checkout)
+	stagingDir := checkout
+	if index != "" {
+		stagingDir = filepath.Dir(index)
+	}
+	free, err := disk.Free(stagingDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot inspect free disk", limitErr)
 	}
