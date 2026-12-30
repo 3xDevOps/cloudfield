@@ -162,7 +162,14 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // Someone else's input is on its way in and the lease does not name them yet.
   const [yielded, setYielded] = useState(false)
   const settling = useRef(0)
+  /** The page list and the driver were read since the pane opened or its browser moved. */
+  const [read, setRead] = useState(false)
+  /** Set by the pane's first action, its own opening included: from then on it opens nothing by itself. */
   const started = useRef(false)
+  /** This pane's own opening is under way, which a window that loses focus must not leave without a page. */
+  const opening = useRef(false)
+  /** The preview this pane closed, which the server may still name for a moment. */
+  const left = useRef('')
   const startedAt = useRef(0)
   const [hushed, setHushed] = useState('')
   const surfaceHandle = useRef<BrowserSurfaceHandle>(null)
@@ -222,7 +229,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   }
   // A lease is kept while the window has focus and the Browser is in use, or
   // an action that began there is still running.
-  const wanted = () => alive.current && focused.current && (!away.current || inFlight.current)
+  const wanted = () => alive.current && (opening.current || (focused.current && (!away.current || inFlight.current)))
 
   const release = useCallback(async (given: Lease | null = held.current) => {
     if (!given) return
@@ -248,10 +255,16 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // Assistant is never the Browser's, even as a dialog.
   useEffect(() => {
     focused.current = !document.hidden
-    const blur = () => { focused.current = false; void release() }
-    const stopBlur = desktopBridge()?.preview?.onWindowBlur(blur)
+    const shell = desktopBridge()?.preview
+    const blur = () => {
+      focused.current = false
+      // An older shell does not say when the window is back, so the page's next press has to ask for the lease.
+      if (!shell?.onWindowFocus && document.activeElement instanceof HTMLElement && guests.current?.contains(document.activeElement)) document.activeElement.blur()
+      if (!opening.current) void release()
+    }
+    const stopBlur = shell?.onWindowBlur(blur)
     // The keyboard returns to the page it left without a DOM event.
-    const stopFocus = desktopBridge()?.preview?.onWindowFocus?.(() => {
+    const stopFocus = shell?.onWindowFocus?.(() => {
       focused.current = true
       if (guests.current?.contains(document.activeElement)) void reuse.current()
     })
@@ -321,6 +334,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     const version = mutation.current
     try {
       const next = await api.devBrowserStatus({ run_id: runID })
+      if (left.current && next.session_id === left.current) {
+        setTimeout(() => { if (alive.current) void refresh() }, 250)
+        return
+      }
       const session = next.session_id ? browserSurface(next.session_id) : null
       if (session?.incarnation !== lastSurface.current?.incarnation) lastSurface.current = session
       // Take control acts on this status while a step still holds the page list.
@@ -337,6 +354,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       setStatus(next)
       setReadError('')
       setPages(inventory?.pages ?? [])
+      setRead(true)
       setSelected(shown)
       if (arrived.length) setUnseen((previous) => [...previous, ...arrived])
     } catch (cause) {
@@ -437,6 +455,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
 
   const perform = async (operation: () => Promise<void>, kind: 'load' | 'work' | 'takeover' = 'work') => {
     if (inFlight.current) return
+    started.current = true
     inFlight.current = true
     setPending(kind)
     setNotice(null)
@@ -466,9 +485,11 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   }
 
   const stopHosting = (reason?: string) => {
+    left.current = hosting.current?.session ?? ''
     hosting.current?.close()
     hosting.current = null
     setHost(null)
+    setRead(false)
     hold(null)
     setController(null)
     setPages([])
@@ -525,10 +546,12 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     const now = latest.current
     let session = now.status?.session_id
     let taken: DevControlFence | null
-    if (bridge && guests.current && !hosting.current && (startLocal || (!session && !onServer && await forwarded(url)))) {
+    if (bridge && !hosting.current && (startLocal || (!session && !onServer && await forwarded(url)))) {
       if (held.current) await release()
+      // The pane may have closed while its site was being forwarded.
+      if (!alive.current || !guests.current) return false
       const preview = new PreviewHost(guests.current, bridge, runID, (command) => {
-        if (hosting.current !== preview || settling.current || (command && (held.current || inFlight.current))) return false
+        if (hosting.current !== preview || settling.current || (command && inFlight.current)) return false
         yieldInput()
         return true
       }, (reason) => { if (hosting.current === preview) stopHosting(reason) },
@@ -579,7 +602,6 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const go = async (typed: string): Promise<boolean> => {
     const url = normalizeAddress(typed)
     if (!url || (!latest.current.status?.available && !(bridge && website(url)))) return false
-    started.current = true
     if (hosting.current && !isRunLocal(url) && !website(url)) {
       setNotice({ tone: 'info', text: 'The preview on this computer opens only this session’s own sites.', serverURL: url })
       return false
@@ -768,16 +790,19 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // the only site there is. Once per pane, so a page a person closes stays closed.
   const sites = ports?.forwards?.filter((item) => item.scheme) ?? []
   const last = lastAddress(runID)
-  const opensHere = !bridge || onServer || local || other || !status || request !== undefined ? undefined
+  const opensHere = !bridge || !read || onServer || local || other || lease || !status || status.session_id?.startsWith('preview-') || request !== undefined ? undefined
     : page ? (site ? page.url : undefined)
       : last && website(last) ? last
         : sites.length === 1 ? `${sites[0]!.scheme}://localhost:${sites[0]!.port}/` : undefined
   useEffect(() => {
     if (!opensHere || pending || started.current) return
-    started.current = true
     // Nobody has used the page yet, so the lease that opens it is given straight back.
     away.current = true
-    void perform(async () => { await openPage(opensHere, true) }, 'load')
+    void perform(async () => {
+      opening.current = true
+      try { await openPage(opensHere, true) }
+      finally { opening.current = false }
+    }, 'load')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opensHere, pending])
 
@@ -849,7 +874,6 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     if (local || !page) return
     setPinned(runID, false)
     setFailedHere(false)
-    started.current = true
     void perform(async () => { await openPage(page.url, true) }, 'load')
   }
   const PlaceIcon = local ? Monitor : Server

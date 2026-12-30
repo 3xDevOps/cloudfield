@@ -258,6 +258,23 @@ test('typed input cannot inject code, CDP options or clipboard shortcuts; releas
   assert.equal(events[2].modifiers, 2)
 })
 
+test('names the first outside host a document was refused, from a request or the added policy, until it navigates', async () => {
+  const { attach, tab, hooks } = fixture()
+  attach()
+  const { command, guest } = tab(10)
+  const { result: { page } } = await command(initial)
+  const host = async () => (await command({ ...page, operation: 'pages' })).result.page.blocked_host
+  guest.emit('console-message', {}, 3, 'an app error about https://noise.example')
+  assert.equal(await host(), undefined)
+  guest.emit('console-message', {}, 3, `Refused to connect to 'https://api.example.com/items' because it violates the following Content Security Policy directive: "connect-src 'self'".`)
+  hooks.onBeforeRequest({ url: 'https://fonts.example.com/a.css', webContentsId: 10 }, () => {})
+  assert.equal(await host(), 'api.example.com')
+  guest.emit('did-navigate')
+  assert.equal(await host(), undefined)
+  hooks.onBeforeRequest({ url: 'https://fonts.example.com/a.css', webContentsId: 10 }, () => {})
+  assert.equal(await host(), 'fonts.example.com')
+})
+
 test('fill treats strings as data, holds actual snapshot nodes and rejects detached references', async () => {
   const { attach, tab } = fixture()
   attach()

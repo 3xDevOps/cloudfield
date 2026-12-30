@@ -1,6 +1,7 @@
 import userEvent from '@testing-library/user-event'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { api } from '@/lib/api'
+import type { Mock } from 'vitest'
+import { api, type LocalForwardStartResult } from '@/lib/api'
 import type { DevBrowserPage, DevController, DevPort } from '@/lib/types'
 import { BrowserView } from '@/routes/browser'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -265,6 +266,66 @@ describe('opening a port on this computer', () => {
       render(<BrowserView {...shared} runID="run_1" />)
       await connected()
       await waitFor(() => expect(api.devBrowserOpen).toHaveBeenCalledWith(expect.objectContaining({ url: onServer.url, session_id })))
+    })
+
+    it('waits to hear who drives before it opens anything, and leaves a page the person took over where it is', async () => {
+      const onServer = { ...page, url: 'http://localhost:5173/cart' }
+      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, state: 'running', session_id: page.session_id })
+      const list = Promise.withResolvers<{ pages: DevBrowserPage[]; selected_page_id: string }>()
+      vi.mocked(api.devBrowserPages).mockReturnValueOnce(list.promise)
+      controller = { kind: 'run_agent', control_session_id: 'agent', control_generation: 4, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+      const driver = Promise.withResolvers<void>()
+      vi.mocked(api.devControlStatus).mockImplementation(async () => {
+        await driver.promise
+        return { surface, controller }
+      })
+      render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByRole('link', { name: 'http://localhost:41000' })
+      expect(previews()).toHaveLength(0)
+      driver.resolve()
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [onServer], selected_page_id: page.page_id })
+      await act(async () => { list.resolve({ pages: [onServer], selected_page_id: page.page_id }) })
+      fireEvent.click(await screen.findByRole('button', { name: 'Take control' }))
+      await screen.findByRole('img', { name: 'You are driving' })
+      expect(previews()).toHaveLength(0)
+    })
+
+    it('opens the page also when the window loses focus meanwhile', async () => {
+      render(<BrowserView {...shared} runID="run_1" />)
+      await waitFor(() => expect(previews()).toHaveLength(1))
+      const { onWindowBlur } = (window as unknown as { cloudfieldDesktop: { preview: { onWindowBlur: Mock } } }).cloudfieldDesktop.preview
+      act(() => onWindowBlur.mock.calls[0]![0]())
+      await connected()
+      await external()
+      await waitFor(() => expect(api.devControlRelease).toHaveBeenCalled())
+    })
+
+    it('hosts nothing once the pane closed while its site was being forwarded', async () => {
+      vi.mocked(api.localForwardStatus).mockResolvedValue({ forwards: [] })
+      const forward = Promise.withResolvers<LocalForwardStartResult>()
+      vi.spyOn(api, 'localForwardSite').mockReturnValue(forward.promise)
+      const pane = render(<BrowserView {...shared} runID="run_1" />)
+      await listed()
+      fireEvent.change(address(), { target: { value: 'localhost:4000' } })
+      fireEvent.submit(address().closest('form')!)
+      await waitFor(() => expect(api.localForwardSite).toHaveBeenCalled())
+      pane.unmount()
+      await act(async () => { forward.resolve({ target: 'run:run_1', port: 4000, local_port: 4000, state: 'active' }) })
+      expect(previews()).toHaveLength(0)
+    })
+
+    it('gives way to another driver’s first command also while it still believes it holds the lease', async () => {
+      render(<BrowserView {...shared} runID="run_1" />)
+      await connected()
+      await external()
+      await waitFor(() => expect(api.devControlRelease).toHaveBeenCalled())
+      fireEvent.focusIn(address())
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+      await waitFor(() => expect(api.devBrowserNavigate).toHaveBeenCalled())
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined())
+      controller = { kind: 'run_agent', control_session_id: 'agent', control_generation: 9, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+      act(() => previews()[0]!.onmessage!({ data: JSON.stringify({ id: 1, request: { session_id, operation: 'click', page_id: 'gone' } }) }))
+      await screen.findByText('The agent is driving', undefined, { timeout: 900 })
     })
 
     it('forwards a site typed before it was found, and offers the server browser for an outside address', async () => {

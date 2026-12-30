@@ -181,6 +181,9 @@ class PreviewPage {
     guest.on('did-navigate-in-page', invalidate)
     guest.on('render-process-gone', invalidate)
     guest.on('console-message', (_event, level, message) => {
+      // Connections are refused by the policy this shell adds, before any request is made.
+      const refused = level === 3 && /^Refused to connect to '([^']{1,2048})' because it violates/.exec(message)
+      if (refused) this.block(refused[1])
       if (level >= 2) this.log('console', { level: level === 2 ? 'warning' : 'error', text: message.slice(0, 2048) })
     })
   }
@@ -193,7 +196,7 @@ class PreviewPage {
 
   // The first outside host this document asked for, so the dashboard can say why the page looks incomplete.
   block(address) {
-    if (/^https?:/.test(address) && URL.canParse(address)) this.blocked ??= new URL(address).host.slice(0, 255)
+    if (/^(?:https?|wss?):/.test(address) && URL.canParse(address)) this.blocked ??= new URL(address).host.slice(0, 255)
   }
 
   // No RPC method name, option bag or executable source comes from a caller.
