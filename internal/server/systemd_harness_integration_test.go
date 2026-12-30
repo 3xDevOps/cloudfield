@@ -332,9 +332,9 @@ func (h *systemdHost) unit(unit, property string) string {
 
 // hostKey is the fingerprint of the host key under dir, the one every
 // member's client pins.
-func (h *systemdHost) hostKey(dir string) string {
+func (h *systemdHost) hostKey() string {
 	h.t.Helper()
-	return h.must("ssh-keygen -lf " + dir + "/ssh/host_ed25519_key | cut -d' ' -f2")
+	return h.must("ssh-keygen -lf /var/lib/cloudfield/ssh/host_ed25519_key | cut -d' ' -f2")
 }
 
 func (h *systemdHost) linkClient() {

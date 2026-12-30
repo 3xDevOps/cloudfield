@@ -31,7 +31,6 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	env := startAssistantServer(t, ctx, nil)
 	defer func() { env.stop() }()
-	store := env.srv.Store()
 
 	ws := seedAssistantWorkspace(t, ctx, env, "follow")
 
@@ -51,7 +50,7 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 	})
 
 	env.holdTurn(nil)
-	frames := env.watch(ctx, 0)
+	frames := env.watch(ctx)
 	conn, err := net.Dial("unix", filepath.Join(scheduler.AssistantSocketDir(filepath.Join(env.data, "assistant"), env.member.ID), "assistant.sock"))
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +112,7 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 	_ = sub.Close()
 	env.stop()
 	env = startAssistantServer(t, ctx, env)
-	store = env.srv.Store()
+	store := env.srv.Store()
 	if sub, err = env.srv.Bus().Subscribe(ctx, events.SubscribeOptions{Buffer: 4096}); err != nil {
 		t.Fatal(err)
 	}

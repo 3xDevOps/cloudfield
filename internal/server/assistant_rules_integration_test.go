@@ -32,7 +32,7 @@ func TestIntegrationAssistantApprovalRule(t *testing.T) {
 	defer env.stop()
 	ws := seedAssistantWorkspace(t, ctx, env, "rules")
 	env.holdTurn(nil)
-	frames := env.watch(ctx, 0)
+	frames := env.watch(ctx)
 	conn, err := net.Dial("unix", filepath.Join(scheduler.AssistantSocketDir(filepath.Join(env.data, "assistant"), env.member.ID), "assistant.sock"))
 	if err != nil {
 		t.Fatal(err)

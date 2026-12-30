@@ -45,9 +45,9 @@ func TestDockerCapacityContainerdIsolated(t *testing.T) {
 		}
 		checkHostBridge = func() {
 			t.Helper()
-			current, err := net.InterfaceByName(bridge.Name)
-			if err != nil {
-				t.Errorf("host Docker bridge disappeared during isolated capacity proof: %v", err)
+			current, lookupErr := net.InterfaceByName(bridge.Name)
+			if lookupErr != nil {
+				t.Errorf("host Docker bridge disappeared during isolated capacity proof: %v", lookupErr)
 				return
 			}
 			if current.Index != bridge.Index || current.MTU != bridge.MTU ||
@@ -68,8 +68,8 @@ func TestDockerCapacityContainerdIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(base); err != nil {
-			t.Errorf("remove isolated daemon state: %v", err)
+		if removeErr := os.RemoveAll(base); removeErr != nil {
+			t.Errorf("remove isolated daemon state: %v", removeErr)
 		}
 	})
 	contentRoot := filepath.Join(base, "containerd-data")
@@ -83,14 +83,14 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.cri.v1.images", 
 [plugins."io.containerd.snapshotter.v1.overlayfs"]
   root_path = %q
 `, snapshotRoot)
-	if err := os.WriteFile(containerdConfig, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(containerdConfig, []byte(config), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	containerdDone := startCapacityDaemon(t, base, "containerd", "--config", containerdConfig, "--root", contentRoot, "--state", filepath.Join(base, "containerd-state"), "--address", containerdSocket)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	for {
-		if st, err := os.Stat(containerdSocket); err == nil && st.Mode()&os.ModeSocket != 0 {
+		if st, statErr := os.Stat(containerdSocket); statErr == nil && st.Mode()&os.ModeSocket != 0 {
 			break
 		}
 		select {
@@ -120,8 +120,8 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.cri.v1.images", 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dockerConfig, data, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(dockerConfig, data, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	// Docker 28/29 register the plural CLI flag but use a singular JSON tag;
 	// the singular JSON key fails validation and the plural key is ignored.
@@ -171,10 +171,10 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.cri.v1.images", 
 	}
 	// containerd 2 creates the content leaf only with the first blob.
 	wantContent := filepath.Join(contentRoot, "io.containerd.content.v1.content")
-	if _, err := os.Lstat(wantContent); os.IsNotExist(err) {
+	if _, statErr := os.Lstat(wantContent); os.IsNotExist(statErr) {
 		wantContent = contentRoot
-	} else if err != nil {
-		t.Fatal(err)
+	} else if statErr != nil {
+		t.Fatal(statErr)
 	}
 	want := []string{dockerRoot, wantContent, snapshotRoot}
 	if len(roots) != len(want) {

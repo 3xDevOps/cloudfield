@@ -270,7 +270,7 @@ func TestIntegrationChaosRebootLostContainer(t *testing.T) {
 	env.removeContainer(t, runID)
 	env.start(t)
 
-	ctrl, client = env.connect(t)
+	ctrl, _ = env.connect(t)
 	env.waitStatus(t, ctrl, runID, domain.RunInterrupted)
 
 	head := env.fetchBranch(t, branch)

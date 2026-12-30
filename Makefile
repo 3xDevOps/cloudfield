@@ -411,6 +411,7 @@ lint:
 	$(GOLANGCI_LINT) config verify \
 		--schema "file://$$(go env GOMODCACHE)/$(GOLANGCI_LINT_MODULE)/jsonschema/golangci.next.jsonschema.json"
 	$(GOLANGCI_LINT) run
+	$(GOLANGCI_LINT) run --build-tags integration
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
 	cd wire && $(GOLANGCI_LINT) run

@@ -96,8 +96,8 @@ func startEnhancedServer(ctx context.Context, t *testing.T, mutate ...func(*Conf
 		t.Fatalf("capabilities %d %+v, want ws acp", status, caps)
 	}
 	env.ws = &domain.Workspace{Name: "enhanced", BaseBranch: domain.DefaultBaseBranch}
-	if err := srv.Store().CreateWorkspace(ctx, env.ws); err != nil {
-		t.Fatal(err)
+	if storeErr := srv.Store().CreateWorkspace(ctx, env.ws); storeErr != nil {
+		t.Fatal(storeErr)
 	}
 	seedDir := t.TempDir()
 	gitEnv := append(os.Environ(),

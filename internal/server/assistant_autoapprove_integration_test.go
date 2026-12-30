@@ -46,7 +46,7 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 		t.Fatalf("auto-approval of a new member = %+v, want off", st)
 	}
 	env.holdTurn(nil)
-	frames := env.watch(ctx, 0)
+	frames := env.watch(ctx)
 	conn, err := net.Dial("unix", filepath.Join(scheduler.AssistantSocketDir(filepath.Join(env.data, "assistant"), env.member.ID), "assistant.sock"))
 	if err != nil {
 		t.Fatal(err)
@@ -57,16 +57,16 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 		t.Helper()
 		raw, _ := json.Marshal(params)
 		req, _ := json.Marshal(protocol.Request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: method, Params: raw})
-		if _, err := conn.Write(append(req, '\n')); err != nil {
-			t.Fatal(err)
+		if _, writeErr := conn.Write(append(req, '\n')); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		line, err := protocol.ReadLine(r)
-		if err != nil {
-			t.Fatalf("tool %s: %v", method, err)
+		line, readLineErr := protocol.ReadLine(r)
+		if readLineErr != nil {
+			t.Fatalf("tool %s: %v", method, readLineErr)
 		}
 		var resp protocol.Response
-		if err := json.Unmarshal(line, &resp); err != nil {
-			t.Fatal(err)
+		if decodeErr := json.Unmarshal(line, &resp); decodeErr != nil {
+			t.Fatal(decodeErr)
 		}
 		return resp
 	}

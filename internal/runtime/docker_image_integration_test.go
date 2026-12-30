@@ -29,22 +29,22 @@ func TestCommittedImageExportsStoredOwnersAndLabels(t *testing.T) {
 		t.Fatalf("chown: exit %d, %v: %s", code, err, stderr)
 	}
 	pending, saved := "cloudfield-image-test-pending:one", "cloudfield-image-test:one"
-	if err := d.Commit(ctx, id, pending, map[string]string{"cloudfield.previous-image": "cloudfield-image-test:zero"}); err != nil {
-		t.Fatal(err)
+	if commitErr := d.Commit(ctx, id, pending, map[string]string{"cloudfield.previous-image": "cloudfield-image-test:zero"}); commitErr != nil {
+		t.Fatal(commitErr)
 	}
 	t.Cleanup(func() {
 		_ = d.RemoveImage(context.Background(), pending)
 		_ = d.RemoveImage(context.Background(), saved)
 	})
-	if err := d.TagImage(ctx, pending, saved); err != nil {
-		t.Fatal(err)
+	if tagImageErr := d.TagImage(ctx, pending, saved); tagImageErr != nil {
+		t.Fatal(tagImageErr)
 	}
 	labels, err := d.ImageLabels(ctx, saved)
 	if err != nil || labels["cloudfield.previous-image"] != "cloudfield-image-test:zero" {
 		t.Fatalf("ImageLabels = %v, %v, want the committed label", labels, err)
 	}
-	if _, err := d.ImageLabels(ctx, "cloudfield-image-test:missing"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("ImageLabels of a missing image = %v, want ErrNotFound", err)
+	if _, imageLabelsErr := d.ImageLabels(ctx, "cloudfield-image-test:missing"); !errors.Is(imageLabelsErr, ErrNotFound) {
+		t.Fatalf("ImageLabels of a missing image = %v, want ErrNotFound", imageLabelsErr)
 	}
 
 	export, err := d.ExportImage(ctx, saved)

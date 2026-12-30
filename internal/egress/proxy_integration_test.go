@@ -70,8 +70,8 @@ func TestEgressRunReachesOnlyAllowedHosts(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := d.Destroy(cleanup, id); err != nil {
-			t.Errorf("cleanup Destroy() error: %v", err)
+		if destroyErr := d.Destroy(cleanup, id); destroyErr != nil {
+			t.Errorf("cleanup Destroy() error: %v", destroyErr)
 		}
 	})
 	if err = d.Start(ctx, id); err != nil {

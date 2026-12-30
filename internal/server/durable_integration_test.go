@@ -64,8 +64,8 @@ func checkControllerRestart(t testing.TB, stopAfter int) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+	if startErr := cmd.Start(); startErr != nil {
+		t.Fatal(startErr)
 	}
 	scan := bufio.NewScanner(pipe)
 	var acks []string
@@ -78,8 +78,8 @@ func checkControllerRestart(t testing.TB, stopAfter int) int {
 		}
 		acks = append(acks, line)
 		if !killed && len(acks) >= stopAfter {
-			if err := cmd.Process.Kill(); err != nil {
-				t.Fatal(err)
+			if killErr := cmd.Process.Kill(); killErr != nil {
+				t.Fatal(killErr)
 			}
 			killed = true
 		}
@@ -141,8 +141,8 @@ func TestControllerWriter(t *testing.T) {
 	att := new(standInTerminal)
 	att.inR, att.in = io.Pipe()
 	att.out, att.outW = io.Pipe()
-	if err := s.pty.StartSession(t.Context(), ptyhost.RunSession("writer"), att); err != nil {
-		t.Fatal(err)
+	if startSessionErr := s.pty.StartSession(t.Context(), ptyhost.RunSession("writer"), att); startSessionErr != nil {
+		t.Fatal(startSessionErr)
 	}
 	tap, err := s.pty.TapOutput("writer")
 	if err != nil {

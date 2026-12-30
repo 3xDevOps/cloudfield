@@ -39,13 +39,13 @@ func TestIntegrationLaunchAfterGoneSessionCleanupDocker(t *testing.T) {
 	})
 	ctx := t.Context()
 	launch := func(s *Scheduler, task string) (*domain.Run, string, error) {
-		run, err := s.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, task, "fake", domain.LaunchTUI)
-		if err != nil {
-			return nil, "", err
+		run, launchErr := s.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, task, "fake", domain.LaunchTUI)
+		if launchErr != nil {
+			return nil, "", launchErr
 		}
-		sc, err := s.readSidecar(run.ID)
-		if err != nil {
-			t.Fatalf("readSidecar: %v", err)
+		sc, launchErr := s.readSidecar(run.ID)
+		if launchErr != nil {
+			t.Fatalf("readSidecar: %v", launchErr)
 		}
 		t.Cleanup(func() { _ = docker.Destroy(t.Context(), runtime.ID(sc.ContainerID)) })
 		return run, sc.ContainerID, nil
@@ -55,16 +55,16 @@ func TestIntegrationLaunchAfterGoneSessionCleanupDocker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Launch: %v", err)
 	}
-	if sc, err := e.sched.readSidecar(gone.ID); err != nil || sc.RunUser != unprivilegedUser {
-		t.Fatalf("first session sidecar run user = %q, %v; want the reserved %q", sc.RunUser, err, unprivilegedUser)
+	if sc, readSidecarErr := e.sched.readSidecar(gone.ID); readSidecarErr != nil || sc.RunUser != unprivilegedUser {
+		t.Fatalf("first session sidecar run user = %q, %v; want the reserved %q", sc.RunUser, readSidecarErr, unprivilegedUser)
 	}
 	if err = e.sched.CloseRun(ctx, gone.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
 	}
 	e.waitStoreStatus(t, gone.ID, domain.RunMerged)
 	waitFor(t, "sidecar removed", func() bool {
-		_, err := os.Stat(e.sched.sidecarPath(gone.ID))
-		return os.IsNotExist(err)
+		_, statErr := os.Stat(e.sched.sidecarPath(gone.ID))
+		return os.IsNotExist(statErr)
 	})
 
 	if err = e.sched.Close(); err != nil {

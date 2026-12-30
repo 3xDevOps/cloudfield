@@ -33,7 +33,7 @@ func newTestDocker(t *testing.T) *Docker {
 	if err != nil {
 		t.Fatalf("NewDocker() error: %v", err)
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() { _ = d.Close() })
 	if _, err := d.cli.Ping(t.Context(), client.PingOptions{}); err != nil {
 		t.Fatalf("docker daemon unreachable (integration tests need real Docker): %v", err)
 	}
@@ -161,11 +161,11 @@ func TestDockerLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
 
-	if err := d.Start(t.Context(), id); err != nil {
-		t.Fatalf("Start() error: %v", err)
+	if startErr := d.Start(t.Context(), id); startErr != nil {
+		t.Fatalf("Start() error: %v", startErr)
 	}
 
 	// Setup ran before the main command, saw the env and the rw mount.
@@ -180,8 +180,8 @@ func TestDockerLifecycle(t *testing.T) {
 	waitLine(t, lines, 10*time.Second, "tick 1")
 
 	// Pause: the container reports frozen and output stops.
-	if err := d.Pause(t.Context(), id); err != nil {
-		t.Fatalf("Pause() error: %v", err)
+	if pauseErr := d.Pause(t.Context(), id); pauseErr != nil {
+		t.Fatalf("Pause() error: %v", pauseErr)
 	}
 	info, err := d.cli.ContainerInspect(t.Context(), string(id), client.ContainerInspectOptions{})
 	if err != nil {
@@ -201,14 +201,14 @@ func TestDockerLifecycle(t *testing.T) {
 	}
 
 	// Resume: output flows again.
-	if err := d.Resume(t.Context(), id); err != nil {
-		t.Fatalf("Resume() error: %v", err)
+	if resumeErr := d.Resume(t.Context(), id); resumeErr != nil {
+		t.Fatalf("Resume() error: %v", resumeErr)
 	}
 	waitLine(t, lines, 5*time.Second, "tick")
 
 	// Stop, then Wait reports the exit.
-	if err := d.Stop(t.Context(), id, 2*time.Second); err != nil {
-		t.Fatalf("Stop() error: %v", err)
+	if stopErr := d.Stop(t.Context(), id, 2*time.Second); stopErr != nil {
+		t.Fatalf("Stop() error: %v", stopErr)
 	}
 	status, err := d.Wait(t.Context(), id)
 	if err != nil {
@@ -401,14 +401,14 @@ func TestDockerStdinAndExitCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
 
-	if err := d.Start(t.Context(), id); err != nil {
-		t.Fatalf("Start() error: %v", err)
+	if startErr := d.Start(t.Context(), id); startErr != nil {
+		t.Fatalf("Start() error: %v", startErr)
 	}
-	if _, err := att.Stdin().Write([]byte("hello over stdin\n")); err != nil {
-		t.Fatalf("stdin write: %v", err)
+	if _, writeErr := att.Stdin().Write([]byte("hello over stdin\n")); writeErr != nil {
+		t.Fatalf("stdin write: %v", writeErr)
 	}
 	waitLine(t, lines, 10*time.Second, "got:hello over stdin")
 
@@ -439,18 +439,18 @@ func TestDockerDetachReattach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	if err := d.Start(t.Context(), id); err != nil {
-		t.Fatalf("Start() error: %v", err)
+	if startErr := d.Start(t.Context(), id); startErr != nil {
+		t.Fatalf("Start() error: %v", startErr)
 	}
 	lines := readLines(att)
-	if _, err := att.Stdin().Write([]byte("first\n")); err != nil {
-		t.Fatalf("stdin write: %v", err)
+	if _, writeErr := att.Stdin().Write([]byte("first\n")); writeErr != nil {
+		t.Fatalf("stdin write: %v", writeErr)
 	}
 	waitLine(t, lines, 10*time.Second, "first")
 
 	// Detach: the stdin-reading main process must survive.
-	if err := att.Close(); err != nil {
-		t.Fatalf("Close() error: %v", err)
+	if closeErr := att.Close(); closeErr != nil {
+		t.Fatalf("Close() error: %v", closeErr)
 	}
 	time.Sleep(1 * time.Second)
 	info, err := d.cli.ContainerInspect(t.Context(), string(id), client.ContainerInspectOptions{})
@@ -466,7 +466,7 @@ func TestDockerDetachReattach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-Attach() error: %v", err)
 	}
-	defer att2.Close()
+	defer func() { _ = att2.Close() }()
 	lines2 := readLines(att2)
 	if _, err := att2.Stdin().Write([]byte("second\n")); err != nil {
 		t.Fatalf("stdin write after reattach: %v", err)
@@ -493,7 +493,7 @@ func TestDockerStderrFloodDoesNotBlockStdout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att) // reads Stdout only; stderr is never drained
 
 	if err := d.Start(t.Context(), id); err != nil {
@@ -637,7 +637,7 @@ func TestDockerStartKillsAfterLostStartReply(t *testing.T) {
 		labels:      map[string]string{"cloudfield.test": t.Name()},
 		networkMode: "none",
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() { _ = d.Close() })
 	if _, err := d.cli.Ping(t.Context(), client.PingOptions{}); err != nil {
 		t.Fatalf("docker daemon unreachable (integration tests need real Docker): %v", err)
 	}
@@ -735,18 +735,18 @@ func TestDockerTTY(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
 
-	if err := d.Start(t.Context(), id); err != nil {
-		t.Fatalf("Start() error: %v", err)
+	if startErr := d.Start(t.Context(), id); startErr != nil {
+		t.Fatalf("Start() error: %v", startErr)
 	}
 	// Both writes arrive merged on the TTY stream, i.e. on Stdout.
 	waitLine(t, lines, 10*time.Second, "to-stdout")
 	waitLine(t, lines, 10*time.Second, "to-stderr")
 
-	if err := att.Resize(t.Context(), 120, 40); err != nil {
-		t.Fatalf("Resize() error: %v", err)
+	if resizeErr := att.Resize(t.Context(), 120, 40); resizeErr != nil {
+		t.Fatalf("Resize() error: %v", resizeErr)
 	}
 	info, err := d.cli.ContainerInspect(t.Context(), string(id), client.ContainerInspectOptions{})
 	if err != nil {
@@ -825,15 +825,15 @@ func TestDockerAdditionalMounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
-	if err := d.Start(t.Context(), id); err != nil {
-		t.Fatalf("Start() error: %v", err)
+	if startErr := d.Start(t.Context(), id); startErr != nil {
+		t.Fatalf("Start() error: %v", startErr)
 	}
 	waitLine(t, lines, 10*time.Second, "seeded")
 	waitLine(t, lines, 10*time.Second, "RO-OK")
-	if _, err := d.Wait(t.Context(), id); err != nil {
-		t.Fatalf("Wait() error: %v", err)
+	if _, waitErr := d.Wait(t.Context(), id); waitErr != nil {
+		t.Fatalf("Wait() error: %v", waitErr)
 	}
 
 	// The writable credential mount persisted the container's write.
@@ -882,7 +882,7 @@ func TestDockerOverlayHomeAndNoNewPrivileges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
 	if err := d.Start(t.Context(), id); err != nil {
 		t.Fatalf("Start() error: %v", err)
@@ -921,7 +921,7 @@ func TestDockerUnprivilegedUserGetsAHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
 	if err := d.Start(t.Context(), id); err != nil {
 		t.Fatalf("Start() error: %v", err)
@@ -984,7 +984,7 @@ func TestDockerRunUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
 	if err := d.Start(t.Context(), id); err != nil {
 		t.Fatalf("Start() error: %v", err)
@@ -1031,25 +1031,25 @@ func TestDockerExecTTY(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecTTY() error: %v", err)
 	}
-	defer att.Close()
+	defer func() { _ = att.Close() }()
 	lines := readLines(att)
 
-	if _, err := att.Stdin().Write([]byte("pwd\n")); err != nil {
-		t.Fatalf("stdin write: %v", err)
+	if _, writeErr := att.Stdin().Write([]byte("pwd\n")); writeErr != nil {
+		t.Fatalf("stdin write: %v", writeErr)
 	}
 	waitLine(t, lines, 10*time.Second, "/workspace")
 
-	if err := att.Resize(t.Context(), 120, 40); err != nil {
-		t.Fatalf("Resize() error: %v", err)
+	if resizeErr := att.Resize(t.Context(), 120, 40); resizeErr != nil {
+		t.Fatalf("Resize() error: %v", resizeErr)
 	}
-	if _, err := att.Stdin().Write([]byte("stty size\n")); err != nil {
-		t.Fatalf("stdin write: %v", err)
+	if _, writeErr := att.Stdin().Write([]byte("stty size\n")); writeErr != nil {
+		t.Fatalf("stdin write: %v", writeErr)
 	}
 	waitLine(t, lines, 10*time.Second, "40 120")
 
 	// The shell exiting ends the exec stream.
-	if _, err := att.Stdin().Write([]byte("exit\n")); err != nil {
-		t.Fatalf("stdin write: %v", err)
+	if _, writeErr := att.Stdin().Write([]byte("exit\n")); writeErr != nil {
+		t.Fatalf("stdin write: %v", writeErr)
 	}
 	deadline := time.After(10 * time.Second)
 	for open := true; open; {
@@ -1312,10 +1312,10 @@ func TestDockerInitReapsOrphanedDescendants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("control Attach() error: %v", err)
 	}
-	defer controlAtt.Close()
+	defer func() { _ = controlAtt.Close() }()
 	controlLines := readLines(controlAtt)
-	if err := d.Start(t.Context(), controlID); err != nil {
-		t.Fatalf("control Start() error: %v", err)
+	if startErr := d.Start(t.Context(), controlID); startErr != nil {
+		t.Fatalf("control Start() error: %v", startErr)
 	}
 	waitLine(t, controlLines, 10*time.Second, "READY")
 	if got := dockerOrphanZombieCount(t, d, controlID, false); got == 0 {
@@ -1328,8 +1328,8 @@ func TestDockerInitReapsOrphanedDescendants(t *testing.T) {
 	if !info.Container.State.Running {
 		t.Fatalf("control container stopped after probe: %s", info.Container.State.Status)
 	}
-	if err := d.Stop(t.Context(), controlID, 2*time.Second); err != nil {
-		t.Fatalf("control Stop() error: %v", err)
+	if stopErr := d.Stop(t.Context(), controlID, 2*time.Second); stopErr != nil {
+		t.Fatalf("control Stop() error: %v", stopErr)
 	}
 	controlStatus, err := d.Wait(t.Context(), controlID)
 	if err != nil {
@@ -1347,10 +1347,10 @@ func TestDockerInitReapsOrphanedDescendants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("managed Attach() error: %v", err)
 	}
-	defer managedAtt.Close()
+	defer func() { _ = managedAtt.Close() }()
 	managedLines := readLines(managedAtt)
-	if err := d.Start(t.Context(), managedID); err != nil {
-		t.Fatalf("managed Start() error: %v", err)
+	if startErr := d.Start(t.Context(), managedID); startErr != nil {
+		t.Fatalf("managed Start() error: %v", startErr)
 	}
 	waitLine(t, managedLines, 10*time.Second, "READY")
 	if got := dockerOrphanZombieCount(t, d, managedID, true); got != 0 {
@@ -1363,8 +1363,8 @@ func TestDockerInitReapsOrphanedDescendants(t *testing.T) {
 	if !info.Container.State.Running {
 		t.Fatalf("managed container stopped after probe: %s", info.Container.State.Status)
 	}
-	if err := d.Stop(t.Context(), managedID, 2*time.Second); err != nil {
-		t.Fatalf("managed Stop() error: %v", err)
+	if stopErr := d.Stop(t.Context(), managedID, 2*time.Second); stopErr != nil {
+		t.Fatalf("managed Stop() error: %v", stopErr)
 	}
 	managedStatus, err := d.Wait(t.Context(), managedID)
 	if err != nil {
@@ -1448,8 +1448,8 @@ func TestDockerFindsOnlyManagedContainersByLabel(t *testing.T) {
 		_ = d.Destroy(context.Background(), ID(managed.ID))
 	})
 
-	if found, err := d.FindByCreationKey(t.Context(), key); err != nil || found != ID(managed.ID) {
-		t.Fatalf("FindByCreationKey() = %s, %v; want %s", found, err, managed.ID)
+	if found, findByCreationKeyErr := d.FindByCreationKey(t.Context(), key); findByCreationKeyErr != nil || found != ID(managed.ID) {
+		t.Fatalf("FindByCreationKey() = %s, %v; want %s", found, findByCreationKeyErr, managed.ID)
 	}
 	keys, err := d.CreationKeys(t.Context())
 	if err != nil {

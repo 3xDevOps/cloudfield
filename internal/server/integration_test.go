@@ -127,11 +127,11 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	client := dialSSH(t, addr, signer)
 	ctrl := openControl(t, client)
 	var launched protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
+	if callErr := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: string(ws.ID), Task: "integration e2e", Harness: "fake",
 		Mode: string(domain.LaunchTUI),
-	}, &launched); err != nil {
-		t.Fatalf("run.launch: %v", err)
+	}, &launched); callErr != nil {
+		t.Fatalf("run.launch: %v", callErr)
 	}
 	run := launched.Run
 	if run.Status != string(domain.RunRunning) {
@@ -169,10 +169,10 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	att = openAttach(t, client, run.ID)
 
 	// Inject through the control channel; the agent echoes it back.
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+	if callErr := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: run.ID, Message: "ping-e2e", IdempotencyKey: "integration-ping",
-	}, nil); err != nil {
-		t.Fatalf("run.inject: %v", err)
+	}, nil); callErr != nil {
+		t.Fatalf("run.inject: %v", callErr)
 	}
 	att.waitOutput(t, "got:ping-e2e")
 	if !strings.Contains(att.output(), "E2E Tester injects") {
@@ -186,8 +186,8 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	waitEvent(t, sub, &seen, "run.status needs-attention", statusOf(domain.RunNeedsAttention))
 	const exited = "the agent exited with code 0; no conversation was recorded"
 	var active protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &active); err != nil {
-		t.Fatalf("run.get after the agent's exit: %v", err)
+	if callErr := ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: run.ID}, &active); callErr != nil {
+		t.Fatalf("run.get after the agent's exit: %v", callErr)
 	}
 	if r := active.Run; r.Status != string(domain.RunNeedsAttention) || r.Reason != "agent not running: "+exited || r.ConversationError != exited || r.ConversationResumable {
 		t.Fatalf("run after the agent's exit = %s %q, conversation error %q, resumable %v; want it open with its agent not running and no conversation to resume",
@@ -196,16 +196,16 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	// A message waits for the agent and is never typed into the shell,
 	// where a person still types.
 	var held protocol.RunRoomPostResult
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+	if callErr := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: run.ID, Message: "printf 'e2e-typed-into-%s\\n' the-shell", IdempotencyKey: "integration-held",
-	}, &held); err != nil {
-		t.Fatalf("run.inject to a session whose agent is not running: %v", err)
+	}, &held); callErr != nil {
+		t.Fatalf("run.inject to a session whose agent is not running: %v", callErr)
 	}
 	if held.Outcome != "queued" || held.Message.AgentDelivery != string(store.AgentQueued) {
 		t.Fatalf("run.inject to a session whose agent is not running = outcome %q, delivery %q; want it queued", held.Outcome, held.Message.AgentDelivery)
 	}
-	if _, err := att.stdin.Write([]byte("printf 'e2e-login-%s\\n' shell-ready\n")); err != nil {
-		t.Fatalf("type into the login shell: %v", err)
+	if _, writeErr := att.stdin.Write([]byte("printf 'e2e-login-%s\\n' shell-ready\n")); writeErr != nil {
+		t.Fatalf("type into the login shell: %v", writeErr)
 	}
 	att.waitOutput(t, "e2e-login-shell-ready")
 	if strings.Contains(att.output(), "e2e-typed-into-the-shell") {
@@ -213,10 +213,10 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	}
 
 	var closed protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
+	if callErr := ctrl.Call(protocol.MethodRunClose, protocol.RunCloseParams{
 		RunID: run.ID, Outcome: string(domain.RunMerged),
-	}, &closed); err != nil {
-		t.Fatalf("run.close: %v", err)
+	}, &closed); callErr != nil {
+		t.Fatalf("run.close: %v", callErr)
 	}
 	if closed.Run.Status != string(domain.RunMerged) {
 		t.Fatalf("closed run status = %q, want merged", closed.Run.Status)
@@ -230,8 +230,8 @@ func TestIntegrationEndToEnd(t *testing.T) {
 
 	// The run branch is fetchable over the SSH git transport.
 	var pull protocol.RunPullResult
-	if err := ctrl.Call(protocol.MethodRunPull, protocol.RunIDParams{RunID: run.ID}, &pull); err != nil {
-		t.Fatalf("run.pull: %v", err)
+	if callErr := ctrl.Call(protocol.MethodRunPull, protocol.RunIDParams{RunID: run.ID}, &pull); callErr != nil {
+		t.Fatalf("run.pull: %v", callErr)
 	}
 	if pull.Branch != run.Branch || pull.RepoPath != "/"+string(ws.ID)+".git" {
 		t.Fatalf("run.pull = %+v", pull)

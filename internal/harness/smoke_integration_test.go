@@ -95,9 +95,9 @@ func smokeRun(t *testing.T, image string, argv []string, env map[string]string, 
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	defer att.Close()
-	if err := d.Start(ctx, id); err != nil {
-		t.Fatalf("Start: %v", err)
+	defer func() { _ = att.Close() }()
+	if startErr := d.Start(ctx, id); startErr != nil {
+		t.Fatalf("Start: %v", startErr)
 	}
 
 	chunks := make(chan string, 64)
@@ -105,11 +105,11 @@ func smokeRun(t *testing.T, image string, argv []string, env map[string]string, 
 		defer close(chunks)
 		buf := make([]byte, 64<<10)
 		for {
-			n, err := att.Stdout().Read(buf)
+			n, readErr := att.Stdout().Read(buf)
 			if n > 0 {
 				chunks <- string(buf[:n])
 			}
-			if err != nil {
+			if readErr != nil {
 				return
 			}
 		}

@@ -83,7 +83,7 @@ func TestDockerNestedDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sdk.Close()
+	defer func() { _ = sdk.Close() }()
 	inspected, err := sdk.ContainerInspect(ctx, string(id), client.ContainerInspectOptions{})
 	if err != nil {
 		t.Fatal(err)

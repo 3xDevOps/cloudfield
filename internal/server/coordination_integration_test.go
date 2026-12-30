@@ -146,7 +146,7 @@ func TestIntegrationCoordinationKillSwitch(t *testing.T) {
 	// as new runs; all retain their run-scoped development identity.
 	srv.stop()
 	srv = e.start(ctx, t, false)
-	sub, seen = srv.subscribe(ctx, t), nil
+
 	adaCtrl, adaClient = srv.control(t, e.ada.key)
 	waitAttach(t, adaClient, runA.ID)
 

@@ -34,7 +34,7 @@ test "$(stat -c %a /var/lib/cloudfield)" = 700
 systemd-analyze verify cloudfield-server.service cloudfield.slice`)
 			h.linkClient()
 			h.requireWorkspace()
-			key := h.hostKey("/var/lib/cloudfield")
+			key := h.hostKey()
 			h.must(`systemctl stop cloudfield-server
 tar czf /root/data.tgz -C /var/lib cloudfield
 mv /var/lib/cloudfield /var/lib/cloudfield.aside
@@ -42,7 +42,7 @@ tar xzf /root/data.tgz -C /var/lib
 systemctl start cloudfield-server`)
 			h.waitServing("cloudfield-server")
 			h.requireWorkspace()
-			if got := h.hostKey("/var/lib/cloudfield"); got != key {
+			if got := h.hostKey(); got != key {
 				t.Fatalf("restored key %s, want %s", got, key)
 			}
 			h.checkSetAsideKey()
@@ -87,7 +87,7 @@ func (h *systemdHost) journalLine(unit, text string) string {
 
 func (h *systemdHost) checkSetAsideKey() {
 	t := h.t
-	key := h.hostKey("/var/lib/cloudfield")
+	key := h.hostKey()
 	const printedPaths = " sh /var/lib/cloudfield.before-restore /var/lib/cloudfield &&"
 	copyBack := guideBlock(t, printedPaths)
 	for _, step := range []struct{ aside, setAside, found string }{
@@ -115,7 +115,7 @@ rm /var/lib/cloudfield/ssh/host_ed25519_key`, "/var/lib/cloudfield.before-restor
 		h.paste(strings.Replace(copyBack, printedPaths, " sh "+step.aside+" /var/lib/cloudfield &&", 1))
 		h.waitServing("cloudfield-server")
 		h.requireWorkspace()
-		if got := h.hostKey("/var/lib/cloudfield"); got != key {
+		if got := h.hostKey(); got != key {
 			t.Fatalf("host key after the copy-back from %s is %s, want %s", step.aside, got, key)
 		}
 	}

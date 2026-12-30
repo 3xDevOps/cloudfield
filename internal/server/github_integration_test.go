@@ -274,7 +274,9 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	// gh lives in the member's own container, so the connection needs the
 	// environment terminal running.
 	term := openTerminal(t, client, "main")
-	term.stdin.Write([]byte("echo terminal-ready\n"))
+	if _, writeErr := term.stdin.Write([]byte("echo terminal-ready\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	term.waitOutput(t, "terminal-ready")
 
 	// An environment from before the standard image shipped gh. The step
@@ -413,7 +415,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	// The run: it pushes its own branch to the origin the workspace
 	// records, signing with the home's settings, and Cloudfield commits what
 	// the agent left behind when it exits.
-	run := launchRun(t, ctrl, string(ws.ID), "push from the run", "claude")
+	run := launchRun(t, ctrl, string(ws.ID), "push from the run")
 	waitRunStatus(t, sub, &seen, run.ID, domain.RunCompleted)
 
 	allowedSigners := filepath.Join(t.TempDir(), "allowed_signers")
@@ -454,7 +456,9 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	// message.
 	installStubGh(t, home, ghStubExpired)
 	term = openTerminal(t, client, "main")
-	term.stdin.Write([]byte("echo terminal-back\n"))
+	if _, writeErr := term.stdin.Write([]byte("echo terminal-back\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	term.waitOutput(t, "terminal-back")
 	err = ctrl.Call(protocol.MethodGitHubConnect, struct{}{}, nil)
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState {
@@ -612,7 +616,7 @@ func TestGitHubBrowserProviderHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer func() { _ = srv.Close() }()
 	if err := srv.Run(ctx); err != nil && ctx.Err() == nil {
 		t.Fatal(err)
 	}

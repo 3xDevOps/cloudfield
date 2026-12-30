@@ -11,9 +11,9 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
-func ownedMarkerExists(t *testing.T, e *Engine, ws domain.WorkspaceID, branch string) bool {
+func ownedMarkerExists(t *testing.T, e *Engine, branch string) bool {
 	t.Helper()
-	repo, err := e.existingRepoPath(ws)
+	repo, err := e.existingRepoPath("ws1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,13 +60,13 @@ func TestSessionBranchMarkerGoesWithItsBranch(t *testing.T) {
 	if _, _, err = e.CreateRunCheckout(ctx, "ws1", failed, "main", "Fix the Auth bug!", ""); err == nil {
 		t.Fatal("checkout with an unwritable sidecar path succeeded, want a failure")
 	}
-	if ownedMarkerExists(t, e, "ws1", "cloudfield/fix-the-auth-bug") {
+	if ownedMarkerExists(t, e, "cloudfield/fix-the-auth-bug") {
 		t.Fatal("a released branch name kept its owned marker")
 	}
 
 	// A publish marks a branch that lost its marker again.
-	branch, _ := publishRun(t, e, "ws1", "run1", "artifact")
-	if !ownedMarkerExists(t, e, "ws1", branch) {
+	branch, _ := publishRun(t, e, "run1", "artifact")
+	if !ownedMarkerExists(t, e, branch) {
 		t.Fatalf("session branch %s has no owned marker", branch)
 	}
 	if _, err = e.git(ctx, repo, "update-ref", "-d", ownedRef("refs/heads/"+branch)); err != nil {
@@ -85,7 +85,7 @@ func TestSessionBranchMarkerGoesWithItsBranch(t *testing.T) {
 	if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
 		t.Fatal(err)
 	}
-	if !ownedMarkerExists(t, e, "ws1", branch) {
+	if !ownedMarkerExists(t, e, branch) {
 		t.Fatal("a publish did not mark its branch again")
 	}
 }
@@ -103,14 +103,14 @@ func TestNamingASpareMarksItsBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ownedMarkerExists(t, e, "ws1", branch) {
+	if !ownedMarkerExists(t, e, branch) {
 		t.Fatalf("named spare branch %s has no owned marker", branch)
 	}
 	// As for a claim that did not finish: the branch and its marker go.
 	if err = e.ReleaseSpareBranch(ctx, "ws1", "run-spare1"); err != nil {
 		t.Fatal(err)
 	}
-	if ownedMarkerExists(t, e, "ws1", branch) {
+	if ownedMarkerExists(t, e, branch) {
 		t.Fatal("a released spare branch kept its owned marker")
 	}
 }
@@ -131,7 +131,7 @@ func TestARefTransactionOutlivesItsCallersCancel(t *testing.T) {
 	if err != nil || !claimed {
 		t.Fatalf("claimBranch with a cancelled context = %v, %v", claimed, err)
 	}
-	if !ownedMarkerExists(t, e, "ws1", "after-cancel") {
+	if !ownedMarkerExists(t, e, "after-cancel") {
 		t.Fatal("the branch was made without its marker")
 	}
 }

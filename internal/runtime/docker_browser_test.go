@@ -37,8 +37,8 @@ func TestDockerBrowserCompanion(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Destroy(context.Background(), app) })
-	if err := docker.Start(ctx, app); err != nil {
-		t.Fatal(err)
+	if startErr := docker.Start(ctx, app); startErr != nil {
+		t.Fatal(startErr)
 	}
 	root, err := os.MkdirTemp("", "browser-it-")
 	if err != nil {
@@ -72,7 +72,7 @@ func TestDockerBrowserCompanion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sdk.Close()
+	defer func() { _ = sdk.Close() }()
 	inspected, err := sdk.ContainerInspect(ctx, string(status.ContainerID), client.ContainerInspectOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -105,26 +105,26 @@ func TestDockerBrowserCompanion(t *testing.T) {
 		t.Fatal("loopback app's real button was not observed")
 	}
 	target.Operation = "click"
-	if _, err := control.Do(ctx, target); err != nil {
-		t.Fatal(err)
+	if _, requestErr := control.Do(ctx, target); requestErr != nil {
+		t.Fatal(requestErr)
 	}
 	target.Operation, target.Condition, target.Text = "wait", "text", "Clicked"
 	waited, err := control.Do(ctx, target)
 	if err != nil || !waited.Matched {
 		t.Fatalf("app interaction: %+v, %v", waited, err)
 	}
-	if _, err := control.Capture(ctx, target); err != nil {
-		t.Fatal(err)
+	if _, captureErr := control.Capture(ctx, target); captureErr != nil {
+		t.Fatal(captureErr)
 	}
 	code, stdout, stderr, err := docker.Exec(ctx, app, []string{"node", "-e", `if(require('fs').existsSync('/cloudfield-control'))process.exit(1);require('net').connect(9222,'127.0.0.1').on('connect',()=>process.exit(2)).on('error',()=>process.exit(0))`}, "")
 	if err != nil || code != 0 {
 		t.Fatalf("run can access companion control/debug TCP: %d %s %s %v", code, stdout, stderr, err)
 	}
-	if _, err := manager.Pause(ctx, run); err != nil {
-		t.Fatal(err)
+	if _, pauseErr := manager.Pause(ctx, run); pauseErr != nil {
+		t.Fatal(pauseErr)
 	}
-	if _, err := manager.Resume(ctx, run); err != nil {
-		t.Fatal(err)
+	if _, resumeErr := manager.Resume(ctx, run); resumeErr != nil {
+		t.Fatal(resumeErr)
 	}
 	recovered, err := browser.NewManager(root, docker, config)
 	if err != nil {
@@ -148,15 +148,15 @@ func TestDockerBrowserCompanion(t *testing.T) {
 		t.Fatalf("headless sandbox/image/terminal smoke: %d %s %s %v", code, stdout, stderr, err)
 	}
 	t.Logf("headless companion smoke: %s", stdout)
-	if err := docker.Stop(ctx, status.ContainerID, 3*time.Second); err != nil {
-		t.Fatal(err)
+	if stopErr := docker.Stop(ctx, status.ContainerID, 3*time.Second); stopErr != nil {
+		t.Fatal(stopErr)
 	}
-	if err := docker.Start(ctx, status.ContainerID); err != nil {
-		t.Fatal(err)
+	if startErr := docker.Start(ctx, status.ContainerID); startErr != nil {
+		t.Fatal(startErr)
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		if health, err := control.Health(ctx); err == nil && health.ProcessID != status.ProcessID {
+		if health, healthErr := control.Health(ctx); healthErr == nil && health.ProcessID != status.ProcessID {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -185,8 +185,8 @@ func TestDockerBrowserRejectsHostNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Destroy(context.Background(), run) })
-	if err := docker.Start(t.Context(), run); err != nil {
-		t.Fatal(err)
+	if startErr := docker.Start(t.Context(), run); startErr != nil {
+		t.Fatal(startErr)
 	}
 	controlDir := t.TempDir()
 	if chmodErr := os.Chmod(controlDir, 0o700); chmodErr != nil {

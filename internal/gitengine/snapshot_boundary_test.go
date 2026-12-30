@@ -25,12 +25,12 @@ func TestSnapshotRevertRetainsEveryChangedTree(t *testing.T) {
 	}
 	capture := func(content string) string {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(content+"\n"), 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(content+"\n"), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
-		if err != nil {
-			t.Fatal(err)
+		tree, writeSnapshotTreeLockedErr := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
+		if writeSnapshotTreeLockedErr != nil {
+			t.Fatal(writeSnapshotTreeLockedErr)
 		}
 		return tree
 	}
@@ -41,8 +41,8 @@ func TestSnapshotRevertRetainsEveryChangedTree(t *testing.T) {
 	capture("A")
 	c, d := capture("C"), capture("D")
 	for _, interval := range [][2]string{{a, b}, {b, a}, {a, c}, {c, d}} {
-		if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: interval[0], To: interval[1]}); err != nil {
-			t.Fatalf("recorded interval unavailable: %v", err)
+		if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: interval[0], To: interval[1]}); patchErr != nil {
+			t.Fatalf("recorded interval unavailable: %v", patchErr)
 		}
 	}
 	store, err := e.snapshotStorePath("run1")
@@ -75,20 +75,20 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	}
 	var published string
 	publish := func(tree, _ string, _ []events.DiffLeftOut) error {
-		_, err := bus.Publish(ctx, events.Event{
+		_, publishErr := bus.Publish(ctx, events.Event{
 			WorkspaceID: "ws1", RunID: "run1",
 			Payload: events.RunDiffPayload{ParentTree: published, Tree: tree, HistoryGap: true},
 		})
-		return err
+		return publishErr
 	}
 	capture := func(content string) string {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(content+"\n"), 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(content+"\n"), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		tree, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publish)
-		if err != nil {
-			t.Fatal(err)
+		tree, writeWatchSnapshotErr := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publish)
+		if writeWatchSnapshotErr != nil {
+			t.Fatal(writeWatchSnapshotErr)
 		}
 		published = tree
 		return tree
@@ -99,27 +99,27 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocker := filepath.Join(store, snapshotPublishedRef+".lock")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(blocker, nil, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("C\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("C\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publish); err == nil {
+	if _, writeWatchSnapshotErr := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publish); writeWatchSnapshotErr == nil {
 		t.Fatal("published ref lock did not fail the transaction")
 	}
 	for ref, want := range map[string]string{"refs/cloudfield/previous": a, snapshotPublishedRef: b} {
-		got, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", ref)
-		if err != nil || strings.TrimSpace(got) != want {
-			t.Fatalf("failed transaction changed %s: %q, %v", ref, got, err)
+		got, _, gitErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", ref)
+		if gitErr != nil || strings.TrimSpace(got) != want {
+			t.Fatalf("failed transaction changed %s: %q, %v", ref, got, gitErr)
 		}
 	}
 	patch, err := e.RunPatch(ctx, "run1", PatchRequest{From: a, To: b})
 	if err != nil || !strings.Contains(patch.Text, "+B") {
 		t.Fatalf("last published interval unavailable: %+v, %v", patch, err)
 	}
-	if _, err := os.Stat(filepath.Join(store, "history-gap")); err != nil {
-		t.Fatalf("failed transaction lost gap: %v", err)
+	if _, statErr := os.Stat(filepath.Join(store, "history-gap")); statErr != nil {
+		t.Fatalf("failed transaction lost gap: %v", statErr)
 	}
 	rows, err := log.Read(ctx, events.Filter{Run: "run1", Types: []events.Type{events.TypeRunDiff}}, 0, 0, 10)
 	if err != nil || len(rows) != 3 {
@@ -131,8 +131,8 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	}
 	// Evidence uses the same staging store and advances generic latest.
 	// Neither previously advertised interval may depend on that scratch pin.
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("D\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("D\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	evidence, err := e.CaptureEvidence(ctx, "run1", "packet1")
 	if err != nil {
@@ -143,8 +143,8 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 		t.Fatalf("evidence did not advance latest: %q, %v", latest, err)
 	}
 	for _, interval := range [][2]string{{a, b}, {delivered.ParentTree, delivered.Tree}} {
-		if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: interval[0], To: interval[1]}); err != nil {
-			t.Fatalf("advertised interval lost after independent staging: %v", err)
+		if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: interval[0], To: interval[1]}); patchErr != nil {
+			t.Fatalf("advertised interval lost after independent staging: %v", patchErr)
 		}
 	}
 	patch, err = e.RunPatch(ctx, "run1", PatchRequest{})
@@ -161,16 +161,16 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 	if err != nil || len(slices.Compact(pinned)) != 2 {
 		t.Fatalf("inflight interval does not pin exactly its two trees: %q, %v", inflight, err)
 	}
-	if err := os.Remove(blocker); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(blocker); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 	c, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publish)
 	if err != nil || c != delivered.Tree {
 		t.Fatalf("retry did not acknowledge the protected inflight tree: %s, %v", c, err)
 	}
 	published = c
-	if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: b, To: c}); err != nil {
-		t.Fatalf("successful retry interval: %v", err)
+	if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: b, To: c}); patchErr != nil {
+		t.Fatalf("successful retry interval: %v", patchErr)
 	}
 	inflight, _, err = e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/inflight/")
 	if err != nil || inflight != "" {
@@ -236,8 +236,8 @@ func TestSnapshotGapSurvivesEventLogAppendFailure(t *testing.T) {
 			w := &diffWatch{e: e, ctx: t.Context(), run: "run1", checkout: checkout, base: meta.Base, lastHead: head, lastTree: base}
 			write := func(body string) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(body+"\n"), 0o600); err != nil {
-					t.Fatal(err)
+				if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(body+"\n"), 0o600); writeErr != nil {
+					t.Fatal(writeErr)
 				}
 			}
 			write("A")
@@ -255,50 +255,50 @@ func TestSnapshotGapSurvivesEventLogAppendFailure(t *testing.T) {
 			}
 			// Force a real staging failure to establish an acknowledged gap.
 			blocker := filepath.Join(store, "index.lock")
-			if err := os.Mkdir(blocker, 0o700); err != nil {
-				t.Fatal(err)
+			if mkdirErr := os.Mkdir(blocker, 0o700); mkdirErr != nil {
+				t.Fatal(mkdirErr)
 			}
-			if err := os.WriteFile(filepath.Join(blocker, "busy"), nil, 0o600); err != nil {
-				t.Fatal(err)
+			if writeErr := os.WriteFile(filepath.Join(blocker, "busy"), nil, 0o600); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			write("C")
 			w.snapshot()
 			if !w.historyGap {
 				t.Fatal("capture failure did not mark gap")
 			}
-			if err := os.Remove(filepath.Join(blocker, "busy")); err != nil {
-				t.Fatal(err)
+			if removeErr := os.Remove(filepath.Join(blocker, "busy")); removeErr != nil {
+				t.Fatal(removeErr)
 			}
-			if err := os.Remove(blocker); err != nil {
-				t.Fatal(err)
+			if removeErr := os.Remove(blocker); removeErr != nil {
+				t.Fatal(removeErr)
 			}
 			before, err := log.LastSeq(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			// Fail the actual SQLite Append, not a stand-in Bus.Publish.
-			if _, err := faultDB.ExecContext(ctx, `CREATE TRIGGER fail_snapshot_append BEFORE INSERT ON events WHEN NEW.type = 'run.diff' BEGIN SELECT RAISE(FAIL, 'injected snapshot append failure'); END`); err != nil {
-				t.Fatal(err)
+			if _, execContextErr := faultDB.ExecContext(ctx, `CREATE TRIGGER fail_snapshot_append BEFORE INSERT ON events WHEN NEW.type = 'run.diff' BEGIN SELECT RAISE(FAIL, 'injected snapshot append failure'); END`); execContextErr != nil {
+				t.Fatal(execContextErr)
 			}
 			w.snapshot()
 			if !w.historyGap || !w.dirty || w.lastTree != b || e.lastSnapshotTree("run1") != b {
 				t.Fatalf("failed append advanced/acknowledged interval: tree=%s gap=%t retry=%t", w.lastTree, w.historyGap, w.dirty)
 			}
-			if after, err := log.LastSeq(ctx); err != nil || after != before {
-				t.Fatalf("failed append persisted an event: %d -> %d, %v", before, after, err)
+			if after, lastSeqErr := log.LastSeq(ctx); lastSeqErr != nil || after != before {
+				t.Fatalf("failed append persisted an event: %d -> %d, %v", before, after, lastSeqErr)
 			}
-			if _, err := os.Stat(filepath.Join(store, "history-gap")); err != nil {
-				t.Fatalf("failed append removed durable gap: %v", err)
+			if _, statErr := os.Stat(filepath.Join(store, "history-gap")); statErr != nil {
+				t.Fatalf("failed append removed durable gap: %v", statErr)
 			}
 			latest, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "refs/cloudfield/latest")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: a, To: b}); err != nil {
-				t.Fatalf("failed publish unpinned last durable interval: %v", err)
+			if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: a, To: b}); patchErr != nil {
+				t.Fatalf("failed publish unpinned last durable interval: %v", patchErr)
 			}
-			if _, err := faultDB.ExecContext(ctx, "DROP TRIGGER fail_snapshot_append"); err != nil {
-				t.Fatal(err)
+			if _, execContextErr := faultDB.ExecContext(ctx, "DROP TRIGGER fail_snapshot_append"); execContextErr != nil {
+				t.Fatal(execContextErr)
 			}
 			wantEvents := 1
 			if newer {
@@ -310,8 +310,8 @@ func TestSnapshotGapSurvivesEventLogAppendFailure(t *testing.T) {
 			if restart {
 				// Start a real fresh watch; no rewrite or new fs event is needed.
 				diffs := subscribeTypes(t, bus, events.TypeRunDiff)
-				if err := e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
-					t.Fatal(err)
+				if startDiffWatchErr := e.StartDiffWatch(ctx, "ws1", "run1"); startDiffWatchErr != nil {
+					t.Fatal(startDiffWatchErr)
 				}
 				for range wantEvents {
 					if _, ok := nextEvent(t, diffs, 5*time.Second); !ok {

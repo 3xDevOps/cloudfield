@@ -46,10 +46,10 @@ func TestIntegrationClaudeEnhancedSleepsAndWakes(t *testing.T) {
 
 	after := a.marker + "/after"
 	r.model.script(after, step{command: reportCommand("answered", after)})
-	if err := r.ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+	if callErr := r.ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: a.run.ID, Message: tagged(after) + " do the scripted step.", IdempotencyKey: a.marker + "-wake",
-	}, nil); err != nil {
-		t.Fatalf("run.inject to the sleeping session: %v", err)
+	}, nil); callErr != nil {
+		t.Fatalf("run.inject to the sleeping session: %v", callErr)
 	}
 	a.waitFor(ctx, t, "a request of the woken agent that carries the turn from before the sleep", func() bool {
 		return r.model.saw(tagged(after), tagged(before))

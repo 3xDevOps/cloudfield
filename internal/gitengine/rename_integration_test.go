@@ -30,7 +30,7 @@ func TestRenameMovesTheBranchWithItsMarker(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
-	old, tip := publishRun(t, e, "ws1", "run1", "artifact")
+	old, tip := publishRun(t, e, "run1", "artifact")
 
 	branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "Fix-Login", false, renameInCheckout(t, e, "run1"))
 	if err != nil || branch != "cloudfield/fix-login" {
@@ -39,15 +39,15 @@ func TestRenameMovesTheBranchWithItsMarker(t *testing.T) {
 	if got := bareRevParse(t, e, "ws1", "refs/heads/"+branch); got != tip {
 		t.Fatalf("renamed branch at %s, want the old tip %s", got, tip)
 	}
-	if ownedMarkerExists(t, e, "ws1", old) || !ownedMarkerExists(t, e, "ws1", branch) {
+	if ownedMarkerExists(t, e, old) || !ownedMarkerExists(t, e, branch) {
 		t.Fatal("the owned marker did not move with the branch")
 	}
 	repo, err := e.existingRepoPath("ws1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if held, err := e.branchExists(ctx, repo, old); err != nil || held {
-		t.Fatalf("old branch %s still held (%v)", old, err)
+	if held, branchExistsErr := e.branchExists(ctx, repo, old); branchExistsErr != nil || held {
+		t.Fatalf("old branch %s still held (%v)", old, branchExistsErr)
 	}
 	cl := filepath.Join(t.TempDir(), "c")
 	gitc(t, filepath.Dir(cl), "clone", "--branch", branch, url("ws1"), "c")
@@ -84,8 +84,8 @@ func TestRenameToATakenNameAddsTheSessionID(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
-	first, _ := publishRun(t, e, "ws1", "run-aaaa1", "fix login")
-	second, _ := publishRun(t, e, "ws1", "run-bbbb2", "fix login")
+	first, _ := publishRun(t, e, "run-aaaa1", "fix login")
+	second, _ := publishRun(t, e, "run-bbbb2", "fix login")
 	if first != "cloudfield/fix-login" || second != "cloudfield/fix-login-bbbb2" {
 		t.Fatalf("launch names %q, %q", first, second)
 	}
@@ -110,7 +110,7 @@ func TestRenameRefusesANameThatCannotBeHeld(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
-	old, _ := publishRun(t, e, "ws1", "run1", "fix")
+	old, _ := publishRun(t, e, "run1", "fix")
 	repo, err := e.existingRepoPath("ws1")
 	if err != nil {
 		t.Fatal(err)
@@ -119,12 +119,12 @@ func TestRenameRefusesANameThatCannotBeHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"fix/login", "team/login", "Not a name!"} {
-		branch, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, name, false, renameInCheckout(t, e, "run1"))
-		if !errors.Is(err, ErrBranchName) {
-			t.Fatalf("RenameRunBranch(%q) = %q, %v, want ErrBranchName", name, branch, err)
+		branch, renameRunBranchErr := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, name, false, renameInCheckout(t, e, "run1"))
+		if !errors.Is(renameRunBranchErr, ErrBranchName) {
+			t.Fatalf("RenameRunBranch(%q) = %q, %v, want ErrBranchName", name, branch, renameRunBranchErr)
 		}
-		if name == "fix/login" && !strings.Contains(err.Error(), "nests with the session's branch") {
-			t.Fatalf("RenameRunBranch(%q) = %v, want it to say the name nests with the session's branch", name, err)
+		if name == "fix/login" && !strings.Contains(renameRunBranchErr.Error(), "nests with the session's branch") {
+			t.Fatalf("RenameRunBranch(%q) = %v, want it to say the name nests with the session's branch", name, renameRunBranchErr)
 		}
 	}
 	meta, err := e.readRunMeta("run1")
@@ -140,7 +140,7 @@ func TestRenameSettlesAfterAStoppedServer(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
-	old, tip := publishRun(t, e, "ws1", "run1", "artifact")
+	old, tip := publishRun(t, e, "run1", "artifact")
 	repo, err := e.existingRepoPath("ws1")
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestRenameSettlesAfterAStoppedServer(t *testing.T) {
 	if branches := e.SettleRenames(ctx); branches["run1"] != renamed {
 		t.Fatalf("SettleRenames gave run1 %q, want %s for the store", branches["run1"], renamed)
 	}
-	if other, _ := publishRun(t, e, "ws1", "run2", "artifact"); other != old {
+	if other, _ := publishRun(t, e, "run2", "artifact"); other != old {
 		t.Fatalf("a new session with the same task got %s, want the freed name %s", other, old)
 	}
 	branch, err := e.RunBranch(ctx, "run1")
@@ -187,7 +187,7 @@ func TestAPublishUnderTheOldNameIsRefusedAfterARename(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
-	old, tip := publishRun(t, e, "ws1", "run1", "artifact")
+	old, tip := publishRun(t, e, "run1", "artifact")
 	if _, err := e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "fix-login", false, renameInCheckout(t, e, "run1")); err != nil {
 		t.Fatal(err)
 	}
@@ -211,11 +211,11 @@ func TestALaunchUnderANestedBranchTakesTheIDName(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
-	publishRun(t, e, "ws1", "run-aaaa1", "artifact")
+	publishRun(t, e, "run-aaaa1", "artifact")
 	if _, err := e.RenameRunBranch(ctx, "run-aaaa1", domain.DefaultBranchPrefix, "auth/login", false, renameInCheckout(t, e, "run-aaaa1")); err != nil {
 		t.Fatal(err)
 	}
-	if branch, _ := publishRun(t, e, "ws1", "run-bbbb2", "auth"); branch != "cloudfield/auth-bbbb2" {
+	if branch, _ := publishRun(t, e, "run-bbbb2", "auth"); branch != "cloudfield/auth-bbbb2" {
 		t.Fatalf("launch of task auth beside cloudfield/auth/login got %q, want cloudfield/auth-bbbb2", branch)
 	}
 }
@@ -227,7 +227,7 @@ func TestRenameThatTheCheckoutRefusesMovesBack(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
-	old, tip := publishRun(t, e, "ws1", "run1", "artifact")
+	old, tip := publishRun(t, e, "run1", "artifact")
 	checkout, err := e.checkoutPath("run1")
 	if err != nil {
 		t.Fatal(err)
@@ -239,14 +239,14 @@ func TestRenameThatTheCheckoutRefusesMovesBack(t *testing.T) {
 	if err == nil || branch != "" {
 		t.Fatalf("RenameRunBranch with the name taken in the checkout = %q, %v, want an error and no name", branch, err)
 	}
-	if got := bareRevParse(t, e, "ws1", "refs/heads/"+old); got != tip || !ownedMarkerExists(t, e, "ws1", old) {
+	if got := bareRevParse(t, e, "ws1", "refs/heads/"+old); got != tip || !ownedMarkerExists(t, e, old) {
 		t.Fatalf("branch %s at %q after the failed rename, want it back at %s with its marker", old, got, tip)
 	}
 	repo, err := e.existingRepoPath("ws1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if held, err := e.branchExists(ctx, repo, "cloudfield/redirect"); err != nil || held || ownedMarkerExists(t, e, "ws1", "cloudfield/redirect") {
+	if held, err := e.branchExists(ctx, repo, "cloudfield/redirect"); err != nil || held || ownedMarkerExists(t, e, "cloudfield/redirect") {
 		t.Fatalf("cloudfield/redirect left in the repository (%v)", err)
 	}
 	if meta, err := e.readRunMeta("run1"); err != nil || meta.Branch != old || meta.Rename != "" {
@@ -281,8 +281,8 @@ func TestAnEditDuringARenameReachesASnapshot(t *testing.T) {
 	}
 	awaitWatchPatch(t, e, diffs, run, "+first")
 	inCheckout := func(old, renamed string) error {
-		if err := renameInCheckout(t, e, run)(old, renamed); err != nil {
-			return err
+		if renameInCheckoutErr := renameInCheckout(t, e, run)(old, renamed); renameInCheckoutErr != nil {
+			return renameInCheckoutErr
 		}
 		return os.WriteFile(note, []byte("first\nduring the rename\n"), 0o600)
 	}
@@ -303,7 +303,7 @@ func TestRenameInAWorkspaceWithACloudfieldBranch(t *testing.T) {
 	if _, err = e.git(t.Context(), repo, "update-ref", "refs/heads/cloudfield", "refs/heads/main"); err != nil {
 		t.Fatal(err)
 	}
-	publishRun(t, e, "ws1", "run1", "artifact")
+	publishRun(t, e, "run1", "artifact")
 	branch, err := e.RenameRunBranch(t.Context(), "run1", domain.DefaultBranchPrefix, "fix-login", false, renameInCheckout(t, e, "run1"))
 	if err != nil || branch != "fix-login" {
 		t.Fatalf("RenameRunBranch = %q, %v, want fix-login", branch, err)

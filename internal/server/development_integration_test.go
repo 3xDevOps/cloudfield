@@ -163,8 +163,8 @@ func TestIntegrationHeadlessDevelopmentBroker(t *testing.T) {
 		t.Fatalf("agent displaced human control: %v", err)
 	}
 	var terminalImage protocol.DevTerminalScreenshotResult
-	if err := ctrl.Call(protocol.MethodDevTerminalScreenshot, protocol.DevTerminalScreenshotParams{DevTerminalTarget: target}, &terminalImage); err != nil {
-		t.Fatal(err)
+	if callErr := ctrl.Call(protocol.MethodDevTerminalScreenshot, protocol.DevTerminalScreenshotParams{DevTerminalTarget: target}, &terminalImage); callErr != nil {
+		t.Fatal(callErr)
 	}
 	if terminalImage.Artifact.Incarnation != target.Incarnation || terminalImage.Artifact.Cols != 90 || terminalImage.Artifact.Rows != 28 {
 		t.Fatalf("terminal capture boundary: %+v", terminalImage.Artifact)
@@ -173,8 +173,8 @@ func TestIntegrationHeadlessDevelopmentBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	var paused protocol.DevBrowserStatusResult
-	if err := ctrl.Call(protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: params}, &paused); err != nil {
-		t.Fatal(err)
+	if callErr := ctrl.Call(protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: params}, &paused); callErr != nil {
+		t.Fatal(callErr)
 	}
 	if paused.Running || paused.State != "paused" {
 		t.Fatalf("browser traffic not paused: %+v", paused)
@@ -183,8 +183,8 @@ func TestIntegrationHeadlessDevelopmentBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resumed protocol.DevBrowserStatusResult
-	if err := ctrl.Call(protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: params}, &resumed); err != nil {
-		t.Fatal(err)
+	if callErr := ctrl.Call(protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: params}, &resumed); callErr != nil {
+		t.Fatal(callErr)
 	}
 	if !resumed.Running || resumed.SessionID != opened.Page.SessionID {
 		t.Fatalf("resume replaced browser state: %+v", resumed)

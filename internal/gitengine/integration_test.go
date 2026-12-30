@@ -424,8 +424,8 @@ func TestFailedCheckoutReleasesItsBranchName(t *testing.T) {
 	if err == nil {
 		t.Fatal("checkout with an unwritable sidecar path succeeded, want a failure")
 	}
-	if err := os.RemoveAll(sidecar); err != nil {
-		t.Fatalf("free the sidecar path: %v", err)
+	if removeErr := os.RemoveAll(sidecar); removeErr != nil {
+		t.Fatalf("free the sidecar path: %v", removeErr)
 	}
 
 	// The name is free, so a retry gets the readable form back.
@@ -454,7 +454,7 @@ func TestAgentCannotRedirectPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(checkout, "run1.json")); err == nil {
+	if _, statErr := os.Stat(filepath.Join(checkout, "run1.json")); statErr == nil {
 		t.Fatal("identity sidecar is inside the bind-mounted checkout")
 	}
 	victim1 := bareRevParse(t, e, "ws1", "refs/heads/main")
@@ -462,12 +462,12 @@ func TestAgentCannotRedirectPublish(t *testing.T) {
 
 	// The agent rewrites the checkout's own config and commits.
 	for key, val := range map[string]string{cfgBranch: "main", cfgWorkspace: "ws2", cfgBase: "HEAD"} {
-		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
-			t.Fatal(err)
+		if _, gitErr := e.git(ctx, checkout, "config", key, val); gitErr != nil {
+			t.Fatal(gitErr)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "hostile.txt"), []byte("pwned\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "hostile.txt"), []byte("pwned\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	hostile, err := e.CommitAll(ctx, "run1", "hostile", domain.GitIdentity{}, nil)
 	if err != nil {
@@ -1018,16 +1018,16 @@ func TestDiffWatchQuiescence(t *testing.T) {
 	}
 	diffs := subscribeTypes(t, bus, events.TypeRunDiff)
 	branches := subscribeTypes(t, bus, events.TypeGitBranch)
-	if err := e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
-		t.Fatalf("StartDiffWatch: %v", err)
+	if startDiffWatchErr := e.StartDiffWatch(ctx, "ws1", "run1"); startDiffWatchErr != nil {
+		t.Fatalf("StartDiffWatch: %v", startDiffWatchErr)
 	}
-	if err := e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
-		t.Fatalf("StartDiffWatch twice: %v", err)
+	if startDiffWatchErr := e.StartDiffWatch(ctx, "ws1", "run1"); startDiffWatchErr != nil {
+		t.Fatalf("StartDiffWatch twice: %v", startDiffWatchErr)
 	}
 
 	// An untracked write fires a run.diff event after quiescence.
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("a\nb\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("a\nb\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	ev, ok := nextEvent(t, diffs, 5*time.Second)
 	if !ok {
@@ -1276,8 +1276,8 @@ func TestUploadPackReturnsOnCtxCancelWithBlockedOutputAfterReap(t *testing.T) {
 	gitWrapper := filepath.Join(t.TempDir(), "git-wrapper")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$$\" > " + shellQuote(pidFile) +
 		"\nexec " + shellQuote(realGit) + " \"$@\"\n"
-	if err := os.WriteFile(gitWrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(gitWrapper, []byte(script), 0o755); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	packConfig := e.cfg
 	packConfig.GitPath = gitWrapper
@@ -1509,18 +1509,18 @@ func TestReceivePackPublishesGitBranch(t *testing.T) {
 
 // publishRun creates a run checkout with one commit and publishes its
 // branch, returning the branch name and its published tip.
-func publishRun(t *testing.T, e *Engine, ws domain.WorkspaceID, run domain.RunID, task string) (branch, tip string) {
+func publishRun(t *testing.T, e *Engine, run domain.RunID, task string) (branch, tip string) {
 	t.Helper()
 	ctx := t.Context()
-	checkout, branch, err := e.CreateRunCheckout(ctx, ws, run, "main", task, "")
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", run, "main", task, "")
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "work.txt"), []byte("wip\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "work.txt"), []byte("wip\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := e.CommitAll(ctx, run, "wip", domain.GitIdentity{}, nil); err != nil {
-		t.Fatalf("CommitAll: %v", err)
+	if _, commitAllErr := e.CommitAll(ctx, run, "wip", domain.GitIdentity{}, nil); commitAllErr != nil {
+		t.Fatalf("CommitAll: %v", commitAllErr)
 	}
 	tip, err = e.PublishRunBranch(ctx, run)
 	if err != nil {
@@ -1534,7 +1534,7 @@ func TestReceivePackRejectsRunBranchForcePush(t *testing.T) {
 	url := serveTransport(t, e)
 	seedWorkspace(t, e, url, "ws1")
 
-	branch, tip := publishRun(t, e, "ws1", "run1", "artifact")
+	branch, tip := publishRun(t, e, "run1", "artifact")
 
 	// Diverge from the published tip and force-push: must be rejected with
 	// a message naming the protected ref, leaving the tip untouched.
@@ -1650,8 +1650,8 @@ func TestInitWorkspaceRepoRewritesOlderHook(t *testing.T) {
 		t.Fatalf("update hook does not match %q", rule)
 	}
 	hook := filepath.Join(repo, "hooks", "update")
-	if err := os.WriteFile(hook, []byte(oldHook), 0o755); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(hook, []byte(oldHook), 0o755); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 
 	// A fresh engine stands in for a restarted server.
@@ -1677,7 +1677,7 @@ func TestServerRewriteKeepsOldTipInReflog(t *testing.T) {
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
 
-	branch, oldTip := publishRun(t, e, "ws1", "run1", "artifact")
+	branch, oldTip := publishRun(t, e, "run1", "artifact")
 
 	// Server-side history rewrite: reset the checkout behind the published
 	// tip, commit different content, publish again. PublishRunBranch's
@@ -1687,11 +1687,11 @@ func TestServerRewriteKeepsOldTipInReflog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.git(ctx, checkout, "reset", "--hard", "HEAD~1"); err != nil {
-		t.Fatal(err)
+	if _, gitErr := e.git(ctx, checkout, "reset", "--hard", "HEAD~1"); gitErr != nil {
+		t.Fatal(gitErr)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "rewritten.txt"), []byte("v2\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "rewritten.txt"), []byte("v2\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	newTip, err := e.CommitAll(ctx, "run1", "rewritten", domain.GitIdentity{}, nil)
 	if err != nil {
@@ -1718,17 +1718,17 @@ func TestInitWorkspaceRepoIdempotentOnExistingRepo(t *testing.T) {
 	}
 
 	// Strip the settings to simulate a repo created before .
-	if _, err := e.git(ctx, repo, "config", "--unset", "core.logAllRefUpdates"); err != nil {
-		t.Fatal(err)
+	if _, gitErr := e.git(ctx, repo, "config", "--unset", "core.logAllRefUpdates"); gitErr != nil {
+		t.Fatal(gitErr)
 	}
 	hook := filepath.Join(repo, "hooks", "update")
-	if err := os.Remove(hook); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(hook); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 
 	// First touch of an existing repo restores both.
-	if _, err := e.InitWorkspaceRepo(ctx, "ws1"); err != nil {
-		t.Fatalf("InitWorkspaceRepo on existing repo: %v", err)
+	if _, initWorkspaceRepoErr := e.InitWorkspaceRepo(ctx, "ws1"); initWorkspaceRepoErr != nil {
+		t.Fatalf("InitWorkspaceRepo on existing repo: %v", initWorkspaceRepoErr)
 	}
 	if v, _ := e.git(ctx, repo, "config", "--type=bool", "core.logAllRefUpdates"); v != "true" {
 		t.Errorf("core.logAllRefUpdates = %q, want true", v)
@@ -1769,8 +1769,8 @@ func TestDiffWatchPublishesCommitWithoutTreeEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	branches := subscribeTypes(t, bus, events.TypeGitBranch)
-	if err := e.StartDiffWatch(ctx, "ws1", "run-commit-only"); err != nil {
-		t.Fatalf("StartDiffWatch: %v", err)
+	if startDiffWatchErr := e.StartDiffWatch(ctx, "ws1", "run-commit-only"); startDiffWatchErr != nil {
+		t.Fatalf("StartDiffWatch: %v", startDiffWatchErr)
 	}
 
 	tree, err := e.git(ctx, checkout, "write-tree")
@@ -1785,8 +1785,8 @@ func TestDiffWatchPublishesCommitWithoutTreeEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.git(ctx, checkout, "update-ref", "refs/heads/"+branch, commit, parent); err != nil {
-		t.Fatal(err)
+	if _, gitErr := e.git(ctx, checkout, "update-ref", "refs/heads/"+branch, commit, parent); gitErr != nil {
+		t.Fatal(gitErr)
 	}
 	ev, ok := nextEvent(t, branches, 5*time.Second)
 	if !ok {
@@ -1865,8 +1865,8 @@ func TestMirrorRefreshRejectsInvalidURLRewriteWithoutLosingDiagnostic(t *testing
 		return []net.IP{net.ParseIP("203.0.113.9")}, nil
 	}
 	req := MirrorRequest{SourceURL: "https://mirror.example/repo.git", Branch: "main", Generation: 1, Auth: domain.MirrorAuthPublic}
-	if _, err := e.ConfigureWorkspaceMirror(ctx, workspace, req); err != nil {
-		t.Fatal(err)
+	if _, configureWorkspaceMirrorErr := e.ConfigureWorkspaceMirror(ctx, workspace, req); configureWorkspaceMirrorErr != nil {
+		t.Fatal(configureWorkspaceMirrorErr)
 	}
 	base := bareRevParse(t, e, workspace, "refs/heads/main")
 	result, err := e.RefreshWorkspaceMirror(ctx, workspace, req)
@@ -1934,8 +1934,8 @@ func TestMirrorLifecycleWithExplicitLocalTransportSeam(t *testing.T) {
 	}
 	old := adopted.BaseCommit
 
-	if err := os.WriteFile(filepath.Join(work, "two.txt"), []byte("two\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(work, "two.txt"), []byte("two\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	gitc(t, work, "add", "-A")
 	gitc(t, work, "commit", "-m", "two")
@@ -1958,8 +1958,8 @@ func TestMirrorLifecycleWithExplicitLocalTransportSeam(t *testing.T) {
 		t.Fatalf("rewrite refresh changed accepted/base: %+v", rewritten)
 	}
 
-	if _, err := e.git(ctx, mustRepo(t, e, "mirror"), "update-ref", "refs/heads/main", old); err != nil {
-		t.Fatal(err)
+	if _, gitErr := e.git(ctx, mustRepo(t, e, "mirror"), "update-ref", "refs/heads/main", old); gitErr != nil {
+		t.Fatal(gitErr)
 	}
 	diverged, err := e.RefreshWorkspaceMirror(ctx, "mirror", req)
 	if !errors.As(err, &me) || me.Kind != MirrorErrorDiverged {

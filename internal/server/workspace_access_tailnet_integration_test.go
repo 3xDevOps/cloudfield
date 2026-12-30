@@ -35,15 +35,15 @@ func TestIntegrationWorkspaceAccessTailnetNewcomer(t *testing.T) {
 	go func() { done <- srv.Run(runCtx) }()
 	t.Cleanup(func() {
 		stop()
-		if err := <-done; err != nil {
-			t.Errorf("server run: %v", err)
+		if doneErr := <-done; doneErr != nil {
+			t.Errorf("server run: %v", doneErr)
 		}
 	})
 	addr := waitSSHAddr(t, srv)
 
 	whois.set(sshd.WhoIsIdentity{Login: "tia@example.com", NodeID: "node-tia"}, nil)
 	var banner strings.Builder
-	if client, err := dialNoAuth(addr, "tia", &banner); err == nil {
+	if client, dialNoAuthErr := dialNoAuth(addr, "tia", &banner); dialNoAuthErr == nil {
 		_ = client.Close()
 		t.Fatal("the newcomer's tailnet login signed in")
 	}

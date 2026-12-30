@@ -116,22 +116,22 @@ func TestIntegrationWorkspaceEnvironment(t *testing.T) {
 	const token = "integration-token-51c7e0"
 	setEnvironment := func(script string) {
 		t.Helper()
-		if err := adminCtrl.Call(protocol.MethodWorkspaceEnvironmentSet, protocol.WorkspaceEnvironmentSetParams{
+		if callErr := adminCtrl.Call(protocol.MethodWorkspaceEnvironmentSet, protocol.WorkspaceEnvironmentSetParams{
 			WorkspaceID: string(ws.ID),
 			SetupScript: &script,
 			Set: []protocol.WorkspaceVariable{
 				{Name: "APP_MODE", Value: "ci"},
 				{Name: "API_TOKEN", Value: token, Secret: true},
 			},
-		}, nil); err != nil {
-			t.Fatalf("workspace.environment.set: %v", err)
+		}, nil); callErr != nil {
+			t.Fatalf("workspace.environment.set: %v", callErr)
 		}
 	}
 
 	// The script runs in the checkout with both variables, and has finished
 	// before the agent's first command.
 	setEnvironment(`printf '%s %s %s\n' "$PWD" "$APP_MODE" "${#API_TOKEN}" > setup-seen.txt`)
-	run := launchRun(t, launcherCtrl, string(ws.ID), "read the setup", "claude")
+	run := launchRun(t, launcherCtrl, string(ws.ID), "read the setup")
 	waitRunStatus(t, sub, &seen, run.ID, domain.RunCompleted)
 	want := fmt.Sprintf("/workspace ci %d\n", len(token))
 	for _, name := range []string{"setup-seen.txt", "agent-saw.txt"} {

@@ -418,8 +418,8 @@ func TestDockerSubpathLoginNotSeenIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Start() = %v, want an error containing %q", err, want)
 	}
-	if _, err := os.Lstat(filepath.Join(h.launcher, "agent-started")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the agent's command ran before the login was checked: %v", err)
+	if _, statErr := os.Lstat(filepath.Join(h.launcher, "agent-started")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("the agent's command ran before the login was checked: %v", statErr)
 	}
 	info, err := d.cli.ContainerInspect(t.Context(), string(id), client.ContainerInspectOptions{})
 	if err != nil {

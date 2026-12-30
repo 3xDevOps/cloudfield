@@ -89,7 +89,7 @@ func TestALaunchTakesTheExactBranchName(t *testing.T) {
 	if got := bareRevParse(t, e, "ws1", "refs/heads/Team/Login-Fix"); got != base {
 		t.Fatalf("branch at %s, want the base %s", got, base)
 	}
-	if !ownedMarkerExists(t, e, "ws1", branch) {
+	if !ownedMarkerExists(t, e, branch) {
 		t.Fatal("the named branch has no owned marker")
 	}
 	if head := gitc(t, checkout, "symbolic-ref", "--short", "HEAD"); head != branch {
@@ -125,7 +125,7 @@ func TestALaunchNameThatCannotBeHeldIsRefused(t *testing.T) {
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
-	other, _ := publishRun(t, e, "ws1", "run-other1", "fix login")
+	other, _ := publishRun(t, e, "run-other1", "fix login")
 	src := filepath.Join(t.TempDir(), "src")
 	gitc(t, filepath.Dir(src), "clone", url("ws1"), "src")
 	for _, b := range []string{"team/x", "fix", "develop", "release", "Main"} {
@@ -231,7 +231,7 @@ func TestASpareTakesTheExactLaunchName(t *testing.T) {
 	if err != nil || branch != "Team/Login" {
 		t.Fatalf("NameRunBranch = %q, %v; want Team/Login", branch, err)
 	}
-	if !ownedMarkerExists(t, e, "ws1", branch) {
+	if !ownedMarkerExists(t, e, branch) {
 		t.Fatal("the claimed branch has no owned marker")
 	}
 	if refs := runCheckoutGit(t, repo, "for-each-ref", spareRefRoot); refs != "" {

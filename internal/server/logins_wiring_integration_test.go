@@ -21,7 +21,7 @@ func TestIntegrationAgentLoginMethodsReachTheScheduler(t *testing.T) {
 	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake"}
 	srv := e.seed(ctx, t, false)
 	ctrl, client := srv.control(t, e.ada.key)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var list protocol.AgentLoginListResult
 	if err := ctrl.Call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: "claude"}, &list); err != nil {
 		t.Fatalf("agent.login.list: %v", err)

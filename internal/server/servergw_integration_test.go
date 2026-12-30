@@ -85,14 +85,14 @@ func TestIntegrationServerGateway(t *testing.T) {
 	// in is to claim the server.
 	dashboardPage := func(login string, want ...string) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, web.URL+"/", nil)
-		if err != nil {
-			t.Fatal(err)
+		req, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, web.URL+"/", nil)
+		if requestErr != nil {
+			t.Fatal(requestErr)
 		}
 		req.Header.Set("Accept", "text/html,application/xhtml+xml")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
+		resp, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
 		}
 		page, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
@@ -113,8 +113,8 @@ func TestIntegrationServerGateway(t *testing.T) {
 	}
 	dashboardPage("ada@example.com", "which has no members yet and no edge (edge-url is empty)",
 		"edge claim-code`, then here `cloudfield login` and `cloudfield link --claim <code>`")
-	if members, err := srv.Store().ListMembers(ctx); err != nil || len(members) != 0 {
-		t.Fatalf("members after an unknown login = %d, %v; want none", len(members), err)
+	if members, storeErr := srv.Store().ListMembers(ctx); storeErr != nil || len(members) != 0 {
+		t.Fatalf("members after an unknown login = %d, %v; want none", len(members), storeErr)
 	}
 
 	// Ada set up on the tailnet before GitHub sign-in: her tailnet login
@@ -145,8 +145,8 @@ func TestIntegrationServerGateway(t *testing.T) {
 	// Seed the workspace over the SSH git transport; the "none" auth
 	// resolves the push to the same member.
 	ws := &domain.Workspace{Name: "phone", Environment: domain.WorkspaceEnvironment{}, BaseBranch: domain.DefaultBaseBranch}
-	if err := srv.Store().CreateWorkspace(ctx, ws); err != nil {
-		t.Fatalf("seed workspace: %v", err)
+	if storeErr := srv.Store().CreateWorkspace(ctx, ws); storeErr != nil {
+		t.Fatalf("seed workspace: %v", storeErr)
 	}
 	seedDir := t.TempDir()
 	repoURL := fmt.Sprintf("ssh://cloudfield@%s/%s.git", addr, ws.ID)
@@ -165,12 +165,12 @@ func TestIntegrationServerGateway(t *testing.T) {
 	// Follow the workspace's events before launching so nothing is missed.
 	events := dialWS(t, ctx, web.URL, "/ws/events")
 	defer func() { _ = events.CloseNow() }()
-	if err := wsjson.Write(ctx, events, protocol.SubscribeRequest{WorkspaceID: string(ws.ID)}); err != nil {
-		t.Fatal(err)
+	if writeErr := wsjson.Write(ctx, events, protocol.SubscribeRequest{WorkspaceID: string(ws.ID)}); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	var subAck protocol.SubscribeResponse
-	if err := wsjson.Read(ctx, events, &subAck); err != nil || !subAck.OK {
-		t.Fatalf("subscribe ack = %+v (%v)", subAck, err)
+	if readErr := wsjson.Read(ctx, events, &subAck); readErr != nil || !subAck.OK {
+		t.Fatalf("subscribe ack = %+v (%v)", subAck, readErr)
 	}
 	// A cold run launch can outlast the gateway's ping deadline.
 	// Keep reading like the dashboard does while the HTTP call is pending.
@@ -209,29 +209,29 @@ func TestIntegrationServerGateway(t *testing.T) {
 	// Attach with write and talk to the agent through the socket.
 	attach := dialWS(t, ctx, web.URL, "/ws/attach/"+launched.Run.ID)
 	defer func() { _ = attach.CloseNow() }()
-	if err := wsjson.Write(ctx, attach, protocol.DashAttachRequest{
+	if writeErr := wsjson.Write(ctx, attach, protocol.DashAttachRequest{
 		Write: true, Cols: 120, Rows: 30, ControlSessionID: "server-gateway-e2e",
-	}); err != nil {
-		t.Fatal(err)
+	}); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	var attachAck protocol.AttachResponse
-	if err := wsjson.Read(ctx, attach, &attachAck); err != nil || !attachAck.OK {
-		t.Fatalf("attach ack = %+v (%v)", attachAck, err)
+	if readErr := wsjson.Read(ctx, attach, &attachAck); readErr != nil || !attachAck.OK {
+		t.Fatalf("attach ack = %+v (%v)", attachAck, readErr)
 	}
 	var output bytes.Buffer
 	waitTerminalOutput(t, ctx, attach, &output, "agent-ready")
-	if err := wsjson.Write(ctx, attach, protocol.DashAttachControl{Type: protocol.DashAttachInput, Data: "ping-gw\r"}); err != nil {
-		t.Fatal(err)
+	if writeErr := wsjson.Write(ctx, attach, protocol.DashAttachControl{Type: protocol.DashAttachInput, Data: "ping-gw\r"}); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	waitTerminalOutput(t, ctx, attach, &output, "got:ping-gw")
 	// A clean TUI agent exit keeps the supervisor's login shell available;
 	// the attach does not close and the run stays open until an explicit
 	// close.
 	waitTerminalOutput(t, ctx, attach, &output, "[cloudfield] the agent exited with code 0")
-	if err := wsjson.Write(ctx, attach, protocol.DashAttachControl{
+	if writeErr := wsjson.Write(ctx, attach, protocol.DashAttachControl{
 		Type: protocol.DashAttachInput, Data: "printf 'gateway-login-shell-ready\\n'\r",
-	}); err != nil {
-		t.Fatal(err)
+	}); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	waitTerminalOutput(t, ctx, attach, &output, "gateway-login-shell-ready")
 
@@ -292,8 +292,8 @@ func TestIntegrationServerGateway(t *testing.T) {
 	})
 	port := freePort(t)
 	loopback := reachability.Node{DNSName: "cloudfield.test", Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.2")}}
-	if err := gw.Start(ctx, servergw.Tailnet{Node: loopback, Port: port, Certs: reachability.NewTailscale(issuing)}); err != nil {
-		t.Fatalf("Start: %v", err)
+	if startErr := gw.Start(ctx, servergw.Tailnet{Node: loopback, Port: port, Certs: reachability.NewTailscale(issuing)}); startErr != nil {
+		t.Fatalf("Start: %v", startErr)
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(certPEM)
@@ -417,8 +417,8 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("server.info never reported the tailnet dashboard error")
 		}
-		if err := ctrl.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
-			t.Fatalf("server.info: %v", err)
+		if callErr := ctrl.Call(protocol.MethodServerInfo, struct{}{}, &info); callErr != nil {
+			t.Fatalf("server.info: %v", callErr)
 		}
 	}
 	if !strings.Contains(info.TailnetDashboardError, "your Tailscale account does not support getting TLS certs") ||
@@ -428,9 +428,9 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 
 	state := edgeagent.OpenState(dataDir)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		status, ran, err := state.Status()
-		if err != nil {
-			t.Fatal(err)
+		status, ran, statusErr := state.Status()
+		if statusErr != nil {
+			t.Fatal(statusErr)
 		}
 		if ran && !status.Connected && strings.Contains(status.Error, "connection refused") {
 			break
@@ -443,8 +443,8 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 	certsEnabled.Store(true)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		var after protocol.ServerInfoResult
-		if err := ctrl.Call(protocol.MethodServerInfo, struct{}{}, &after); err != nil {
-			t.Fatalf("server.info: %v", err)
+		if callErr := ctrl.Call(protocol.MethodServerInfo, struct{}{}, &after); callErr != nil {
+			t.Fatalf("server.info: %v", callErr)
 		}
 		if after.TailnetDashboardError == "" {
 			break
@@ -519,10 +519,10 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 		DNSName: "cloudfield.test",
 		Addrs:   []netip.Addr{netip.MustParseAddr("127.0.0.2")},
 	}
-	if err := gw.Start(ctx, servergw.Tailnet{
+	if startErr := gw.Start(ctx, servergw.Tailnet{
 		Node: node, Port: port, Certs: reachability.NewTailscale(issuing),
-	}); err != nil {
-		t.Fatalf("gateway.Start: %v", err)
+	}); startErr != nil {
+		t.Fatalf("gateway.Start: %v", startErr)
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(certPEM)

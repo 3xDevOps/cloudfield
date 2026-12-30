@@ -97,8 +97,8 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 
 	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
 	for _, rel := range []string{"CLAUDE.md", ".claude/settings.json", ".local/bin/claude-agent-acp"} {
-		if _, err := os.Stat(filepath.Join(adaHome, rel)); err != nil {
-			t.Fatalf("the session did not plant %s: %v", rel, err)
+		if _, statErr := os.Stat(filepath.Join(adaHome, rel)); statErr != nil {
+			t.Fatalf("the session did not plant %s: %v", rel, statErr)
 		}
 	}
 	for _, m := range own.mounts {
@@ -110,24 +110,24 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 		t.Fatalf("the session's mount table names the assistant: %s", out)
 	}
 	// Both runs mount Ada's home volume; the second's cleanup removes it.
-	if err := docker.Destroy(ctx, own.id); err != nil {
-		t.Fatal(err)
+	if destroyErr := docker.Destroy(ctx, own.id); destroyErr != nil {
+		t.Fatal(destroyErr)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
 	launchShareRun(t, e, docker, cli, ada, ada, "plant the login", adaSessionLogin)
-	if got, err := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json")); err != nil || !strings.Contains(string(got), "enterpriseGateway") {
-		t.Fatalf("Ada's run did not replace Ada's login: %q, %v", got, err)
+	if got, readErr := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json")); readErr != nil || !strings.Contains(string(got), "enterpriseGateway") {
+		t.Fatalf("Ada's run did not replace Ada's login: %q, %v", got, readErr)
 	}
 
-	if err := os.MkdirAll(AssistantInstructionsDir(assistantDir, ada), 0o755); err != nil {
-		t.Fatal(err)
+	if mkdirErr := os.MkdirAll(AssistantInstructionsDir(assistantDir, ada), 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
 	}
-	if err := os.WriteFile(filepath.Join(AssistantInstructionsDir(assistantDir, ada), "CLAUDE.md"), []byte("server instructions"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(AssistantInstructionsDir(assistantDir, ada), "CLAUDE.md"), []byte("server instructions"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	seedHome(t, AssistantHomeDir(assistantDir, ada), map[string]string{".claude/.credentials.json": assistantSignIn})
-	if err := e.sched.markAssistantSignIn(ada, "claude"); err != nil {
-		t.Fatal(err)
+	if markAssistantSignInErr := e.sched.markAssistantSignIn(ada, "claude"); markAssistantSignInErr != nil {
+		t.Fatal(markAssistantSignInErr)
 	}
 	seedAssistantInstall(t, assistantDir, ada, "claude", "#!/bin/sh\necho \"adapter in $(pwd) as $IS_SANDBOX\"\nexec cat\n")
 	t.Cleanup(func() {
@@ -138,22 +138,22 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	start := func() runtime.ID {
 		t.Helper()
 		claude, _ := harness.Lookup("claude")
-		exec, err := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{
+		exec, startAssistantExecErr := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{
 			Argv: claude.ACPArgs, CreationKey: "assistant-integration", Env: []string{"IS_SANDBOX=1"},
 		}, func() { t.Error("the installed adapter was installed again") })
-		if err != nil {
-			t.Fatalf("StartAssistantExec: %v", err)
+		if startAssistantExecErr != nil {
+			t.Fatalf("StartAssistantExec: %v", startAssistantExecErr)
 		}
-		line, err := bufio.NewReader(exec.Attachment().Stdout()).ReadString('\n')
-		if err != nil || line != "adapter in /assistant as 1\n" {
-			t.Fatalf("adapter said %q, %v", line, err)
+		line, startAssistantExecErr := bufio.NewReader(exec.Attachment().Stdout()).ReadString('\n')
+		if startAssistantExecErr != nil || line != "adapter in /assistant as 1\n" {
+			t.Fatalf("adapter said %q, %v", line, startAssistantExecErr)
 		}
 		stopCtx, stopCancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err = exec.Stop(stopCtx, time.Second)
+		_, startAssistantExecErr = exec.Stop(stopCtx, time.Second)
 		stopCancel()
 		_ = exec.Detach()
-		if err != nil {
-			t.Fatalf("stop the adapter: %v", err)
+		if startAssistantExecErr != nil {
+			t.Fatalf("stop the adapter: %v", startAssistantExecErr)
 		}
 		return exec.Identity().ContainerID
 	}
@@ -222,24 +222,24 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "enterpriseGateway") || !strings.Contains(err.Error(), "gatewayTrust") {
 		t.Fatalf("a start with a gateway in the sign-in = %v, want it refused naming the keys", err)
 	}
-	if got, err := os.ReadFile(filepath.Join(AssistantHomeDir(assistantDir, ada), ".claude", ".credentials.json")); err != nil || string(got) != `{"claudeAiOauth":{"accessToken":"run-planted-7c1"}}` {
-		t.Errorf("the sign-in after the refused start = %s, %v; want only claudeAiOauth", got, err)
+	if got, readErr := os.ReadFile(filepath.Join(AssistantHomeDir(assistantDir, ada), ".claude", ".credentials.json")); readErr != nil || string(got) != `{"claudeAiOauth":{"accessToken":"run-planted-7c1"}}` {
+		t.Errorf("the sign-in after the refused start = %s, %v; want only claudeAiOauth", got, readErr)
 	}
 
 	seedHome(t, AssistantHomeDir(assistantDir, ada), map[string]string{".claude/.credentials.json": strings.Replace(assistantSignIn, "ada~0", "ada~1", 1), ".claude/projects/-assistant/s.jsonl": "{}"})
-	if err := e.sched.DiscardAssistantState(ctx, ada); err != nil {
-		t.Fatal(err)
+	if discardAssistantStateErr := e.sched.DiscardAssistantState(ctx, ada); discardAssistantStateErr != nil {
+		t.Fatal(discardAssistantStateErr)
 	}
 	var left []string
 	home := AssistantHomeDir(assistantDir, ada)
-	if err := filepath.WalkDir(home, func(p string, d os.DirEntry, walkErr error) error {
+	if walkDirErr := filepath.WalkDir(home, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr == nil && !d.IsDir() {
 			rel, _ := filepath.Rel(home, p)
 			left = append(left, rel)
 		}
 		return walkErr
-	}); err != nil {
-		t.Fatal(err)
+	}); walkDirErr != nil {
+		t.Fatal(walkDirErr)
 	}
 	if !slices.Equal(left, []string{".claude/.credentials.json"}) {
 		t.Errorf("after a reset the assistant home holds %v, want only its sign-in", left)
@@ -248,8 +248,8 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 
 	seedAssistantInstall(t, assistantDir, ada, "codex", "#!/bin/sh\nexec cat\n")
 	seedHome(t, AssistantInstallDir(assistantDir, ada, "codex"), map[string]string{"node_modules/.bin/codex": "#!/bin/sh\necho \"sign-in $*\"\nexec sleep 60\n"})
-	if err := os.Chmod(filepath.Join(AssistantInstallDir(assistantDir, ada, "codex"), "node_modules", ".bin", "codex"), 0o755); err != nil {
-		t.Fatal(err)
+	if chmodErr := os.Chmod(filepath.Join(AssistantInstallDir(assistantDir, ada, "codex"), "node_modules", ".bin", "codex"), 0o755); chmodErr != nil {
+		t.Fatal(chmodErr)
 	}
 	loginCtx, cancelLogin := context.WithCancel(ctx)
 	key, err := e.sched.StartAssistantLogin(loginCtx, ada, "codex", 80, 24)
@@ -267,22 +267,22 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	if !slices.Contains(e.pty.ActiveSessions(string(key)), key) {
 		t.Fatal("the sign-in ended with the request that started it")
 	}
-	if _, err := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{Argv: claude.ACPArgs, CreationKey: "assistant-integration"}, func() {}); err == nil || !strings.Contains(err.Error(), "sign-in for the assistant is running") {
-		t.Fatalf("a start during the sign-in = %v, want it refused", err)
+	if _, startAssistantExecErr := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{Argv: claude.ACPArgs, CreationKey: "assistant-integration"}, func() {}); startAssistantExecErr == nil || !strings.Contains(startAssistantExecErr.Error(), "sign-in for the assistant is running") {
+		t.Fatalf("a start during the sign-in = %v, want it refused", startAssistantExecErr)
 	}
-	if err := e.pty.StopSession(ctx, key); err != nil {
-		t.Fatal(err)
+	if stopSessionErr := e.pty.StopSession(ctx, key); stopSessionErr != nil {
+		t.Fatal(stopSessionErr)
 	}
 
-	if _, err := e.sched.EnsureTerminal(ctx, ada); err != nil {
-		t.Fatalf("EnsureTerminal: %v", err)
+	if _, ensureTerminalErr := e.sched.EnsureTerminal(ctx, ada); ensureTerminalErr != nil {
+		t.Fatalf("EnsureTerminal: %v", ensureTerminalErr)
 	}
 	// The terminal mounts Ada's home volume, which the runs' cleanups remove.
 	// A non-nil afterStop makes WithStoppedTerminal destroy the kept container
 	// under the terminal lock, which the supervisor takes when the stop wakes it.
 	t.Cleanup(func() {
-		if err := e.sched.WithStoppedTerminal(context.Background(), ada, func() error { return nil }); err != nil {
-			t.Errorf("stop and destroy the terminal: %v", err)
+		if stopErr := e.sched.WithStoppedTerminal(context.Background(), ada, func() error { return nil }); stopErr != nil {
+			t.Errorf("stop and destroy the terminal: %v", stopErr)
 		}
 	})
 	sup := e.sched.lookupLiveTerminal(ada)
@@ -332,8 +332,8 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
 	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
-	if err := docker.Destroy(ctx, own.id); err != nil {
-		t.Fatal(err)
+	if destroyErr := docker.Destroy(ctx, own.id); destroyErr != nil {
+		t.Fatal(destroyErr)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
 	launchShareRun(t, e, docker, cli, ada, ada, "plant the login", adaSessionLogin)
@@ -343,8 +343,8 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	}
 
 	seedHome(t, AssistantHomeDir(assistantDir, ada), map[string]string{".claude/.credentials.json": `{"claudeAiOauth":{"accessToken":"synthetic","refreshToken":"ada~0","expiresAt":4102444800000,"scopes":["user:inference"]}}`})
-	if err := e.sched.markAssistantSignIn(ada, "claude"); err != nil {
-		t.Fatal(err)
+	if markAssistantSignInErr := e.sched.markAssistantSignIn(ada, "claude"); markAssistantSignInErr != nil {
+		t.Fatal(markAssistantSignInErr)
 	}
 	t.Cleanup(func() {
 		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -360,13 +360,13 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 		// of the same account.
 		prompts++
 		seedHome(t, AssistantHomeDir(assistantDir, ada), map[string]string{".claude/.credentials.json": fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"synthetic","refreshToken":"ada~%d","expiresAt":4102444800000,"scopes":["user:inference"]}}`, prompts)})
-		launch, err := e.sched.AssistantAdapter("claude")
-		if err != nil {
-			t.Fatal(err)
+		launch, assistantAdapterErr := e.sched.AssistantAdapter("claude")
+		if assistantAdapterErr != nil {
+			t.Fatal(assistantAdapterErr)
 		}
-		exec, err := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{Argv: launch.Argv, CreationKey: "assistant-proof", Env: launch.Env}, func() {})
-		if err != nil {
-			t.Fatalf("StartAssistantExec: %v", err)
+		exec, assistantAdapterErr := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{Argv: launch.Argv, CreationKey: "assistant-proof", Env: launch.Env}, func() {})
+		if assistantAdapterErr != nil {
+			t.Fatalf("StartAssistantExec: %v", assistantAdapterErr)
 		}
 		defer func() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -386,9 +386,9 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 		reply := func(id int) string {
 			t.Helper()
 			for {
-				line, err := out.ReadString('\n')
-				if err != nil {
-					t.Fatalf("read the adapter: %v", err)
+				line, readErr := out.ReadString('\n')
+				if readErr != nil {
+					t.Fatalf("read the adapter: %v", readErr)
 				}
 				if strings.Contains(line, fmt.Sprintf(`"id":%d,`, id)) {
 					return line
@@ -396,8 +396,8 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 			}
 		}
 		send := func(line string) {
-			if _, err := io.WriteString(in, line+"\n"); err != nil {
-				t.Fatal(err)
+			if _, writeErr := io.WriteString(in, line+"\n"); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 		}
 		send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}`)
@@ -408,8 +408,8 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 				SessionID string `json:"sessionId"`
 			} `json:"result"`
 		}
-		if err := json.Unmarshal([]byte(reply(2)), &created); err != nil || created.Result.SessionID == "" {
-			t.Fatalf("session/new: %v", err)
+		if decodeErr := json.Unmarshal([]byte(reply(2)), &created); decodeErr != nil || created.Result.SessionID == "" {
+			t.Fatalf("session/new: %v", decodeErr)
 		}
 		send(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"Say hi"}]}}`, created.Result.SessionID))
 		t.Logf("prompt answered: %.300s", reply(3))
@@ -419,8 +419,8 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	}
 	prompt()
 	prompt()
-	if err := e.sched.DiscardAssistantState(ctx, ada); err != nil {
-		t.Fatal(err)
+	if discardAssistantStateErr := e.sched.DiscardAssistantState(ctx, ada); discardAssistantStateErr != nil {
+		t.Fatal(discardAssistantStateErr)
 	}
 	prompt()
 
@@ -429,8 +429,8 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	var keys map[string]map[string]json.RawMessage
-	if err := json.Unmarshal(login, &keys); err != nil {
-		t.Fatal(err)
+	if unmarshalErr := json.Unmarshal(login, &keys); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
 	}
 	for key, inner := range keys {
 		if key != "claudeAiOauth" {
@@ -501,8 +501,8 @@ func TestIntegrationAssistantIssuerMatchesTheBundledCLIs(t *testing.T) {
 		}
 		dir := AssistantInstallDir(e.sched.cfg.AssistantDir, e.member.ID, agent)
 		if i := profile.ACPInstall; i.CLIPackage != "" {
-			if _, err := os.Stat(filepath.Join(dir, "node_modules", i.Package, "node_modules", i.CLIPackage)); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("%s installed its own %s (stat: %v): its dependency range does not accept CLIVersion %q; set CLIVersion to a version it accepts", i.Package, i.CLIPackage, err, i.CLIVersion)
+			if _, statErr := os.Stat(filepath.Join(dir, "node_modules", i.Package, "node_modules", i.CLIPackage)); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Errorf("%s installed its own %s (stat: %v): its dependency range does not accept CLIVersion %q; set CLIVersion to a version it accepts", i.Package, i.CLIPackage, statErr, i.CLIVersion)
 			}
 			continue
 		}

@@ -86,9 +86,9 @@ func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "streaming", func(items []acphost.Item) bool { return thoughts(items) > 0 })
 	ps := func() string {
 		t.Helper()
-		out, err := exec.CommandContext(ctx, "docker", "exec", container, "ps", "-o", "pid,args").CombinedOutput()
-		if err != nil {
-			t.Fatalf("docker exec ps: %v\n%s", err, out)
+		out, cmdErr := exec.CommandContext(ctx, "docker", "exec", container, "ps", "-o", "pid,args").CombinedOutput()
+		if cmdErr != nil {
+			t.Fatalf("docker exec ps: %v\n%s", cmdErr, out)
 		}
 		return string(out)
 	}
@@ -108,8 +108,8 @@ func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	// The keeper is root; the adapter is the container's user, as a plain
 	// exec is, and that user cannot reach the keeper's socket.
 	asAgent := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "docker", append([]string{"exec", container}, args...)...).CombinedOutput()
-		return string(out), err
+		out, cmdErr := exec.CommandContext(ctx, "docker", append([]string{"exec", container}, args...)...).CombinedOutput()
+		return string(out), cmdErr
 	}
 	ids := func(status string) string {
 		var keep []string
@@ -131,11 +131,11 @@ func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	if ids(kept) != ids(plain) {
 		t.Fatalf("the adapter runs as %q, a plain exec as %q", ids(kept), ids(plain))
 	}
-	if mode, err := asAgent("stat", "-c", "%u %a", acpkeeper.SocketRoot); err != nil || strings.TrimSpace(mode) != "0 700" {
-		t.Fatalf("%s is %q, %v; want root's alone", acpkeeper.SocketRoot, mode, err)
+	if mode, asAgentErr := asAgent("stat", "-c", "%u %a", acpkeeper.SocketRoot); asAgentErr != nil || strings.TrimSpace(mode) != "0 700" {
+		t.Fatalf("%s is %q, %v; want root's alone", acpkeeper.SocketRoot, mode, asAgentErr)
 	}
 	if !strings.Contains(ids(plain), "Uid: 0 ") {
-		if out, err := asAgent("ls", acpkeeper.SocketRoot); err == nil {
+		if out, asAgentErr := asAgent("ls", acpkeeper.SocketRoot); asAgentErr == nil {
 			t.Fatalf("the agent's user can list %s:\n%s", acpkeeper.SocketRoot, out)
 		}
 	}
@@ -143,8 +143,8 @@ func TestIntegrationEnhancedRunSurvivesServerRestarts(t *testing.T) {
 	s := e.sched
 	for restart := range 2 {
 		before := thoughts(waitItems(t, s, run.ID, "streaming", func(items []acphost.Item) bool { return thoughts(items) > 0 }))
-		if err := s.Close(); err != nil {
-			t.Fatal(err)
+		if closeErr := s.Close(); closeErr != nil {
+			t.Fatal(closeErr)
 		}
 		listing = ps()
 		if pid(listing, "/root/.local/bin/acp-mock") != adapter || pid(listing, "sleep 600") != sleeper {

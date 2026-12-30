@@ -149,8 +149,8 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	if lines, _, ends, _ := releaseTurn(readLog()); len(lines) != gateAt || len(ends) != 0 {
 		t.Fatalf("before the agent went on, the turn held %d lines and %d ends, want %d and none", len(lines), len(ends), gateAt)
 	}
-	if out, err := dockerOut("exec", containerName(run.ID), "touch", "/workspace/soak/gate"); err != nil {
-		t.Errorf("let the agent go on: %v (%s)", err, out)
+	if out, dockerOutErr := dockerOut("exec", containerName(run.ID), "touch", "/workspace/soak/gate"); dockerOutErr != nil {
+		t.Errorf("let the agent go on: %v (%s)", dockerOutErr, out)
 	}
 
 	seen := map[string]bool{}
@@ -202,12 +202,12 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 		t.Errorf("the agent wrote %d of %d ticks", wrote, ticks)
 	}
 
-	if err := e.call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: run.ID, Outcome: string(domain.RunMerged)}, nil); err != nil {
-		t.Fatalf("run.close: %v", err)
+	if callErr := e.call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: run.ID, Outcome: string(domain.RunMerged)}, nil); callErr != nil {
+		t.Fatalf("run.close: %v", callErr)
 	}
 	var pull protocol.RunPullResult
-	if err := e.call(protocol.MethodRunPull, protocol.RunIDParams{RunID: run.ID}, &pull); err != nil {
-		t.Fatalf("run.pull: %v", err)
+	if callErr := e.call(protocol.MethodRunPull, protocol.RunIDParams{RunID: run.ID}, &pull); callErr != nil {
+		t.Fatalf("run.pull: %v", callErr)
 	}
 	dir := t.TempDir()
 	env := e.gitEnv()
@@ -225,8 +225,8 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	if got := StorePath(e.dataDir); got != filepath.Join(e.dataDir, "cloudfield.db") {
 		t.Errorf("this build serves %s, want the release's cloudfield.db", got)
 	}
-	if info, err := os.Lstat(StorePath(e.dataDir)); err != nil || !info.Mode().IsRegular() {
-		t.Errorf("cloudfield.db after the update: %v, %v, want a regular file", info, err)
+	if info, statErr := os.Lstat(StorePath(e.dataDir)); statErr != nil || !info.Mode().IsRegular() {
+		t.Errorf("cloudfield.db after the update: %v, %v, want a regular file", info, statErr)
 	}
 	if store.SchemaVersion() <= releaseSchema {
 		return

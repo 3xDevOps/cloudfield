@@ -165,7 +165,7 @@ func TestIntegrationProfileSyncAndLogins(t *testing.T) {
 
 	// Run 1 uses the member's persistent home, which contains the pushed
 	// profile and the seeded login state.
-	run1 := launchRun(t, ctrl, string(ws.ID), "wait", "claude")
+	run1 := launchRun(t, ctrl, string(ws.ID), "wait")
 	att1 := openAttach(t, client, run1.ID)
 	att1.waitOutput(t, "agent-ready")
 	materialized := filepath.Join(dataDir, "homes", string(member.ID), ".claude")
@@ -180,7 +180,7 @@ func TestIntegrationProfileSyncAndLogins(t *testing.T) {
 	// running run both see the latest profile contents.
 	pushProfile(t, ctrl, "skill-v2\n")
 
-	run2 := launchRun(t, ctrl, string(ws.ID), "now", "claude")
+	run2 := launchRun(t, ctrl, string(ws.ID), "now")
 	if run2.ProfileSnapshotID == run1.ProfileSnapshotID || run2.ProfileSnapshotID == "" {
 		t.Fatalf("run 2 pinned snapshot %q, want a fresh pin distinct from run 1's %q",
 			run2.ProfileSnapshotID, run1.ProfileSnapshotID)
@@ -241,11 +241,11 @@ func pushProfile(t *testing.T, ctrl *protocol.Client, skill string) {
 // launchRun launches a one-shot headless run over the control channel and
 // checks it came up running. Tests that exercise TUI persistence should pass
 // an explicit LaunchTUI mode instead of using this helper.
-func launchRun(t *testing.T, ctrl *protocol.Client, workspace, task, harnessName string) protocol.Run {
+func launchRun(t *testing.T, ctrl *protocol.Client, workspace, task string) protocol.Run {
 	t.Helper()
 	var launched protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: workspace, Task: task, Harness: harnessName,
+		WorkspaceID: workspace, Task: task, Harness: "claude",
 		Mode: string(domain.LaunchHeadless),
 	}, &launched); err != nil {
 		t.Fatalf("run.launch %q: %v", task, err)

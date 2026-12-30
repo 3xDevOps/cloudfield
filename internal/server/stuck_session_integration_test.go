@@ -128,16 +128,16 @@ func TestIntegrationStuckSession(t *testing.T) {
 	go func() {
 		callCtx, stop := context.WithTimeout(ctx, gaveUp)
 		defer stop()
-		_, err := subsessions.HandleAgent(callCtx, domain.RunID(parent.ID), protocol.MethodChildCancel, raw)
-		if err == nil {
-			err = callCtx.Err()
+		_, handleAgentErr := subsessions.HandleAgent(callCtx, domain.RunID(parent.ID), protocol.MethodChildCancel, raw)
+		if handleAgentErr == nil {
+			handleAgentErr = callCtx.Err()
 		}
-		cancelled <- err
+		cancelled <- handleAgentErr
 	}()
 	select {
-	case err := <-cancelled:
-		if err == nil || !strings.Contains(err.Error(), "is still ending") {
-			t.Errorf("child.cancel while the end waits for the pause = %v, want it told the end is still under way before its caller gives up after %v", err, gaveUp)
+	case cancelledErr := <-cancelled:
+		if cancelledErr == nil || !strings.Contains(cancelledErr.Error(), "is still ending") {
+			t.Errorf("child.cancel while the end waits for the pause = %v, want it told the end is still under way before its caller gives up after %v", cancelledErr, gaveUp)
 		}
 	case <-time.After(prompt):
 		t.Errorf("child.cancel was still waiting for session %s %v after its caller gave up", childID, prompt-gaveUp)
@@ -145,9 +145,9 @@ func TestIntegrationStuckSession(t *testing.T) {
 
 	unstick()
 	select {
-	case err := <-pauseDone:
-		if err != nil {
-			t.Fatalf("run.pause: %v", err)
+	case pauseDoneErr := <-pauseDone:
+		if pauseDoneErr != nil {
+			t.Fatalf("run.pause: %v", pauseDoneErr)
 		}
 	case <-time.After(prompt):
 		t.Fatal("run.pause did not return once the runtime answered")

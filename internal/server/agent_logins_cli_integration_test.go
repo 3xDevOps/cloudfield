@@ -273,9 +273,9 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	defer func() {
 		stop()
 		select {
-		case err := <-ran:
-			if err != nil {
-				t.Errorf("server.Run: %v", err)
+		case ranErr := <-ran:
+			if ranErr != nil {
+				t.Errorf("server.Run: %v", ranErr)
 			}
 		case <-time.After(30 * time.Second):
 			t.Error("server did not shut down")
@@ -445,10 +445,10 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		{[]string{"order", "job", "default"}, "login order: 1 job, 2 default\n"},
 		{[]string{"auto", "job", "off"}, ada.named("login job: used only when you name it with cloudfield session --agent claude --login job\n")},
 	} {
-		out, stderr, code := ada.cli(append([]string{"agent", "logins"}, step.args...)...)
+		out, stderr, exitCode := ada.cli(append([]string{"agent", "logins"}, step.args...)...)
 		t.Logf("$ cloudfield agent logins %s\n%s%s", strings.Join(step.args, " "), out, stderr)
-		if code != 0 || out != step.out {
-			t.Fatalf("agent logins %v = %d %q %q; want %q", step.args, code, out, stderr, step.out)
+		if exitCode != 0 || out != step.out {
+			t.Fatalf("agent logins %v = %d %q %q; want %q", step.args, exitCode, out, stderr, step.out)
 		}
 	}
 	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  BILLED  YOUR SESSIONS\n"+
@@ -469,10 +469,10 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		{[]string{"remove", "default", "--yes"}, "the default login is the one in your home; it is not renamed or removed here"},
 		{[]string{"remove", "job"}, ada.named("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove job --yes")},
 	} {
-		_, stderr, code := ada.cli(append([]string{"agent", "logins"}, refused.args...)...)
+		_, stderr, exitCode := ada.cli(append([]string{"agent", "logins"}, refused.args...)...)
 		t.Logf("$ cloudfield agent logins %s\n%s", strings.Join(refused.args, " "), stderr)
-		if code == 0 || stderr != ada.name()+": "+refused.err+"\n" {
-			t.Errorf("agent logins %v = %d %q; want %q alone", refused.args, code, stderr, refused.err)
+		if exitCode == 0 || stderr != ada.name()+": "+refused.err+"\n" {
+			t.Errorf("agent logins %v = %d %q; want %q alone", refused.args, exitCode, stderr, refused.err)
 		}
 	}
 
@@ -538,8 +538,7 @@ func TestIntegrationSessionOnANamedLogin(t *testing.T) {
 	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
 	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", usage: usage}
 	srv := e.seed(ctx, t, false)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	second := addSecondLogin(ctx, t, srv, e.dataDir, e.ada.id)
 	signInDefault(t, e.dataDir, e.ada.id)
 	cloudfield := buildCLIBinary(t)
 	ada := newCLIUser(t, cloudfield, srv.addr, e.keyPath)
@@ -709,9 +708,9 @@ func startTabsServer(ctx context.Context, t *testing.T, rt *tabsRuntime) (*cliUs
 	t.Cleanup(func() {
 		stop()
 		select {
-		case err := <-ran:
-			if err != nil {
-				t.Errorf("server.Run: %v", err)
+		case ranErr := <-ran:
+			if ranErr != nil {
+				t.Errorf("server.Run: %v", ranErr)
 			}
 		case <-time.After(30 * time.Second):
 			t.Error("server did not shut down")
@@ -768,12 +767,12 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		out, stderr, code := ada.cli("terminal", "status")
-		if code == 0 && strings.Contains(out, "tabs\tmain\n") {
+		out, stderr, exitCode := ada.cli("terminal", "status")
+		if exitCode == 0 && strings.Contains(out, "tabs\tmain\n") {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("terminal status after the sign-in ended = %d %q %q; want only the main tab", code, out, stderr)
+			t.Fatalf("terminal status after the sign-in ended = %d %q %q; want only the main tab", exitCode, out, stderr)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

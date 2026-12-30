@@ -38,8 +38,8 @@ func writeClientKey(t *testing.T, dir, name string) (string, ssh.Signer) {
 		t.Fatalf("marshal key: %v", err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
-		t.Fatalf("write key: %v", err)
+	if writeErr := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); writeErr != nil {
+		t.Fatalf("write key: %v", writeErr)
 	}
 	signer, err := ssh.NewSignerFromKey(priv)
 	if err != nil {
@@ -72,17 +72,17 @@ func sshArgs(keyPath, port string) []string {
 
 // newIntegrationEnv builds a testEnv whose member key also exists on disk
 // for the real ssh client.
-func newIntegrationEnv(t *testing.T, mod func(*Config)) (*testEnv, string) {
+func newIntegrationEnv(t *testing.T) (*testEnv, string) {
 	t.Helper()
 	keyDir := t.TempDir()
 	keyPath, signer := writeClientKey(t, keyDir, "id_ed25519")
-	e := newTestEnvWithSigner(t, mod, signer)
+	e := newTestEnvWithSigner(t, nil, signer)
 	return e, keyPath
 }
 
 func TestIntegrationControlChannelOverRealSSH(t *testing.T) {
 	sshBin := requireBinary(t, "ssh")
-	e, keyPath := newIntegrationEnv(t, nil)
+	e, keyPath := newIntegrationEnv(t)
 
 	cmd := exec.Command(sshBin, append(sshArgs(keyPath, e.port()), "-s", "cloudfield-control")...)
 	cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"server.info","params":{}}` + "\n")
@@ -108,7 +108,7 @@ func TestIntegrationControlChannelOverRealSSH(t *testing.T) {
 
 func TestIntegrationUnknownKeyRejectedOverRealSSH(t *testing.T) {
 	sshBin := requireBinary(t, "ssh")
-	e, _ := newIntegrationEnv(t, nil)
+	e, _ := newIntegrationEnv(t)
 	strangerKey, _ := writeClientKey(t, t.TempDir(), "id_stranger")
 
 	cmd := exec.Command(sshBin, append(sshArgs(strangerKey, e.port()), "-s", "cloudfield-control")...)
@@ -125,7 +125,7 @@ func TestIntegrationUnknownKeyRejectedOverRealSSH(t *testing.T) {
 
 func TestIntegrationEventStreamOverRealSSH(t *testing.T) {
 	sshBin := requireBinary(t, "ssh")
-	e, keyPath := newIntegrationEnv(t, nil)
+	e, keyPath := newIntegrationEnv(t)
 
 	cmd := exec.Command(sshBin, append(sshArgs(keyPath, e.port()), "-s", "cloudfield-events")...)
 	stdin, err := cmd.StdinPipe()
@@ -140,9 +140,9 @@ func TestIntegrationEventStreamOverRealSSH(t *testing.T) {
 		t.Fatalf("start ssh: %v", err)
 	}
 	defer func() {
-		stdin.Close()
-		cmd.Process.Kill()
-		cmd.Wait()
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 	}()
 
 	if _, err := io.WriteString(stdin, `{"run_id":"`+string(e.run.ID)+`"}`+"\n"); err != nil {
@@ -171,7 +171,7 @@ func TestIntegrationEventStreamOverRealSSH(t *testing.T) {
 func TestIntegrationGitLsRemoteReachesTransport(t *testing.T) {
 	gitBin := requireBinary(t, "git")
 	requireBinary(t, "ssh")
-	e, keyPath := newIntegrationEnv(t, nil)
+	e, keyPath := newIntegrationEnv(t)
 
 	cmd := exec.Command(gitBin, "ls-remote", fmt.Sprintf("ssh://cloudfield@127.0.0.1:%s/%s.git", e.port(), e.ws.ID))
 	cmd.Env = append(os.Environ(),

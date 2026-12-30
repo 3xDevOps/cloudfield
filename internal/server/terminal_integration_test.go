@@ -66,15 +66,21 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 
 	// First open starts the container; the shell runs in the member home.
 	main := openTerminal(t, client, "main")
-	main.stdin.Write([]byte("echo home=$HOME\n"))
+	if _, writeErr := main.stdin.Write([]byte("echo home=$HOME\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	main.waitOutput(t, "home=/root")
 
 	// A second tab shares the same container via exec.
 	t2 := openTerminal(t, client, "t2")
-	t2.stdin.Write([]byte("echo tab-two-ready\n"))
+	if _, writeErr := t2.stdin.Write([]byte("echo tab-two-ready\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	t2.waitOutput(t, "tab-two-ready")
 	for _, tab := range []*attachConn{main, t2} {
-		tab.stdin.Write([]byte("sh -c 'printf \"\\033[?1003h\\033[?1006h\"; kill -9 $$'\necho after-$((7*8))\n"))
+		if _, writeErr := tab.stdin.Write([]byte("sh -c 'printf \"\\033[?1003h\\033[?1006h\"; kill -9 $$'\necho after-$((7*8))\n")); writeErr != nil {
+			t.Fatal(writeErr)
+		}
 		tab.waitOutput(t, "after-56")
 		clientScreen := xterm.New(xterm.WithCols(120), xterm.WithRows(30))
 		clientScreen.WriteString(tab.output())
@@ -136,10 +142,14 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	reattached := openTerminal(t, client, "main")
-	reattached.stdin.Write([]byte("echo back-again\n"))
+	if _, writeErr := reattached.stdin.Write([]byte("echo back-again\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	reattached.waitOutput(t, "back-again")
 	// A program that exits with mouse tracking on, as a killed TUI does.
-	reattached.stdin.Write([]byte("printf '\\033[?1003h\\033[?1006h'; echo mouse-$((6*7))\n"))
+	if _, writeErr := reattached.stdin.Write([]byte("printf '\\033[?1003h\\033[?1006h'; echo mouse-$((6*7))\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	reattached.waitOutput(t, "mouse-42")
 	reattached.close()
 
@@ -156,7 +166,9 @@ func TestIntegrationMasterTerminal(t *testing.T) {
 
 	// Reopening starts a new shell, which must not inherit mouse tracking.
 	reopened := openTerminal(t, client, "main")
-	reopened.stdin.Write([]byte("echo reopened-$((2*3))\n"))
+	if _, writeErr := reopened.stdin.Write([]byte("echo reopened-$((2*3))\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	reopened.waitOutput(t, "reopened-6")
 	reopened.close()
 	screen := xterm.New(xterm.WithCols(120), xterm.WithRows(30))

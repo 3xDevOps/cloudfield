@@ -32,16 +32,16 @@ func TestSnapshotHistorySurvivesCheckoutCleanupAndExplicitDeletion(t *testing.T)
 	}
 	var trees []string
 	for i := range 5 {
-		if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(fmt.Sprintf("version %d\n", i)), 0o600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(fmt.Sprintf("version %d\n", i)), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		// Snapshot trees may borrow committed blobs from checkout alternates.
-		if _, err := e.CommitAll(ctx, "run1", fmt.Sprintf("version %d", i), domain.GitIdentity{}, nil); err != nil {
-			t.Fatal(err)
+		if _, commitAllErr := e.CommitAll(ctx, "run1", fmt.Sprintf("version %d", i), domain.GitIdentity{}, nil); commitAllErr != nil {
+			t.Fatal(commitAllErr)
 		}
-		tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
-		if err != nil {
-			t.Fatal(err)
+		tree, writeSnapshotTreeLockedErr := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
+		if writeSnapshotTreeLockedErr != nil {
+			t.Fatal(writeSnapshotTreeLockedErr)
 		}
 		trees = append(trees, tree)
 	}
@@ -49,22 +49,22 @@ func TestSnapshotHistorySurvivesCheckoutCleanupAndExplicitDeletion(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.gitBareBounded(ctx, store, 0, "update-ref", "refs/valuable/keep", trees[0]); err != nil {
-		t.Fatal(err)
+	if _, _, gitErr := e.gitBareBounded(ctx, store, 0, "update-ref", "refs/valuable/keep", trees[0]); gitErr != nil {
+		t.Fatal(gitErr)
 	}
 	sourceTip := bareRevParse(t, e, "ws1", "refs/heads/main")
-	if _, err := e.PublishRunBranch(ctx, "run1"); err != nil {
-		t.Fatal(err)
+	if _, publishRunBranchErr := e.PublishRunBranch(ctx, "run1"); publishRunBranchErr != nil {
+		t.Fatal(publishRunBranchErr)
 	}
 	branchTip := bareRevParse(t, e, "ws1", "refs/heads/"+branch)
-	if err := e.RemoveRunCheckout(ctx, "run1"); err != nil {
-		t.Fatal(err)
+	if removeRunCheckoutErr := e.RemoveRunCheckout(ctx, "run1"); removeRunCheckoutErr != nil {
+		t.Fatal(removeRunCheckoutErr)
 	}
-	if err := e.RemoveRunCheckout(ctx, "run1"); err != nil {
-		t.Fatalf("idempotent checkout removal: %v", err)
+	if removeRunCheckoutErr := e.RemoveRunCheckout(ctx, "run1"); removeRunCheckoutErr != nil {
+		t.Fatalf("idempotent checkout removal: %v", removeRunCheckoutErr)
 	}
-	if _, err := os.Stat(checkout); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("checkout survived cleanup: %v", err)
+	if _, statErr := os.Stat(checkout); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("checkout survived cleanup: %v", statErr)
 	}
 	restarted, err := New(e.cfg)
 	if err != nil {
@@ -72,9 +72,9 @@ func TestSnapshotHistorySurvivesCheckoutCleanupAndExplicitDeletion(t *testing.T)
 	}
 	e = restarted
 	for i := range len(trees) - 1 {
-		patch, err := e.RunPatch(ctx, "run1", PatchRequest{From: trees[i], To: trees[i+1]})
-		if err != nil || !strings.Contains(patch.Text, fmt.Sprintf("+version %d", i+1)) {
-			t.Fatalf("recorded interval %d after restart/cleanup = %+v, %v", i, patch, err)
+		patch, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: trees[i], To: trees[i+1]})
+		if patchErr != nil || !strings.Contains(patch.Text, fmt.Sprintf("+version %d", i+1)) {
+			t.Fatalf("recorded interval %d after restart/cleanup = %+v, %v", i, patch, patchErr)
 		}
 	}
 	patch, err := e.RunPatch(ctx, "run1", PatchRequest{})
@@ -86,15 +86,15 @@ func TestSnapshotHistorySurvivesCheckoutCleanupAndExplicitDeletion(t *testing.T)
 		t.Fatalf("retained evidence = %+v, %v", patch, err)
 	}
 	for range 2 {
-		if err := e.RemoveRunHistory(ctx, "run1"); err != nil {
-			t.Fatalf("explicit history deletion: %v", err)
+		if removeRunHistoryErr := e.RemoveRunHistory(ctx, "run1"); removeRunHistoryErr != nil {
+			t.Fatalf("explicit history deletion: %v", removeRunHistoryErr)
 		}
 	}
-	if _, err := os.Stat(store); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("snapshot store survived explicit deletion: %v", err)
+	if _, statErr := os.Stat(store); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("snapshot store survived explicit deletion: %v", statErr)
 	}
-	if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: trees[0], To: trees[4]}); !errors.Is(err, ErrSnapshotTreeMissing) {
-		t.Fatalf("deleted history = %v", err)
+	if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: trees[0], To: trees[4]}); !errors.Is(patchErr, ErrSnapshotTreeMissing) {
+		t.Fatalf("deleted history = %v", patchErr)
 	}
 	patch, err = e.RenderEvidence(ctx, "ws1", evidence.Commit, 0)
 	if err != nil || !strings.Contains(patch.Text, "+version 4") {
@@ -129,8 +129,8 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	}
 	// Source ancestry is available through checkout alternates, but is not
 	// owned snapshot history and must not all be copied during migration.
-	if err := os.WriteFile(filepath.Join(checkout, "unrelated.txt"), []byte("unrelated source history\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "unrelated.txt"), []byte("unrelated source history\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	unrelated, err := e.CommitAll(ctx, "run1", "unrelated source", domain.GitIdentity{}, nil)
 	if err != nil {
@@ -140,24 +140,24 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(checkout, "unrelated.txt")); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(filepath.Join(checkout, "unrelated.txt")); removeErr != nil {
+		t.Fatal(removeErr)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("older\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("older\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := e.CommitAll(ctx, "run1", "borrowed snapshot blob", domain.GitIdentity{}, nil); err != nil {
-		t.Fatal(err)
+	if _, commitAllErr := e.CommitAll(ctx, "run1", "borrowed snapshot blob", domain.GitIdentity{}, nil); commitAllErr != nil {
+		t.Fatal(commitAllErr)
 	}
 	borrowed, err := e.git(ctx, checkout, "rev-parse", "HEAD^{tree}")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.PublishRunBranch(ctx, "run1"); err != nil {
-		t.Fatal(err)
+	if _, publishRunBranchErr := e.PublishRunBranch(ctx, "run1"); publishRunBranchErr != nil {
+		t.Fatal(publishRunBranchErr)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "local.txt"), []byte("local snapshot root\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "local.txt"), []byte("local snapshot root\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	store, err := e.snapshotStorePath("run1")
 	if err != nil {
@@ -165,15 +165,15 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	}
 	// Build the actual old layout: an initialized bare Git directory with
 	// HEAD and objects, but last is its only published-history catalog.
-	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
-		t.Fatal(err)
+	if ensureScratchGitDirErr := e.ensureScratchGitDir(ctx, store, checkout); ensureScratchGitDirErr != nil {
+		t.Fatal(ensureScratchGitDirErr)
 	}
 	index, err := e.scratchIndex(ctx, store, checkout, "run1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); err != nil {
-		t.Fatal(err)
+	if _, _, gitStagedErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); gitStagedErr != nil {
+		t.Fatal(gitStagedErr)
 	}
 	older, _, err := e.gitStaged(ctx, checkout, index, 256, "write-tree")
 	if err != nil {
@@ -181,23 +181,23 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	}
 	older = strings.TrimSpace(older)
 	// Exercise a legacy local packed tree as well as the loose latest tree.
-	if _, _, err := e.gitBareBounded(ctx, store, 0, "update-ref", "refs/legacy-temporary", older); err != nil {
-		t.Fatal(err)
+	if _, _, gitErr := e.gitBareBounded(ctx, store, 0, "update-ref", "refs/legacy-temporary", older); gitErr != nil {
+		t.Fatal(gitErr)
 	}
-	if _, _, err := e.gitBareBounded(ctx, store, 0, "repack", "-a", "-d", "-l"); err != nil {
-		t.Fatal(err)
+	if _, _, gitErr := e.gitBareBounded(ctx, store, 0, "repack", "-a", "-d", "-l"); gitErr != nil {
+		t.Fatal(gitErr)
 	}
-	if _, _, err := e.gitBareBounded(ctx, store, 0, "update-ref", "-d", "refs/legacy-temporary"); err != nil {
-		t.Fatal(err)
+	if _, _, gitErr := e.gitBareBounded(ctx, store, 0, "update-ref", "-d", "refs/legacy-temporary"); gitErr != nil {
+		t.Fatal(gitErr)
 	}
-	if err := os.Remove(filepath.Join(checkout, "local.txt")); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(filepath.Join(checkout, "local.txt")); removeErr != nil {
+		t.Fatal(removeErr)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("legacy\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("legacy\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, _, err := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); err != nil {
-		t.Fatal(err)
+	if _, _, gitStagedErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); gitStagedErr != nil {
+		t.Fatal(gitStagedErr)
 	}
 	tree, _, err := e.gitStaged(ctx, checkout, index, 256, "write-tree")
 	if err != nil {
@@ -212,8 +212,8 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	// Durable events, not arbitrary alternate objects, identify old history.
 	// Cross a page boundary and include an already-pruned endpoint.
 	for range 256 {
-		if _, err := bus.Publish(ctx, events.Event{WorkspaceID: "ws1", RunID: "run1", Payload: events.RunDiffPayload{Tree: borrowed}}); err != nil {
-			t.Fatal(err)
+		if _, publishErr := bus.Publish(ctx, events.Event{WorkspaceID: "ws1", RunID: "run1", Payload: events.RunDiffPayload{Tree: borrowed}}); publishErr != nil {
+			t.Fatal(publishErr)
 		}
 	}
 	for _, payload := range []events.RunDiffPayload{
@@ -221,21 +221,21 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 		{ParentTree: older, Tree: tree},
 		{ParentTree: strings.Repeat("0", len(borrowed)), Tree: tree},
 	} {
-		if _, err := bus.Publish(ctx, events.Event{WorkspaceID: "ws1", RunID: "run1", Payload: payload}); err != nil {
-			t.Fatal(err)
+		if _, publishErr := bus.Publish(ctx, events.Event{WorkspaceID: "ws1", RunID: "run1", Payload: payload}); publishErr != nil {
+			t.Fatal(publishErr)
 		}
 	}
-	if _, err := bus.Publish(ctx, events.Event{WorkspaceID: "ws1", RunID: "other-run", Payload: events.RunDiffPayload{Tree: unrelatedTree}}); err != nil {
-		t.Fatal(err)
+	if _, publishErr := bus.Publish(ctx, events.Event{WorkspaceID: "ws1", RunID: "other-run", Payload: events.RunDiffPayload{Tree: unrelatedTree}}); publishErr != nil {
+		t.Fatal(publishErr)
 	}
 	if _, publishErr := bus.Publish(ctx, events.Event{WorkspaceID: "other-workspace", RunID: "run1", Payload: events.RunDiffPayload{Tree: unrecordedLocal}}); publishErr != nil {
 		t.Fatal(publishErr)
 	}
-	if err := os.WriteFile(filepath.Join(store, lastTreeFile), []byte(tree+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(store, lastTreeFile), []byte(tree+"\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := os.Stat(filepath.Join(store, "HEAD")); err != nil {
-		t.Fatal(err)
+	if _, statErr := os.Stat(filepath.Join(store, "HEAD")); statErr != nil {
+		t.Fatal(statErr)
 	}
 	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname)", "refs/cloudfield/")
 	if err != nil || refs != "" {
@@ -253,8 +253,8 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	if err != nil || !strings.Contains(patch.Text, "+legacy") {
 		t.Fatalf("quiet legacy interval: %+v, %v", patch, err)
 	}
-	if _, err := os.Stat(filepath.Join(store, lastTreeFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("read did not migrate last: %v", err)
+	if _, statErr := os.Stat(filepath.Join(store, lastTreeFile)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("read did not migrate last: %v", statErr)
 	}
 	// Object existence alone is never proof that this run recorded a tree.
 	// Known refs remain usable without a log; uncatalogued endpoints fail
@@ -295,15 +295,15 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 		}
 	}
 	for range 3 {
-		if _, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout); err != nil {
-			t.Fatal(err)
+		if _, writeSnapshotTreeLockedErr := e.writeSnapshotTreeLocked(ctx, "run1", checkout); writeSnapshotTreeLockedErr != nil {
+			t.Fatal(writeSnapshotTreeLockedErr)
 		}
 	}
 	if got := e.lastSnapshotTree("run1"); got != tree {
 		t.Fatalf("migrated tip = %s", got)
 	}
-	if _, err := os.Stat(filepath.Join(store, lastTreeFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("legacy marker still present: %v", err)
+	if _, statErr := os.Stat(filepath.Join(store, lastTreeFile)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("legacy marker still present: %v", statErr)
 	}
 	refs, _, err = e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", snapshotHistoryRoot)
 	if err != nil || strings.Count(refs, tree+"\n") != 1 {
@@ -312,8 +312,8 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	if strings.Contains(refs, unrelatedTree) {
 		t.Fatal("migration cataloged unrelated alternate source history")
 	}
-	if err := e.RemoveRunCheckout(ctx, "run1"); err != nil {
-		t.Fatal(err)
+	if removeRunCheckoutErr := e.RemoveRunCheckout(ctx, "run1"); removeRunCheckoutErr != nil {
+		t.Fatal(removeRunCheckoutErr)
 	}
 	if got, _ := os.ReadFile(filepath.Join(store, "objects", "info", "alternates")); strings.Contains(string(got), checkout) {
 		t.Fatalf("checkout alternate survived detachment: %s", got)
@@ -322,8 +322,8 @@ func TestSnapshotHistoryMigratesLegacyAndDeduplicatesUnchangedTrees(t *testing.T
 	if err != nil || !strings.Contains(patch.Text, "-older") || !strings.Contains(patch.Text, "+legacy") {
 		t.Fatalf("recorded alternate-only root after cleanup: %+v, %v", patch, err)
 	}
-	if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: strings.Repeat("0", len(borrowed)), To: tree}); !errors.Is(err, ErrSnapshotTreeMissing) {
-		t.Fatalf("already-pruned recorded endpoint was not reported unavailable: %v", err)
+	if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: strings.Repeat("0", len(borrowed)), To: tree}); !errors.Is(patchErr, ErrSnapshotTreeMissing) {
+		t.Fatalf("already-pruned recorded endpoint was not reported unavailable: %v", patchErr)
 	}
 	patch, err = e.RunPatch(ctx, "run1", PatchRequest{From: older, To: tree})
 	if err != nil || !strings.Contains(patch.Text, "-older") || !strings.Contains(patch.Text, "+legacy") {
@@ -350,36 +350,36 @@ func TestSnapshotOversizedInputLeavesCurrentFilesAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(MaxSnapshotInputBytes + 1); err != nil {
+	if truncateErr := f.Truncate(MaxSnapshotInputBytes + 1); truncateErr != nil {
 		_ = f.Close()
-		t.Fatal(err)
+		t.Fatal(truncateErr)
 	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := f.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	// A snapshot leaves out an untracked file over the limit, not a tracked one.
 	gitOutput(t, checkout, "add", "large.bin")
-	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); !errors.Is(err, ErrSnapshotStorageLimit) {
-		t.Fatalf("snapshot bound: %v", err)
+	if _, writeWatchSnapshotErr := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); !errors.Is(writeWatchSnapshotErr, ErrSnapshotStorageLimit) {
+		t.Fatalf("snapshot bound: %v", writeWatchSnapshotErr)
 	}
-	if _, err := e.RunPatch(ctx, "run1", PatchRequest{}); !errors.Is(err, ErrSnapshotStorageLimit) {
-		t.Fatalf("current staging bound: %v", err)
+	if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{}); !errors.Is(patchErr, ErrSnapshotStorageLimit) {
+		t.Fatalf("current staging bound: %v", patchErr)
 	}
-	if _, err := e.FileDiff(ctx, "run1", "large.bin"); !errors.Is(err, ErrSnapshotStorageLimit) {
-		t.Fatalf("file staging bound: %v", err)
+	if _, fileDiffErr := e.FileDiff(ctx, "run1", "large.bin"); !errors.Is(fileDiffErr, ErrSnapshotStorageLimit) {
+		t.Fatalf("file staging bound: %v", fileDiffErr)
 	}
-	if _, err := e.CaptureEvidence(ctx, "run1", "packet1"); !errors.Is(err, ErrEvidenceStorageLimit) {
-		t.Fatalf("evidence staging bound: %v", err)
+	if _, captureEvidenceErr := e.CaptureEvidence(ctx, "run1", "packet1"); !errors.Is(captureEvidenceErr, ErrEvidenceStorageLimit) {
+		t.Fatalf("evidence staging bound: %v", captureEvidenceErr)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.Size() != MaxSnapshotInputBytes+1 {
 		t.Fatalf("source mutated: %v, %v", info, err)
 	}
-	if err := os.WriteFile(path, []byte("latest useful content\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, []byte("latest useful content\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); err != nil {
-		t.Fatal(err)
+	if _, writeWatchSnapshotErr := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); writeWatchSnapshotErr != nil {
+		t.Fatal(writeWatchSnapshotErr)
 	}
 	patch, err := e.RunPatch(ctx, "run1", PatchRequest{})
 	if err != nil || !strings.Contains(patch.Text, "latest useful content") {
@@ -395,8 +395,8 @@ func TestEvidenceCopyAndRangeReadersSurviveConcurrentSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("valuable evidence\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("valuable evidence\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	tree, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing)
 	if err != nil {
@@ -469,8 +469,8 @@ func TestDiffSnapshotFailurePublishesCurrentStatsAndNextIntervalGap(t *testing.T
 	w := &diffWatch{e: e, ctx: t.Context(), run: "run1", checkout: checkout, base: meta.Base, lastHead: head}
 	diffs := subscribeTypes(t, bus, events.TypeRunDiff)
 	path := filepath.Join(checkout, "notes.txt")
-	if err := os.WriteFile(path, []byte("first\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(path, []byte("first\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	w.snapshot()
 	first, ok := nextEvent(t, diffs, time.Second)
@@ -540,8 +540,8 @@ func TestSnapshotHistorySurvivesFormerCountAndAgeLimits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := e.initSnapshotStore(ctx, "run1", checkout, store); err != nil {
-				t.Fatal(err)
+			if initSnapshotStoreErr := e.initSnapshotStore(ctx, "run1", checkout, store); initSnapshotStoreErr != nil {
+				t.Fatal(initSnapshotStoreErr)
 			}
 			blob, err := e.gitInput(ctx, store, e.gitEnv(), []byte("recorded\n"), "hash-object", "-w", "--stdin")
 			if err != nil {
@@ -568,14 +568,14 @@ func TestSnapshotHistorySurvivesFormerCountAndAgeLimits(t *testing.T) {
 				fmt.Fprintf(&refs, "update %s%019d-%s %s\n", snapshotHistoryRoot, stamp+int64(i), tree, tree)
 			}
 			refs.WriteString("prepare\ncommit\n")
-			if _, err := e.gitInput(ctx, store, e.gitEnv(), []byte(refs.String()), "update-ref", "--stdin"); err != nil {
-				t.Fatal(err)
+			if _, gitInputErr := e.gitInput(ctx, store, e.gitEnv(), []byte(refs.String()), "update-ref", "--stdin"); gitInputErr != nil {
+				t.Fatal(gitInputErr)
 			}
-			if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); err != nil {
-				t.Fatal(err)
+			if _, writeWatchSnapshotErr := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); writeWatchSnapshotErr != nil {
+				t.Fatal(writeWatchSnapshotErr)
 			}
-			if err := e.RemoveRunCheckout(ctx, "run1"); err != nil {
-				t.Fatal(err)
+			if removeRunCheckoutErr := e.RemoveRunCheckout(ctx, "run1"); removeRunCheckoutErr != nil {
+				t.Fatal(removeRunCheckoutErr)
 			}
 			e, err = New(e.cfg)
 			if err != nil {
@@ -602,20 +602,20 @@ func TestSnapshotHistorySurvivesFormerByteLimit(t *testing.T) {
 	}
 	var trees []string
 	for range 9 {
-		f, err := os.Create(filepath.Join(checkout, "recorded.bin"))
-		if err != nil {
-			t.Fatal(err)
+		f, createErr := os.Create(filepath.Join(checkout, "recorded.bin"))
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
 		// Incompressible, unrelated captures exceed 512 MiB even after
 		// repacking; each capture remains below the 128 MiB input limit.
 		_, copyErr := io.CopyN(f, rand.Reader, 64<<20)
 		closeErr := f.Close()
-		if err := errors.Join(copyErr, closeErr); err != nil {
-			t.Fatal(err)
+		if joinErr := errors.Join(copyErr, closeErr); joinErr != nil {
+			t.Fatal(joinErr)
 		}
-		tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
-		if err != nil {
-			t.Fatal(err)
+		tree, createErr := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
 		trees = append(trees, tree)
 	}
@@ -633,8 +633,8 @@ func TestSnapshotCheckoutCleanupWaitsForReadableHistoryLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("keep until history is durable\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("keep until history is durable\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 	if err != nil {
@@ -646,14 +646,14 @@ func TestSnapshotCheckoutCleanupWaitsForReadableHistoryLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.cfg.EventLog = log
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
+	if closeErr := log.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
-	if err := e.RemoveRunCheckout(ctx, "run1"); err == nil {
+	if removeRunCheckoutErr := e.RemoveRunCheckout(ctx, "run1"); removeRunCheckoutErr == nil {
 		t.Fatal("cleanup ignored an unavailable durable history log")
 	}
-	if _, err := os.Stat(checkout); err != nil {
-		t.Fatalf("failed history detachment removed the checkout: %v", err)
+	if _, statErr := os.Stat(checkout); statErr != nil {
+		t.Fatalf("failed history detachment removed the checkout: %v", statErr)
 	}
 	log, err = events.OpenSQLiteLog(logPath)
 	if err != nil {
