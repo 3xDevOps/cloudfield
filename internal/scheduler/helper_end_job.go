@@ -240,7 +240,7 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 	case len(ended.Dropped) > 0:
 		lines = append(lines, fmt.Sprintf("The checkout of session %s could not take this subsession's work, which was left behind.", host))
 	case ended.KeptRef != "":
-		lines = append(lines, fmt.Sprintf("Session %s had moved or removed this subsession's branch, so its work, commit %s, is in that session's checkout under %s.", host, ended.Head, ended.KeptRef))
+		lines = append(lines, fmt.Sprintf("Session %s kept this subsession's commit %s under %s in its checkout.", host, ended.Head, ended.KeptRef))
 	case ended.Head != "":
 		lines = append(lines, fmt.Sprintf("This subsession's work, commit %s, is on its branch in the checkout of session %s.", ended.Head, host))
 	}
