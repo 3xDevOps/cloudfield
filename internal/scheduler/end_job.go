@@ -349,7 +349,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
 	if releasing && intent.Timed != nil && intent.Timed.Worker != nil {
-		released, startAfter = s.runTimedWorker(ctx, entry, intent.Timed, releaseResult{began: began, conns: conns})
+		released, startAfter = s.runTimedWorker(ctx, entry, &intent, releaseResult{began: began, conns: conns})
 		return
 	}
 	if shares && !down && (!paused || !held) && cid != "" && intent.Failures+intent.Unsaved > 0 {

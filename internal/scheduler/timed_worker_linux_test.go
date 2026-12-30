@@ -11,6 +11,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
@@ -188,10 +189,53 @@ func (r *workerSource) Destroy(context.Context, runtime.ID) error {
 	return errors.New("worker sandbox reached generic destroy")
 }
 
+func workerSubsession(t *testing.T, f *workerCaptureFixture, finished time.Time) (*gitengine.Engine, domain.RunID) {
+	t.Helper()
+	ctx, ws, member := t.Context(), f.run.WorkspaceID, f.run.MemberID
+	parent := &domain.Run{WorkspaceID: ws, MemberID: member, Task: "parent", Harness: "fake", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := f.db.CreateRun(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.db.ReserveChild(ctx, &domain.ChildReservation{
+		RunID: f.run.ID, ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: ws,
+		OwnerID: member, AccountID: member, Harness: "fake", Mode: domain.LaunchACP,
+		Purpose: "help", Task: f.run.Task, IdempotencyKey: "child", RequestHash: "child",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.AppendCoordReport(ctx, &store.CoordReport{
+		CreatedAt: finished, WorkspaceID: ws, RunID: f.run.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "done",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	git, err := gitengine.New(gitengine.Config{ReposDir: t.TempDir(), CheckoutsDir: t.TempDir(), CarryGitWork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = git.Close() })
+	repo, err := git.InitWorkspaceRepo(ctx, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, repo, "commit-tree", runGit(t, repo, "mktree"), "-m", "base")
+	runGit(t, repo, "update-ref", "refs/heads/main", base)
+	dir, branch, err := git.CreateRunCheckout(ctx, ws, f.run.ID, "main", f.run.Task, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.SetRunCheckout(ctx, f.run.ID, dir, branch); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "work.txt"), []byte("saved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return git, parent.ID
+}
+
 func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 	for _, phase := range []string{
 		"confirmed", "lost reply", "new use", "new work before stop", "stage failed",
-		"new work after stop", "message during export", "missing archive",
+		"new work after stop", "message during export", "missing archive", "publish failed", "workspace bound",
 	} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, f := t.Context(), newWorkerCapture(t)
@@ -202,11 +246,21 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 			if _, err := f.db.UpdateRunStatus(ctx, run, domain.RunRunning, "", domain.ActivityFinished, nil, nil); err != nil {
 				t.Fatal(err)
 			}
+			at := f.at.Add(-2 * time.Hour)
+			var git *gitengine.Engine
+			var parent domain.RunID
+			if phase == "lost reply" {
+				git, parent = workerSubsession(t, f, at)
+			}
 			journal := t.TempDir()
 			link := &timedWorkerLink{workerCaptureFixture: f, phase: phase}
 			source, proof := &workerSource{}, &proofs{}
 			f.vm.Runtime = source
 			f.git.failCapture = phase == "stage failed"
+			f.git.failPublic = phase == "publish failed"
+			if phase == "workspace bound" {
+				f.git.refusal = gitengine.ErrCapturePublishBound
+			}
 			start := func() {
 				var err error
 				if link.journal, err = workerrelease.OpenDeliveries(journal, workerrelease.LocalDisk); err != nil {
@@ -218,6 +272,9 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 				s.cfg.FinishedReleaseAfter, s.cfg.sleepAnyAgent = time.Hour, true
 				s.cfg.RemoveAll = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 				s.acp, s.superCtx, s.capture = newACPDriver(s), ctx, f.archive
+				if git != nil {
+					s.capture, s.cfg.HelperReleaseAfter = git, 15*time.Minute
+				}
 			}
 			if phase == "confirmed" {
 				older, first := f.workerCapture, f.frozen
@@ -232,7 +289,6 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			at := f.at.Add(-2 * time.Hour)
 			entry := f.s.entryFromSidecar(row, sidecar{ContainerID: "vm", AsleepSince: &at, AgentSessionID: "conversation-1", Timed: timedClock{Finished: at}})
 			f.s.runs[run] = entry
 			wakeAttempted := false
@@ -263,6 +319,12 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 				if killErr := f.s.Kill(ctx, run, f.run.MemberID); !errors.Is(killErr, errReleasing) || entry.killRequested {
 					t.Fatalf("kill during retry returned %v", killErr)
 				}
+				if entry.end.Timed == nil || entry.end.Timed.Rule != timedHelper {
+					t.Fatal("release did not use the subsession rule")
+				}
+				if err = os.RemoveAll(row.Worktree); err != nil {
+					t.Fatal(err)
+				}
 				f.reopen(t)
 				f.s, _ = f.scheduler(t)
 				delete(f.s.runs, run)
@@ -282,6 +344,14 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 			p, err := f.db.WorkerPlacement(ctx, run)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if phase == "publish failed" {
+				_, marked, readErr := f.db.ReleasedTree(ctx, run)
+				if readErr != nil || marked || p.State != store.WorkerReleasing || entry.gone || entry.end == nil ||
+					entry.end.RetryAt.IsZero() || link.sends != 0 || len(f.git.published) != 1 {
+					t.Fatalf("publish did not hold removal: %v", readErr)
+				}
+				return
 			}
 			if phase == "missing archive" {
 				_, _, decision, readErr := f.db.WorkerCapture(ctx, f.intent)
@@ -304,9 +374,25 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 			if phase == "lost reply" {
 				want++
 			}
-			_, released, err := f.db.ReleasedTree(ctx, run)
+			tree, released, err := f.db.ReleasedTree(ctx, run)
 			if err != nil || !released || p.State != store.WorkerUnplaced || !entry.gone || entry.end != nil || link.sends != want {
 				t.Fatalf("release: tree %t, placement %s, sends %d, error %v", released, p.State, link.sends, err)
+			}
+			if git == nil && len(f.git.published) != 1 {
+				t.Fatalf("published %d times, want once", len(f.git.published))
+			}
+			if git != nil {
+				dir, _, checkoutErr := git.CreateRunCheckout(ctx, row.WorkspaceID, parent, "main", "parent", "")
+				if checkoutErr != nil {
+					t.Fatal(checkoutErr)
+				}
+				ref := "refs/remotes/children/" + string(run)
+				if _, err = git.FetchCaptured(ctx, row.WorkspaceID, tree, parent, ref); err != nil {
+					t.Fatalf("fetch the released subsession after recovery: %v", err)
+				}
+				if got := runGit(t, dir, "show", ref+":work.txt"); got != "saved" {
+					t.Fatalf("parent fetched %q, want the subsession's uncommitted work", got)
+				}
 			}
 		})
 	}

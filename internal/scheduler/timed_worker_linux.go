@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
@@ -88,7 +89,8 @@ func (s *Scheduler) stoppedWorker(e *supervised, t *timedIntent, commit bool) er
 	return s.persistEndLocked(e, func(end *endIntent) { end.Step = protocol.SandboxStepRemove })
 }
 
-func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, t *timedIntent, result releaseResult) (bool, bool) {
+func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, intent *endIntent, result releaseResult) (bool, bool) {
+	t := intent.Timed
 	w := s.timedWorkers()
 	i := t.Worker.Intent
 	if w == nil || i.Run != e.runID {
@@ -104,6 +106,7 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, t *timedI
 	}
 	stopped := c
 	stopped.eligible = func(context.Context) error { return s.stoppedWorker(e, t, false) }
+	db := s.cfg.StatePoints.(*store.DB)
 	approve := func(ctx context.Context, op workerrelease.Operation, point artifact.Point, park artifact.Park) (artifact.Digest, error) {
 		digest, err := stopped.Approve(ctx, op, point, park)
 		if err == nil {
@@ -112,9 +115,25 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, t *timedI
 		if err != nil {
 			return artifact.Digest{}, err
 		}
+		// A parent fetches the release's private commit even if the
+		// workspace refuses the pack. The worker's park remains intact.
+		r, err := stopped.current(ctx, db, point.Capture, store.WorkerReleasing)
+		if err != nil {
+			return artifact.Digest{}, err
+		}
+		_, candidates, decided, err := db.WorkerCapture(ctx, i)
+		if err != nil {
+			return artifact.Digest{}, err
+		}
+		if decided != digest {
+			return artifact.Digest{}, store.ErrConflict
+		}
+		err = s.commitCapturedGit(ctx, e, intent, r, candidates)
+		if err != nil && !errors.Is(err, gitengine.ErrCapturePublishBound) && !gitengine.Refused(err) {
+			return artifact.Digest{}, err
+		}
 		return digest, nil
 	}
-	db := s.cfg.StatePoints.(*store.DB)
 	src, err := w.ReleaseTimed(ctx, i, c.at, stage, approve)
 	if err == nil {
 		err = confirmTimedWorker(ctx, db, i, src)
