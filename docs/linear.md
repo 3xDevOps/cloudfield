@@ -11,7 +11,8 @@ cloudfield agent list
 
 Choose your agent from the **AGENT** column. Check for `yes` under
 **INSTALLED**. If **LOGIN** says `signed out`, follow the sign-in command
-below the table.
+below the table. For `not found`, [sign in to the agent](agents.md)
+unless a configured API key already gives it access.
 
 The link is fixed at launch. On the same computer, replace `AGENT` with
 the name you chose, `web` with the name shown in Cloudfield for your

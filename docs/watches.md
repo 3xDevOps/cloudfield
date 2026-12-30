@@ -85,7 +85,7 @@ the session.
 | --- | --- |
 | `active` | Check the target. Events trigger evaluation. Startup checks wait for session recovery. |
 | `paused` | Resume to restart evaluation and release pending deliveries. Expiry can clear them first. |
-| `error` | Read `error`. Ordinary retries start at 30 seconds and double up to 15 minutes. Success restores `active`. A startup retry that can't be saved retries every tick. For `access revoked:`, check membership, admission and workspace access. Access loss and confirmed unreachable PRs have no timer retry. |
+| `error` | Read `error`. Ordinary retries start at 30 seconds and double up to 15 minutes. Success restores `active`. A startup retry that can't be saved retries every tick. For `access revoked:`, check membership, admission and workspace access. Access loss and confirmed unreachable PRs have no timer retry. After restoring access, pause and resume the watch to check again without waiting for a target event. |
 | `done` | The target reached a final state. Look for the last notice. |
 | `expired` | Set a new `expires_at`. Default lifetime is 14 days, maximum 90 days ahead. |
 
