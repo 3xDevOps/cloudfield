@@ -1423,6 +1423,11 @@ make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
 
+After running the suite as root, stale root-owned port claims can make
+a non-root worker skip ports. Once all workers on the host have stopped,
+run `sudo rm -r /tmp/cloudfield-e2e-ports` before switching users. If the
+suite used a custom `TMPDIR`, use that directory in place of `/tmp`.
+
 `make test-e2e` rebuilds the dashboard and binaries because the CLI serves
 the dashboard it embeds: a stale binary tests a stale dashboard.
 

@@ -33,7 +33,8 @@ function alive(pid: number): boolean {
 /**
  * Takes the port for this worker for as long as the worker lives. False when
  * a live process of any run holds it. A worker takes its own port again, as
- * a restart does, and the claim of a process that is gone is replaced.
+ * a restart does. The sticky directory prevents a non-root worker from
+ * replacing a dead root worker’s claim. See engineering/testing.md.
  */
 function claim(port: number): boolean {
   fs.mkdirSync(claims, { recursive: true })
