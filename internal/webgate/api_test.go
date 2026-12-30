@@ -654,15 +654,10 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 					t.Fatal(err)
 				}
 				importTestResponse(t, readers[i], http.StatusContinue)
-				if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
-					t.Fatal(err)
-				}
 			}
 			for _, reader := range readers {
 				importTestResponse(t, reader, http.StatusRequestTimeout)
 			}
-			// Waited for only now: each closes after a 500 ms pause, which
-			// would spend the next read's deadline.
 			served()
 			served()
 			importTestSlotsFree(t, server.Config.Handler.(*Gateway))
