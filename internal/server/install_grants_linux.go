@@ -32,6 +32,9 @@ type InstallIdentity struct {
 // InstallImages supplies the immutable worker evidence described by
 // draftterminal.Publications. The controller checks the grants separately.
 type InstallImages interface {
+	// OpenImage returns the verified, immutable raw image for this pin.
+	// The caller owns the read-only file and closes it after staging.
+	OpenImage(context.Context, draft.Request, draft.Result) (*os.File, error)
 	Open(context.Context, draftterminal.Transfer, draft.Request) (*os.File, error)
 	Seal(context.Context, *sql.Tx, draftterminal.Transfer, draft.Request) (draft.Seal, error)
 	Program(context.Context, *sql.Tx, draft.Request, draft.Result, *draft.Snapshot) (draft.Publication, string, error)
@@ -45,9 +48,6 @@ type InstallGrants struct {
 	Current     draftterminal.Current
 	Released    assistant.AuthorizeInterrupt
 	Images      InstallImages
-	// Stage must fence the selected worker and verify the exact pin before
-	// accepting its program disk. It cannot authorize a boot.
-	Stage func(context.Context, draftterminal.Launch, draft.Result, vmimage.Disk) error
 }
 
 type InstallController struct {
@@ -57,7 +57,7 @@ type InstallController struct {
 
 func NewInstallController(cluster, team string, grants *InstallGrants) (*InstallController, error) {
 	if cluster == "" || team == "" || grants == nil || grants.Observe == nil || grants.FenceEditor == nil || grants.Current == nil ||
-		grants.Released == nil || grants.Images == nil || grants.Stage == nil {
+		grants.Released == nil || grants.Images == nil {
 		return nil, errInstallScope
 	}
 	return &InstallController{cluster: cluster, team: team, grants: *grants}, nil
@@ -112,7 +112,10 @@ CREATE TABLE IF NOT EXISTS install_grants(
  terms BLOB NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(cluster,team,scope,subject));
 CREATE TABLE IF NOT EXISTS install_reservations(
- operation TEXT PRIMARY KEY, request BLOB NOT NULL);`
+ operation TEXT PRIMARY KEY, request BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS install_destinations(
+ session TEXT, generation INTEGER, selection BLOB NOT NULL,
+ PRIMARY KEY(session,generation));`
 
 func (i *installations) grant(ctx context.Context, tx *sql.Tx, scope, subject string, revision int64, terms any) error {
 	data, err := json.Marshal(terms)

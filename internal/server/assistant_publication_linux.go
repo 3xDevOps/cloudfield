@@ -12,7 +12,6 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
-	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 type installations struct {
@@ -27,11 +26,14 @@ var errInstallScope = errors.New("Environment publication unavailable")
 
 func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, objects *artifact.Folder) (*installations, error) {
 	if !cfg.AssistantSandbox || !cfg.DurableCommits || objects == nil || cfg.Workers == nil || cfg.Workers.Joined ||
+		cfg.Workers.LaunchEnvironment != nil || cfg.Workers.CheckEnvironment != nil ||
 		c.team == "" || cfg.Workers.Team != c.team {
 		return nil, errInstallScope
 	}
 	workers := *cfg.Workers
 	i := &installations{InstallController: c, server: s, objects: objects}
+	workers.LaunchEnvironment = i.launchEnvironment
+	workers.CheckEnvironment = i.checkEnvironment
 	if err := workers.PublishOnLaunch(i.resolve); err != nil {
 		return nil, err
 	}
@@ -79,14 +81,7 @@ func (i *installations) resolve(ctx context.Context, run, image string) (WorkerP
 		return WorkerPublication{}, err
 	}
 	return WorkerPublication{Publisher: publisher, Launch: l, ImageDigest: g.ImageDigest,
-		Stage: func(ctx context.Context, out draft.Result, disk vmimage.Disk) error {
-			// The worker's image lookup can outlive a permission or approval.
-			if err := i.checkStage(ctx, g, out); err != nil {
-				return err
-			}
-			if err := i.grants.Stage(ctx, l, out, disk); err != nil {
-				return err
-			}
+		Check: func(ctx context.Context, out draft.Result) error {
 			return i.checkStage(ctx, g, out)
 		},
 		afterPin: func() {

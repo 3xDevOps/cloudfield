@@ -7,18 +7,17 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
-	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // WorkerPublication resolves the authorized owner, launch and expected raw
-// image for a session. Stage must recheck launch authority and stage the
-// program disk on the selected worker, idempotently for the exact pin.
+// image for a session. Check confirms the grant after the image lookup.
+// Disk transfer requires a separate, selected worker reservation.
 type WorkerPublication struct {
 	afterPin    func()
 	Publisher   draftterminal.Publisher
 	Launch      draftterminal.Launch
 	ImageDigest string
-	Stage       func(context.Context, draft.Result, vmimage.Disk) error
+	Check       func(context.Context, draft.Result) error
 }
 
 type WorkerPublicationError struct {
@@ -30,7 +29,7 @@ func (e *WorkerPublicationError) Error() string { return "environment publicatio
 // PublishOnLaunch opts a controller into automatic publication. Resolve
 // must bind the requested image to the session's own grant, including on
 // retries. The existing Environment resolver independently checks the
-// worker's staged image. A local program pin alone cannot authorize a boot.
+// committed image. A local program pin alone cannot authorize a boot.
 func (w *WorkerSessions) PublishOnLaunch(resolve func(context.Context, string, string) (WorkerPublication, error)) error {
 	if w.Team == "" || w.Environment == nil || resolve == nil {
 		return errors.New("missing worker publication resources")
@@ -41,7 +40,7 @@ func (w *WorkerSessions) PublishOnLaunch(resolve func(context.Context, string, s
 		if err != nil {
 			return "", err
 		}
-		if run == "" || image == "" || p.Stage == nil || p.Launch.Pin.Session != run || p.Launch.Pin.Team != team {
+		if run == "" || image == "" || p.Check == nil || p.Launch.Pin.Session != run || p.Launch.Pin.Team != team {
 			return "", errors.New("worker publication mismatch")
 		}
 		out, disk, err := p.Publisher.Pin(ctx, p.Launch, p.ImageDigest)
@@ -61,7 +60,7 @@ func (w *WorkerSessions) PublishOnLaunch(resolve func(context.Context, string, s
 		if digest != out.Digest || p.Launch.Pin.Expires <= time.Now().Unix() {
 			return "", errors.New("worker publication mismatch")
 		}
-		if err := p.Stage(ctx, out, disk); err != nil {
+		if err := p.Check(ctx, out); err != nil {
 			return "", err
 		}
 		if p.Launch.Pin.Expires <= time.Now().Unix() {

@@ -15,7 +15,6 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
-	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
@@ -63,10 +62,6 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 			return 0, workerrecovery.Target{}, nil
 		},
 		Images: stagedPublication{},
-		Stage: func(context.Context, draftterminal.Launch, draft.Result, vmimage.Disk) error {
-			t.Fatal("staged missing draft")
-			return nil
-		},
 	}
 	for _, remove := range []func(*InstallGrants){
 		func(g *InstallGrants) { g.Observe = nil },
@@ -74,7 +69,6 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 		func(g *InstallGrants) { g.FenceEditor = nil },
 		func(g *InstallGrants) { g.Released = nil },
 		func(g *InstallGrants) { g.Images = nil },
-		func(g *InstallGrants) { g.Stage = nil },
 	} {
 		partial := grants
 		remove(&partial)
@@ -222,7 +216,7 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 	resolved, err := s.installs.resolve(ctx, pin.Session, launch.Image)
 	must(err)
 	unapproved := draft.Result{Owner: owner, Version: 1, Draft: pin.Draft, Operation: pin.Operation, Generation: pin.Expected, Status: "pinned", Digest: launch.ImageDigest, Total: 1}
-	if resolved.Stage(ctx, unapproved, vmimage.Disk{}) == nil {
+	if resolved.Check(ctx, unapproved) == nil {
 		t.Fatal("accepted a pin without an approved install")
 	}
 	must(s.RevokeInstallGrant(ctx, "launch", pin.Session, pin.AuthorizationRevision))
