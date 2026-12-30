@@ -105,11 +105,11 @@ and published fingerprint independently before connecting.
 3. Restarting interrupts connections. On the server run
 
    ```sh
-   sudo systemctl restart cloudfield-server &&
-     sudo cloudfield-server edge status
+   sudo systemctl restart cloudfield-server
    ```
 
-   Check the [status rows](#checking-the-connection) before claiming.
+   Repeat `sudo cloudfield-server edge status` until you see `connected since`.
+   Exit 3 is normal in the first few seconds. Check the [status rows](#checking-the-connection) before claiming.
 
 | Other task | Consequences and steps on the server |
 | --- | --- |
@@ -531,14 +531,20 @@ Allow incoming TCP 443 and TCP 80 for certificate validation. Keep
 
 ### First start and checks
 
-1. On the edge host check for `active`. Save the fingerprint and
-   [back up](#backup-and-recovery) the key before enrollment.
+1. On the edge host start the service.
 
    ```sh
    sudo systemctl daemon-reload &&
-     sudo systemctl enable --now cloudfield-edge &&
-     systemctl is-active cloudfield-edge &&
-     sudo ssh-keygen -lf /var/lib/cloudfield-edge/edge_key
+     sudo systemctl enable --now cloudfield-edge
+   ```
+
+   Wait for `cloudfield-edge healthcheck --ready` to exit 0. If it keeps
+   failing, run `sudo journalctl -u cloudfield-edge -n 50 --no-pager`.
+   Once ready, save the fingerprint and [back up](#backup-and-recovery)
+   the key before enrollment.
+
+   ```sh
+   sudo ssh-keygen -lf /var/lib/cloudfield-edge/edge_key
    ```
 
 2. From another machine check for two `ok` responses and the same
@@ -766,6 +772,9 @@ for each manual change. Leave the recovery service enabled.
    CLOUDFIELD_EDGE_RETIRING_PAIRS=https://edge-old.example.com https://edge-new.example.com 2027-03-01
    ```
 
+   Use two different served relay origins. Separate entries with commas.
+   List each old host once. A replacement cannot itself be retiring.
+   Use a real date in `YYYY-MM-DD` format or omit it.
    Run `sudo systemctl restart cloudfield-edge`. Check its log for
    `cloudfield-edge: retiring`. The edge now records which pair each
    sign-in uses. Anyone in the middle of a device sign-in starts again.
@@ -784,7 +793,11 @@ for each manual change. Leave the recovery service enabled.
    In Compose run `sudo docker exec cloudfield-edge cloudfield-edge retiring`
    with the same option. An empty list does not prove everyone moved.
    `unknown origin` counts sign-ins not used since recording began.
-   Retirement deletes those on **every** pair.
+   Retirement deletes those on **every** pair. Add `--json` for the
+   report time (`at`), `status`, recording times (`recording_since`,
+   `recording_started`, `recording_stopped`), `origins`, `unpaired`
+   sign-in hosts and `unknown` counts. Check `servers` and
+   `connector_servers` under each origin.
 4. If the old pair is the first pair, swap it with the replacement.
    Put the new hosts and client ID in `CLOUDFIELD_EDGE_SIGNIN_ORIGIN`,
    `CLOUDFIELD_EDGE_RELAY_ORIGIN` and `CLOUDFIELD_EDGE_GITHUB_CLIENT_ID`.
@@ -952,6 +965,8 @@ on the edge host. Set `CLOUDFIELD_EDGE_WAKE_SOCKET` to its Unix socket.
 Allow the `cloudfield-edge` user to connect. The systemd service has a
 private `/tmp`, so keep the socket elsewhere.
 Restarting drops connections. Run `sudo systemctl restart cloudfield-edge`.
+Start with a sleeping test server disconnected from the edge. An
+already connected server needs no wake request.
 Linking changes the default server. On a test computer connect through
 the edge with `cfd link '<server-id>'`.
 Check `Connected to server` and one request at your program.
@@ -1291,11 +1306,11 @@ A statement works once, even after transfer or removal.
 4. On the new server run
 
    ```sh
-   sudo systemctl enable --now cloudfield-server &&
-     sudo cloudfield-server edge status
+   sudo systemctl enable --now cloudfield-server
    ```
 
-   Check `owner` after connection. On the owner's computer run
+   Repeat `sudo cloudfield-server edge status` until you see `connected since`.
+   Exit 3 is normal during enrollment. Check `owner` after connection. On the owner's computer run
    `cfd link '<server-id>' --edge '<relay-url>'` and verify the role.
 
 | Status or failure | Recovery |
