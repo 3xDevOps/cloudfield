@@ -496,18 +496,19 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		census Census
 		err    error
 	)
+	// An awake attempt only repeats a result. A floor held for a VM
+	// still awaiting first boot must use the settings in force now.
+	checkSettings := a.holdSettings != nil && (e == nil || e.State != stateAwake)
 	switch {
 	case !e.floor():
 		basis, census, err = a.read()
-	case a.holdSettings != nil:
-		// First boot reuses the held floor, but the operator's
-		// settings may have changed since the VM was made.
+	case checkSettings:
 		basis, err = a.figures()
 	}
 	if err != nil {
 		return Answer{}, err
 	}
-	if a.holdSettings != nil {
+	if checkSettings {
 		release, ok := a.holdSettings(basis)
 		if !ok {
 			return Answer{}, errSettings

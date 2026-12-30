@@ -56,12 +56,16 @@ func TestSharedSessionSettings(t *testing.T) {
 	if reply := h.boot(ctx, bootCall("op-boot", 3)); reply.GetStatus() != hostcall.StatusDone {
 		t.Fatal(reply)
 	}
+	b.basis.SettingsSeq = 3
+	if reply := h.boot(ctx, bootCall("op-boot", 3)); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() || h.starts(teamA) != 1 {
+		t.Fatalf("first boot sent again = %v, starts = %d", reply, h.starts(teamA))
+	}
+	wantUse(t, a, 1, 0, 0, 0)
 	stop := &hostpb.CallRequest{OpId: "op-stop", RunId: "run-1", Generation: 1, Seq: 4, Op: "stop"}
 	if reply, err := h.service.Call(ctx, stop); err != nil || reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("stop = %v, %v", reply, err)
 	}
 	h.stop()
-	b.basis.SettingsSeq = 3
 	reply, err := h.service.Call(ctx, laterBoot("op-again", 5))
 	if err != nil {
 		t.Fatal(err)
