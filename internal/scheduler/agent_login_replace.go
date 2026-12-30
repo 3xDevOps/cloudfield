@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -66,7 +67,7 @@ func accountWords(identity memberhome.LoginIdentity) string {
 }
 
 // replaceLogin renames sign's files over login's, under LockLogins, or on
-// a server that runs sessions as VMs, which read a login by path, makes
+// a server that has run sessions as VMs, which read a login by path, makes
 // sign's directory the login's, and keeps the row's name, place and switches as they are now, so a change
 // made during the sign-in stays.
 func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identity memberhome.LoginIdentity, login domain.AgentLogin) (domain.AgentLogin, error) {
@@ -77,9 +78,10 @@ func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identit
 	if err != nil {
 		return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
 	}
-	// A VM that outlived a switch to containers still serves a renewed
-	// directory, so nothing is ever renamed into one.
-	if s.sessionVMs() || renewed {
+	// VM monitors survive a runtime switch. Even the original directory
+	// may be served by path when the first renewal happens on Docker.
+	_, vmErr := os.Lstat(filepath.Join(cmp.Or(s.cfg.DataDir, s.cfg.StateDir), "vm"))
+	if s.sessionVMs() || renewed || !errors.Is(vmErr, fs.ErrNotExist) {
 		if err := s.cfg.Logins.Renew(sign.member, sign.agent, sign.id, login.ID); err != nil {
 			return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
 		}
