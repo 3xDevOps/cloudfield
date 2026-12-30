@@ -725,18 +725,9 @@ uses. They do not isolate one session from another:
   [audit history](connectors.md#audit-history) records
   `agent.login.replaced` with the login's id.
 - A member merge moves the absorbed member's logins to the surviving member,
-  at the merge or at the next start, except a login signed in again on a
-  server using the generation directories above. That login stays with the absorbed
-  member, the server logs the refused move (`memberhome: move login <id>: it
-  was signed in again on a server that runs sessions as VMs, and a member
-  merge does not move such a login yet (#1945); it stays whole with its old
-  owner`) at the merge and at every start, and the survivor's launches on it
-  fail with `memberhome: open login <id>: rootfs: inspect directory "<id>":
-  statat <id>: no such file or directory` until a move that keeps it whole at
-  every step lands ([#1945](https://github.com/cloudfield-ai/cloudfield/issues/1945)).
-  The survivor removes that login with `cfd agent logins remove
-  <name>`, which deletes the files left with the absorbed member, and adds it
-  again.
+  at the merge or at the next start. The current sign-in moves as a single
+  directory under the login ID. A retry removes superseded files left with
+  the absorbed member without replacing a newer sign-in.
 - When you [switch subscriptions](teams.md#switch-subscriptions-mid-session),
   the agent can send earlier conversation content to the new login's
   provider. Switch only if the organization behind that login may receive it.

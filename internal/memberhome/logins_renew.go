@@ -21,8 +21,6 @@ const (
 	loginCurrentSuffix = ".current"
 )
 
-var errMoveRenewed = errors.New("it was signed in again on a server that runs sessions as VMs, and a member merge does not move such a login yet (#1945); it stays whole with its old owner")
-
 // current is the directory, below root, that login base (its rel) reads
 // from now: base itself until Renew names another.
 func current(root *os.Root, base string) (string, error) {

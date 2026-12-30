@@ -75,20 +75,51 @@ func TestRenewGivesALoginANewDirectory(t *testing.T) {
 		t.Fatalf("List once only a renewed directory is left = %+v, %v; want work", got, err)
 	}
 
-	if err := l.Move("mem-ada", "mem-bo", "claude", work); !errors.Is(err, errMoveRenewed) {
-		t.Fatalf("Move of a login signed in again = %v; want it refused", err)
-	}
-	if cred, err := l.ReadCredential("mem-ada", "claude", work, 1024); err != nil || string(cred) != `{"new":"lgn-agai000000"}` {
-		t.Fatalf("ReadCredential after a refused Move = %s, %v; want the login whole where it was", cred, err)
-	}
-	if got, _ := l.List("mem-bo"); len(got) != 0 {
-		t.Fatalf("the merge's survivor lists %+v after a refused Move", got)
-	}
-	if err := l.Remove("mem-ada", "claude", work); err != nil {
+	if err := l.Move("mem-ada", "mem-bo", "claude", work); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(filepath.Join(l.Root(), "mem-ada", "claude"))
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("after Remove the agent's directory holds %v, %v; want nothing", entries, err)
+	if cred, err := l.ReadCredential("mem-bo", "claude", work, 1024); err != nil || string(cred) != `{"new":"lgn-agai000000"}` {
+		t.Fatalf("ReadCredential after Move = %s, %v", cred, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(l.Root(), "mem-ada", "claude")); err != nil || len(entries) != 0 {
+		t.Fatalf("old owner still holds %v, %v", entries, err)
+	}
+}
+
+func TestMoveRetriesAfterAnotherMerge(t *testing.T) {
+	l := newTestLogins(t)
+	const work, first, next domain.LoginID = "lgn-work000000", "lgn-sign000000", "lgn-agai000000"
+	for _, owner := range []domain.MemberID{"mem-ada", "mem-bo"} {
+		id := first
+		if owner == "mem-bo" {
+			id = next
+		}
+		dir, err := l.Add(owner, "claude", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeLoginFile(t, dir, LoginCredentials, string(id))
+		if err := l.Renew(owner, "claude", id, work); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Move("mem-ada", "mem-bo", "claude", work); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("move onto renewed destination = %v", err)
+	}
+	// The first rename completed, but the source pointer remains.
+	old, err := l.Path("mem-ada", "claude", work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(old); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []domain.MemberID{"mem-ada", "mem-bo", "mem-ada", "mem-bo"} {
+		if err := l.Move(owner, "mem-cy", "claude", work); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cred, err := l.ReadCredential("mem-cy", "claude", work, 1024); err != nil || string(cred) != string(next) {
+		t.Fatalf("after chained merge = %s, %v", cred, err)
 	}
 }

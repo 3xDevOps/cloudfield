@@ -306,9 +306,10 @@ func (l *Logins) removeRel(rel string) error {
 }
 
 // Move gives login id of agent from one member to another; it is a no-op
-// when from has no such directory. It refuses a login signed in again by
-// Renew, which stays with from, whole, until a move that keeps it whole at
-// every step is built (#1945).
+// when from has no such directory.
+// Publish only the current directory, in one rename to the new owner's
+// base name. A retry after that rename finds a dangling source pointer,
+// never a directory to publish over a later sign-in.
 func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID) error {
 	src, err := l.rel(from, agent, id)
 	if err != nil {
@@ -326,26 +327,41 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 		return fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	dirs, pointers, err := renewed(root, src)
+	active, err := current(root, src)
 	if err != nil {
 		return err
 	}
-	if len(dirs)+len(pointers) > 0 {
-		return fmt.Errorf("memberhome: move login %s: %w", id, errMoveRenewed)
-	}
-	if _, err := root.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+	if _, err := root.Lstat(active); errors.Is(err, fs.ErrNotExist) {
+		if active != src {
+			return l.Remove(from, agent, id)
+		}
 		return nil
+	} else if err != nil {
+		return err
 	}
 	if err := ensureDir(root, path.Dir(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
-	if err := root.Rename(src, dst); err != nil {
+	if _, err := root.Lstat(dst + loginCurrentSuffix); !errors.Is(err, fs.ErrNotExist) {
+		if err == nil {
+			err = fs.ErrExist
+		}
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
-	if err := root.Rename(src+loginKeptSuffix, dst+loginKeptSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	source, err := rootfs.OpenRoot(root, path.Dir(src))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	target, err := rootfs.OpenRoot(root, path.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = target.Close() }()
+	if err := rootfs.RenameNoReplace(source, path.Base(active), target, path.Base(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
-	return nil
+	return l.Remove(from, agent, id)
 }
 
 // Replace renames the settled sign-in in login from over login to: its
