@@ -1409,6 +1409,8 @@ one of your sessions asks a question, waits on a permission request,
 stalls or reports that it needs you, it starts a turn of its own: a
 **one-off session**, separate from your conversation, that runs for Claude
 Code only, for at most 10 minutes, and at most 100 times in any 24 hours.
+If the Assistant is busy with your conversation or another one-off, the new
+turn waits and retries.
 A card you approved that fails starts no turn: your conversation records
 it as `Failed` with the error ([Approve an action](#approve-an-action)).
 

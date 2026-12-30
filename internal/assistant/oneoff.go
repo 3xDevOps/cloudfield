@@ -104,7 +104,7 @@ type OneOffResult struct {
 }
 
 var (
-	ErrOneOffBusy = errors.New("assistant: the Assistant is busy with your conversation; the one-off waits for its turn to end")
+	ErrOneOffBusy = errors.New("assistant: the Assistant is busy. The one-off will retry when it is free.")
 
 	errWakeOff        = errors.New("assistant: turns the Assistant starts on its own are switched off on this server")
 	errNoMethods      = errors.New("assistant: a one-off offers at least one method")

@@ -286,6 +286,9 @@ func TestOneOffNeverRunsBesideAConversationTurn(t *testing.T) {
 		if _, err := w.svc.RunOneOff(t.Context(), w.member, wakeSpec("x")); !errors.Is(err, ErrOneOffBusy) {
 			t.Fatalf("RunOneOff beside a one-off = %v, want ErrOneOffBusy", err)
 		}
+		if strings.Contains(ErrOneOffBusy.Error(), "your conversation") {
+			t.Fatalf("another one-off blamed the conversation: %v", ErrOneOffBusy)
+		}
 		cancel()
 		w.outcome(done)
 	})
