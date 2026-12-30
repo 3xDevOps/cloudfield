@@ -69,9 +69,9 @@ const (
 
 // Delegation guidance shared by the role card, subsessions topic and MCP bridge.
 const (
-	OneSessionRule = "Use in-harness subagents for parallel work and fresh reviews. For fan-out across many items, use dynamic workflows if available."
+	OneSessionRule = "Use in-harness subagents for parallel work and fresh reviews; dynamic workflows for fan-out when available."
 	ReviewerRule   = "A fresh subagent that did not write the change can review it independently."
-	SubsessionRule = "Use a subsession for independent work that needs its own branch or PR, would run for hours, or requires another model or harness, including review by a different model family."
+	SubsessionRule = "Most tasks need no subsession. Reserve one for a large, independent stream of work that needs a separate branch or PR or would run for hours. Also use one when a task requires another model or harness, including review by a different model family."
 )
 
 // The role card gives each feature a short pointer to its commands.
@@ -81,7 +81,7 @@ const (
 	BrowserLine         = "Try the session browser first for pages, UI checks and screenshots: `cloudfield-internal skill browser`. Let repo tests run their own browser."
 	GitLine             = "Commits, pushes and PRs: `cloudfield-internal skill git`."
 	CopyLine            = "Extra working copy: `cloudfield-internal copy --help`."
-	SubsessionLine      = "Own branch/PR, hours of work or another model/harness (including cross-family review): `cloudfield-internal skill subsessions`."
+	SubsessionLine      = "Independent work needing a separate branch/PR, hours or another model/harness (e.g. cross-family review): `cloudfield-internal skill subsessions`."
 	NoSubsessionLine    = "Subsessions are not available to this session now; `cloudfield-internal subsession options` gives the reason. If the user asks for one, tell them that reason."
 	PeerLine            = "Peers: `cloudfield-internal status --file <path>` or `--search <words>` (cloudfield_status). `--peer <id>` shows last_sent. For high-risk or dependent work only: cloudfield_send or `cloudfield-internal send`."
 	InboxLine           = "Read all mail before success or failure (cloudfield_inbox); also read between steps if `cloudfield-internal skill` says mail is not announced: `cloudfield-internal inbox --help`."
