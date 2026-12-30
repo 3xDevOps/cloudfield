@@ -1,5 +1,5 @@
 # Revoke a lost device or change its edge address
-If you lost a phone or computer, revoke it on the edge and each server. If the CLI says your edge address is retiring, [move your device](#moving-a-device).
+If you lost a phone or computer, revoke it on the edge and each server. If the CLI says your edge address is retiring or retired, [move your device](#moving-a-device).
 
 Server admins [move each server](edge.md#moving-to-another-address-of-the-edge). Operators [retire the address pair](edge.md#retiring-an-address-pair). To move a connector, [add it again at the new address](connectors.md#adding-a-connector-again-at-a-new-address).
 
@@ -41,7 +41,7 @@ If the edge is down, do this first and finish step 1 when it returns. Check [oth
 
 ## Moving a device
 
-When the CLI says an edge address is retiring, confirm the new address with the edge operator before signing in. The notice alone doesn't prove who owns the address. Ask the server admin to confirm that the server has moved.
+When the CLI says an edge address is retiring or retired, confirm the new address with the edge operator before signing in. The notice alone doesn't prove who owns the address. Ask the server admin to confirm that the server has moved.
 
 On a phone, follow [Android](#android). The other steps need a terminal.
 
@@ -56,18 +56,21 @@ cloudfield servers --edge https://edge-new.example.com
 
 Check each server's ID against the ID from its administrator. Stop if a server is missing or the ID differs.
 
-### 2. Reconnect each link in the notice
+### 2. Reconnect each affected link
 
 Run `cloudfield status` to note your default server and find `config.json`. Copy that file somewhere private before you change any link. Relinking can clear settings.
 
-If the notice lists the default link, reconnect it first. Replace `<server-id>` with the verified ID.
+If the old address already returns HTTP 410, you may have no notice.
+Check the default link and each entry in `links` for the old `edge_url`.
+Reconnect only affected links, starting with the default if it uses that address.
+Replace `<server-id>` with the verified ID.
 
 ```sh
 cloudfield link '<server-id>' --edge https://edge-new.example.com
 cloudfield status
 ```
 
-Check the server and edge. Repeat for each named link in the notice with `--name '<name>'`. Include `--addr '<host:port>'` whenever your copy lists an `addr` for that server.
+Check the server and edge. Repeat for each affected named link with `--name '<name>'`. Include `--addr '<host:port>'` whenever your copy lists an `addr` for that server.
 
 Each link becomes the default. If your usual server has a `server_id`, link it last without `--name`. Use the new edge only if that server used the retiring address. For a different edge, use its saved `edge_url` with `--edge`.
 
@@ -77,7 +80,7 @@ If the default link in your copy has no `server_id`, don't link it again. Put it
 
 ### 3. Check the sync daemon
 
-If the notice names the sync daemon, save the current service options first. On Linux, run `systemctl --user cat cloudfield-daemon`. On macOS, inspect the LaunchAgent plist. On Windows, check the task's action in Task Scheduler.
+If the notice names the sync daemon or its `--edge-url` uses the old address, save the current service options first. On Linux, run `systemctl --user cat cloudfield-daemon`. On macOS, inspect the LaunchAgent plist. On Windows, check the task's action in Task Scheduler.
 
 On macOS or Windows, follow **only step 2** of [Client](server-recovery.md#client) to stop and remove the old service before reinstalling it.
 

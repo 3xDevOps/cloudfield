@@ -44,6 +44,9 @@ any [regional relays](edge.md#regional-relays). Clients and servers can
 use `HTTPS_PROXY`. If a regional relay fails, the client reports the
 error and retries through the edge.
 
+If you use a different edge, add `--edge '<edge-url>'` to the link commands
+below. Use the saved `edge_url` in `config.json` and check the printed host.
+
 ## Tailscale
 
 1. Join both machines to the same [tailnet](https://tailscale.com).
