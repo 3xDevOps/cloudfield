@@ -1261,11 +1261,6 @@ the payload, and a `member.access` notice with action `revoked` to the owner
 and each granted member, whose streams may no longer carry `workspace.deleted`.
 
 `run.list` answers `{"runs":[...],"history":[...]}`. With no params `runs`
-With `{"include_reports":true}`, each row includes `latest_report` with the
-latest stored `outcome` and `summary`, or `{}` if no report exists. A hidden
-summary sets `summary_redacted`. `cfd sessions --json` requests these fields
-on every page. Older servers use a separate timeline request per session.
-
 holds the current sessions the caller reaches, oldest first: every open one,
 every `completed` one whose review is `ready` or `later` (a subsession's
 excepted, which its parent reads), and every finished one whose end is not
@@ -1285,6 +1280,11 @@ clients that predate `owners`. `next_before` names the last session on the
 page, absent when that workspace has nothing past it; pass it back
 unchanged as `before` with `workspace_id` for the workspace's next page. An
 answer that pages always has `history`, `[]` when no session has finished.
+
+With `{"include_reports":true}`, each row includes `latest_report` with the
+latest stored `outcome` and `summary`, or `{}` if no report exists. A hidden
+summary sets `summary_redacted`. `cfd sessions --json` requests these fields
+on every page. Older servers use a separate timeline request per session.
 
 A session is listed under another when it is that session's subsession, not
 detached, both are archived or both are not, and the caller reaches the
