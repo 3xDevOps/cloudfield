@@ -2257,7 +2257,8 @@ its device's 16 there ([Limits](#limits)), so that server can run out of
 connections through the edge too, until the relay is removed or the server
 restarts; and report a false byte count to the edge, which with an
 [egress budget](#egress-budget) set can spend it: the edge then paces its
-connections until the month ends, also once the relay is removed. They cannot
+connections until the month ends, even after the relay is removed. To stop
+pacing early, [disable the budget](#egress-budget). They cannot
 open a connection, read SSH, learn an account, a device or a token, use a
 pass at another relay or for another connection, or stop a revocation,
 which travels from the edge to the server. To cut a relay off, remove it
@@ -2874,7 +2875,10 @@ the last probe before a restart of the edge and that one is not counted.
 Once it is spent the edge hands off no more connections and carries new
 ones itself, paced. Connections already at a relay stay unpaced until they
 end. The edge takes a relay's count as reported and saves it in `edge.db`,
-so a count that spends the budget lasts until the next month. A relay's
+so a count that spends the budget lasts until the next month. To stop
+pacing after a false count, set `--egress-budget 0`
+(`CLOUDFIELD_EDGE_EGRESS_BUDGET=0`) and restart the edge. This disables
+the limit without clearing the count. A relay's
 bytes leave the relay's host, not the edge's: with no budget set, or a
 budget above what a relay's provider allows, run relays where egress is
 flat-rate or capped by the provider.
@@ -3195,7 +3199,13 @@ updater does the rest.
 `sudo cloudfield-edge-update --rollback` returns to the previous release. If that
 release cannot run the migrated database it changes nothing and exits 1 with the
 backup's age, because restoring loses every account, device and server change
-since. To roll back anyway, add `--restore-backup`. While the edge's
+since. To roll back anyway, add `--restore-backup`. If the host updated as a
+regional relay and later became an edge again, rollback can instead report
+`... names no pre-update backup (a regional relay recorded it); nothing changed`.
+Follow [Backup and recovery](#backup-and-recovery) to restore a compatible
+backup manually.
+
+While the edge's
 `CLOUDFIELD_EDGE_ORIGIN_PAIRS` is set, it also refuses a release whose `version
 --json` reports an edge protocol below 6, which serves only the first
 [address pair](#more-than-one-address-pair), and exits 1 with `... reports no
