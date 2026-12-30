@@ -2622,7 +2622,8 @@ rebinds to the current admin's verified account (and can check
 ### Files and member configuration
 
 For a workspace, `files.tree` reports a missing repository only when the
-repository is absent. Other repository read failures return the error.
+repository or its base branch is absent, including before the first push.
+Other repository read failures return the error.
 
 `files.tree` and `files.read` address a workspace's base branch when
 `run_id` is omitted, or a live session checkout when it is present. A session

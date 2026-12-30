@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -105,7 +106,19 @@ func (e *Engine) listBare(ctx context.Context, repoPath, ref, dir string) ([]Tre
 	if strings.TrimSpace(ref) == "" {
 		return nil, errors.New("gitengine: repository ref is required")
 	}
-	return e.listTreeAt(ctx, repoPath, "refs/heads/"+ref, dir, false)
+	rev := "refs/heads/" + ref
+	entries, err := e.listTreeAt(ctx, repoPath, rev, dir, false)
+	if err != nil && validateBranchName(ref) == nil {
+		// show-ref also exits 1 for a malformed loose ref.
+		if _, statErr := os.Lstat(filepath.Join(repoPath, rev)); errors.Is(statErr, fs.ErrNotExist) {
+			_, checkErr := e.git(ctx, repoPath, "show-ref", "--verify", "--quiet", rev)
+			var exit *exec.ExitError
+			if errors.As(checkErr, &exit) && exit.ExitCode() == 1 {
+				return nil, fmt.Errorf("%w: missing %s", ErrRepoNotFound, rev)
+			}
+		}
+	}
+	return entries, err
 }
 
 // listTreeAt lists the children of dir in rev, a ref or a tree. regular
