@@ -1323,20 +1323,25 @@ Check for these signs before and after recovery:
 `disk.qcow2` and its backing files. Don't discard the checkout or delete
 the session. Either one can destroy the only copy.
 
+For either filesystem, transfer only the raw image to a disposable Linux VM
+on another machine. Use no credentials, network or shared host directories
+during recovery. Run the extraction commands only inside that VM.
+
 **For ext4**, only commits reachable from refs in the main checkout
 are recovered. A detached `HEAD` alone is insufficient. Cloudfield creates
 working copies only on XFS. If a session created its own directory for
 copies outside the checkout, keep the other VM disks too.
 
-In the same shell as your unprivileged user, extract only
-objects and refs with `debugfs` from `e2fsprogs`. A missing `packed-refs`
+In the disposable VM, place the raw copy at `~/disk.img` and run as an
+unprivileged user. Extract only objects and refs with `debugfs` from `e2fsprogs`. A missing `packed-refs`
 is fine if refs are loose. Stop on other errors. Check the log for the
 expected commits before creating the bundle. Remove `-5` to see more.
 
 ```sh
+work=$(mktemp -d) &&
 mkdir "$work/repo.git"
-debugfs -R "rdump /checkout/.git/objects /checkout/.git/refs $work/repo.git" "$work/disk.img"
-debugfs -R "dump /checkout/.git/packed-refs $work/repo.git/packed-refs" "$work/disk.img"
+debugfs -R "rdump /checkout/.git/objects /checkout/.git/refs $work/repo.git" "$HOME/disk.img"
+debugfs -R "dump /checkout/.git/packed-refs $work/repo.git/packed-refs" "$HOME/disk.img"
 find "$work/repo.git" -type l -delete
 rm -f "$work/repo.git/objects/info/alternates"
 git init --quiet --bare "$work/repo.git"
@@ -1348,8 +1353,7 @@ git --git-dir="$work/repo.git" bundle create "$work/recovered.bundle" --all &&
 git bundle list-heads "$work/recovered.bundle"
 ```
 
-**For XFS**, attach the raw copy read-only to a disposable Linux VM
-on another machine. Use a kernel supporting the disk’s XFS features
+**For XFS**, attach the raw copy read-only to the disposable VM. Use a kernel supporting the disk’s XFS features
 (`/usr/share/xfsprogs/mkfs/lts_6.6.conf` or `lts_6.1.conf`).
 In **that VM only**, run `lsblk` and verify the second disk is `/dev/vdb`.
 Substitute the actual device below. Use a new root shell. Mount without replaying the
@@ -1360,10 +1364,13 @@ files or follow guest links as an administrator on the host.
 set -e
 mkdir /mnt/disk
 mount -o ro,norecovery,nouuid,nosuid,nodev,noexec /dev/vdb /mnt/disk
-git -c safe.directory='*' clone --quiet --mirror --no-local /mnt/disk/checkout /tmp/recovered.git
+export GIT_CONFIG_GLOBAL=/tmp/recovery.gitconfig
+git config --global --add safe.directory /mnt/disk/checkout/.git
+git clone --quiet --mirror --no-local /mnt/disk/checkout /tmp/recovered.git
 for copy in /mnt/disk/copies/*/; do
   [ -d "$copy/.git" ] || continue
-  git -c safe.directory='*' --git-dir=/tmp/recovered.git fetch --quiet --no-tags "$copy" "+refs/*:refs/copies/$(basename "$copy")/*"
+  git config --global --add safe.directory "$copy.git"
+  git --git-dir=/tmp/recovered.git fetch --quiet --no-tags "$copy" "+refs/*:refs/copies/$(basename "$copy")/*"
 done
 git --git-dir=/tmp/recovered.git bundle create /tmp/recovered.bundle --all
 umount /mnt/disk
@@ -1373,8 +1380,7 @@ git bundle list-heads /tmp/recovered.bundle
 Check the listed refs. An XFS bundle lists extra working copies under
 `refs/copies/<copy>/`. An ext4 bundle never does, so their absence there
 proves nothing. Neither bundle holds commits that only a copy's detached
-`HEAD` reaches. Transfer the bundle privately and destroy the disposable VM
-if you used one. In **your local clone**, run `git bundle verify /path/to/recovered.bundle`
+`HEAD` reaches. Transfer only the bundle privately and destroy the disposable VM. In **your local clone**, run `git bundle verify /path/to/recovered.bundle`
 with the actual path. Fetch a reviewed ref with
 `git fetch /path/to/recovered.bundle <ref>` and verify `git log -1 FETCH_HEAD`.
 Keep the source disk until every commit and file you need is somewhere else.
