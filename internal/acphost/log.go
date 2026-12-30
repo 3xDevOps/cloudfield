@@ -19,6 +19,7 @@ import (
 
 var errItemPayload = errors.New("acphost: invalid history item")
 var ErrLogClosed = errors.New("acphost: item log closed")
+var ErrItemDecode = errors.New("acphost: decode item")
 var ErrLogReadOnly = errors.New("acphost: item log opened read-only")
 var ErrHistoryExpired = errors.New("acphost: requested conversation history has expired")
 
@@ -434,7 +435,7 @@ func readItems(f *os.File, from, to int64) ([]Item, error) {
 	for line := range bytes.Lines(buf) {
 		var it Item
 		if err := json.Unmarshal(line, &it); err != nil {
-			return nil, fmt.Errorf("acphost: decode item: %w", err)
+			return nil, fmt.Errorf("%w: %w", ErrItemDecode, err)
 		}
 		items = append(items, it)
 	}

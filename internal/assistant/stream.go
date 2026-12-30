@@ -82,7 +82,7 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 		}
 		if !errors.Is(subErr, acphost.ErrClosed) {
 			stopWatching()
-			return Stream{}, subErr
+			return Stream{}, itemReadError(id, subErr)
 		}
 		out.Started = live.ended
 	}
@@ -101,7 +101,7 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 	}
 	if err != nil {
 		stopWatching()
-		return Stream{}, err
+		return Stream{}, itemReadError(id, err)
 	}
 	out.Replay, out.Reset, out.TruncatedBefore = replay.Items, replay.Reset, replay.TruncatedBefore
 	out.Epoch, out.Seq, out.OldestSeq = Epoch(generation, replay.Epoch), replay.Seq, olderThan(log, replay.OldestSeq)
@@ -146,7 +146,7 @@ func (s *Service) History(id domain.MemberID, beforeSeq int64, limit int) (acpho
 	m := s.member(id)
 	page, err := s.history(m, beforeSeq, limit)
 	if err != nil {
-		return acphost.HistoryPage{}, err
+		return acphost.HistoryPage{}, itemReadError(id, err)
 	}
 	high := page.OldestSeq
 	if len(page.Items) > 0 {
@@ -192,12 +192,32 @@ func (s *Service) openLog(id domain.MemberID) (*acphost.Log, error) {
 	return log, nil
 }
 
+func itemReadError(id domain.MemberID, err error) error {
+	if errors.Is(err, acphost.ErrItemDecode) {
+		slog.Warn("assistant: read a conversation item", "member", id, "error", err)
+		return errUnreadableLog
+	}
+	return err
+}
+
+// Opening a log checks only the headers. Before discarding a conversation,
+// check the payloads again in case another device has replaced it.
 func (s *Service) logReadable(id domain.MemberID) bool {
 	log, err := s.openLog(id)
-	if log != nil {
-		_ = log.Close()
+	if log == nil {
+		return err == nil
 	}
-	return err == nil
+	defer func() { _ = log.Close() }()
+	for before := int64(math.MaxInt64); ; {
+		page, err := log.History(before, 64)
+		if err != nil {
+			return !errors.Is(err, acphost.ErrItemDecode)
+		}
+		if len(page.Items) == 0 {
+			return true
+		}
+		before = page.Items[0].Seq
+	}
 }
 
 func (s *Service) Item(id domain.MemberID, seq int64) (acphost.Item, error) {
@@ -206,7 +226,7 @@ func (s *Service) Item(id domain.MemberID, seq int64) (acphost.Item, error) {
 		it, found, err := log.Item(seq)
 		switch {
 		case err != nil:
-			return acphost.Item{}, err
+			return acphost.Item{}, itemReadError(id, err)
 		case !found:
 			return acphost.Item{}, fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
 		}

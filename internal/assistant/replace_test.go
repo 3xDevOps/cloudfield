@@ -720,6 +720,23 @@ func TestReadsOfAnUnreadableLogGiveOneSentence(t *testing.T) {
 	w.add(2)
 	path := w.svc.logPath(w.m.id)
 	corrupt(t, path)
+	checkUnreadableReads(t, w)
+}
+
+func TestDamagedItemIsUnreadable(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(2)
+	if err := os.WriteFile(w.svc.logPath(w.m.id), []byte(`{"seq":1,"kind":"message","message":false}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkUnreadableReads(t, w)
+	if w.svc.logReadable(w.m.id) {
+		t.Fatal("reset would keep the damaged conversation")
+	}
+}
+
+func checkUnreadableReads(t *testing.T, w *replaceWorld) {
+	t.Helper()
 	plain := func(what string, err error) {
 		t.Helper()
 		var perr *protocol.Error
@@ -1286,5 +1303,17 @@ func TestSwitchFinishesForACallerThatStoppedWaiting(t *testing.T) {
 	row, err := w.db.GetAssistantSession(t.Context(), w.member)
 	if err != nil || row.Agent != "codex" || row.Generation != 1 {
 		t.Fatalf("session after the switch = %+v, %v, want codex in generation 1", row, err)
+	}
+}
+
+func TestResetUnreadableClearsADamagedItem(t *testing.T) {
+	w := newQueueWorld(t)
+	w.crash()
+	if err := os.WriteFile(w.svc.logPath(w.member), []byte(`{"seq":1,"kind":"message","message":false}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.boot()
+	if _, kept, err := w.svc.ResetUnreadable(t.Context(), w.member); err != nil || kept {
+		t.Fatalf("reset damaged conversation = kept %v, %v", kept, err)
 	}
 }
