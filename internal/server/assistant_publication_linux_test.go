@@ -43,9 +43,19 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 	must(db.CreateRun(ctx, run))
 	owner := draft.Owner{Cluster: "cluster", Team: "team", Member: string(member.ID)}
 	var witness InstallIdentity
+	var fence, released bool
 	grants := InstallGrants{
-		Released: func(context.Context, *sql.Tx, draft.Request, draft.Request) (assistant.InterruptGrant, error) {
-			return assistant.InterruptGrant{}, errInstallScope
+		FenceEditor: func(_ context.Context, tx *sql.Tx, j assistant.InstallJob) error {
+			if !fence || tx == nil || j.Edit.Operation != "reserved" {
+				return errInstallScope
+			}
+			return nil
+		},
+		Released: func(_ context.Context, _ *sql.Tx, _ draft.Request, stop draft.Request) (assistant.InterruptGrant, error) {
+			if !released {
+				return assistant.InterruptGrant{}, errInstallScope
+			}
+			return assistant.InterruptGrant{Request: stop, WriterGeneration: witness.WriterGeneration, EditorReleased: true}, nil
 		},
 		Observe: func(context.Context, domain.MemberID) (InstallIdentity, error) { return witness, nil },
 		Current: func(context.Context, *sql.Tx, draft.Request, draftterminal.Transfer) (int64, workerrecovery.Target, error) {
@@ -61,6 +71,7 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 	for _, remove := range []func(*InstallGrants){
 		func(g *InstallGrants) { g.Observe = nil },
 		func(g *InstallGrants) { g.Current = nil },
+		func(g *InstallGrants) { g.FenceEditor = nil },
 		func(g *InstallGrants) { g.Released = nil },
 		func(g *InstallGrants) { g.Images = nil },
 		func(g *InstallGrants) { g.Stage = nil },
@@ -111,7 +122,7 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 	pin := draft.Request{Owner: owner, Version: 1, ControllerRevision: evidence.WriterGeneration, MembershipRevision: binding.Sequence, AuthorizationRevision: 4, Session: string(run.ID), Draft: "draft",
 		Operation: "launch", Action: "pin", Scope: "launch", Expected: 1, ArgumentDigest: strings.Repeat("a", 64), Expires: expires}
 	edit := draftterminal.Edit{Owner: owner, Draft: pin.Draft, Generation: pin.Expected, Operation: "install-proposal"}
-	launch := InstallLaunchGrant{Launch: draftterminal.Launch{Edit: edit, Pin: pin, Dir: filepath.Join(dir, "pin")}, Image: "image", ImageDigest: strings.Repeat("b", 64)}
+	launch := InstallLaunchGrant{EditorRevision: editor.PermissionRevision, Launch: draftterminal.Launch{Edit: edit, Pin: pin, Dir: filepath.Join(dir, "pin")}, Image: "image", ImageDigest: strings.Repeat("b", 64)}
 	check := func(session, image string, allowed bool) {
 		t.Helper()
 		digest, launchErr := cfg.Workers.Environment(ctx, session, image)
@@ -171,6 +182,10 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 		}
 		return nil
 	}
+	if !errors.Is(reserve(true), errInstallScope) {
+		t.Fatal("reserved without a worker")
+	}
+	fence = true
 	must(reserve(false))
 	must(reserve(true))
 	if reserve(true) == nil {
@@ -242,10 +257,42 @@ func TestInstallControllerChecksLiveBinding(t *testing.T) {
 	newer := editor
 	newer.PermissionRevision++
 	must(s.GrantInstallEditor(ctx, newer))
+	check(pin.Session, launch.Image, false)
+	previous.EditorRevision = newer.PermissionRevision
+	previous.Launch.Pin.AuthorizationRevision++
+	previous.Launch.Pin.Operation = "renew"
+	must(s.GrantInstallLaunch(ctx, previous))
+	check(pin.Session, launch.Image, true)
 	if s.GrantInstallEditor(ctx, editor) == nil {
 		t.Fatal("accepted reordered editor grant")
 	}
 	_, err = db.SetMemberRole(ctx, member.ID, domain.RoleViewer, "")
 	must(err)
 	check(pin.Session, launch.Image, false)
+	_, changes, err = db.MembershipHistory(ctx, nil)
+	must(err)
+	last := changes[len(changes)-1]
+	witness.Binding = *last.After
+	newer.MembershipRevision = last.Sequence
+	newer.PermissionRevision++
+	if s.GrantInstallEditor(ctx, newer) == nil {
+		t.Fatal("viewer received edit permission")
+	}
+	start := job.Edit
+	start.Session = editor.Session
+	stop := start
+	stop.Action, stop.Operation, stop.Expected = "interrupt", "retire", 1
+	stop.MembershipRevision, stop.AuthorizationRevision = last.Sequence, newer.PermissionRevision
+	tx, err = s.installs.db.BeginTx(ctx, nil)
+	must(err)
+	defer func() { _ = tx.Rollback() }()
+	if _, err = s.installs.interrupt(ctx, tx, start, stop); err == nil {
+		t.Fatal("retired active editor")
+	}
+	released = true
+	got, err := s.installs.interrupt(ctx, tx, start, stop)
+	must(err)
+	if !got.EditorReleased || got.Request != stop {
+		t.Fatal("missing editor release")
+	}
 }

@@ -171,7 +171,7 @@ func (i *installations) checkStage(ctx context.Context, g InstallLaunchGrant, ou
 func (i *installations) interrupt(ctx context.Context, tx *sql.Tx, original, stop draft.Request) (assistant.InterruptGrant, error) {
 	a := assistant.InstallAuthority{Cluster: stop.Cluster, Team: stop.Team, Member: domain.MemberID(stop.Member), Session: stop.Session,
 		ControllerRevision: stop.ControllerRevision, PermissionRevision: stop.AuthorizationRevision, MembershipRevision: stop.MembershipRevision}
-	if err := i.checkIdentity(ctx, tx, a); err != nil {
+	if _, err := i.checkIdentity(ctx, tx, a); err != nil {
 		return assistant.InterruptGrant{}, err
 	}
 	return i.grants.Released(ctx, tx, original, stop)

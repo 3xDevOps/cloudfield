@@ -38,10 +38,13 @@ type InstallImages interface {
 }
 
 type InstallGrants struct {
-	Observe  func(context.Context, domain.MemberID) (InstallIdentity, error)
-	Current  draftterminal.Current
-	Released assistant.AuthorizeInterrupt
-	Images   InstallImages
+	Observe func(context.Context, domain.MemberID) (InstallIdentity, error)
+	// FenceEditor reserves the worker for the exact approved edit in tx.
+	// It must not issue work. A rollback releases the reservation.
+	FenceEditor func(context.Context, *sql.Tx, assistant.InstallJob) error
+	Current     draftterminal.Current
+	Released    assistant.AuthorizeInterrupt
+	Images      InstallImages
 	// Stage must fence the selected worker and verify the exact pin before
 	// accepting its program disk. It cannot authorize a boot.
 	Stage func(context.Context, draftterminal.Launch, draft.Result, vmimage.Disk) error
@@ -53,7 +56,7 @@ type InstallController struct {
 }
 
 func NewInstallController(cluster, team string, grants *InstallGrants) (*InstallController, error) {
-	if cluster == "" || team == "" || grants == nil || grants.Observe == nil || grants.Current == nil ||
+	if cluster == "" || team == "" || grants == nil || grants.Observe == nil || grants.FenceEditor == nil || grants.Current == nil ||
 		grants.Released == nil || grants.Images == nil || grants.Stage == nil {
 		return nil, errInstallScope
 	}
@@ -69,27 +72,38 @@ type InstallEditorGrant struct {
 // directory. A previous selection requires its own explicit consent.
 type InstallLaunchGrant struct {
 	Launch             draftterminal.Launch
+	EditorRevision     int64
 	Image, ImageDigest string
 	AllowPrevious      bool
 }
 
-func (i *installations) checkIdentity(ctx context.Context, tx *sql.Tx, a assistant.InstallAuthority) error {
+func (i *installations) checkIdentity(ctx context.Context, tx *sql.Tx, a assistant.InstallAuthority) (permissions.Actor, error) {
 	if a.Cluster != i.cluster || a.Team != i.team || a.Member == "" || a.Session == "" || a.ControllerRevision <= 0 || a.PermissionRevision <= 0 {
-		return assistant.ErrInstallDenied
+		return permissions.Actor{}, assistant.ErrInstallDenied
 	}
 	w, err := i.grants.Observe(ctx, a.Member)
 	if err != nil {
-		return err
+		return permissions.Actor{}, err
 	}
-	if w.Cluster != i.cluster || w.Team != i.team || w.Member != a.Member || w.WriterGeneration != a.ControllerRevision ||
-		permissions.Check(permissions.Launch, permissions.Actor{ID: a.Member, Role: w.Binding.Role}, permissions.Target{}) != nil {
-		return assistant.ErrInstallDenied
+	if w.Cluster != i.cluster || w.Team != i.team || w.Member != a.Member || w.WriterGeneration != a.ControllerRevision {
+		return permissions.Actor{}, assistant.ErrInstallDenied
 	}
 	seq, err := store.MembershipRevisionTx(ctx, tx, a.Member, "github", w.Subject, w.Binding)
 	if errors.Is(err, store.ErrMembershipUncertain) || err == nil && seq != a.MembershipRevision {
+		return permissions.Actor{}, assistant.ErrInstallDenied
+	}
+	return permissions.Actor{ID: a.Member, Role: w.Binding.Role}, err
+}
+
+func (i *installations) checkEditor(ctx context.Context, tx *sql.Tx, a assistant.InstallAuthority) error {
+	actor, err := i.checkIdentity(ctx, tx, a)
+	if err != nil {
+		return err
+	}
+	if permissions.Check(permissions.Launch, actor, permissions.Target{}) != nil {
 		return assistant.ErrInstallDenied
 	}
-	return err
+	return nil
 }
 
 const installTables = `
@@ -127,7 +141,7 @@ func (s *Server) GrantInstallEditor(ctx context.Context, editor InstallEditorGra
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err = i.checkIdentity(ctx, tx, editor.InstallAuthority); err != nil {
+	if err = i.checkEditor(ctx, tx, editor.InstallAuthority); err != nil {
 		return err
 	}
 	if err = i.grant(ctx, tx, "edit", string(editor.Member), editor.PermissionRevision, editor); err != nil {
@@ -194,7 +208,7 @@ func (i *installations) access(ctx context.Context, tx *sql.Tx, member domain.Me
 	if editor.Member != member || editor.Expires <= time.Now().Unix() {
 		return a, assistant.ErrInstallDenied
 	}
-	if err := i.checkIdentity(ctx, tx, editor.InstallAuthority); err != nil {
+	if err := i.checkEditor(ctx, tx, editor.InstallAuthority); err != nil {
 		return a, err
 	}
 	a.InstallAuthority = editor.InstallAuthority
@@ -226,7 +240,7 @@ func (i *installations) checkLaunch(ctx context.Context, tx *sql.Tx, g InstallLa
 	if err != nil {
 		return err
 	}
-	if p.MembershipRevision != a.MembershipRevision || p.ControllerRevision != a.ControllerRevision {
+	if p.MembershipRevision != a.MembershipRevision || p.ControllerRevision != a.ControllerRevision || g.EditorRevision != a.PermissionRevision {
 		return errInstallScope
 	}
 	var run string
@@ -244,8 +258,10 @@ func (i *installations) reserve(ctx context.Context, tx *sql.Tx, job assistant.I
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO install_reservations(operation,request) VALUES(?,?)", job.Edit.Operation, request)
-	return err
+	if _, err = tx.ExecContext(ctx, "INSERT INTO install_reservations(operation,request) VALUES(?,?)", job.Edit.Operation, request); err != nil {
+		return err
+	}
+	return i.grants.FenceEditor(ctx, tx, job)
 }
 
 func (i *installations) current(ctx context.Context, tx *sql.Tx, r draft.Request, t draftterminal.Transfer) (int64, workerrecovery.Target, error) {

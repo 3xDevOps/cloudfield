@@ -272,11 +272,18 @@ func (i *EnvironmentInstalls) CheckPublication(ctx context.Context, tx *sql.Tx, 
 	if err != nil {
 		return err
 	}
-	result, err := i.records.outcome(ctx, tx, op.Member, op)
+	live, err := i.records.current(ctx, tx, op.Member)
 	if err != nil {
 		return err
 	}
-	if result.Status != "published" || result.Generation != out.Generation || result.Digest != out.Digest || result.UncompressedBytes != out.Total {
+	if !live.Granted || live.OutsideRead || live.Member != op.Member || live.Team != op.Team || live.Cluster != op.Cluster || live.Session != op.Session {
+		return ErrInstallDenied
+	}
+	result, err := storedOutcome(ctx, tx, op)
+	if err != nil {
+		return err
+	}
+	if result.Status != "published" || result.InterruptedBy != (InstallAuthority{}) || result.Generation != out.Generation || result.Digest != out.Digest || result.UncompressedBytes != out.Total {
 		return ErrInstallDenied
 	}
 	return nil

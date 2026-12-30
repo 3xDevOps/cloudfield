@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -168,6 +169,29 @@ func (r environmentRecords) outcome(ctx context.Context, tx *sql.Tx, actor domai
 		live.Team != op.Team || live.Session != op.Session {
 		return environmentResult{}, ErrInstallDenied
 	}
+	out, err := storedOutcome(ctx, tx, op)
+	if err != nil {
+		if errors.Is(err, errEnvironmentPending) && live.InstallAuthority != op.InstallAuthority {
+			return environmentResult{}, ErrInstallDenied
+		}
+		return environmentResult{}, err
+	}
+	authority := op.InstallAuthority
+	if out.InterruptedBy != (InstallAuthority{}) {
+		if out.Status != "failed" || out.Failure != "interrupted" {
+			return environmentResult{}, ErrInstallDenied
+		}
+		authority = out.InterruptedBy
+	}
+	if live.InstallAuthority != authority {
+		return environmentResult{}, ErrInstallDenied
+	}
+	return out, nil
+}
+
+// storedOutcome checks the original receipt. The caller checks today's
+// authority for either the member's card or a separately authorized pin.
+func storedOutcome(ctx context.Context, tx *sql.Tx, op environmentOperation) (environmentResult, error) {
 	terms, err := json.Marshal(op)
 	if err != nil {
 		return environmentResult{}, err
@@ -179,23 +203,10 @@ func (r environmentRecords) outcome(ctx context.Context, tx *sql.Tx, actor domai
 		return environmentResult{}, err
 	}
 	if raw == nil {
-		if live.InstallAuthority != op.InstallAuthority {
-			return environmentResult{}, ErrInstallDenied
-		}
 		return environmentResult{}, errEnvironmentPending
 	}
 	var out environmentResult
 	if json.Unmarshal(raw, &out) != nil || !out.validFor(op) {
-		return environmentResult{}, ErrInstallDenied
-	}
-	authority := op.InstallAuthority
-	if out.InterruptedBy != (InstallAuthority{}) {
-		if out.Status != "failed" || out.Failure != "interrupted" {
-			return environmentResult{}, ErrInstallDenied
-		}
-		authority = out.InterruptedBy
-	}
-	if live.InstallAuthority != authority {
 		return environmentResult{}, ErrInstallDenied
 	}
 	return out, nil

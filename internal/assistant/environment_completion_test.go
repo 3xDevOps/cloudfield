@@ -317,10 +317,22 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 				}
 			}
 			live.PermissionRevision++
-			if check(pin) == nil {
-				t.Fatal("accepted a stale grant")
+			live.MembershipRevision++
+			live.ControllerRevision++
+			must(check(pin))
+			if _, err = records.outcome(ctx, read, op.Member, op); !errors.Is(err, ErrInstallDenied) {
+				t.Fatal("changed card authority", err)
 			}
-			live.PermissionRevision--
+			live.Granted = false
+			if check(pin) == nil {
+				t.Fatal("missing permission")
+			}
+			live.Granted = true
+			live.Session = "other"
+			if check(pin) == nil {
+				t.Fatal("different editor")
+			}
+			live.Session = op.Session
 			must(records.revoke(ctx, read, op.Member, op))
 			if check(pin) == nil {
 				t.Fatal("accepted a revoked approval")
