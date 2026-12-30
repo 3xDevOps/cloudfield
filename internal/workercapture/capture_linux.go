@@ -229,6 +229,9 @@ func Stored(ctx context.Context, db *store.DB, op workerrelease.Operation) (arti
 		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the release's point or its parked checkout is not kept")
 	}
 	head := points[0]
+	if op.Frozen != nil && op.Frozen.Checkout != park.Disk {
+		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the release names a different checkout image")
+	}
 	if head.Run != q.Run || head.Generation != q.Generation || head.Wake != op.Wake || head.Live ||
 		park.Capture != head.Capture || park.Checkout != q.Run || !park.Readable {
 		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the session's newest point and readable parked checkout are not of the released sandbox")

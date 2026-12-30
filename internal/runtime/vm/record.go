@@ -154,6 +154,9 @@ type record struct {
 	// Frozen means Pause froze the session's processes, which stay frozen
 	// through a save and restore until Resume or the next boot.
 	Frozen bool `json:"frozen,omitempty"`
+	// Quiesced is the instance whose paused shutdown was confirmed at
+	// WakeCount. Only that export can be retried without a live guest.
+	Quiesced string `json:"quiesced,omitempty"`
 	// CaptureMain means the last boot ran captureMain in place of the
 	// VM's command, for a capture: its guest holds nothing of the session.
 	CaptureMain bool `json:"capture_main,omitempty"`
@@ -265,6 +268,7 @@ func (e *engine) reserveWake(rec *record) error {
 		return errors.New("vm runtime: wake counter exhausted")
 	}
 	rec.WakeCount++
+	rec.Quiesced = ""
 	if err := e.store(rec); err != nil {
 		return err
 	}

@@ -55,6 +55,10 @@ func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (w
 
 // release is Release for a caller that holds run.
 func (l *Lifecycle) release(ctx context.Context, run domain.RunID, work Work) (workerrelease.Confirmation, error) {
+	return l.releaseWith(ctx, run, work, nil)
+}
+
+func (l *Lifecycle) releaseWith(ctx context.Context, run domain.RunID, work Work, approve workerpoint.Approval) (workerrelease.Confirmation, error) {
 	none := workerrelease.Confirmation{}
 	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
 	if err != nil {
@@ -83,7 +87,7 @@ func (l *Lifecycle) release(ctx context.Context, run domain.RunID, work Work) (w
 			return none, err
 		}
 		confirmation, resumed, err = l.points.Resume(ctx, kept, workerpoint.Stored{
-			ID: work.ID, Wake: work.Wake, DB: l.cfg.DB, Objects: l.cfg.Objects, Kept: l.cfg.Kept, Send: send,
+			ID: work.ID, Wake: work.Wake, At: work.At, DB: l.cfg.DB, Objects: l.cfg.Objects, Kept: l.cfg.Kept, Send: send, Approve: approve,
 		})
 		if err != nil {
 			return none, err
@@ -105,7 +109,7 @@ func (l *Lifecycle) release(ctx context.Context, run domain.RunID, work Work) (w
 		}
 		confirmation, err = l.points.Release(ctx, s, workerpoint.Stored{
 			ID: work.ID, Admitted: admitted, At: work.At, Wake: work.Wake, Readable: work.Readable,
-			DB: l.cfg.DB, Objects: l.cfg.Objects, Kept: l.cfg.Kept, Send: send,
+			DB: l.cfg.DB, Objects: l.cfg.Objects, Kept: l.cfg.Kept, Send: send, Approve: approve,
 		})
 		if err != nil {
 			return none, err

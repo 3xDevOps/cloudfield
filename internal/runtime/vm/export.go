@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
@@ -64,10 +66,22 @@ func (h *Host) ExportFinished(ctx context.Context, key string, wake uint64, allo
 	return h.export(ctx, key, &finished{wake: wake, allow: allow}, visit)
 }
 
-// finished is what lets an export power off an exited VM.
+// ExportQuiesced powers off a paused session after its caller has finished
+// the checkout in the original guest. The caller must have an acknowledged
+// Pause at this wake: Frozen alone records even a pause still in progress.
+// The session never resumes. A retry reads only that shutdown's instance.
+func (h *Host) ExportQuiesced(ctx context.Context, key string, wake uint64, allow func(Held) error, visit func(Exported) error) error {
+	if wake == 0 || allow == nil || visit == nil {
+		return errors.New("vm runtime: incomplete quiesced export")
+	}
+	return h.export(ctx, key, &finished{wake: wake, allow: allow, paused: true}, visit)
+}
+
+// finished is what lets an export power off a VM.
 type finished struct {
-	wake  uint64
-	allow func(Held) error
+	wake   uint64
+	allow  func(Held) error
+	paused bool
 }
 
 func (h *Host) export(ctx context.Context, key string, finish *finished, visit func(Exported) error) error {
@@ -93,6 +107,7 @@ func (h *Host) export(ctx context.Context, key string, finish *finished, visit f
 	}
 	if finish != nil {
 		// The disk is opened again once the guest has let go of it.
+		state := held.State != nil
 		if held.State != nil {
 			_ = held.State.Close()
 			held.State = nil
@@ -100,8 +115,28 @@ func (h *Host) export(ctx context.Context, key string, finish *finished, visit f
 		if held.Wake != finish.wake {
 			return fmt.Errorf("vm runtime: VM %s is not at the wake its work was done at", key)
 		}
+		if finish.paused {
+			live := up && rec.Frozen && !rec.Exited && !rec.CacheSynced && rec.Quiesced == ""
+			retry := !up && !rec.Frozen && rec.Exited && rec.CacheSynced && rec.Quiesced == held.Instance
+			if (!live && !retry) || !state || !rec.session() || !rec.Booted || !rec.SetupDone ||
+				rec.Lost || rec.Saved || rec.Resumed != nil || rec.Growth != nil || rec.CaptureMain ||
+				len(held.Checkouts) != 1 || held.Checkouts[0] != key || rec.CheckoutDisks[0].Disk.Path == "" || e.quarantining(key) {
+				return fmt.Errorf("vm runtime: VM %s has no paused session to export", key)
+			}
+		}
 		if err = finish.allow(held); err != nil {
 			return fmt.Errorf("vm runtime: VM %s is kept as it is: %w", key, err)
+		}
+		if finish.paused && up {
+			if err = e.powerOffQuiesced(ctx, rec, held.Instance); err != nil {
+				return err
+			}
+			up, held.Stopped = false, true
+		}
+		if finish.paused {
+			if err = syncDir(filepath.Dir(e.recordPath(key))); err != nil {
+				return err
+			}
 		}
 		if rec, held, err = h.powerOffExited(ctx, rec, held, up); err != nil {
 			return err
@@ -111,6 +146,75 @@ func (h *Host) export(ctx context.Context, key string, finish *finished, visit f
 		defer func() { _ = held.State.Close() }()
 	}
 	return visit(Exported{Held: held, Clean: held.Stopped && rec.CacheSynced})
+}
+
+// Neither stop nor shutDown is suitable here: they can thaw a unit, run
+// cleanup commands or force-stop a guest that never confirmed its writes.
+func (e *engine) powerOffQuiesced(ctx context.Context, rec *record, instance string) error {
+	key := rec.Key
+	if e.groupFrozen(key) || e.frozen(key) {
+		return fmt.Errorf("vm runtime: VM %s: %w", key, ErrGroupFrozen)
+	}
+	if e.rebooted(key) {
+		return fmt.Errorf("vm runtime: VM %s is unavailable", key)
+	}
+	for _, m := range rec.Mounts {
+		if m.Kind == runtime.MountSeed {
+			return fmt.Errorf("vm runtime: VM %s needs cleanup before export", key)
+		}
+	}
+	if err := e.flushFrozen(ctx, rec); err != nil {
+		return err
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	check, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	main, err := h.Process(guest.MainID).Status(check)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if main.Exited || e.rebooted(key) {
+		return fmt.Errorf("vm runtime: VM %s no longer holds its paused session", key)
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	// Once the guest accepts shutdown a lost link must not prevent us
+	// from recording the outcome. Keep the caller's deadline.
+	off, cancelOff := withCallerDeadline(ctx, helperCallTimeout)
+	err = h.PowerOff(off)
+	cancelOff()
+	if err != nil {
+		return fmt.Errorf("vm runtime: power off VM %s: %w", key, err)
+	}
+	e.forgetHelper(key)
+	wait, stop := withCallerDeadline(ctx, powerOffTimeout)
+	defer stop()
+	for {
+		up, stateErr := e.running(wait, key)
+		if stateErr != nil {
+			return stateErr
+		}
+		if !up {
+			break
+		}
+		select {
+		case <-wait.Done():
+			return wait.Err()
+		case <-time.After(powerOffPoll):
+		}
+	}
+	rec.Exited, rec.ExitCode, rec.ExitedAt = true, killedExitCode, time.Now()
+	rec.Frozen, rec.CacheSynced = false, true
+	if err = errors.Join(e.dropSnapshots(key, true), e.releasePrograms(rec)); err != nil {
+		return err
+	}
+	e.retireCache(rec)
+	rec.Quiesced = instance
+	return e.store(rec)
 }
 
 // powerOffExited powers off the VM read as rec and was where its unit is

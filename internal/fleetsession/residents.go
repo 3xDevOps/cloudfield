@@ -65,6 +65,8 @@ type Residents struct {
 	creating map[string]chan struct{}
 	// removals is set by BindRemovals.
 	removals *workerrelease.Removals
+	// frozen is set by BindFrozenRelease.
+	frozen *Exports
 	// stages is set by BindStages.
 	stages *stages
 	// unstarted is set by DiscardUnstarted.

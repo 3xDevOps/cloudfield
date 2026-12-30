@@ -117,7 +117,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 		return none, refused(err)
 	}
 	r.mu.Lock()
-	kept := r.removals
+	kept, frozen := r.removals, r.frozen
 	r.mu.Unlock()
 	if kept == nil {
 		return none, errors.New("this machine takes no release of a VM from a team's controller yet")
@@ -128,6 +128,8 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 	switch {
 	case err != nil:
 		return none, err
+	case op.Frozen != nil && frozen == nil:
+		return none, workerrelease.ErrRefused
 	case req.Team != l.Team.String() || req.Controller != l.Controller:
 		return none, fmt.Errorf("%w: the operation is not of this link's team and controller", workerrelease.ErrRefused)
 	case op.Epoch != l.Epoch:
@@ -165,7 +167,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 	}
 	var refusal error
 	err = r.teams.Release(ctx, run, req.Generation, func(h hostvm.Held) (string, error) {
-		refusal = r.decide(ctx, l, kept, op, h)
+		refusal = r.decide(ctx, l, kept, frozen, op, h)
 		return mark, refusal
 	})
 	if refusal != nil {
@@ -209,7 +211,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 // decide is nil once the decision to carry out op on the VM the machine
 // holds as h is kept, with the machine's lock of that VM held. The
 // checks' record is read here, with that lock held.
-func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *workerrelease.Removals, op workerrelease.Operation, h hostvm.Held) error {
+func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *workerrelease.Removals, frozen *Exports, op workerrelease.Operation, h hostvm.Held) error {
 	run := string(op.Request.Run)
 	record, err := r.sessions.worker.VM(l, run)
 	if err != nil {
@@ -220,7 +222,7 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 		slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", run, "error", err)
 		return errUnreleased
 	}
-	bound, err := workerrelease.InventoryDigest(inventory)
+	bound, err := op.BindInventory(inventory)
 	switch {
 	case err != nil:
 		return err
@@ -232,6 +234,15 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 	if err = workerrelease.Verify(record, op.Request, inventory); err != nil {
 		return err
 	}
+	if op.Frozen != nil {
+		if err = frozen.verifyPark(ctx, l, op, h); err != nil {
+			return err
+		}
+		// Flattening can outlast the link that requested this release.
+		if record, err = r.sessions.worker.VM(l, run); err != nil || !created(record, op.Request) {
+			return workerrelease.ErrRefused
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -242,6 +253,32 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 		return errUnreleased
 	}
 	return nil
+}
+
+// verifyPark reads the same checkout as ExportParked without taking the
+// session turn or VM lock again. Verify has checked the receipts against
+// this worker's state disk, wake and checkout inventory.
+func (x *Exports) verifyPark(ctx context.Context, l *workercheck.Link, op workerrelease.Operation, h hostvm.Held) error {
+	q := op.Request
+	if h.Instance != op.Frozen.Instance || len(h.Checkouts) != 1 || h.Checkouts[0] != string(q.Run) {
+		return workerrelease.ErrRefused
+	}
+	var size int64
+	for _, receipt := range q.Receipts {
+		if receipt.Kind == "park" && receipt.Checkout == q.Run {
+			size = receipt.Size
+		}
+	}
+	if size <= 0 {
+		return workerrelease.ErrRefused
+	}
+	req := ExportRequest{Run: q.Run, Generation: q.Generation, CreateID: q.CreateID, Kind: ExportParked}
+	return x.checkout(ctx, l, req, Export{}, func(e Export) error {
+		if e.CheckoutDigest != op.Frozen.Checkout || e.CheckoutSize != size {
+			return workerrelease.ErrRefused
+		}
+		return nil
+	})
 }
 
 // inventory is what this machine holds of the VM the machine read as h,

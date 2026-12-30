@@ -292,7 +292,7 @@ func records(op Operation) (want Confirmation, intent, result []byte, err error)
 func VerifyInventory(op Operation, inv Inventory) error {
 	r := op.Request
 	a := r.Admission
-	bound, err := InventoryDigest(inv)
+	bound, err := op.BindInventory(inv)
 	switch {
 	case err != nil:
 		return err
