@@ -86,10 +86,10 @@ func TestRoleCardContextBudget(t *testing.T) {
 		g     Guide
 		limit int
 	}{
-		{Guide{Role: RoleInteractive, Wake: true, Questions: true, DiskLimit: true}, 2944},
-		{Guide{Role: RoleInteractive}, 2688},
-		{Guide{Role: RoleBackground, Background: true}, 2368},
-		{Guide{Role: RoleInteractive, Wake: true, Parent: "run-parent"}, 3200},
+		{Guide{Role: RoleInteractive, Wake: true, Questions: true, DiskLimit: true}, 3072},
+		{Guide{Role: RoleInteractive}, 2816},
+		{Guide{Role: RoleBackground, Background: true}, 2496},
+		{Guide{Role: RoleInteractive, Wake: true, Parent: "run-parent"}, 3328},
 	} {
 		g := tc.g
 		g.RunID = "run-0123456789abcdef"
@@ -121,9 +121,6 @@ func TestAskOwnerLineNeedsQuestionsAndWake(t *testing.T) {
 // where its launch held it to a disk limit. The untrusted-mail rule goes
 // with the inbox.
 func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
-	if !strings.Contains(SubsessionLine, "parallel work and fresh reviews") {
-		t.Errorf("the card should distinguish when to delegate: %s", SubsessionLine)
-	}
 	all := []string{protocol.MethodDevTerminalStart, protocol.MethodDevTerminalScreenshot, protocol.MethodDevBrowserOpen, protocol.MethodChildOptions, protocol.MethodChildStart,
 		protocol.MethodCoordSend, protocol.MethodCoordInbox, protocol.MethodMemorySearch}
 	every := []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine}

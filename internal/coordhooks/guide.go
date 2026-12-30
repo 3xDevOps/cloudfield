@@ -67,14 +67,11 @@ const (
 	SubagentPeerRule = PeerLine + " Replies go to the parent agent's inbox."
 )
 
-// When a session splits work across its own subagents and when it starts a
-// subsession, shared by the subsessions topic and the MCP bridge.
+// Delegation guidance shared by the role card, subsessions topic and MCP bridge.
 const (
-	OneSessionRule = "The majority of straightforward tasks can be done in one session: split parallel or bulky parts across your own subagents or workflows. " +
-		"They share your checkout, start in seconds, and their results land in your working tree."
-	ReviewerRule   = "That includes reviews: a fresh subagent that did not write the change is an independent reviewer."
-	SubsessionRule = "Reserve a subsession for a large, independent stream of work that needs its own branch or pull request, would run for hours, or needs another agent, model, or harness. " +
-		"Don't use subsessions in excess unless there is a need to use them over subagents/singular session workflows."
+	OneSessionRule = "Use in-harness subagents for parallel work and fresh reviews. For fan-out across many items, use dynamic workflows if available."
+	ReviewerRule   = "A fresh subagent that did not write the change can review it independently."
+	SubsessionRule = "Use a subsession for independent work that needs its own branch or PR, would run for hours, or requires another model or harness, including review by a different model family."
 )
 
 // The role card gives each feature a short pointer to its commands.
@@ -84,7 +81,7 @@ const (
 	BrowserLine         = "Try the session browser first for pages, UI checks and screenshots: `cloudfield-internal skill browser`. Let repo tests run their own browser."
 	GitLine             = "Commits, pushes and PRs: `cloudfield-internal skill git`."
 	CopyLine            = "Extra working copy: `cloudfield-internal copy --help`."
-	SubsessionLine      = "Prefer local subagents for parallel work and fresh reviews. Large independent tasks: `cloudfield-internal skill subsessions`."
+	SubsessionLine      = "Own branch/PR, hours of work or another model/harness (including cross-family review): `cloudfield-internal skill subsessions`."
 	NoSubsessionLine    = "Subsessions are not available to this session now; `cloudfield-internal subsession options` gives the reason. If the user asks for one, tell them that reason."
 	PeerLine            = "Peers: `cloudfield-internal status --file <path>` or `--search <words>` (cloudfield_status). `--peer <id>` shows last_sent. For high-risk or dependent work only: cloudfield_send or `cloudfield-internal send`."
 	InboxLine           = "Read all mail before success or failure (cloudfield_inbox); also read between steps if `cloudfield-internal skill` says mail is not announced: `cloudfield-internal inbox --help`."
@@ -363,6 +360,7 @@ func RoleCard(g Guide) string {
 	if g.mail(protocol.MethodCoordInbox) {
 		b.WriteString(UntrustedRule + "\n")
 	}
+	b.WriteString(OneSessionRule + "\n")
 	b.WriteString(AbsolutePathRule + "\n")
 	if lines := features(g); len(lines) > 0 {
 		b.WriteString("Commands:\n- " + strings.Join(lines, "\n- ") + "\n")

@@ -169,14 +169,9 @@ and setup time, and appears under this session in the dashboard, where people
 can watch and steer it.
 ` + coordhooks.OneSessionRule + `
 ` + coordhooks.ReviewerRule + `
-Reserve a subsession for a large, independent stream of work that:
-- needs its own branch or pull request, or would conflict with your changes;
-- would run for hours;
-- or needs another agent, model, or harness, such as a review by another agent.
-Don't use subsessions in excess unless there is a need to use them over
-subagents/singular session workflows. When the user asks for subsessions, a
-number of them or particular agents, do exactly that. A subsession can use its
-own subagents.
+` + coordhooks.SubsessionRule + `
+When the user asks for subsessions, a number of them or particular agents, do
+exactly that. A subsession can use its own subagents.
 Steps:
 1. Commit what it needs: it starts from your last commit and sees only its task.
 2. cloudfield-internal subsession options --harness <agent>: whether you may start
