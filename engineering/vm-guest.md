@@ -160,7 +160,11 @@ The server builds these arguments with `guest.Config.KernelArgs`, which puts
 them after the kernel's own and ends the line with `-- guest`, the argument
 that starts the helper. Every process in the VM can read `/proc/cmdline`, so
 nothing secret goes there; environments and setup scripts arrive over the API.
-x86 kernels cap the whole line at 2047 bytes, and `KernelArgs` fails past it.
+x86 kernels cap the whole line at 2047 bytes. If several checkout disks
+put it over the limit, the server tries a single `cloudfield.config` argument
+containing the guest arguments compressed with zlib and encoded as unpadded
+URL-safe base64. The helper accepts up to 256 KiB after decompression.
+Kernel options and `-- guest` stay outside the compressed argument.
 A small read-only file the server gives every session, such as Claude
 Code's managed settings ([harnesses.md](../docs/harnesses.md#claude-code)), is
 therefore no mount: at every cold boot, before the session's command starts,
