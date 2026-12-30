@@ -1334,6 +1334,13 @@ Otherwise `cfd resume <session>` answers one of two lines:
 - `Paused by the operator: <reason>. Only the operator can resume it.` -
   Ask the operator. Nobody on the server can resume it.
 
+## A VM loses a forwarded socket
+
+Check the host log for `hosttunnel: cannot open stream to primary` and the
+primary log for `hosttunnel: refused stream from host`. Match `run`,
+`generation` and `port` across both logs. The `error` field gives the reason.
+Each tunnel endpoint logs at most one refusal every five seconds.
+
 ## Capture an unresponsive host
 
 If the server stops answering while CPU and memory look free, capture evidence
