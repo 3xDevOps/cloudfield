@@ -1263,10 +1263,13 @@ at once.
 A connection that a [regional relay](#regional-relays) carries is closed by
 its server, on the edge's word, so the edge's rows above hold while the
 server's control connection to the edge is up. A server cut off from the
-edge and not from the relay closes those connections itself, at most about
-90 seconds after the cut: up to 60 to notice a silent control connection and
-30 more without the edge's list of the connections it holds. When the server
-reconnects sooner, it closes at once the ones the edge no longer lists.
+edge but still connected to the relay closes those connections itself.
+Allow about 90 seconds from the last control message the server receives.
+The server detects silence after 60 seconds, then waits 30 seconds for the
+edge's list of connections. If only the outgoing path fails, the edge can
+still send messages. Even one more ping (sent every 20 seconds) can push
+the delay to about 110 seconds after the cut. If the server reconnects
+sooner, it closes any connections the edge no longer lists.
 
 A revocation made on a server works without the edge. To end a device
 completely, revoke it on both the edge and the server. A device token never
@@ -1282,8 +1285,9 @@ until its [lease](#device-lease) runs out. Tailnet identities are unaffected.
 - Servers keep running and reconnect on their own. Running work is untouched.
 - Relayed connections drop: those the edge carries at once, and those a
   [regional relay](#regional-relays) carries when their server next reaches
-  the edge, which then holds none of them, or about 90 seconds into an
-  outage at the latest. A regional relay keeps no connection up without the
+  the edge, which then holds none of them, or about 90 seconds after
+  the last control message from the edge. A regional relay keeps no
+  connection up without the
   edge. Links with `--addr`, tailnet members, `cfd gui` and the tailnet
   dashboard work as before. Nobody can sign in for the first time.
 - A device keeps its direct and tailnet access until its
@@ -2267,8 +2271,9 @@ Against an edge without regional relays, these differ:
 
 - The addresses, connection ids and byte counts of the connections a relay
   carries are visible on that relay's host as well as the edge's.
-- A revocation made while a server cannot reach the edge takes up to about
-  90 seconds to close that server's connections at a relay
+- If a server cannot reach the edge, its relay connections can stay open
+  for about 90 seconds after the last control message it receives. A
+  one-way outage can let later pings restart the timer
   ([Revoking access](#revoking-access)).
 - A client and a server that both kept their passes can connect again at
   the relay while the passes are valid, 60 seconds, without the edge knowing,
