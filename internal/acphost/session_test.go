@@ -2177,3 +2177,10 @@ func TestDurableHistoryRecordsAnOversizedItemOnce(t *testing.T) {
 	}
 	rec.waitIdle(t)
 }
+
+func TestCodexDuplicateAuthNotification(t *testing.T) {
+	var c Conn
+	if _, err := c.handle(t.Context(), "auth/status_update", json.RawMessage(`{"kind":"api_key"}`)); err != nil {
+		t.Fatal(err)
+	}
+}

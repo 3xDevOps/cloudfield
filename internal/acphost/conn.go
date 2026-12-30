@@ -682,6 +682,9 @@ func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage
 	case answeredMarker:
 		c.events.promptAnswered()
 		return nil, nil
+	case "auth/status_update":
+		// codex-acp 2.13 sends the same status via _auth/status_update. Emit it once.
+		return nil, nil
 	case "_auth/status_update":
 		var n struct {
 			AuthStatus json.RawMessage `json:"authStatus"`
