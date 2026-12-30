@@ -1,8 +1,8 @@
 # Cloudfield
 
 Cloudfield is a self-hosted development environment for coding agents. The
-public repository contains one Go server, one Go CLI, an embedded dashboard, and
-the operational guides needed to run them on your own hardware.
+repository contains a Go server, edge relay and client CLI, an embedded
+dashboard and the guides for running them on your hardware.
 
 ## Public documentation
 
@@ -27,7 +27,7 @@ Put new engineering notes, design records and contributor guides in
 Edit shared guides at the path in the engineering index. Keep one copy.
 Run `make public-audit` to catch guides missing from the reader index.
 Keep temporary scratch work out of git. Both directories are public.
-The repository does not contain private planning, tracker, or deployment data.
+Keep private planning, tracker and deployment data out of the repository.
 
 Docs carry no fluff. Every sentence earns its place; cut filler, marketing
 prose, and repetition.
@@ -35,8 +35,8 @@ prose, and repetition.
 ## Audience
 
 The reader is a software developer who is new to Cloudfield. Assume working
-fluency with git, a shell, containers, and coding-agent CLIs such as Claude
-Code, Codex, and opencode. Do not assume any knowledge of Cloudfield's own
+fluency with git, a shell, containers and coding-agent CLIs.
+Do not assume any knowledge of Cloudfield's own
 concepts - workspace, session, harness, tool snapshot - and introduce each one
 where it first appears.
 
@@ -74,8 +74,8 @@ make test-scripts
 make public-audit
 ```
 
-The Android shell builds and tests in a container pinned by digest, so it
-needs Docker and nothing else:
+The Android build and tests run in digest-pinned containers. Install
+Docker, make, git and host tools including `unzip` and `cmp`.
 
 ```sh
 make android
@@ -88,11 +88,11 @@ make test-integration
 ```
 
 The dashboard end-to-end suite drives a real browser against a real
-`cloudfield gui` gateway and a real server. It needs Docker, real git, and
-Playwright's browser:
+`cloudfield gui` gateway and a real server. It needs Docker, real git, Bun,
+Node.js and Playwright's Chromium. From the repository root, run
 
 ```sh
-(cd web && bunx playwright install chromium)   # once, from the repo root
+(cd web && bun install --frozen-lockfile && bunx playwright install chromium)
 make test-e2e
 ```
 
@@ -123,9 +123,8 @@ bun run test
 ## Commits
 
 Commit messages and pull request titles follow
-[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Pull
-requests are squash-merged, so the PR title becomes the commit on `main` and
-must follow the same rules.
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+Use the pull request title as the squash commit title on `main`.
 
 ```
 type(scope): summary
@@ -173,14 +172,14 @@ feat(cli): add cfd gui build to package the desktop app
 fix(scheduler): reattach to surviving containers after a server restart
 docs(quickstart): explain how to get the desktop app
 refactor(store): collapse sessions into workspaces
-feat(cli)!: drop the cfd dash command
+feat(server)!: delete a session's sandbox when it ends
 ```
 
 ## Pull request descriptions
 
-`.github/pull_request_template.md` holds the layout. `gh pr create --body-file`
-ignores it, so copy it and fill in the copy:
-`cp .github/pull_request_template.md /tmp/pr-body.md`.
+Copy `.github/pull_request_template.md` with
+`cp .github/pull_request_template.md /tmp/pr-body.md`. Fill in the copy
+and pass it to `gh pr create --body-file /tmp/pr-body.md`.
 
 - The first line states the goal in one sentence. The change does not grow
   past that goal. Keep pull requests small, and split a task where a part
@@ -200,8 +199,9 @@ ignores it, so copy it and fill in the copy:
   or `gh pr edit --attach`. Never commit PR media or create a branch for it.
   See [Pictures for a pull request](engineering/testing.md#pictures-for-a-pull-request)
   for the commands and browser upload option.
-- A fault outside the goal that is the same on `main` is not fixed in this
-  pull request: open an issue (`gh issue create`) and list it under
+- Report security problems privately per [SECURITY.md](SECURITY.md).
+  For other unrelated faults also on `main`, open an issue
+  (`gh issue create`) and list it under
   `## Found on the way`. The session that found it does not build it; that
   is a new task for the person who gave this one.
 - `## Reviews` is a table with one line per review round: round, reviewer
@@ -217,18 +217,19 @@ Many sessions share the same CI runners.
 - A plan cuts its build into as few pull requests as stay reviewable: one
   per step that ships on its own, not one per row of a table.
 - Keep a pull request as a draft while you iterate. Pull request CI runs
-  only `changes`, `audit`, `lint`, `script-tests`, `build-and-test`,
-  `unit-tests`, `store-tests` and `dashboard`; the merge queue runs those,
+  `changes` and `audit`, selects `lint`, `script-tests`, `build-and-test`,
+  `unit-tests`, `store-tests` and `dashboard` by path and reports `CI gate`.
+  The merge queue runs those jobs,
   the integration and dashboard end-to-end jobs, and the VM tests when a
-  change can affect them; the push to
+  change can affect them. The push to
   `main` runs the rest (arm64, the edge image, Windows, the release build),
   so a regression only those jobs catch reaches `main` before that push's
   red `CI gate` reports it. Pull
   request CI runs the Go unit tests under the race detector too, as the
   merge queue does,
   and `lint` type-checks the client and its tests for Windows and macOS
-  (`make vet-client`); the Windows client tests themselves run only on
-  the push to `main`.
+  (`make vet-client`). Windows client tests run in full CI, including
+  pushes to `main` and release branches and the daily run.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
 - Locally, run the check [engineering/testing.md](engineering/testing.md#which-suite-to-run)
   maps to your change, narrowed to the tests you added or touched
@@ -292,6 +293,7 @@ Many sessions share the same CI runners.
 
 - `cmd/cloudfield` is the client CLI.
 - `cmd/cloudfield-server` is the Linux server.
+- `cmd/cloudfield-edge` is the edge relay.
 - `internal/` contains the server, protocol, storage, runtime, and dashboard
   packages.
 - `web/` contains the embedded dashboard source.

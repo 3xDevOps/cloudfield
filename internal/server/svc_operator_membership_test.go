@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -72,6 +73,67 @@ func startLookupSocket(t *testing.T, d Deps, accepted bool, path string) func(bo
 
 func membershipBody(team, subject string) string {
 	return `{"team":"` + team + `","provider":"github","subject":"` + subject + `"}`
+}
+
+func TestOperatorMembershipPosition(t *testing.T) {
+	ctx := t.Context()
+	db, err := openStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	post := func(path string, on, accepted bool) func(string) (int, string) {
+		return startLookupSocket(t, Deps{Config: Config{OperatorMembership: on}, DataDir: t.TempDir(), Store: db}, accepted, path)
+	}
+	const start = "/v1/membership/history/start"
+	const read = "/v1/membership/position"
+	const request = `{"team":"` + membershipTeam + `"}`
+	for _, path := range []string{start, read} {
+		if status, _ := post(path, false, true)(request); status != http.StatusNotFound {
+			t.Fatalf("off %s: %d", path, status)
+		}
+		if status, _ := post(path, true, false)(request); status != http.StatusServiceUnavailable {
+			t.Fatalf("no file %s: %d", path, status)
+		}
+	}
+	begin, position := post(start, true, true), post(read, true, true)
+	for _, call := range []func(string) (int, string){begin, position} {
+		for _, body := range []string{`{}`, `{"Team":"` + membershipTeam + `"}`, `{"team":"` + membershipTeam + `","team":"` + membershipTeam + `"}`, request + request} {
+			if status, _ := call(body); status != http.StatusBadRequest {
+				t.Fatalf("invalid request: %d", status)
+			}
+		}
+		if status, _ := call(`{"team":"tbbbbbbbbbbbb"}`); status != http.StatusConflict {
+			t.Fatalf("other team: %d", status)
+		}
+	}
+	if status, _ := position(request); status != http.StatusServiceUnavailable {
+		t.Fatalf("history started implicitly: %d", status)
+	}
+	status, before := begin(request)
+	var base store.MembershipPosition
+	if status != http.StatusOK || json.Unmarshal([]byte(before), &base) != nil || base.Version != 1 || base.Sequence != 0 {
+		t.Fatalf("initial position: %d", status)
+	}
+	if status, _ = begin(request); status == http.StatusOK {
+		t.Fatal("replaced an existing stream")
+	}
+	member := &domain.Member{DisplayName: "member", TailnetLogin: "member@", Color: "#e6194b", Role: domain.RoleSuperAdmin}
+	if err = db.CreateMember(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.BindIdentity(ctx, &domain.Identity{Member: member.ID, Provider: "github", Subject: "7001"}); err != nil {
+		t.Fatal(err)
+	}
+	status, body := position(request)
+	var got store.MembershipPosition
+	if status != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got.Stream != base.Stream || got.Sequence != 1 || got.Prefix == base.Prefix {
+		t.Fatalf("next position: %d", status)
+	}
+	onlyPosition, err := json.Marshal(got)
+	if err != nil || string(onlyPosition) != body {
+		t.Fatal("unexpected position fields")
+	}
 }
 
 func TestOperatorMembershipIsOffByDefault(t *testing.T) {

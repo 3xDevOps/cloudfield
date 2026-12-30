@@ -106,6 +106,8 @@ func (s *operatorService) Start(ctx context.Context) error {
 	}
 	if s.d.Config.OperatorMembership {
 		mux.HandleFunc("POST /v1/membership", s.membership)
+		mux.HandleFunc("POST /v1/membership/history/start", s.membershipPosition(true))
+		mux.HandleFunc("POST /v1/membership/position", s.membershipPosition(false))
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel

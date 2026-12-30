@@ -35,6 +35,7 @@ func CollectInventory(root *os.File) (Inventory, error) {
 
 type inventoryOversizeError struct {
 	Total int64
+	mount uint64
 }
 
 func (*inventoryOversizeError) Error() string { return errOversize.Error() }
@@ -46,12 +47,31 @@ func (inv *Inventory) finish(walkErr error) (Inventory, error) {
 	}
 	total, err := inv.measureFiles()
 	if err == errOversize {
-		return Inventory{}, &inventoryOversizeError{Total: total}
+		return Inventory{}, &inventoryOversizeError{Total: total, mount: inv.RootMount}
 	}
 	if err != nil {
 		return Inventory{}, err
 	}
 	return *inv, nil
+}
+
+// Collected binds the outcome of CollectInventory to an independently
+// authorized seal. Only a complete measurement can reject an edit for size.
+func (s Seal) Collected(inv Inventory, err error) (Snapshot, error) {
+	if !s.validIdentity(s.Owner, s.Draft, s.Generation) || s.Files != nil {
+		return Snapshot{}, errInvalid
+	}
+	if err != nil {
+		if over, ok := err.(*inventoryOversizeError); ok && over.mount == s.RootMount {
+			return Snapshot{}, &snapshotRejection{errOversize, s.Owner, s.Draft, s.Generation, over.Total}
+		}
+		return Snapshot{}, err
+	}
+	if inv.RootMount != s.RootMount {
+		return Snapshot{}, errInvalid
+	}
+	s.Files = inv.Files
+	return NewSnapshot(s)
 }
 
 func openEntry(parent *os.File, name string, flags uint64) (*os.File, error) {

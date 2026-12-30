@@ -76,6 +76,11 @@ func (e *Engine) ensureScratchGitDir(ctx context.Context, dir, workTree string) 
 	if err != nil {
 		return err
 	}
+	// The checkout reader can create this directory outside scratchGitMu.
+	// Git init can fail if it appears between Git's stat and mkdir.
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("gitengine: create scratch git directory: %w", err)
+	}
 	args := []string{"init", "--bare", "--quiet"}
 	if objectFormat == "sha256" {
 		args = append(args, "--object-format=sha256")
