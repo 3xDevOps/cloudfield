@@ -64,8 +64,8 @@ image, workspace or profile sets them:
 | `YARN_CACHE_FOLDER` | `/cloudfield-cache/yarn` |
 | `pnpm_config_store_dir` (pnpm 11 and later) | `/cloudfield-cache/pnpm` |
 
-For pnpm 10, set `store-dir=/cloudfield-cache/pnpm` in your project’s
-`.npmrc` to use this pool.
+For pnpm 10, pass `--store-dir=/cloudfield-cache/pnpm` to `pnpm install`
+to use this pool.
 
 Your sessions share one cache pool, and your Environment terminals another.
 A [carried session](security.md#carried-sessions) uses a third, one per
