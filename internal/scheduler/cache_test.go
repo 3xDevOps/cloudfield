@@ -975,14 +975,13 @@ func (r *vmTaggedRuntime) UntagVMImage(tag string) error {
 }
 
 func TestSweepUntagsUnusedTagsOfThisServersVMStoreOnlyThere(t *testing.T) {
-	e := newTestEnv(t, nil)
 	repo, browserRepo := "registry.example/cloudfield-standard", "registry.example/cloudfield-browser"
 	digested := repo + ":v1@sha256:" + strings.Repeat("a", 64)
+	vms := &vmTaggedRuntime{tags: []string{repo + ":v1", digested, repo + ":v2", browserRepo + ":v0.1.0", browserRepo + ":v0.2.0", "registry.example/other:v1"}}
+	e := newTestEnv(t, func(c *Config) { vms.fakeRuntime = c.Runtime.(*fakeRuntime); c.Runtime = vms })
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v2", repo+":v2"
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.2.0", browserRepo+":v0.2.0"
 	e.rt.images = map[string]string{repo + ":v1": "image", repo + ":v2": "image", browserRepo + ":v0.1.0": "image"}
-	vms := &vmTaggedRuntime{fakeRuntime: e.rt, tags: []string{repo + ":v1", digested, repo + ":v2", browserRepo + ":v0.1.0", browserRepo + ":v0.2.0", "registry.example/other:v1"}}
-	e.sched.cfg.Runtime = vms
 	e.sched.sweepCaches(t.Context(), false)
 	if want := []string{repo + ":v2", browserRepo + ":v0.2.0", "registry.example/other:v1"}; !slices.Equal(vms.tags, want) {
 		t.Fatalf("VM store tags = %v, want %v", vms.tags, want)

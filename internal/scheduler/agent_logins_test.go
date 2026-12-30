@@ -63,11 +63,21 @@ type signInEnv struct {
 
 func newSignInEnv(t *testing.T) *signInEnv {
 	t.Helper()
+	return newSignInEnvForRuntime(t, false)
+}
+
+func newSignInEnvForRuntime(t *testing.T, vms bool) *signInEnv {
+	t.Helper()
 	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newTestEnv(t, func(c *Config) { c.Logins = logins })
+	e := newTestEnv(t, func(c *Config) {
+		c.Logins = logins
+		if vms {
+			c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
+		}
+	})
 	home, err := e.cfg.Homes.Path(e.member.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -373,11 +383,8 @@ func TestSignInIsTheMembersOwn(t *testing.T) {
 // No added login of an agent that keeps none can start a session, and
 // Claude Code's can, on Docker and on a server that runs sessions as VMs.
 func TestAddedLoginsRefusalNamesOnlyAnAgentWithoutThem(t *testing.T) {
-	e := newSignInEnv(t)
 	for _, vms := range []bool{false, true} {
-		if vms {
-			e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
-		}
+		e := newSignInEnvForRuntime(t, vms)
 		if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
 			t.Fatalf("refusal of Claude Code's added logins, session VMs %v = %q; want none", vms, refusal)
 		}

@@ -344,9 +344,13 @@ func TestACleanupLeavesASubsessionUsedWhileItsWorkWasPublished(t *testing.T) {
 				t.Fatalf("guest calls of the cleanup = %v, want %v and no removal", got, want)
 			}
 			kept := keptLog()
-			kept.mu.Lock()
-			why := kept.why[string(child.ID)]
-			kept.mu.Unlock()
+			var why string
+			waitFor(t, "the cleanup to log why it kept the tree", func() bool {
+				kept.mu.Lock()
+				defer kept.mu.Unlock()
+				why = kept.why[string(child.ID)]
+				return why != ""
+			})
 			if !strings.Contains(why, want) {
 				t.Fatalf("the cleanup said %q, want %q", why, want)
 			}

@@ -501,10 +501,9 @@ func TestSignInAgainKeepsTheOldProfileWhileTheLoginIsInUse(t *testing.T) {
 // sign-in over the new one; the old directory goes at the first reconcile
 // once no session is on the login.
 func TestSignInAgainOnSessionVMsGivesTheLoginANewDirectory(t *testing.T) {
-	e := newSignInEnv(t)
+	e := newSignInEnvForRuntime(t, true)
 	ctx := t.Context()
 	work := e.addWork(t, false)
-	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
 	old, err := e.logins.Path(e.member.ID, "claude", work.ID)
 	if err != nil {
 		t.Fatal(err)

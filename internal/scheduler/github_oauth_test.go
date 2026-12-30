@@ -384,16 +384,18 @@ func TestGitHubOAuthPendingCommandsStopWithLifecycle(t *testing.T) {
 	}
 }
 
+type oauthDeadlineContext struct{ context.Context }
+
+func (c oauthDeadlineContext) Err() error { return context.Cause(c.Context) }
+
 func TestGitHubOAuthDeadlineStopsOwnedCommand(t *testing.T) {
 	t.Parallel()
 	e, rt, _ := newGitHubOAuthTestEnv(t)
 	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Shorten only this attempt's context, not a package-global timeout shared
-	// with other tests. The production admission path always uses 15 minutes.
-	ctx, cancel := context.WithTimeout(e.sched.superCtx, time.Second)
-	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "deadline-attempt"}}
+	ctx, finish := context.WithCancelCause(e.sched.superCtx)
+	a := &githubOAuthAttempt{ctx: oauthDeadlineContext{ctx}, cancel: func() { finish(context.Canceled) }, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "deadline-attempt"}}
 	e.sched.githubOAuthMu.Lock()
 	e.sched.githubOAuth = map[domain.MemberID]*githubOAuthAttempt{e.member.ID: a}
 	e.sched.githubOAuthWG.Add(1)
@@ -401,6 +403,11 @@ func TestGitHubOAuthDeadlineStopsOwnedCommand(t *testing.T) {
 	go e.sched.runGitHubOAuth(e.member.ID, a)
 	command := nextGitHubOAuthExec(t, rt)
 	publishGitHubDeviceCode(t, command)
+	pending, err := e.sched.GitHubOAuthStatus(t.Context(), e.member.ID, "deadline-attempt")
+	if err != nil || pending.State != "pending" || pending.UserCode != "ABCD-1234" {
+		t.Fatalf("before deadline = %+v, %v", pending, err)
+	}
+	finish(context.DeadlineExceeded)
 	result := waitGitHubOAuthAttempt(t, e, e.member.ID)
 	if result.State != "expired" || result.UserCode != "" {
 		t.Fatalf("deadline result = %+v", result)

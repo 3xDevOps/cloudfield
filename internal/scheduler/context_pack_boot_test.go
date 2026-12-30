@@ -56,7 +56,8 @@ func TestKnowledgeALaunchPackWithdrawnAfterItsWriteIsNotGiven(t *testing.T) {
 				var once atomic.Bool
 				switch c.when {
 				case "as its container is created":
-					// Other containers are created before the provision.
+					// Keep the updater from consuming the session creation hook.
+					e.sched.cfg.HarnessUpdateDisabled = true
 					e.rt.createHook = func() {
 						if d, err := e.db.GetKnowledgeDelivery(context.WithoutCancel(t.Context()), 1); err == nil && d.File == store.KnowledgeFileWritten && once.CompareAndSwap(false, true) {
 							withdrawn(t, e.testEnv, e.mem, e.seed)
