@@ -484,9 +484,11 @@ func (s *Service) settle(ctx context.Context) error {
 			}
 			continue
 		}
-		if _, err := s.cfg.Store.LatestCoordReport(ctx, c.RunID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		reported, err := s.cfg.Store.ChildReported(ctx, c.RunID)
+		if err != nil {
 			return err
-		} else if err != nil {
+		}
+		if !reported {
 			// The notice's key makes a resend after a failed mark a no-op.
 			// "New" stays true for one that reported before a person
 			// reopened it, whose earlier report a reopen set aside.

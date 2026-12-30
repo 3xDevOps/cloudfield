@@ -2526,7 +2526,8 @@ subsession of an agent without
 subsession that ends with no final report, none at all or none since a
 person reopened it, sends one message saying so (`Subsession <id>
 (<purpose>) ended <status> with no new final report`), with its latest report of any outcome (summary and
-time) and its branch. When the server [keeps the
+time) and its branch. An earlier blocked report does not count as a final
+report. When the server [keeps the
 checkout](failure-handling.md#a-kept-checkout) of an ended subsession, its open
 parent gets one message that names each kept branch with the reason and the
 command that deletes them. A parent with no sandbox keeps the message unread; none
