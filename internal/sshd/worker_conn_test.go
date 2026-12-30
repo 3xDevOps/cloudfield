@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -429,4 +430,39 @@ func TestNoCertifiedWorkerConnectsWhileTheHookIsUnset(t *testing.T) {
 		_ = w.client.Close()
 		t.Fatal("a certified worker connected to a server with no hook")
 	}
+}
+
+func TestWorkerCopyRendezvous(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		public, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer, err := ssh.NewPublicKey(public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		perms := &ssh.Permissions{Extensions: map[string]string{hostKeyExtension: string(ssh.MarshalAuthorizedKey(peer))}}
+		h := &HostConn{s: &Server{}, c: &hostConn{sconn: &ssh.ServerConn{Permissions: perms}},
+			worker: &workerLink{calls: hostpb.NewHostClient(nil), gone: make(chan struct{})}}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+		defer cancel()
+		opened := make(chan error, 1)
+		go func() {
+			_, openErr := h.openCopy(ctx, io.Discard)
+			opened <- openErr
+		}()
+		synctest.Wait()
+		time.Sleep(2 * time.Minute)
+		h.s.workerCopies.Range(func(_, entry any) bool {
+			entry.(*pendingCopy).ready <- linkwire.CopyStream{}
+			return false
+		})
+		if openErr := <-opened; openErr != nil {
+			t.Fatalf("next image: %v", openErr)
+		}
+		if _, openErr := h.openCopy(ctx, io.Discard); !errors.Is(openErr, context.DeadlineExceeded) || ctx.Err() == nil {
+			t.Fatalf("image budget: %v, context %v", openErr, ctx.Err())
+		}
+	})
 }

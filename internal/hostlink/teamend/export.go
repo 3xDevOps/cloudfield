@@ -62,8 +62,12 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 		if dial != nil {
 			send = func(lines io.Reader, h linkwire.ExportHeader) error {
 				copies := dial(lines)
-				if err := copies.Send(ctx, h.ExportImage(ask, false), e.State); err != nil {
-					return err
+				// The controller assembles each image before asking for
+				// the next one or acknowledging the finished export.
+				ch.Bound(max(x.Budgets.Idle, copies.Config.Timeout))
+				defer ch.Bound(max(x.Budgets.Answer, copies.Config.Timeout))
+				if copyErr := copies.Send(ctx, h.ExportImage(ask, false), e.State); copyErr != nil {
+					return copyErr
 				}
 				if e.CheckoutSize > 0 {
 					return copies.Send(ctx, h.ExportImage(ask, true), e.Checkout)
@@ -79,8 +83,8 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 }
 
 // send is the take of fleetsession.Exports.Export: it returns nil only
-// once the controller said it kept the export. Once the last byte is
-// sent the controller has Budgets.Answer to say so.
+// once the controller said it kept the export. The controller has at
+// least Budgets.Answer to say so after the last byte.
 func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export, send func(io.Reader, linkwire.ExportHeader) error) error {
 	var blocks int64
 	if x.Blocks {
@@ -112,7 +116,6 @@ func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export, send func(io.Rea
 		if err = send(lines, h); err != nil {
 			return err
 		}
-		ch.Bound(x.Budgets.Answer)
 		line, err = linkwire.ReadExportLine(lines)
 	} else if err == nil && send != nil && (line.Blocks || line.Body) {
 		return errors.New("unexpected export transport")

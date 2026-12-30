@@ -246,13 +246,13 @@ func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), h
 		end := teamend.Conn{Key: private, Target: workercheck.DialTarget{Address: addr}, Copies: copies.worker}
 		link := &workercheck.Link{Team: stageTeam, Epoch: int64(scope.Epoch)}
 		dial := end.CopyDialer(link, signer, hostKey)
-		_, other, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
+		_, other, keyErr := ed25519.GenerateKey(rand.Reader)
+		if keyErr != nil {
+			t.Fatal(keyErr)
 		}
-		second, err := ssh.NewSignerFromKey(other)
-		if err != nil {
-			t.Fatal(err)
+		second, keyErr := ssh.NewSignerFromKey(other)
+		if keyErr != nil {
+			t.Fatal(keyErr)
 		}
 		end.Key = other
 		copies.other = end.CopyDialer(link, second, hostKey)
@@ -260,11 +260,11 @@ func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), h
 			c := dial(ch)
 			open := c.Open
 			c.Open = func(ctx context.Context) (linkwire.CopyStream, error) {
-				s, err := open(ctx)
-				if err == nil {
+				s, openErr := open(ctx)
+				if openErr == nil {
 					s.Conn = measuredCopy{s.Conn, &copies.bytes}
 				}
-				return s, err
+				return s, openErr
 			}
 			return c
 		}

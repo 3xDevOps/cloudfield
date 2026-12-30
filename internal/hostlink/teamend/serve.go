@@ -76,8 +76,8 @@ func Serve(ctx context.Context, c Conn) error {
 	var host ssh.PublicKey
 	var first sync.Once
 	check := func(address string, remote net.Addr, key ssh.PublicKey) error {
-		if err := c.HostKey(address, remote, key); err != nil {
-			return err
+		if keyErr := c.HostKey(address, remote, key); keyErr != nil {
+			return keyErr
 		}
 		first.Do(func() { host = key })
 		return nil

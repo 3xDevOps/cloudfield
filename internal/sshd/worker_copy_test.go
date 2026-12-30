@@ -123,11 +123,11 @@ func TestWorkerImageCopies(t *testing.T) {
 	r := workerlink.Resident{Links: b.links, Scope: b.scope, Worker: b.row.Worker, Budgets: linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute}}
 	req := fleetsession.ExportRequest{Run: "run-1", Generation: 2, CreateID: "create-2", Epoch: 3, Kind: fleetsession.ExportStopped}
 	if err = r.Export(ctx, req, func(e fleetsession.Export) error {
-		got, err := io.ReadAll(e.State)
-		if err == nil && !bytes.Equal(got, b.state) {
+		got, readErr := io.ReadAll(e.State)
+		if readErr == nil && !bytes.Equal(got, b.state) {
 			return errors.New("different export bytes")
 		}
-		return err
+		return readErr
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestWorkerCopyAndControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	dial := func() (linkwire.CopyStream, error) { return b.copies.dial(bytes.NewReader(nonce[:])).Open(ctx) }
-	if extra, err := b.copies.other(bytes.NewReader(nonce[:])).Open(ctx); err == nil {
+	if extra, dialErr := b.copies.other(bytes.NewReader(nonce[:])).Open(ctx); dialErr == nil {
 		extra.Abort()
 		t.Fatal("unexpected worker")
 	}
@@ -171,19 +171,19 @@ func TestWorkerCopyAndControl(t *testing.T) {
 	if stream.Conn.RemoteAddr().String() == b.client.LocalAddr().String() {
 		t.Fatal("shared control transport")
 	}
-	if again, err := dial(); err == nil {
+	if again, dialErr := dial(); dialErr == nil {
 		again.Abort()
 		t.Fatal("opened twice")
 	}
 	// Leave the copy peer unread, beyond the SSH channel's window.
 	busy := make(chan error, 1)
 	go func() {
-		_, err := stream.Conn.Write(make([]byte, 8<<20))
-		busy <- err
+		_, writeErr := stream.Conn.Write(make([]byte, 8<<20))
+		busy <- writeErr
 	}()
 	select {
-	case err := <-busy:
-		t.Fatalf("copy ended before a control call: %v", err)
+	case writeErr := <-busy:
+		t.Fatalf("copy ended before a control call: %v", writeErr)
 	case <-time.After(100 * time.Millisecond):
 	}
 	call, stop := context.WithTimeout(ctx, 3*time.Second)

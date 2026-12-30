@@ -50,15 +50,13 @@ func (h *HostConn) openCopy(ctx context.Context, control io.Writer) (linkwire.Co
 	if _, err := control.Write(match.nonce[:]); err != nil {
 		return linkwire.CopyStream{}, err
 	}
-	timer := time.NewTimer(30 * time.Second)
-	defer timer.Stop()
+	// The worker may still be assembling the previous image. This
+	// image's context covers that wait as well as the transfer.
 	select {
 	case stream := <-wait.ready:
 		return stream, nil
 	case <-ctx.Done():
 		return linkwire.CopyStream{}, ctx.Err()
-	case <-timer.C:
-		return linkwire.CopyStream{}, context.DeadlineExceeded
 	case <-h.worker.gone:
 		return linkwire.CopyStream{}, ErrHostNotLinked
 	}

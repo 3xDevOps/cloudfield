@@ -171,9 +171,9 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 	if err = json.Unmarshal(head, &h); err != nil {
 		return fmt.Errorf("read the export's header: %w", err)
 	}
+	copies := link.Conn.Copies(x.Scope, ch)
 	// Every bound is checked before a byte of an image is asked for.
 	parked := req.Kind == fleetsession.ExportParked
-	copies := link.Conn.Copies(x.Scope, ch)
 	switch {
 	case h.Copy != (copies != nil) || h.Copy && h.Blocks != 0:
 		err = errors.New("unexpected export transport")
@@ -191,9 +191,9 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 	body := &exportBody{ch: ch, left: [2]int64{h.Size, h.CheckoutSize}, blocks: x.Blocks && h.Blocks == artifact.BlockSize, batches: parked && h.Batches}
 	if copies != nil {
 		body.copyImage = func(part int) (io.Reader, error) {
-			current, _, err := x.Links.ForResident(x.Scope, x.Worker)
-			if err != nil {
-				return nil, err
+			current, _, linkErr := x.Links.ForResident(x.Scope, x.Worker)
+			if linkErr != nil {
+				return nil, linkErr
 			}
 			if !current.Conn.Same(link.Conn) {
 				return nil, sshd.ErrHostNotLinked
