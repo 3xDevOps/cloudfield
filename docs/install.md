@@ -6,6 +6,11 @@ You’ll finish with a running session and a way to check both machines.
 <a name="server-prerequisites"></a>
 <a name="hosts-for-vm-sessions"></a>
 
+Prefer a coding agent? Use the [installation instructions](onboarding/install.md).
+Already installed? Follow the [setup guide](onboarding/onboard.md).
+If you see **Copy setup prompt** during onboarding, paste that prompt
+into the coding agent on your computer.
+
 ## 1. Check the server
 
 Start with a fresh Ubuntu 24.04 server with sudo, curl, at least 8 GB of RAM
