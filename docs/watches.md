@@ -169,7 +169,7 @@ delivery row. Use `watch.update` with `"relay_to":[]` to stop.
 Omitted `push`, `level` and `digest` retain their values. The `push` setting
 defaults to on. It controls watch, size change and connector notifications
 on push devices. Turning it off still allows your own session requests,
-mentions, Assistant cards and budget alerts.
+mentions, Assistant cards, budget alerts and sign-in export or import notices.
 In **Settings → Notifications**, check push status. The API returns
 the device count in `destinations.push_devices`.
 

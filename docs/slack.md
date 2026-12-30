@@ -109,7 +109,7 @@ sign-in export and import notices there.
 | Who | Action and check |
 | --- | --- |
 | You, on your computer | Run `cfd slack unlink`, then `cfd slack`. Look for `Your link  none`. |
-| Admin, on the server | To delete both tokens for everyone, run `sudo cfd-server slack remove`. Check for `removed the Slack tokens`, then restart as above. On your computer, `cfd slack` should show `This server has no Slack bot`. |
+| Admin, on the server | To disconnect Slack for everyone, run `sudo cfd-server slack remove`. This deletes the two local token files. Revoke the tokens in Slack too if they were exposed or backed up. Check for `removed the Slack tokens`, then restart as above. On your computer, `cfd slack` should show `This server has no Slack bot`. |
 
 ## What it sends
 
