@@ -145,7 +145,7 @@ control** gives you control. Click outside the pane to give it back.
 
 To use the server browser instead, open **Browser actions** (the three dots)
 and choose **Server browser**. The session stays on it until you choose
-**Desktop** or restart the app. Closing the pane or disconnecting ends the
+**This computer** or restart the app. Closing the pane or disconnecting ends the
 local preview. The server browser has its own tabs and cookies. Use it for
 sites outside the session.
 
@@ -3400,7 +3400,7 @@ authority.
 | `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one) | `{"unit_path":"...","note":"..."}` |
 | `daemon.status` | `{}` | `{"installed":bool,"unit_path":"..."}` |
 | `forward.watch` | `{"run_id":"<run-id>"}` | Start discovering websites for a running session. |
-| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. |
+| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. With `"keep_stopped":true`, refuse a port whose forwarding was turned off instead of turning it on again. |
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |

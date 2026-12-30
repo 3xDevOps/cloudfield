@@ -367,7 +367,7 @@ describe('opening a port on this computer', () => {
       }
       go('localhost:4000')
       await connected()
-      expect(forward).toHaveBeenCalledWith('run:run_1', 4000)
+      expect(forward).toHaveBeenCalledWith('run:run_1', 4000, true)
       await waitFor(() => expect(address().value).toBe('http://localhost:4000'))
       go('example.com')
       fireEvent.click(await screen.findByRole('button', { name: 'Open in the server browser' }))

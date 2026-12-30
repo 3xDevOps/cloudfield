@@ -1521,8 +1521,9 @@ export const api = {
   localSyncStop: (runID: string) =>
     local<SyncSessionState>('sync.stop', { run_id: runID }),
   localForwardWatch: (runID: string) => local<Record<string, never>>('forward.watch', { run_id: runID }),
-  localForwardSite: (target: string, port: number) =>
-    local<LocalForwardStartResult>('forward.site', { target, port }),
+  /** `keepStopped` refuses a site the member turned off in Ports instead of turning it on again. */
+  localForwardSite: (target: string, port: number, keepStopped = false) =>
+    local<LocalForwardStartResult>('forward.site', { target, port, ...(keepStopped && { keep_stopped: true }) }),
   localForwardStart: (target: string, port: number) =>
     local<LocalForwardStartResult>('forward.start', { target, port }),
   localForwardStop: (target: string, port: number) =>

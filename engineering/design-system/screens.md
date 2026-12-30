@@ -365,7 +365,7 @@ A browser in the session's sandbox, shared by the agent and people. Minimum 360p
   your avatar taking their own room first: under 580px the viewport chip
   moves into Browser actions; under 380px Forward and Console and network do too; under 300px Annotate,
   Screenshot and Open in my browser do too, and the address shrinks before anything runs under the panel's own buttons. Browser actions always holds New page, Screenshot, Close page… and Reset
-  browser…, and in the desktop app the choice of Desktop or Server browser.
+  browser…, and in the desktop app the choice of This computer or Server browser.
 - **Page tabs**, from two pages, sit under the head as chips: the page's title, a spinner while it loads, the unread
   stroke on a page opened since you looked, Close on the current tab and **+** for New page.
 - **Driver row** under the head while someone else drives: their identity (a person's avatar with its control ring, the

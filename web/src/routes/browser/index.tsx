@@ -150,6 +150,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const pick = useRef<BrowserPick>(null)
   const annotateToggle = useRef<HTMLButtonElement>(null)
   const [paneRef, pane] = useElementSize<HTMLDivElement>()
+  const [roomRef, pageRoom] = useElementSize<HTMLDivElement>()
   const [barRef, bar] = useElementSize<HTMLDivElement>()
   const address = useRef<HTMLInputElement>(null)
   const guests = useRef<HTMLDivElement>(null)
@@ -207,7 +208,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     : undefined)
   const fence = lease?.fence ?? null
   const chosen = preset ? viewportPresets[preset] : undefined
-  const target = chosen ?? paneViewport(pane)
+  // A page on this computer fits what a notice leaves of the pane; a shared one is not resized for everyone over it.
+  const target = chosen ?? paneViewport(host ? pageRoom : pane)
   const driverMember = resolveMember({ members, mergedInto }, other?.member_id ?? '').member
   const driverName = driverMember ? memberName({ members, mergedInto }, other?.member_id ?? '') : 'Another member'
   const driver = !other ? ''
@@ -537,7 +539,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     if (!isRunLocal(url) || !cap.hasLocal('forward.site')) return false
     const { port, protocol } = new URL(url)
     try {
-      await api.localForwardSite(`run:${runID}`, Number(port || (protocol === 'https:' ? 443 : 80)))
+      await api.localForwardSite(`run:${runID}`, Number(port || (protocol === 'https:' ? 443 : 80)), true)
     } catch { return false }
     refreshForwards()
     return true
@@ -951,9 +953,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           {compact && <MenuItem icon={<Bug />} disabled={!page} onSelect={() => setLogsOpen(!logsOpen)}>{logsOpen ? 'Hide console and network' : unseenLogs ? `Console and network (${unseenLogs} new)` : 'Console and network'}</MenuItem>}
           {switchShown && <>
             <MenuSeparator />
-            <MenuLabel>Shared preview</MenuLabel>
+            <MenuLabel>Page runs on</MenuLabel>
             <MenuRadioGroup value={local ? 'desktop' : 'server'} onValueChange={(value) => { if (value === 'desktop') shareHere(); else if (local) toServer() }}>
-              <MenuRadioItem value="desktop" disabled={!local && (!!other || !!pending)}>Desktop</MenuRadioItem>
+              <MenuRadioItem value="desktop" disabled={!local && (!!other || !!pending)}>This computer</MenuRadioItem>
               <MenuRadioItem value="server" disabled={!!pending}>Server browser</MenuRadioItem>
             </MenuRadioGroup>
           </>}
@@ -1031,7 +1033,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           {(notice || shownNotice.serverURL) && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => { if (notice) setNotice(null); else if (blockedHost) setHushed(blockedHost) }}><X /></Button>}
         </div>
       )}
-      <div style={other && page ? { '--driver': driverColour } as React.CSSProperties : undefined}
+      <div ref={roomRef} style={other && page ? { '--driver': driverColour } as React.CSSProperties : undefined}
         className={cn('relative min-h-0 min-w-0 flex-1', other && page && 'after:pointer-events-none after:absolute after:inset-0 after:z-10 after:outline-[1.5px] after:-outline-offset-[1.5px] after:outline-(--driver) after:outline-solid')}>
         {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
         {page && local ? (

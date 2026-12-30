@@ -6985,7 +6985,7 @@ and **Open in my browser** and your avatar taking their own room first:
   same choices head the **Browser actions** menu instead.
 - **Browser actions**: **New page**, **Screenshot**, **Release control**
   while this tab drives, **Close page…** and **Reset browser…**. In the desktop
-  app it also holds **Desktop** and **Server browser**, where the page runs.
+  app it also holds **This computer** and **Server browser**, where the page runs.
 - Who is driving, when it is not nobody; see Control below.
 
 A second page or a popup adds a `tablist` named "Pages" under the toolbar;
