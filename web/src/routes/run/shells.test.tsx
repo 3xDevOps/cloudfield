@@ -125,6 +125,23 @@ it('opens a new shell already asking for control', async () => {
   view.unmount()
 })
 
+it('keeps a new shell attached when an older empty list arrives', async () => {
+  const shell = ownShell(1)
+  let finish!: () => void
+  const pending = new Promise<{ terminals: DevTerminal[] }>((resolve) => {
+    finish = () => resolve({ terminals: [] })
+  })
+  vi.mocked(api.devTerminalList).mockReturnValueOnce(pending)
+  vi.mocked(api.devTerminalStart).mockResolvedValue({ terminal: shell })
+  render(<Shells />)
+  expect(api.devTerminalList).toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'New shell' }))
+  const socket = await attach(true, '', shell)
+  await act(async () => { finish(); await pending })
+  expect(screen.getByRole('tab', { name: 'Shell 1' })).toBeTruthy()
+  expect(socket.closed).toBe(false)
+})
+
 it('scrolls the tab strip, and only the strip, to keep the chosen shell in view', async () => {
   // The strip shows 100px; Shell 2's chip sits at 150-240px.
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
