@@ -53,7 +53,7 @@ a newer Git in your environment and save it, or
 ### Updating the standard image
 
 `cfd server update` brings the matching standard image
-([install.md](install.md#upgrading)). It reaches you only after two steps:
+([Server and client updates](security.md#server-and-client-updates)). It reaches you only after two steps:
 
 1. A saved environment wins over the standard image. Run `cfd env reset`
    (this discards what you installed outside the home), or update the tool
@@ -70,8 +70,7 @@ it, so only a new tag or digest reaches VMs.
 sudo cfd-server config set standard-image <a newer image> && sudo systemctl restart cloudfield-server
 ```
 
-Where `cfd-server` is not found, type `cloudfield-server`, the same command
-([Command names](install.md#command-names)).
+Where `cfd-server` is not found, type `cloudfield-server`, the same command.
 
 ## Install tools in your environment
 

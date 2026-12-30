@@ -12,7 +12,7 @@ anything".
 ## Turn it on
 
 An admin of the server sets the option on the host and restarts the server
-([Server options](server-admin.md#server-options), [Upgrading to the Assistant's memory](install.md#upgrading-to-the-assistants-memory)):
+([Server options](server-admin.md#server-options)):
 
 ```sh
 sudo cfd-server config set assistant-memory true

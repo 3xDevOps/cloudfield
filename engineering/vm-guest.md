@@ -352,7 +352,7 @@ would be paged out. The helper skips the step on a kernel, such as one set
 with `vm-kernel`, that lacks any of these parameters or runs MGLRU
 (`/sys/kernel/mm/lru_gen/enabled` is not `0x0000`); any other failure is
 reported as a `boot_error`. A server gets the kernel with its release
-([Update the server](../docs/install.md#update-the-server)); a running or saved VM
+([Server and client updates](../docs/security.md#server-and-client-updates)); a running or saved VM
 boots it on its next cold start.
 
 ## The file service

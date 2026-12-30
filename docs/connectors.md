@@ -100,8 +100,7 @@ sign-in or pairing steps. Check the client, server and permissions on the
 consent page before selecting **Allow**. Start with read-only access and ask
 which sessions need you. On the server, `sudo cfd-server edge status` also
 prints it while the server is connected; where `cfd-server` is not found,
-type `cloudfield-server`, the same command
-([Command names](install.md#command-names)). Before edge protocol 3, and for a
+type `cloudfield-server`, the same command. Before edge protocol 3, and for a
 member with no GitHub account linked, it is the server's own URL at that address,
 `<edge-url>/mcp/<server id>`. The code works once, within 10
 minutes. Running `cfd mcp` again replaces a code you have not used.

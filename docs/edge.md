@@ -87,8 +87,7 @@ to come back, run:
 forgets the server's owner. Both add `--config <file>` when you named a
 config file other than the default.
 
-Where `cfd-server` is not found, type `cloudfield-server`, the same command
-([Command names](install.md#command-names)). The server honours `HTTPS_PROXY` from
+Where `cfd-server` is not found, type `cloudfield-server`, the same command. The server honours `HTTPS_PROXY` from
 `/etc/cloudfield/cloudfield-server.env`.
 
 Every member signs in with GitHub through the edge, and an invited account
@@ -1736,7 +1735,7 @@ the secret in as a systemd credential. If the file is missing the start fails wi
 The release publishes `ghcr.io/cloudfield-ai/cloudfield-edge` for linux/amd64 and
 linux/arm64, running as uid and gid 65532. `<release-tag>` never moves. The
 other tags are release channels, the same three Cloudfield servers follow
-([install.md](install.md#release-channel)), and each moves only when a
+([Release channels](security.md#release-channels)), and each moves only when a
 workflow promotes a release onto it ([Promoting an edge
 release](#promoting-an-edge-release-to-stable)). `stable` is the one to run:
 an admin moves it to a release that qualified and soaked 24 hours. `beta`

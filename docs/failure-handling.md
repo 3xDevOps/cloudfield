@@ -671,8 +671,7 @@ checkout it keeps holds work its branch lacks, which no cleanup deletes. When fr
 first removes every [spare session](enhanced-sessions.md#spare-sessions),
 then frees the same prepared disks without waiting for the 5 minutes. Next
 come the ends that wait to go on, such as those of the sandboxes an earlier
-release kept
-([Upgrading to sandboxes removed at a session's end](install.md#upgrading-to-sandboxes-removed-at-a-sessions-end)):
+release kept:
 each saves its session's work before it removes the sandbox, and while free
 space stays below that line each starts the next as it finishes, one at a
 time. Once no such end can run, because none is left or each one left backs
@@ -1427,7 +1426,7 @@ that copy is lost.
 An error ending in `rollback incomplete: <error>` means a file could not be
 put back, and the server exits without starting either binary. A binary that
 cannot start at all cannot roll itself back either. Restore the previous
-binaries by hand as described in [install.md](install.md#upgrading).
+binaries by hand.
 
 ## A server stop that takes long
 
@@ -2872,7 +2871,7 @@ refused until it is done.
 
 Releases go one at a time, at most one per poll (30 seconds by default),
 the session unused longest first, and none at a poll where a scheduled
-server update applies ([Automatic updates](install.md#automatic-updates)).
+server update applies ([Server and client updates](security.md#server-and-client-updates)).
 A close or kill a person asks for goes first. An end due for another try
 goes before idle releases. While it waits for that time, other sessions
 can release their sandboxes.
@@ -3611,7 +3610,7 @@ The delay doubles up to 6 hours. The server also resumes ends a restart
 cut short. These go one at a time, at most one per poll (`--poll-interval`), none
 while another end runs and none at a poll where a scheduled server update
 applies
-([Automatic updates](install.md#automatic-updates)), though below the growth line plus 4 GiB free each
+([Server and client updates](security.md#server-and-client-updates)), though below the growth line plus 4 GiB free each
 starts the next as it finishes
 ([Recover from disk pressure](#recover-from-disk-pressure)): an open
 session's first, then the end whose last
@@ -4049,8 +4048,7 @@ to no parent from then on.
 
 Every resume builds a new sandbox on the session's branch
 ([A new sandbox](#a-new-sandbox)). A session ended under an earlier server
-may still have the sandbox that server kept, waiting for its end
-([Upgrading to sandboxes removed at a session's end](install.md#upgrading-to-sandboxes-removed-at-a-sessions-end));
+may still have the sandbox that server kept, waiting for its end;
 the resume then saves that sandbox's work first, shown as `Saving earlier work`,
 and removes it. When its VM does not boot, the new sandbox takes up its
 checkout disk as it was left. When the host has no memory to boot it, or the

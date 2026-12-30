@@ -10,8 +10,7 @@ A login stored in a single file can still refresh in place.
 
 The [Assistant](assistant.md#first-use) has a separate home and sign-in.
 
-Where `cfd` is not found or is another program, type `cloudfield`
-([Command names](install.md#command-names)).
+Where `cfd` is not found or is another program, type `cloudfield`.
 
 ## What persists
 
@@ -240,7 +239,7 @@ Three kinds of environment can lack a usable `gh`:
 - A saved environment from before the standard image shipped `gh`. Install gh
   in the terminal and save again, or run `cfd env reset`.
 - A standard image without `gh`. Only an admin can move it, by updating the
-  server (`cfd server update`, [install.md](install.md#upgrading)). The
+  server (`cfd server update`, [Server and client updates](security.md#server-and-client-updates)). The
   refusal names the exact command for the server's image.
 - A `gh` you installed into `~/.local/bin`. It comes first on `PATH` and the
   home survives every image, so remove it with `rm ~/.local/bin/gh` or replace

@@ -141,9 +141,7 @@ tailscaled is down.
 | ``tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login` `` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
 
 `tailnet-require-key` and `tailnet-auto-join`, the options that demanded an
-SSH key beside a tailnet login and let an unknown one join, are retired:
-[Upgrading to GitHub sign-in](install.md#upgrading-to-github-sign-in) says
-what an upgraded config or unit needs.
+SSH key beside a tailnet login and let an unknown one join, are retired.
 
 A release from before SSH key sign-in was removed does not know
 `tailnet-sign-in` and does not start where it is set: `serversetup: unknown

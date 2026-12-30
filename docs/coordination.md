@@ -1166,8 +1166,8 @@ parameters, an unknown browser action, or an invalid surface or control
 session are refused with `-32602` (exit 2), and an unavailable or timed-out
 browser companion with `-32004` (exit 4). A companion created from a browser
 image older than the server refuses `inspect` with `-32601`; see
-[install.md](install.md#what-an-update-does-not-change) for how a session gets a
-current one.
+[Sessions in virtual machines](environments.md#sessions-in-virtual-machines)
+for when the VM gets the current browser image.
 
 Browser observers receive the latest complete frame when joining an active
 stream, even when the page is static; slow viewers do not queue an image

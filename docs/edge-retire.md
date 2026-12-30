@@ -21,8 +21,7 @@
 The examples use `auth-old.example.com` + `edge-old.example.com` for the
 retiring pair and `auth-new.example.com` + `edge-new.example.com` for its
 replacement. Use the addresses your edge's operator gives you. Where
-`cfd-server` is not found, type `cloudfield-server`, the same command
-([Command names](install.md#command-names)).
+`cfd-server` is not found, type `cloudfield-server`, the same command.
 
 ## Moving a server
 
@@ -120,7 +119,7 @@ before edge protocol 4 cannot be chosen; its member sees it listed, while
 it is connected, as `its cloudfield-server is too old for this URL; an admin
 runs sudo cloudfield-server update`.
 
-1. Update the server ([install.md](install.md#update-the-server)). The
+1. Update the server ([Server and client updates](security.md#server-and-client-updates)). The
    update restarts the service, which ends every relayed connection. It
    needs the root systemd unit `cloudfield-server install` writes. On a host
    without it, it refuses and names the other way: `sudo cloudfield update`,

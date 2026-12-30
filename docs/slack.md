@@ -52,7 +52,7 @@ An admin does this once, on the server.
    ```
 
    Where `cfd-server` is not found, type `cloudfield-server`, the same
-   command ([Command names](install.md#command-names)). It asks for the app-level
+   command. It asks for the app-level
    token, then the bot token, on standard input. Typing at a terminal hides
    them; never pass tokens as arguments. Piped
    input is one token per line: `sudo cfd-server slack setup < tokens.txt`.

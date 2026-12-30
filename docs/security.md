@@ -1995,7 +1995,7 @@ has not installed a release past a leaked key still trusts that key.
 
 ### Release channels
 
-A server and its clients follow a [release channel](install.md#release-channel)
+A server and its clients follow a release channel
 (`nightly`, `beta` or `stable`). Which release is newest on a channel comes
 from three signed documents, none from GitHub's own ordering or labels:
 
@@ -2015,7 +2015,7 @@ from three signed documents, none from GitHub's own ordering or labels:
   (`channel pointer beta.json is signed for channel "stable"; do not follow
   it`) and a manifest its channel does not take (`v0.9.0-nightly.13 is a
   nightly release, which an install on beta does not take`). A channel takes
-  its own releases and those above it ([channels](install.md#release-channel)).
+  its own releases and those above it ([channels](#release-channels)).
 
 **The high-water mark.** Every install keeps the highest `(build, hotfix)` it
 has accepted from each channel's pointer: on a server in
@@ -2131,7 +2131,7 @@ verified before either is replaced.
 A CLI its server refuses as too old installs the server's release without
 asking, with the same signature and digest checks as `cfd update`. The server
 only names the release; an older one than the CLI is refused. `cfd update
---auto off` turns this off ([install.md](install.md#update-a-client)).
+--auto off` turns this off.
 
 **Install** in the **Docker inside sessions** row of **Settings → Server** (admins
 only) runs the Sysbox installer built into the server binary as root, the same
