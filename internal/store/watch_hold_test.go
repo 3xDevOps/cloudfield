@@ -48,6 +48,10 @@ func TestAWatchIsNoLongerHeldOnceItEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{done.ID, expiring.ID} {
+		// Follow can finish after the evaluation or expiry.
+		if err := db.HoldWatch(ctx, id); err != nil {
+			t.Fatal(err)
+		}
 		if got, err := db.GetWatch(ctx, id); err != nil || got.Held {
 			t.Fatalf("watch %s once %s = held %v, %v; want released", id, got.State, got.Held, err)
 		}
