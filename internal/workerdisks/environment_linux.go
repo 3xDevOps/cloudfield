@@ -2,6 +2,7 @@ package workerdisks
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,35 @@ type environment struct {
 	Version uint64          `json:"version"`
 	Base    environmentDisk `json:"base"`
 	Program environmentDisk `json:"program"`
+}
+
+type stagedEnvironment struct {
+	environment
+	Files artifact.Digest `json:"files"`
+}
+
+// Staging and create each hold the session turn. Include ctime to detect
+// writes even if mtime is restored. The VM links these private files into
+// its own directory only after lookup.
+func (e environment) files(dir string) (artifact.Digest, error) {
+	sum := sha256.New()
+	if err := json.NewEncoder(sum).Encode(e); err != nil {
+		return artifact.Digest{}, err
+	}
+	for _, part := range []struct {
+		name string
+		disk environmentDisk
+	}{{"base.raw", e.Base}, {"program.raw", e.Program}} {
+		var st unix.Stat_t
+		if err := unix.Lstat(filepath.Join(dir, part.name), &st); err != nil {
+			return artifact.Digest{}, err
+		}
+		if st.Mode != unix.S_IFREG|0o400 || st.Nlink != 1 || part.disk.Size <= 0 || st.Size != part.disk.Size {
+			return artifact.Digest{}, errors.New("worker disks: expected a private read-only environment disk of the selected size")
+		}
+		_, _ = fmt.Fprintf(sum, "%d %d %d %d %d %d\n", st.Dev, st.Ino, st.Uid, st.Gid, st.Mtim.Nano(), st.Ctim.Nano())
+	}
+	return artifact.Digest(sum.Sum(nil)), nil
 }
 
 // The VM receives disk.img, never a share of the state directory. Files
@@ -109,7 +139,11 @@ func (p *Provider) StageEnvironment(ctx context.Context, b hostvm.Binding, membe
 			return fmt.Errorf("worker disks: stage %s: %w", disk.name, err)
 		}
 	}
-	raw, err := json.Marshal(want)
+	files, err := want.files(tmp)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(stagedEnvironment{environment: want, Files: files})
 	if err != nil {
 		return err
 	}
@@ -129,8 +163,8 @@ func (p *Provider) StageEnvironment(ctx context.Context, b hostvm.Binding, membe
 	return syncDir(filepath.Dir(dir))
 }
 
-// Environment verifies the create's base digest and the program pinned
-// beside it before returning either path.
+// Environment checks that the create names the same base and that neither
+// verified disk has changed. Only staging and its retries read disk bytes.
 func (p *Provider) Environment(ctx context.Context, b hostvm.Binding, digest string) (string, string, error) {
 	dir, err := p.environmentDir(ctx, b)
 	if err != nil {
@@ -148,20 +182,23 @@ func readEnvironment(ctx context.Context, dir string, b hostvm.Binding, digest s
 	if err != nil {
 		return "", "", err
 	}
-	var kept environment
+	var kept stagedEnvironment
 	if err = json.Unmarshal(raw, &kept); err != nil {
 		return "", "", err
 	}
 	if kept.Binding != recordOf(b) || kept.Member == "" || kept.Version == 0 ||
-		hex.EncodeToString(kept.Base.Digest[:]) != digest || replay != nil && kept != *replay {
+		hex.EncodeToString(kept.Base.Digest[:]) != digest || replay != nil && kept.environment != *replay {
 		return "", "", errors.New("worker disks: environment selection does not match the create")
 	}
+	files, err := kept.files(dir)
+	if err != nil || files != kept.Files {
+		return "", "", errors.Join(err, errors.New("worker disks: staged environment changed"))
+	}
 	base, program := filepath.Join(dir, "base.raw"), filepath.Join(dir, "program.raw")
+	if replay == nil {
+		return base, program, nil
+	}
 	for name, disk := range map[string]environmentDisk{base: kept.Base, program: kept.Program} {
-		info, statErr := os.Lstat(name)
-		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o400 || disk.Size <= 0 || info.Size() != disk.Size {
-			return "", "", errors.Join(statErr, errors.New("worker disks: expected a read-only environment disk of the selected size"))
-		}
 		f, openErr := os.Open(name)
 		if openErr != nil {
 			return "", "", openErr

@@ -2,12 +2,15 @@ package workerdisks
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
@@ -35,7 +38,7 @@ func TestEnvironmentFollowsOnlyItsCreate(t *testing.T) {
 	if err := stage(b); err != nil {
 		t.Fatal(err)
 	}
-	first, _, err := p.Environment(ctx, b, digest)
+	first, second, err := p.Environment(ctx, b, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +47,28 @@ func TestEnvironmentFollowsOnlyItsCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	reads, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(reads) })
+	for _, path := range []string{first, second} {
+		if _, err = unix.InotifyAddWatch(reads, path, unix.IN_ACCESS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err = p.Environment(ctx, b, digest); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4096)
+	if n, readErr := unix.Read(reads, buf); !errors.Is(readErr, unix.EAGAIN) {
+		t.Fatalf("create read a disk after restart: %d event bytes, %v", n, readErr)
+	}
 	if err = stage(b); err != nil {
 		t.Fatal(err)
+	}
+	if n, readErr := unix.Read(reads, buf); readErr != nil || n != 2*unix.SizeofInotifyEvent {
+		t.Fatalf("expected one read event per replayed disk: %d event bytes, %v", n, readErr)
 	}
 	if !os.SameFile(before, mustStat(t, first)) {
 		t.Fatal("retry replaced the original disk")
@@ -95,6 +118,12 @@ func TestEnvironmentFollowsOnlyItsCreate(t *testing.T) {
 		if readErr != nil || string(data) != want {
 			t.Fatalf("read %s: %q, %v", file, data, readErr)
 		}
+	}
+	if err = os.Chtimes(program, time.Time{}, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = p.Environment(ctx, b, digest); err == nil {
+		t.Fatal("accepted a disk whose metadata changed")
 	}
 	if err = p.Discard(ctx, b); err != nil || present(t, base) || present(t, program) {
 		t.Fatalf("discard left the environment: %v", err)
@@ -156,6 +185,7 @@ func TestEnvironmentRequiresBothVerifiedDisks(t *testing.T) {
 			t.Fatal("a retry accepted or replaced damaged disks")
 		}
 	}
+	parent := filepath.Dir(base)
 	for path, replacement := range map[string]string{base: "swap", program: "changed"} {
 		if err = os.Rename(path, path+".saved"); err != nil {
 			t.Fatal(err)
@@ -172,11 +202,14 @@ func TestEnvironmentRequiresBothVerifiedDisks(t *testing.T) {
 			t.Fatal(err)
 		}
 		refused()
-		if err = os.Rename(path+".saved", path); err != nil {
+		// Renaming a file back would leave it with a different ctime.
+		if err = os.RemoveAll(parent); err != nil {
+			t.Fatal(err)
+		}
+		if err = stage(environmentImage("program")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	parent := filepath.Dir(base)
 	if err = os.Rename(parent, parent+".saved"); err != nil {
 		t.Fatal(err)
 	}

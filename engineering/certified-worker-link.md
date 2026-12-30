@@ -143,8 +143,14 @@ Only a shared worker configured with a program mount point can accept
 the pair, after it holds the checkout for that create. Each raw disk
 is at most 64 GiB. The worker checks both lengths and digests before
 acknowledging the transfer and commits the pair together. A retry must
-match the stored selection. At create the worker verifies both disks
-again. The guest must mount the program read-only before starting.
+match the stored selection. At create the worker checks that the same
+read-only files are still in place. The guest must mount the program
+read-only before starting.
+
+The raw image carries no process defaults. Before selection the
+controller reads the verified environment and working directory for
+that publication and applies the session's overrides. The reserved VM
+spec includes the resulting settings.
 
 A shared worker can answer `refused` before reading any image bytes if
 the header, session or disk reservation check fails. Before answering
