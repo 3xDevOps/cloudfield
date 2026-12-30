@@ -484,9 +484,9 @@ func (s *Service) settle(ctx context.Context) error {
 			}
 			continue
 		}
-		reported, err := s.cfg.Store.ChildReported(ctx, c.RunID)
-		if err != nil {
-			return err
+		reported, reportErr := s.cfg.Store.ChildReported(ctx, c.RunID)
+		if reportErr != nil {
+			return reportErr
 		}
 		if !reported {
 			// The notice's key makes a resend after a failed mark a no-op.
