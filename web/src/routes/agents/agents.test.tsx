@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { vi } from 'vitest'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
+import { settingsPrompt } from '@/lib/agent-guides'
 import { configPrompt } from '@/lib/config-prompt'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/agents'
@@ -960,11 +961,13 @@ describe('agent config files', () => {
   const writeText = vi.fn<(text: string) => Promise<void>>()
 
   beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', undefined)
     writeText.mockReset().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     Reflect.deleteProperty(navigator, 'clipboard')
     vi.restoreAllMocks()
   })
@@ -981,6 +984,14 @@ describe('agent config files', () => {
     expect(section.getByLabelText('Prompt').textContent).toBe(configPrompt)
     await act(async () => fireEvent.click(section.getByRole('button', { name: 'Copy prompt' })))
     expect(writeText.mock.calls).toEqual([[configPrompt]])
+  })
+
+  it('copies the linked settings prompt in a guide preview', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', '1')
+    const section = await open()
+    expect(section.getByLabelText('Prompt').textContent).toBe(settingsPrompt)
+    await act(async () => fireEvent.click(section.getByRole('button', { name: 'Copy prompt' })))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(settingsPrompt)
   })
 
   it('selects the prompt and says so when the clipboard refuses', async () => {

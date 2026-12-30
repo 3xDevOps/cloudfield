@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { verbatim } from '@/components/update-banner-shared'
+import { agentGuidesEnabled } from '@/lib/agent-guides'
 import type { Api } from '@/lib/api'
 import { bareVersion, clockTime, message } from '@/lib/format'
 import { phoneScreen } from '@/lib/hooks'
@@ -55,6 +56,7 @@ function Step({ n, title, children }: { n: number; title: ReactNode; children?: 
 }
 
 export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
+  const guided = agentGuidesEnabled()
   const [open, setOpen] = useState(false)
   const addressInput = useRef<HTMLInputElement>(null)
   const [address, setAddress] = useState('')
@@ -63,7 +65,7 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
   const [error, setError] = useState('')
   const version = useStore((s) => s.info?.server_version ?? '')
   const serverID = useStore((s) =>
-    s.connection === 'live' && s.identityKey && s.edgeFor === s.identityKey && !s.edgeError ? s.edge?.server_id : undefined,
+    guided && s.connection === 'live' && s.identityKey && s.edgeFor === s.identityKey && !s.edgeError ? s.edge?.server_id : undefined,
   )
   const make = async () => {
     setBusy(true)
@@ -83,6 +85,13 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
     setCode(null)
     setError('')
   }
+  const addressForm = (
+    <form id="join-code" className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void make() }}>
+      <FormField label="Address of the main machine" optional help="The SSH address and port the new machine can reach. Empty uses the main machine's own name.">
+        <Input ref={addressInput} className="font-code" placeholder="server.example:2222" autoComplete="off" autoCapitalize="off" spellCheck={false} value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
+      </FormField>
+    </form>
+  )
   return (
     <SettingsSection id="add-machine" title="More machines" scope="Super admins only">
       <SettingRow
@@ -92,9 +101,9 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
       />
       <Dialog open={open} onOpenChange={change}>
         <DialogContent
-          size="lg"
+          size={guided ? "lg" : "md"}
           onOpenAutoFocus={(event) => {
-            if (window.matchMedia(phoneScreen).matches) return
+            if (!guided || window.matchMedia(phoneScreen).matches) return
             event.preventDefault()
             addressInput.current?.focus({ preventScroll: true })
           }}
@@ -103,13 +112,24 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
             <DialogTitle>Add a machine</DialogTitle>
             <DialogDescription>Add only machines you control: the administrator of a machine can read the logins of the sessions it runs.</DialogDescription>
           </DialogHeader>
-          {serverID ? (
+          {guided && (serverID ? (
             <p className="text-ui-sm text-muted">Check that the new machine shows this server ID before you join. <Code className="break-all select-text">{serverID}</Code></p>
           ) : (
             <p className="text-ui-sm text-muted">Before joining, note the server ID in Settings → Remote access. Stop if you can’t verify it.</p>
-          )}
+          ))}
           {code?.machines_off && <MachinesOff title="No session runs on it yet" text={code.machines_off} />}
-          {code ? (
+          {code && !guided && (
+            <ol className="flex min-w-0 flex-col gap-4">
+              <Step n={1} title="On the new machine, run:"><CopyableCommand command={joinCommand(code.address, version)} wrap /></Step>
+              <Step n={2} title="Paste this code when it asks:">
+                <CopyableCommand command={code.code} wrap />
+                <p className="text-ui-sm text-muted">Works once, until {clockTime(code.expires_at)}. A new code replaces it.</p>
+              </Step>
+              <Step n={3} title="The machine then shows up on this page. Compare its fingerprint and turn it on." />
+            </ol>
+          )}
+          {!code && !guided && addressForm}
+          {guided && (code ? (
             <ol start={4} className="flex min-w-0 flex-col gap-4">
               <Step n={4} title="On the new machine, run this command in a private terminal.">
                 <CopyableCommand command={joinCommand(code.address, version)} wrap />
@@ -136,20 +156,16 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
                   <Step n={1} title={<>On the main machine, <GuideLink page="server-recovery.md#back-up-a-stopped-server">back up Cloudfield</GuideLink> and <GuideLink page="machines.md#before-you-start">check the server settings</GuideLink>.</>} />
                   <Step n={2} title={<>On the new machine, check the <GuideLink page="machines.md#before-you-start">Linux, KVM and storage requirements</GuideLink>.</>} />
                   <Step n={3} title="Make a join code for this server.">
-                    <form id="join-code" className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void make() }}>
-                      <FormField label="Address of the main machine" optional help="The SSH address and port the new machine can reach. Empty uses the main machine's own name.">
-                        <Input ref={addressInput} className="font-code" placeholder="server.example:2222" autoComplete="off" autoCapitalize="off" spellCheck={false} value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
-                      </FormField>
-                    </form>
+                    {addressForm}
                   </Step>
                   <Step n={4} title="On the new machine, run the command and enter the code yourself." />
                   <Step n={5} title="In Machines, turn it on only if the fingerprints match exactly." />
                 </ol>
               </div>
             </>
-          )}
+          ))}
           {error && <p role="alert" className={verbatim}>{error}</p>}
-          <DialogFooter className={stickyFooterClass}>
+          <DialogFooter className={guided ? stickyFooterClass : undefined}>
             {code ? (
               <>
                 <Button variant="secondary" busy={busy} onClick={() => void make()}>Make a new code</Button>

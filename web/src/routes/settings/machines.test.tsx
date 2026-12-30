@@ -643,7 +643,26 @@ describe('Machines with hosts', () => {
     expect(screen.getByRole('button', { name: 'Add machine…' })).toBeDefined()
   })
 
+  test('the default dialog offers the address form and the original three join steps', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const client = hostsClient([])
+    await showHosts(client, alice, ['server.capacity', 'host.list', 'host.join_code'])
+    fireEvent.click(screen.getByRole('button', { name: 'Add machine…' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.queryByLabelText('Prompt')).toBeNull()
+    expect(dialog.queryByRole('link')).toBeNull()
+    expect(dialog.getByLabelText('Address of the main machine')).toBeDefined()
+    expect(client.hostJoinCode).not.toHaveBeenCalled()
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Make a join code' })))
+    expect(client.hostJoinCode).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(dialog.getAllByRole('listitem')).toHaveLength(3)
+    expect(dialog.getByText('Paste this code when it asks:')).toBeDefined()
+  })
+
   test('the join code dialog opens on a phone without focusing the address field', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     atViewport(390, { pointer: 'coarse' })
     await showHosts(hostsClient([]), alice, ['server.capacity', 'host.list', 'host.join_code'])
     fireEvent.click(screen.getByRole('button', { name: 'Add machine…' }))
@@ -651,6 +670,8 @@ describe('Machines with hosts', () => {
   })
 
   test('the machine steps show the active server ID with Edge off', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const client = hostsClient([])
     await showHosts(client, alice, ['server.capacity', 'host.list', 'host.join_code', 'server.edge'])
     const edge = { server_id: 'sample-server', edge_url: '', owner: null, connected: false, claimed: false }
@@ -669,6 +690,8 @@ describe('Machines with hosts', () => {
   })
 
   test('a super admin adds a machine on a server with none, and a member cannot', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const methods = ['server.capacity', 'host.list', 'host.join_code']
     const client = hostsClient([])
     client.hostJoinCode.mockResolvedValueOnce({ code: 'srv-secret', address: 'server.example:2222', expires_at: '2026-11-27T10:30:00Z', machines_off: 'Turn on two settings, then restart it. Run `sudo cfd-server config set a true`, `sudo cfd-server config set b true` there.' })

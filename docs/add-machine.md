@@ -13,15 +13,17 @@ or if unsure.
 Open **Settings → Machines → Add machine…**. Join only a Linux machine
 you control. Its administrator can read the logins of the sessions it runs.
 
-For help with setup, select **Copy machine prompt** and paste it into your
-coding agent’s chat. Keep the join code and fingerprint out of chat.
+For help with setup, use the [agent guide](onboarding/add-machine.md).
+If you see **Copy machine prompt**, paste that prompt into your coding agent’s
+chat. Keep the join code and fingerprint out of chat.
 
 1. On the **main machine**, [back up the stopped server](server-recovery.md#back-up-a-stopped-server)
    and [check the server settings](machines.md#before-you-start).
 2. On the **new machine**, [check Linux, KVM, storage and network access](machines.md#before-you-start).
    If storage lacks XFS with reflink, set aside an empty, permanent spare
    disk. If you need one and have none, choose a different machine.
-3. In the **dashboard**, match the server ID to the one you noted.
+3. In the **dashboard**, compare the server ID with the one you noted
+   if the dialog shows it. Stop if they differ.
    Enter the main machine’s SSH address and port if the new machine needs
    a different address. Select **Make a join code**.
    A new code replaces the previous one.

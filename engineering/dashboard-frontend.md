@@ -9658,13 +9658,18 @@ assert one string.
 ### Agent config files
 
 Both gateways show **Agent config files** when they advertise
-`config.roots` and `config.import`. On **Agents**, the disclosure opens
-`src/components/agents/config-prompt.tsx`. In onboarding, the **Agent**
+`config.roots` and `config.import`. By default, **Agents** and the **Agent**
+step use the same disclosure and self-contained prompt in
+`src/components/agents/config-prompt.tsx`.
+
+To preview the linked guides, set `NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES=1`
+when building the dashboard. This is a build setting. Leave it unset
+until the guides are published and tested. In the preview the **Agent**
 step shows the optional transfer directly after the agent list.
 **Copy setup prompt** stays visible on every onboarding step and copies
 a different task for the user's coding agent.
 
-Both settings prompts use `configPrompt` in `src/lib/config-prompt.ts`.
+Both preview settings prompts use `settingsPrompt` in `src/lib/agent-guides.ts`.
 **Copy settings prompt** in onboarding and **Copy prompt** in Agents
 copy the same link and instructions. The button confirms the copy in
 place. If clipboard access fails, the prompt is selected for manual copying.
@@ -10700,10 +10705,11 @@ Categories:
     A failed change shows the server's error under its control.
   - **More machines** (`add-machine.tsx`), for a super admin when the server
     answers `host.join_code`, also with no machine: **Add machine…** opens a
-    dialog with a static agent prompt, five written steps and an optional
-    address. Copying the prompt creates no code. **Make a join code**
-    replaces the prompt with steps 4 and 5, the command, the code and
-    the fingerprint check. While a setting is missing
+    dialog that takes an optional address and shows the command and code
+    after **Make a join code**. In the [linked guide preview](#agent-config-files),
+    the dialog also offers an agent prompt and five written steps. Copying
+    creates no code. Making a code replaces the prompt with steps 4 and 5,
+    the command, the code and the fingerprint check. While a setting is missing
     (`machines_off`), that comes first, with every command and the restart as
     one block to copy. Closing it drops the code.
   - **Where a session is** (`components/machine-label.tsx`): on a server

@@ -7,10 +7,9 @@ You’ll finish with a running session and a way to check both machines.
 <a name="hosts-for-vm-sessions"></a>
 
 Prefer a coding agent? Use the [installation instructions](onboarding/install.md).
-If you already installed Cloudfield, select **Copy setup prompt** on any
-onboarding step and paste it into the coding agent on your computer.
-On the Agent step, **Copy settings prompt** starts a separate, optional
-[settings transfer](onboarding/agent-settings.md).
+Already installed? Follow the [setup guide](onboarding/onboard.md).
+If you see **Copy setup prompt** during onboarding, paste that prompt
+into the coding agent on your computer.
 
 ## 1. Check the server
 

@@ -253,8 +253,9 @@ again, because your environment keeps the image it started from.
 
 An agent's configuration (settings, `CLAUDE.md`, commands, skills, hooks, MCP
 configuration) lives in a directory such as `~/.claude`, and sessions read the same
-path in your home. During setup, select **Copy settings prompt** on the
-**Agent** step. Later, open **Agents → Agent config files → Copy prompt**.
+path in your home. Open **Agents → Agent config files → Copy prompt**.
+During setup, open **Agent config files** on the **Agent** step and
+select **Copy prompt**, or use **Copy settings prompt** if shown.
 Paste the prompt into a coding agent on the computer with your files.
 Review the [transfer plan](onboarding/agent-settings.md) before approving
 any uploads. That agent uses

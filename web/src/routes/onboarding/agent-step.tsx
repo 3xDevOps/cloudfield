@@ -11,8 +11,8 @@ import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
 import { ChevronRight, Plus } from '@/components/icons'
 import { Skeleton } from '@/components/ui/skeleton'
+import { agentGuidesEnabled, settingsPrompt } from '@/lib/agent-guides'
 import type { Api } from '@/lib/api'
-import { configPrompt } from '@/lib/config-prompt'
 import { useDelayed } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import type { GitHubConnectResult } from '@/lib/types'
@@ -45,6 +45,7 @@ export function AgentStep({
   onNext: (skipped: boolean) => void
 }) {
   const { agents, error, reload } = useAgentList(client, true)
+  const guided = agentGuidesEnabled()
   const navigate = useStore((s) => s.navigate)
   const [github, setGithub] = useState<GitHubConnectResult | null>(null)
   const loading = useDelayed(agents === null && error === null)
@@ -142,12 +143,12 @@ export function AgentStep({
           )}
         </div>
       )}
-      {canImportAgentConfig(caps) && (
+      {guided && canImportAgentConfig(caps) && (
         <div className="flex min-w-0 flex-col gap-2">
           <AgentPrompt
             title="Agent config files"
             description="Optional. Paste this into the coding agent on your computer to copy approved settings to Cloudfield."
-            prompt={configPrompt}
+            prompt={settingsPrompt}
             copyLabel="Copy settings prompt"
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -158,7 +159,7 @@ export function AgentStep({
           </div>
         </div>
       )}
-      <AgentExtras client={client} caps={caps} config={false} github={github} onConnectGitHub={() => onSetup(githubSubStep)} />
+      <AgentExtras client={client} caps={caps} config={!guided} github={github} onConnectGitHub={() => onSetup(githubSubStep)} />
     </Step>
   )
 }
