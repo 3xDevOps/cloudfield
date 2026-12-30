@@ -144,6 +144,9 @@ func TestAClaimWhoseCheckoutCannotBeRenamedFailsTheSession(t *testing.T) {
 	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if argv[0] == "git" {
+			if row, err := e.sched.cfg.Store.GetRun(t.Context(), spare); err != nil || row.Status != domain.RunProvisioning {
+				t.Errorf("session at checkout rename = %v, %v, want provisioning", row, err)
+			}
 			return 128, "", nil
 		}
 		return 0, "", nil

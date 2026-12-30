@@ -208,9 +208,6 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	s.endSpareVMLocked(sp)
 	entry.spare, entry.task, entry.status, entry.startedAt = nil, run.Task, domain.RunQueued, time.Now().UTC()
 	err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunQueued, domain.RunProvisioning, "", actor.ID)
-	if err == nil {
-		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
-	}
 	s.mu.Unlock()
 	s.noteUsage("claimed")
 	if err == nil {
@@ -229,6 +226,11 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		// reaches the agent.
 		if run.Branch != made {
 			err = s.renameInCheckout(ctx, cid, made, run.Branch)
+		}
+		if err == nil {
+			s.mu.Lock()
+			err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
+			s.mu.Unlock()
 		}
 		if err == nil {
 			err = s.claimPack(ctx, entry, run, ws, profile)
