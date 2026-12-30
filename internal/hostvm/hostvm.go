@@ -95,9 +95,8 @@ type Service struct {
 	// the machine binds none, and every such VM is refused.
 	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
 	// stateDirs is what BindStateDirs set as the service was made.
-	stateDirs bool
-	// environments is what BindEnvironments set as the service was made.
-	environments bool
+	stateDirs    bool
+	environments environmentConfig
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
@@ -495,7 +494,7 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	run, start := req.GetRunId(), s.start(req)
 	switch req.GetOp() {
 	case "create":
-		spec, err := s.asked(ctx, req)
+		spec, environment, err := s.asked(ctx, req)
 		if err != nil {
 			return refusal{err}
 		}
@@ -524,6 +523,9 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		}
 		if spec.WorktreeHostPath != "" {
 			ctx = vm.OnOwnDisks(ctx)
+		}
+		if environment != nil {
+			ctx = vm.WithWorkerEnvironment(ctx, *environment)
 		}
 		// The generation is recorded first, so a VM the agent stops in the
 		// middle of making is still named by the create that made it. A

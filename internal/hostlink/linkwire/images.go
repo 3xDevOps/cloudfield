@@ -39,7 +39,7 @@ type CopyImage struct {
 }
 
 func (h Header) StageImage(part string) CopyImage {
-	image := map[string]*Image{"state": h.State, "park": h.Park, "pack": h.Pack}[part]
+	image := map[string]*Image{"state": h.State, "park": h.Park, "pack": h.Pack, "base": h.Base, "program": h.Program}[part]
 	return CopyImage{h.Run, h.Create, part, h.Generation, StageBlocks, image, h}
 }
 

@@ -261,6 +261,11 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 			case now.Create.State == hostcall.StatusDone:
 				return &hostpb.CallReply{OpId: now.Create.ID, Status: hostcall.StatusDone}, nil
 			}
+			if now.Create.State == "" {
+				if stageErr := s.stageEnvironment(ctx, now, prepared.Spec, confirm); stageErr != nil {
+					return nil, stageErr
+				}
+			}
 			return s.placer.Create(ctx, want, prepared.Spec)
 		},
 		// A sandbox that is made again boots with its home: it is held

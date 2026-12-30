@@ -173,6 +173,9 @@ type Config struct {
 	// recorded, or whose stored bytes do not read back, is an error and
 	// stages nothing. It deletes nothing of what was saved.
 	StageSaved func(ctx context.Context, run domain.RunID, r workerplacement.Reservation, src store.WorkerReturn) error
+	// StageEnvironment runs after the checkout is bound, before the
+	// held worker's create window opens. A sent create is never restaged.
+	StageEnvironment func(context.Context, workerplacement.Reservation, *hostpb.HostSpec) error
 	// Unstage has the worker r selected discard what Stage had it keep
 	// for the create r is of, and returns nil only once that worker
 	// answered that it holds nothing staged for it. It is asked for a
@@ -567,6 +570,9 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 			stageErr = l.cfg.StageSaved(ctx, run, chosen, src)
 		default:
 			stageErr = l.cfg.Stage(ctx, run, chosen)
+		}
+		if stageErr == nil && l.cfg.StageEnvironment != nil {
+			stageErr = l.cfg.StageEnvironment(ctx, chosen, spec)
 		}
 		if stageErr != nil {
 			return p, fmt.Errorf("%w: stage session %s generation %d: %w", ErrUnsettled, run, p.Generation, stageErr)

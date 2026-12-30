@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
@@ -14,6 +15,10 @@ import (
 // view assigns it and its admitted link is open, and its calls go out on
 // that link, which is asked again as each leaves.
 func Admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[C]) Config {
+	return admitted(cfg, links, nil)
+}
+
+func admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[C], check func(context.Context, Reservation) error) Config {
 	cfg.Authorized = func(_ context.Context, scope Scope, worker string) (Assignment, error) {
 		s, err := admissionScope(scope)
 		if err != nil {
@@ -34,7 +39,30 @@ func Admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[
 		if err != nil {
 			return nil, err
 		}
-		return workeradmission.Creates(links, s, e), nil
+		if check == nil {
+			return workeradmission.Creates(links, s, e), nil
+		}
+		return workeradmission.CheckedCreates(links, s, e, func(ctx context.Context, req *hostpb.CallRequest) error {
+			r, ok, err := cfg.Reservations.Load(scope.key(req.GetRunId(), req.GetGeneration()))
+			if err != nil {
+				return err
+			}
+			if !ok || scope.refuses(r) != nil || r.Worker != a.Worker || r.Seq != a.Seq || r.OrderRef != a.Ref {
+				return ErrReserved
+			}
+			call := r.Boot
+			if req.GetOp() == "create" {
+				call = r.Create
+				sum, err := SpecSum(req.GetSpec())
+				if err != nil || r.Closed || sum != r.Spec || req.GetSpec().GetImageDigest() != r.ImageDigest {
+					return ErrReserved
+				}
+			}
+			if call.ID != req.GetOpId() || call.Seq != req.GetSeq() {
+				return ErrReserved
+			}
+			return check(ctx, r)
+		}), nil
 	}
 	return cfg
 }

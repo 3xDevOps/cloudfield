@@ -45,6 +45,8 @@ type Parts[C workeradmission.Calls] struct {
 	// the calls numbered with them are kept in.
 	Reservations Dir
 	Links        *workeradmission.Links[C]
+	// Check, when set, revalidates a launch on every outgoing call.
+	Check func(context.Context, Reservation) error
 	// Limits, Unused, Called and Now are those of Config.
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
@@ -69,7 +71,7 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 	}
 	if parts.Selector != nil {
 		cfg.Selector, cfg.Holder = parts.Selector, parts.Holder
-		return New(Admitted(cfg, parts.Links))
+		return New(admitted(cfg, parts.Links, parts.Check))
 	}
 	service, err := at(parts.Service, parts.Certificate, parts.Path, parts.GetClientCertificate)
 	if err != nil {
@@ -82,5 +84,5 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 		}
 		cfg.Holder = service
 	}
-	return New(Admitted(cfg, parts.Links))
+	return New(admitted(cfg, parts.Links, parts.Check))
 }

@@ -62,9 +62,8 @@ type Teams struct {
 	// streams is what BindStreams gave, nil until then.
 	streams Streams
 	// stateDirs is set by BindStateDirs.
-	stateDirs bool
-	// environments is set by BindEnvironments.
-	environments bool
+	stateDirs    bool
+	environments environmentConfig
 	of           map[teamkey.Key]*Service
 }
 

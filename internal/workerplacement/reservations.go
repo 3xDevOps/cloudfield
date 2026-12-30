@@ -46,6 +46,8 @@ type Reservation struct {
 	Closed bool `json:"closed"`
 	// Spec is the SHA-256 of the spec of the VM the create asks for.
 	Spec string `json:"spec"`
+	// First boot carries no spec. Keep its image binding across restarts.
+	ImageDigest string `json:"image_digest,omitempty"`
 	// Admit is the number left free for the admit the worker makes itself
 	// just before the create. The controller never sends it and records
 	// no answer to it.

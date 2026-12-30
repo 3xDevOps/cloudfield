@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
@@ -225,24 +226,43 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 	copies := on.Copies(w.r.Scope, ch, closed)
 	h.Copy = copies != nil && len(bodies) > 0
 	err = linkwire.WriteHeader(ch, h)
-	if h.Copy {
-		for i, body := range bodies {
-			if err != nil {
-				break
-			}
+	if err == nil && h.Op == linkwire.OpEnvironment {
+		answer, readErr := linkwire.ReadLine(ch)
+		if readErr != nil {
+			return fmt.Errorf("read the worker's environment admission: %w", readErr)
+		}
+		if answer != linkwire.Ready {
+			return errors.New("the worker refused the environment transfer")
+		}
+	}
+	for i, body := range bodies {
+		if err != nil {
+			break
+		}
+		if h.Copy || h.Op == linkwire.OpEnvironment {
 			if err = w.still(ctx, on); err != nil {
 				return err
 			}
-			part := "pack"
-			if h.State != nil {
-				part = [...]string{"state", "park", "pack"}[i]
+		}
+		if !h.Copy {
+			if h.Op == linkwire.OpEnvironment {
+				image := [...]*linkwire.Image{h.Base, h.Program}[i]
+				digest, sumErr := image.Sum()
+				if sumErr != nil {
+					return sumErr
+				}
+				body.data = artifact.VerifiedDisk(body.data, digest, image.Size)
 			}
-			err = copies.Send(ctx, h.StageImage(part), body.data)
+			err = body.send(ch)
+			continue
 		}
-	} else {
-		for i := 0; err == nil && i < len(bodies); i++ {
-			err = bodies[i].send(ch)
+		part := "pack"
+		if h.State != nil {
+			part = [...]string{"state", "park", "pack"}[i]
+		} else if h.Op == linkwire.OpEnvironment {
+			part = [...]string{"base", "program"}[i]
 		}
+		err = copies.Send(ctx, h.StageImage(part), body.data)
 	}
 	if err != nil && h.Blocks == 0 {
 		return err
@@ -278,6 +298,9 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 		return noRoom()
 	case answer != linkwire.Taken:
 		return fmt.Errorf("the worker did not keep %s of %s generation %d", h.Op, h.Run, h.Generation)
+	}
+	if h.Op == linkwire.OpEnvironment {
+		return w.still(ctx, on)
 	}
 	return nil
 }

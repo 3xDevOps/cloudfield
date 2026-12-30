@@ -250,7 +250,7 @@ func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec, s
 	if err != nil {
 		return fail(err)
 	}
-	r, err := p.reserve(ctx, want, shape, digest, staged && p.cfg.Holder != nil)
+	r, err := p.reserve(ctx, want, shape, digest, spec.GetImageDigest(), staged && p.cfg.Holder != nil)
 	if err != nil {
 		return fail(err)
 	}
@@ -548,7 +548,7 @@ func (s Scope) refuses(r Reservation) error {
 // numbers and the window to start in, from now. A stored one is for the
 // same VM, in this controller's name, with its calls. With held set a new
 // reservation is of a held create, whose window is opened later.
-func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec string, held bool) (Reservation, error) {
+func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec, imageDigest string, held bool) (Reservation, error) {
 	scope := p.cfg.Scope
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -566,7 +566,7 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 			return Reservation{}, ErrReserved
 		case !r.numbered():
 			return Reservation{}, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
-		case r.Spec != spec:
+		case r.Spec != spec || (r.ImageDigest != "" && r.ImageDigest != imageDigest):
 			return Reservation{}, fmt.Errorf("%w: with another spec", ErrReserved)
 		}
 		return r, nil
@@ -584,7 +584,7 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 	}
 	now := p.cfg.Now()
 	r = Reservation{
-		Operator: scope.Operator, Revision: 1, Spec: spec, Held: held,
+		Operator: scope.Operator, Revision: 1, Spec: spec, ImageDigest: imageDigest, Held: held,
 		Admit: admitSeq, Create: Call{ID: ids[1], Seq: createSeq}, Boot: Call{ID: ids[2], Seq: bootSeq},
 		Request: Request{
 			Version: placementv1.Version, Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Epoch: scope.Epoch,

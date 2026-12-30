@@ -285,6 +285,15 @@ func (p *prepared) made() []hostvm.Binding {
 	return append([]hostvm.Binding(nil), p.fresh...)
 }
 
+func (p *prepared) Bound(_ context.Context, b hostvm.Binding) (hostvm.Bound, error) {
+	for _, held := range p.made() {
+		if held.Team == b.Team && held.Run == b.Run && held.Generation == b.Generation && held.Create == b.Create && proto.Equal(held.Checkout, b.Checkout) {
+			return hostvm.Bound{}, nil
+		}
+	}
+	return hostvm.Bound{}, errors.New("no matching staged checkout")
+}
+
 func (p *prepared) StageState(_ context.Context, _ hostvm.Binding, _ []string, image workerdisks.Image) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

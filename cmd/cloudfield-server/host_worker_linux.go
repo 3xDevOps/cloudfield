@@ -81,6 +81,9 @@ type workerParts struct {
 	Own bool
 	// FrozenRelease enables release against a parked image on a shared worker.
 	FrozenRelease bool
+	// ProgramTarget enables staged environments on a shared worker.
+	// Only the worker sets the mount point in the guest.
+	ProgramTarget string
 	// BrowserImage is vm.Config's. Without it no session here has a browser.
 	BrowserImage string
 	// Images are fetched and built ahead of the first session that asks for
@@ -447,6 +450,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	defer func() { err = errors.Join(err, teams.Close()) }()
 	defer sessions.Close()
 	teams.BindDisks(disks)
+	if !parts.Own && parts.ProgramTarget != "" {
+		if err = teams.BindWorkerEnvironment(parts.ProgramTarget, disks.Environment); err != nil {
+			return err
+		}
+	}
 	residents := sessions.Residents(teams)
 	kept, err := workerrelease.OpenRemovals(filepath.Join(dir, "host", "releases"))
 	if err != nil {
@@ -519,23 +527,27 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return fmt.Errorf("host serve: worker measurements: %w", err)
 	}
+	stage := &teamend.Stage{
+		Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged, Blocks: parts.Own,
+		Room: func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) },
+		Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
+			staged, stageErr := sharedhost.StageDir(dir, team)
+			if stageErr != nil {
+				return nil, stageErr
+			}
+			return &hoststage.Stager{Dir: staged}, nil
+		},
+	}
+	if !parts.Own && parts.ProgramTarget != "" {
+		stage.Environment = disks.StageEnvironment
+	}
 	connect := workerConnect(dir, sessions, apart, teamend.Streams{
 		Residents: residents,
-		Stage: &teamend.Stage{
-			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged, Blocks: parts.Own,
-			Room: func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) },
-			Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
-				staged, stageErr := sharedhost.StageDir(dir, team)
-				if stageErr != nil {
-					return nil, stageErr
-				}
-				return &hoststage.Stager{Dir: staged}, nil
-			},
-		},
-		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets, Blocks: parts.Own},
-		Admitted: residents.Admitted,
-		Made:     residents.Made,
-		Vsock:    engine.VsockPath,
+		Stage:     stage,
+		Export:    &teamend.Export{Source: exports, Budgets: workerExportBudgets, Blocks: parts.Own},
+		Admitted:  residents.Admitted,
+		Made:      residents.Made,
+		Vsock:     engine.VsockPath,
 	})
 
 	refused, feed := fleetsession.RefusedRetry, freezer.Feed

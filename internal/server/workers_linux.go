@@ -29,6 +29,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
@@ -149,7 +150,7 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 		Certificate: cfg.Certificate, GetClientCertificate: cfg.GetClientCertificate,
 		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath, Selector: cfg.Selector, Holder: cfg.Holder,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
-		Limits: limits, Unused: unused, Called: called, Now: time.Now,
+		Limits: limits, Unused: unused, Called: called, Now: time.Now, Check: cfg.environmentDispatch(),
 	}); err != nil {
 		return nil, err
 	}
@@ -501,7 +502,8 @@ type workerSessions struct {
 	joined       bool
 	timedRelease bool
 	// environment is Config.Workers.Environment.
-	environment func(ctx context.Context, run, image string) (string, error)
+	environment       func(ctx context.Context, run, image string) (string, error)
+	launchEnvironment func(context.Context, workerplacement.Reservation, string, string) (WorkerEnvironment, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
 	// of the binary this process was started from; nil where none was
 	// given.
@@ -540,6 +542,12 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	}
 	if cfg.SignIns && (cfg.HoldPath == "" || cfg.FinalizePath == "") {
 		return nil, errors.New("sign-ins on workers need the selection service's hold and finalize paths")
+	}
+	if cfg.LaunchEnvironment != nil || cfg.CheckEnvironment != nil {
+		if cfg.Joined || cfg.Environment == nil || cfg.LaunchEnvironment == nil || cfg.CheckEnvironment == nil ||
+			(cfg.Holder == nil && (cfg.HoldPath == "" || cfg.FinalizePath == "")) {
+			return nil, errors.New("shared worker environments need a held selection, an image resolver and launch checks")
+		}
 	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -583,6 +591,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	}
 	s := &workerSessions{
 		workers: w, db: db, recovery: recovery, kept: kept, packs: &checkoutPacks{dir: packs}, git: git,
+		launchEnvironment: cfg.LaunchEnvironment,
 		// The git engine starts after this does.
 		basePack: func(ctx context.Context, ws domain.WorkspaceID, base string, out io.Writer) error {
 			engine := git()
@@ -622,6 +631,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport, Blocks: cfg.Joined}, residentOnly, nil
 		},
 		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
+		StageEnvironment: func(ctx context.Context, r workerplacement.Reservation, spec *hostpb.HostSpec) error {
+			return s.stageEnvironment(ctx, r, spec, nil)
+		},
 		Made: func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
 			if r.Request.Session != string(run) {
 				return workerplacement.ErrReserved

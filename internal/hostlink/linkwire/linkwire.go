@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"strings"
 )
 
 // StatementKey and FirstBootKey are metadata of one Host.Call. A call with
@@ -27,7 +29,9 @@ const (
 // StageStream is the whole payload of a guest stream that stages a
 // session's disks. What is staged comes on the stream: a Header of at
 // most HeaderMax bytes behind its length as four bytes, big-endian, then
-// the bytes of each image it names, in the order state, park, pack. The
+// the bytes of each image it names, in the order state, park, pack. For
+// an environment the controller waits for Ready before sending the base
+// and program, so a worker without this step receives neither disk. The
 // worker answers the line Taken or Refused once it holds them, kept
 // nowhere a create looks, and after the controller's line Commit one
 // more, when they are where a create of exactly the header's session,
@@ -44,6 +48,7 @@ const (
 const (
 	StageStream = `{"stage":1}`
 	HeaderMax   = 4096
+	Ready       = "ready"
 	Commit      = "commit"
 	Taken       = "ok"
 	Refused     = "refused"
@@ -52,10 +57,16 @@ const (
 
 // The steps a Header names.
 const (
-	OpStage   = "stage"
-	OpFresh   = "fresh"
-	OpDiscard = "discard"
+	OpStage       = "stage"
+	OpFresh       = "fresh"
+	OpDiscard     = "discard"
+	OpEnvironment = "environment"
 )
+
+// EnvironmentMaxImage bounds each raw disk by the VM root size.
+const EnvironmentMaxImage = 64 << 30
+
+var environmentMember = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
 
 // Image is the length and the SHA-256 of one image's bytes.
 type Image struct {
@@ -91,12 +102,17 @@ type Header struct {
 	Pack       *Image   `json:"pack,omitempty"`
 	Blocks     int64    `json:"blocks,omitempty"`
 	Copy       bool     `json:"copy,omitempty"`
+	Member     string   `json:"member,omitempty"`
+	Version    uint64   `json:"version,omitempty"`
+	Base       *Image   `json:"base,omitempty"`
+	Program    *Image   `json:"program,omitempty"`
 }
 
-// Check is nil for a header whose step takes exactly the images it names:
-// a stage its state, with a parked checkout and that checkout's pack or
-// neither, a fresh checkout its pack alone, and a discard none.
+// Check is nil for a header whose step takes exactly the images it names.
 func (h Header) Check() error {
+	if h.Op != OpEnvironment && (h.Member != "" || h.Version != 0 || h.Base != nil || h.Program != nil) {
+		return errors.New("unexpected environment on a stage stream")
+	}
 	ok := false
 	switch h.Op {
 	case OpStage:
@@ -105,6 +121,18 @@ func (h Header) Check() error {
 		ok = h.State == nil && h.Park == nil && h.Pack != nil
 	case OpDiscard:
 		ok = h.State == nil && h.Park == nil && h.Pack == nil
+	case OpEnvironment:
+		ok = h.State == nil && h.Park == nil && h.Pack == nil && h.Blocks == 0 && len(h.Dirs) == 0 &&
+			h.Run != "" && h.Generation > 0 && h.Create != "" && len(h.Checkout) > 0 &&
+			environmentMember.MatchString(h.Member) && !strings.Contains(h.Member, "..") && h.Version != 0
+		for _, image := range []*Image{h.Base, h.Program} {
+			if image == nil || image.Size > EnvironmentMaxImage {
+				return errors.New("an environment requires two bounded raw disks")
+			}
+			if sum, err := image.Sum(); err != nil || sum == [sha256.Size]byte{} || image.Digest != hex.EncodeToString(sum[:]) {
+				return errors.New("invalid environment disk size or digest")
+			}
+		}
 	}
 	if !ok {
 		return fmt.Errorf("a stage stream of %q with images it does not take, or without its own", h.Op)
@@ -147,6 +175,9 @@ func ReadHeader(r io.Reader) (Header, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&h); err != nil {
 		return Header{}, err
+	}
+	if h.Op == OpEnvironment && len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
+		return Header{}, errors.New("unexpected data after a stage header")
 	}
 	return h, h.Check()
 }

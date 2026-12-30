@@ -369,6 +369,10 @@ func (e *evidenceSite) open(t *testing.T, worker string) {
 }
 
 func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) {
+	return configuredEvidenceSite(t, nil)
+}
+
+func configuredEvidenceSite(t *testing.T, configure func(*WorkerSessions)) (*evidenceSite, workerplacement.Reservation) {
 	t.Helper()
 	site := newWorkerSite(t)
 	site.allow(1, 8<<30, false)
@@ -412,6 +416,9 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 		},
 	}
 	e.given = cfg.Build
+	if configure != nil {
+		configure(&cfg)
+	}
 	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects, func() *gitengine.Engine { return nil }, &streamTestHomes{})
 	if err != nil {
 		t.Fatal(err)

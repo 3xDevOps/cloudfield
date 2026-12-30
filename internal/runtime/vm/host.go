@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
@@ -51,6 +52,19 @@ func End(ctx context.Context) time.Time {
 	return end
 }
 
+// WorkerEnvironment names immutable raw disks verified for one create by
+// the worker. Only Target is a path in the guest.
+type WorkerEnvironment struct {
+	Digest, Base, Program, Target string
+}
+
+type workerEnvironmentKey struct{}
+
+// WithWorkerEnvironment keeps worker-local paths out of the controller's spec.
+func WithWorkerEnvironment(ctx context.Context, env WorkerEnvironment) context.Context {
+	return context.WithValue(ctx, workerEnvironmentKey{}, env)
+}
+
 type ownDisksKey struct{}
 
 // OnOwnDisks is ctx for a Create of a session VM whose checkout is on a
@@ -84,6 +98,11 @@ func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 	if !end.IsZero() && !end.After(time.Now()) {
 		return fmt.Errorf("vm runtime: session %q ended at %s", spec.CreationKey, end.UTC().Format(time.RFC3339))
 	}
+	env, selected := ctx.Value(workerEnvironmentKey{}).(WorkerEnvironment)
+	onOwnDisks, _ := ctx.Value(ownDisksKey{}).(bool)
+	if selected && (at.team == "" || signIn || !onOwnDisks || !vmimage.ValidDigest(env.Digest) || len(spec.Programs) != 0) {
+		return errors.New("vm runtime: expected a selected environment for a team session on its own disks")
+	}
 	if signIn {
 		if end.IsZero() {
 			return fmt.Errorf("vm runtime: sign-in %q has no end", spec.CreationKey)
@@ -92,7 +111,10 @@ func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 		return err
 	}
 	opts := options{Kind: vmkind.Session, Browser: true, EndsAt: end}
-	if onOwnDisks, _ := ctx.Value(ownDisksKey{}).(bool); onOwnDisks {
+	if selected {
+		opts.Environment = &env
+	}
+	if onOwnDisks {
 		opts.OwnDisks = true
 		// A host has no home to give a state mount's target its owner.
 		for _, m := range spec.Mounts {
