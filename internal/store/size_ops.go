@@ -333,13 +333,13 @@ func (d *DB) ReturnRunSize(ctx context.Context, run domain.RunID, expect string,
 	var returned *SizeOp
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		if removed {
-			if _, err := tx.ExecContext(ctx, `UPDATE run_size_ops SET state = CASE WHEN state = ? THEN ? ELSE ? END,
+			if _, execErr := tx.ExecContext(ctx, `UPDATE run_size_ops SET state = CASE WHEN state = ? THEN ? ELSE ? END,
 				detail = ?, updated_at = ?, ended_at = ? WHERE run_id = ? AND ended_at IS NULL`,
-				SizeOpPending, SizeOpDropped, SizeOpUndone, "the session's sandbox was removed during the size change", stamp, stamp, run); err != nil {
-				return err
+				SizeOpPending, SizeOpDropped, SizeOpUndone, "the session's sandbox was removed during the size change", stamp, stamp, run); execErr != nil {
+				return execErr
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE run_size_ops SET return_owed = 0 WHERE run_id = ? AND return_owed = 1`, run); err != nil {
-				return err
+			if _, execErr := tx.ExecContext(ctx, `UPDATE run_size_ops SET return_owed = 0 WHERE run_id = ? AND return_owed = 1`, run); execErr != nil {
+				return execErr
 			}
 		}
 		held, txErr := scanSizeOp(tx.QueryRowContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
