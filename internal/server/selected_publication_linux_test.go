@@ -117,14 +117,14 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		cfg := Config{DurableCommits: true, AssistantSandbox: true, Workers: &WorkerSessions{Operator: workersOperator, Cell: workersCell, Team: owner.Team, Epoch: site.cfg.Epoch,
 			SignIns: revoke == "launch", HoldPath: "/test/hold", FinalizePath: "/test/finalize",
 			Environment: func(ctx context.Context, run, image string) (string, error) {
-				r, selected, err := s.InstallPin(ctx, run, image)
-				if err == nil && r != pin {
+				r, selected, pinErr := s.InstallPin(ctx, run, image)
+				if pinErr == nil && r != pin {
 					t.Fatal("resolved a different publication")
 				}
-				return selected.Digest, err
+				return selected.Digest, pinErr
 			}}}
-		installs, err := control.prepare(ctx, s, &cfg, objects)
-		must(err)
+		installs, prepareErr := control.prepare(ctx, s, &cfg, objects)
+		must(prepareErr)
 		s.installs = installs
 		if cfg.Workers.LaunchEnvironment == nil || cfg.Workers.CheckEnvironment == nil {
 			t.Fatal("missing selected worker resolver")
@@ -153,8 +153,8 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	must(err)
 	exec := func(query string, args ...any) {
 		t.Helper()
-		_, err := s.installs.db.ExecContext(ctx, query, args...)
-		must(err)
+		_, execErr := s.installs.db.ExecContext(ctx, query, args...)
+		must(execErr)
 	}
 	exec("INSERT INTO install_cards(id,terms,door,turn_id,created_ns) VALUES(?,?,?,?,?)", edit.Operation, mustJSON(t, op), turn.Door, turn.Turn, time.Now().UnixNano())
 	_, err = cards.Decide(ctx, member.ID, edit.Operation, true)
@@ -165,9 +165,9 @@ func testSelectedPublication(t *testing.T, revoke string) {
 
 	deny := func(reason, image, digest string) {
 		t.Helper()
-		got, err := workers.LaunchEnvironment(ctx, chosen, image, digest)
-		if err == nil || got.Image != nil || got.Program != nil {
-			t.Fatalf("%s returned an environment: %v", reason, err)
+		got, launchErr := workers.LaunchEnvironment(ctx, chosen, image, digest)
+		if launchErr == nil || got.Image != nil || got.Program != nil {
+			t.Fatalf("%s returned an environment: %v", reason, launchErr)
 		}
 	}
 	deny("no committed pin", launch.Image, launch.ImageDigest)
@@ -218,8 +218,8 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	}
 	must(got.Check(ctx))
 	for want, stream := range map[string]io.Reader{raw: got.Image, program: got.Program} {
-		data, err := io.ReadAll(stream)
-		must(err)
+		data, readErr := io.ReadAll(stream)
+		must(readErr)
 		if string(data) != want {
 			t.Fatalf("read %q, want %q", data, want)
 		}
