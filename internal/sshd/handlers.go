@@ -1193,7 +1193,8 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 		}
 	}
 	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
+	unlockAuthorization := sync.OnceFunc(s.authorizationMu.Unlock)
+	defer unlockAuthorization()
 	if run, perr = s.handoffAdmitted(ctx, member, p); perr != nil {
 		return nil, perr
 	}
@@ -1249,6 +1250,7 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	// The ownership commit is the handoff's durable linearization point.
 	// Every post-transfer side effect is an outbox phase and may safely be
 	// retried after this handler or the whole server exits.
+	unlockAuthorization()
 	s.recordHandoffContext(commitCtx, operationID, run, member, from, to, outbox)
 	return struct{}{}, nil
 }
