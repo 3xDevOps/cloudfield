@@ -521,7 +521,7 @@ func SessionLost(err error) bool {
 // the agent refuse rather than start a turn the host did not open.
 func (c *Conn) steer(ctx context.Context, blocks []acp.ContentBlock, tag string) (string, error) {
 	c.w.mu.Lock()
-	c.w.steerTag = tag
+	c.w.steerTag, c.w.steerContext = tag, ctx
 	c.w.mu.Unlock()
 	res, err := call[struct {
 		Outcome string `json:"outcome"`

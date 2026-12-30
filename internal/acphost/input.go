@@ -3,6 +3,7 @@ package acphost
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,6 +31,7 @@ type agentInput struct {
 	// steer deliver, and promptTurn is the turn that prompt starts, for a
 	// writer that records them.
 	promptTag, steerTag string
+	steerContext        context.Context
 	promptTurn          int64
 	// written is Config.OnPromptWritten.
 	written func(turn int64, err error)
@@ -38,7 +40,7 @@ type agentInput struct {
 // keeperWriter is a keeper attachment: it records what a request delivers
 // and acks the agent's output once it is handled.
 type keeperWriter interface {
-	WriteTagged(p []byte, tag string, turn int64) (int, error)
+	WriteTagged(ctx context.Context, p []byte, tag string, turn int64) (int, error)
 	Handled(seq uint64)
 }
 
@@ -58,6 +60,7 @@ func (in *agentInput) Write(p []byte) (int, error) {
 	}
 	prompt := method == acp.AgentMethodSessionPrompt || method == acpkeeper.AdoptMethod
 	tag, turn := "", int64(0)
+	ctx := context.Background()
 	in.mu.Lock()
 	switch {
 	case prompt:
@@ -67,12 +70,15 @@ func (in *agentInput) Write(p []byte) (int, error) {
 		turn, in.promptTurn = in.promptTurn, 0
 	case method == methodSteering:
 		tag, in.steerTag = in.steerTag, ""
+		if in.steerContext != nil {
+			ctx, in.steerContext = in.steerContext, nil
+		}
 	}
 	in.mu.Unlock()
 	var n int
 	var err error
 	if kept, ok := in.WriteCloser.(keeperWriter); ok && (tag != "" || turn != 0) {
-		n, err = kept.WriteTagged(p, tag, turn)
+		n, err = kept.WriteTagged(ctx, p, tag, turn)
 	} else {
 		n, err = in.WriteCloser.Write(p)
 	}

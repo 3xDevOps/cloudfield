@@ -174,7 +174,9 @@ func (w writer) Close() error {
 
 // WriteTagged writes p, whose requests deliver what tag names; a
 // session/prompt starts the item log's turn.
-func (w writer) WriteTagged(p []byte, tag string, turn int64) (int, error) {
+func (w writer) WriteTagged(ctx context.Context, p []byte, tag string, turn int64) (int, error) {
+	stop := context.AfterFunc(ctx, func() { _ = w.c.conn.Close() })
+	defer stop()
 	return w.c.write(p, tag, turn)
 }
 

@@ -229,9 +229,9 @@ func (p *peer) write(line string) {
 func (p *peer) writeTagged(line, tag string, turn int64) {
 	p.t.Helper()
 	w := p.Writer().(interface {
-		WriteTagged([]byte, string, int64) (int, error)
+		WriteTagged(context.Context, []byte, string, int64) (int, error)
 	})
-	if _, err := w.WriteTagged([]byte(line+"\n"), tag, turn); err != nil {
+	if _, err := w.WriteTagged(context.Background(), []byte(line+"\n"), tag, turn); err != nil {
 		p.t.Fatal(err)
 	}
 }
@@ -1050,4 +1050,17 @@ func TestAttacherCutsALongTimingLine(t *testing.T) {
 	if line := next(t, got); len(line) != stderrTail {
 		t.Fatalf("the attacher got a timing line of %d bytes, want it cut to %d", len(line), stderrTail)
 	}
+}
+
+func TestSteerDeadlineEndsBlockedKeeperWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		near, far := net.Pipe()
+		defer far.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		w := writer{&Client{conn: near}}
+		if _, err := w.WriteTagged(ctx, []byte("{}\n"), "delivery", 0); err == nil || ctx.Err() == nil {
+			t.Fatalf("blocked write = %v, deadline = %v", err, ctx.Err())
+		}
+	})
 }
