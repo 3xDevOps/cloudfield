@@ -61,6 +61,15 @@ func (l *Lifecycle) ReleaseStopped(ctx context.Context, run domain.RunID, t Stop
 			return none, ErrState
 		}
 		if p.State == store.WorkerPlaced {
+			// A save since the intent was recorded may have occupied
+			// this time or a later one. Restage before powering off.
+			points, pointErr := l.cfg.Points.StatePoints(ctx, run)
+			if pointErr != nil {
+				return none, pointErr
+			}
+			if len(points) > 0 && points[0].Generation == t.Generation && !t.At.After(points[0].At) {
+				return none, fmt.Errorf("%w: a state point requires a newer release intent", ErrState)
+			}
 			if err = l.stagePaused(ctx, run, p, t); err != nil {
 				return none, err
 			}
@@ -102,7 +111,13 @@ func (l *Lifecycle) stagePaused(ctx context.Context, run domain.RunID, p store.W
 	if err != nil {
 		return err
 	}
-	if !paused {
+	last, state, err := l.cfg.Records.WorkerCallStatus(ctx, run, p.Generation)
+	if err != nil {
+		return err
+	}
+	// A paused guest alone cannot settle an unanswered pause. Reuse
+	// the call on record to get its answer from the worker's journal.
+	if !paused || last.Op == "pause" && (state == store.HostOpSent || state == store.HostOpInterrupted) {
 		if _, err = l.call(ctx, run, "pause"); err != nil {
 			return err
 		}

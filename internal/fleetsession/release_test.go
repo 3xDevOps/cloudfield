@@ -881,8 +881,8 @@ func TestFrozenReleaseChecksTheParkedImage(t *testing.T) {
 	}
 	keeps := func(why string) {
 		t.Helper()
-		if got, err := r.service.Release(r.ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
-			t.Fatalf("%s = %+v, %v", why, got, err)
+		if got, releaseErr := r.service.Release(r.ctx, r.op); !errors.Is(releaseErr, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+			t.Fatalf("%s = %+v, %v", why, got, releaseErr)
 		}
 		r.untouched(why)
 	}

@@ -170,25 +170,33 @@ func (e *engine) powerOffQuiesced(ctx context.Context, rec *record, instance str
 	if err != nil {
 		return err
 	}
-	off, cancel := context.WithTimeout(ctx, helperCallTimeout)
-	defer cancel()
-	main, err := h.Process(guest.MainID).Status(off)
+	check, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	main, err := h.Process(guest.MainID).Status(check)
+	cancel()
 	if err != nil {
 		return err
 	}
 	if main.Exited || e.rebooted(key) {
 		return fmt.Errorf("vm runtime: VM %s no longer holds its paused session", key)
 	}
-	if err = h.PowerOff(off); err != nil {
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	// Once the guest accepts shutdown a lost link must not prevent us
+	// from recording the outcome. Keep the caller's deadline.
+	off, cancelOff := withCallerDeadline(ctx, helperCallTimeout)
+	err = h.PowerOff(off)
+	cancelOff()
+	if err != nil {
 		return fmt.Errorf("vm runtime: power off VM %s: %w", key, err)
 	}
 	e.forgetHelper(key)
 	wait, stop := withCallerDeadline(ctx, powerOffTimeout)
 	defer stop()
 	for {
-		up, err := e.running(wait, key)
-		if err != nil {
-			return err
+		up, stateErr := e.running(wait, key)
+		if stateErr != nil {
+			return stateErr
 		}
 		if !up {
 			break

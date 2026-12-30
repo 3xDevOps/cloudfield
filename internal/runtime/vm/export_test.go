@@ -461,6 +461,21 @@ func TestExportFinishedLeavesEveryVMThatHasNotExited(t *testing.T) {
 	}
 }
 
+type quiescedLinkCut struct {
+	helper
+	cut context.CancelFunc
+}
+
+func (g quiescedLinkCut) PowerOff(ctx context.Context) error {
+	// The guest accepted power-off and finishes it even if the link stops
+	// waiting for the reply while the disks sync.
+	g.cut()
+	if err := g.helper.PowerOff(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
 func TestExportQuiesced(t *testing.T) {
 	h := newHarness(t)
 	host := &Host{e: h.engine}
@@ -476,10 +491,10 @@ func TestExportQuiesced(t *testing.T) {
 	}
 	rec.CheckoutDisks[0].Checkout.Key = key
 	rec.CheckoutDisks[0].Disk.Path = filepath.Join(dir, "repo")
-	if err := os.WriteFile(rec.CheckoutDisks[0].Disk.Path, []byte("checkout"), 0600); err != nil {
+	if err = os.WriteFile(rec.CheckoutDisks[0].Disk.Path, []byte("checkout"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.engine.store(rec); err != nil {
+	if err = h.engine.store(rec); err != nil {
 		t.Fatal(err)
 	}
 	denied := errors.New("keep")
@@ -487,20 +502,20 @@ func TestExportQuiesced(t *testing.T) {
 	allow := func(Held) error { return nil }
 	refuse := func(wake uint64) {
 		t.Helper()
-		if err := host.ExportQuiesced(ctx, key, wake, allow, never); err == nil || h.units.vmm(key) == nil {
-			t.Fatalf("quiesce at %d: %v", wake, err)
+		if refuseErr := host.ExportQuiesced(ctx, key, wake, allow, never); refuseErr == nil || h.units.vmm(key) == nil {
+			t.Fatalf("quiesce at %d: %v", wake, refuseErr)
 		}
 	}
 	refuse(1)
-	if err := host.Pause(ctx, key); err != nil {
+	if err = host.Pause(ctx, key); err != nil {
 		t.Fatal(err)
 	}
 	refuse(0)
 	refuse(2)
-	if err := host.ExportFinished(ctx, key, 1, allow, never); err == nil {
+	if err = host.ExportFinished(ctx, key, 1, allow, never); err == nil {
 		t.Fatal("finished a paused session")
 	}
-	if err := host.ExportQuiesced(ctx, key, 1, func(Held) error { return denied }, never); !errors.Is(err, denied) || g.flushes != 0 {
+	if err = host.ExportQuiesced(ctx, key, 1, func(Held) error { return denied }, never); !errors.Is(err, denied) || g.flushes != 0 {
 		t.Fatal(err)
 	}
 	rec, err = h.engine.load(key)
@@ -516,12 +531,12 @@ func TestExportQuiesced(t *testing.T) {
 	} {
 		bad := *rec
 		change(&bad)
-		if err := h.engine.store(&bad); err != nil {
+		if err = h.engine.store(&bad); err != nil {
 			t.Fatal(err)
 		}
 		refuse(1)
 	}
-	if err := h.engine.store(rec); err != nil {
+	if err = h.engine.store(rec); err != nil {
 		t.Fatal(err)
 	}
 	if g.flushes != 0 || !g.isSessionFrozen() {
@@ -542,8 +557,8 @@ func TestExportQuiesced(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || h.units.vmm(key) == nil {
 		t.Fatal(err)
 	}
-	if kept, err := h.engine.load(key); err != nil || !kept.Frozen || kept.Quiesced != "" || kept.Exited {
-		t.Fatal(err)
+	if kept, readErr := h.engine.load(key); readErr != nil || !kept.Frozen || kept.Quiesced != "" || kept.Exited {
+		t.Fatal(readErr)
 	}
 	flushed := g.flushes
 	var instance string
@@ -559,16 +574,27 @@ func TestExportQuiesced(t *testing.T) {
 		}
 		return nil
 	}
+	visits := 0
 	visit := func(e Exported) error {
 		if !h.locked() || h.units.vmm(key) != nil || e.Wake != 1 || e.Instance != instance || e.State == nil || !e.Clean || !e.Stopped || e.Frozen {
 			t.Fatal(e)
 		}
-		return denied
-	}
-	for range 2 {
-		if err := host.ExportQuiesced(ctx, key, 1, allowed, visit); !errors.Is(err, denied) {
-			t.Fatal(err)
+		visits++
+		if visits == 1 {
+			return context.Canceled
 		}
+		return nil
+	}
+	link, cut := context.WithCancel(ctx)
+	defer cut()
+	h.engine.mu.Lock()
+	h.engine.helpers[key] = quiescedLinkCut{helper: g, cut: cut}
+	h.engine.mu.Unlock()
+	if err = host.ExportQuiesced(link, key, 1, allowed, visit); !errors.Is(err, context.Canceled) || link.Err() == nil || visits != 1 {
+		t.Fatal(err, visits)
+	}
+	if err = host.ExportQuiesced(ctx, key, 1, allowed, visit); err != nil || visits != 2 {
+		t.Fatal(err, visits)
 	}
 	if !g.isSessionFrozen() || g.flushes != flushed+1 {
 		t.Fatal("unexpected guest calls")
@@ -578,22 +604,22 @@ func TestExportQuiesced(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := rec.CheckoutDisks[0].Disk.Path
-	if err := os.Rename(path, path+".old"); err != nil {
+	if err = os.Rename(path, path+".old"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("checkout"), 0600); err != nil {
+	if err = os.WriteFile(path, []byte("checkout"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := host.ExportQuiesced(ctx, key, 1, allow, never); err == nil {
+	if err = host.ExportQuiesced(ctx, key, 1, allow, never); err == nil {
 		t.Fatal("unexpected disk")
 	}
-	if err := os.Rename(path+".old", path); err != nil {
+	if err = os.Rename(path+".old", path); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.engine.reserveWake(rec); err != nil || rec.Quiesced != "" {
+	if err = h.engine.reserveWake(rec); err != nil || rec.Quiesced != "" {
 		t.Fatal(err)
 	}
-	if err := host.ExportQuiesced(ctx, key, 2, allow, never); err == nil {
+	if err = host.ExportQuiesced(ctx, key, 2, allow, never); err == nil {
 		t.Fatal("unexpected retry")
 	}
 }

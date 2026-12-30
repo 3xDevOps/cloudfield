@@ -110,9 +110,9 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 		// from that one read, after the guest staged the Git work.
 		kind = fleetsession.ExportQuiesced
 	} else {
-		points, err := p.Records.StatePoints(ctx, s.Run)
-		if err != nil {
-			return none, fmt.Errorf("workerpoint: read the points of session %s: %w", s.Run, err)
+		points, readErr := p.Records.StatePoints(ctx, s.Run)
+		if readErr != nil {
+			return none, fmt.Errorf("workerpoint: read the points of session %s: %w", s.Run, readErr)
 		}
 		if len(points) == 0 || points[0].Run != s.Run || points[0].Generation != s.Generation || points[0].Wake != r.Wake {
 			return none, errors.New("workerpoint: the session's newest point is not of the wake its checkout's work was done at")
@@ -257,7 +257,7 @@ func (r Stored) authorize(ctx context.Context, op workerrelease.Operation) error
 	if err != nil {
 		return err
 	}
-	if current, err := workerrelease.OperationDigest(op); err != nil || current != want || got != want {
+	if current, digestErr := workerrelease.OperationDigest(op); digestErr != nil || current != want || got != want {
 		return errors.New("workerpoint: the decision does not cover this release")
 	}
 	receipts, err := r.DB.CapturedWork(ctx, point.Run)

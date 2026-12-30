@@ -18,6 +18,43 @@ import (
 
 type onePoint artifact.Point
 
+func TestStoppedReleasePreparation(t *testing.T) {
+	f, w, kept := newSaving(t)
+	w.vms[0].Wake = 2
+	staged := errors.New("stage declined")
+	stages := 0
+	intent := StoppedRelease{
+		Worker: "worker-a", Generation: 1, CreateID: "create-1", Epoch: f.life.cfg.Scope.Epoch, Wake: 2, At: kept.point.At,
+		Stage: func(context.Context, artifact.Capture) error { stages++; return staged },
+		Approve: func(context.Context, workerrelease.Operation, artifact.Point, artifact.Park) (artifact.Digest, error) {
+			t.Fatal("premature decision")
+			return artifact.Digest{}, nil
+		},
+	}
+	for _, at := range []time.Time{kept.point.At.Add(-time.Second), kept.point.At} {
+		intent.At = at
+		if _, err := f.life.ReleaseStopped(t.Context(), testRun, intent); !errors.Is(err, ErrState) || len(w.calls) != 0 || stages != 0 {
+			t.Fatalf("old intent: %v, %d calls, %d stages", err, len(w.calls), stages)
+		}
+	}
+	intent.At = testNow
+	w.onCall = func(op string) {
+		if op != "pause" {
+			t.Fatalf("first call: %s", op)
+		}
+		w.vms[0].Paused = true
+		w.err = errors.New("pause answer lost")
+	}
+	if _, err := f.life.ReleaseStopped(t.Context(), testRun, intent); err == nil || len(w.calls) != 1 || stages != 0 {
+		t.Fatalf("unanswered pause: %v, %d calls, %d stages", err, len(w.calls), stages)
+	}
+	w.onCall, w.err = nil, nil
+	if _, err := f.life.ReleaseStopped(t.Context(), testRun, intent); !errors.Is(err, staged) || len(w.calls) < 2 || w.calls[1].GetOpId() != w.calls[0].GetOpId() || stages != 1 {
+		t.Fatalf("repeat: %v, %d calls, %d stages", err, len(w.calls), stages)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1})
+}
+
 func (p onePoint) StatePoints(context.Context, domain.RunID) ([]artifact.Point, error) {
 	return []artifact.Point{artifact.Point(p)}, nil
 }
