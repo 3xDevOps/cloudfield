@@ -71,6 +71,18 @@ individual entries in mixed directories and follows no symlinks.
 [Carried sessions](security.md#carried-sessions) keep their more limited
 home and server-written Git configuration.
 
+### Install tools for one sandbox
+
+In a new scoped session, `npm install -g` and `cargo install` default to
+`~/.cloudfield-tools` in the private home. Cloudfield adds a number if an
+agent uses that directory. The image, workspace or agent profile can
+override each [install prefix](environment-home.md#what-persists).
+
+Cloudfield appends the private prefix’s `bin` directory to `PATH`. Check
+`command -v TOOL` with the executable’s name. If an earlier program wins,
+run the new one by its full path. Removing the sandbox removes these tools.
+For a lasting install, use [Environment](environments.md#install-tools-in-your-environment).
+
 ### Sign in
 
 On **Agents**, choose your coding agent. Copy the `cloudfield agent login`

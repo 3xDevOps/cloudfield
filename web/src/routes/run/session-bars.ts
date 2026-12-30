@@ -1,6 +1,6 @@
 import { useStore } from '@/store'
 
-const rows = ['agents-bar', 'plan-bar'] as const
+const rows = ['agents-bar', 'plan-bar', 'sleep-bar'] as const
 
 /** One list open at a time: three open lists are taller than a phone and push the composer off it. */
 export function toggleSessionBar(runID: string, bar: 'changes' | (typeof rows)[number], open: boolean) {

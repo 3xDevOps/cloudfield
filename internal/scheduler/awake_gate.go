@@ -300,11 +300,14 @@ func (h awakeHold) release() {
 // countAwake holds an awake session for a wake from memory, which is never
 // refused, until the session's state shows it awake.
 func (s *Scheduler) countAwake(run *domain.Run) awakeHold {
-	hold := awakeHold{s: s, session: &domain.AwakeSession{Run: run.ID, Member: run.HomeMember(), OnMachine: run.ChosenMachine != "", Since: time.Now().UTC(), Working: true}}
+	return s.keepAwakePlace(domain.AwakeSession{Run: run.ID, Member: run.HomeMember(), OnMachine: run.ChosenMachine != "", Since: time.Now().UTC(), Working: true})
+}
+
+func (s *Scheduler) keepAwakePlace(session domain.AwakeSession) awakeHold {
 	s.awake.mu.Lock()
-	s.awake.admitted[hold.session] = struct{}{}
+	s.awake.admitted[&session] = struct{}{}
 	s.awake.mu.Unlock()
-	return hold
+	return awakeHold{s: s, session: &session}
 }
 
 // admitAwake takes an awake session for ask. With none free it puts to
@@ -384,6 +387,11 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 	}
 	switch {
 	case ask.Run != "" && slices.ContainsFunc(awake, func(h domain.AwakeSession) bool { return h.Run == ask.Run }):
+		// A resize using its existing place takes no turn in the queue.
+		if kind == awakeWake && ctx.Value(sizeWake{}) != nil {
+			g.mu.Unlock()
+			return awakeHold{}, nil
+		}
 		refusal = nil
 	case limit > 0 && len(awake) >= limit:
 		over = len(awake) - limit + 1
@@ -517,6 +525,7 @@ func millicores(cores float64) int { return int(math.Round(cores * 1000)) }
 // stopped being awake frees room for the wakes that wait.
 func (s *Scheduler) noteAwake(cause string) {
 	s.observeAwake(cause)
+	s.observeSizes(context.WithoutCancel(s.superCtx))
 	g := &s.awake
 	now := time.Now().UTC()
 	returns := s.returnsWaiting()

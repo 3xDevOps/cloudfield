@@ -384,8 +384,9 @@ the release again. `make clean` deletes `dist/`.
 checks `CLOUDFIELD_BIN`, the installer binding,
 `cloudfield` on `PATH` and default install locations in that order.
 An invalid explicit path or binding stops startup. `cfd gui build` can
-install a prebuilt Windows app. Source builds use `desktop/embed.go`
-([docs/install.md](docs/install.md#desktop-app)), so a new
+install a prebuilt app on Linux, macOS and Windows when available.
+Source builds use `desktop/embed.go`
+([docs/client-install.md](docs/client-install.md#desktop-app)), so a new
 file the shell needs at run time goes in both `desktop/embed.go` and the
 `files` list in `desktop/electron-builder.yml`. `make test-scripts` runs its
 tests (`cd desktop && node --test`). To build an installer for this machine:
@@ -600,7 +601,7 @@ than three tags. Do not create the GitHub release yourself.
 `.github/workflows/release.yml` checks the pusher and triggering actor
 for repository admin access, checks for the release signing key,
 validates the tag and CI, then calls `.github/workflows/release-build.yml`.
-That builds the release binaries, the Windows
+That builds the release binaries, the Linux, macOS and Windows
 desktop zips, the signed Android app, the guest kernel for session VMs and
 the browser, edge and standard images from the tag's commit, and runs the
 edge upgrade qualification and a Defender scan. Its `release` job
@@ -617,7 +618,7 @@ signed build and hotfix, above every release from before channels, which
 carry no build. Among those, the highest version wins.
 
 Besides the binaries, the guest kernel (`cloudfield-vmlinux-x86_64`) and its
-`cloudfield-vmlinux-x86_64-source.tar`, the Windows desktop zips, the Android
+`cloudfield-vmlinux-x86_64-source.tar`, the desktop zips, the Android
 APK and AAB and `cloudfield-notices.txt`, a release carries `checksums.txt` and a manifest signed with Ed25519
 (`cloudfield-release.json` and `.sig`) that both update commands verify, and the
 installer too when OpenSSL 3 is present. Images carry Sigstore build

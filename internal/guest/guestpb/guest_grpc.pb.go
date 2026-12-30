@@ -54,6 +54,7 @@ const (
 	Guest_RemoveHelper_FullMethodName           = "/cloudfield.guest.v1.Guest/RemoveHelper"
 	Guest_HelperStats_FullMethodName            = "/cloudfield.guest.v1.Guest/HelperStats"
 	Guest_StopHelperProcess_FullMethodName      = "/cloudfield.guest.v1.Guest/StopHelperProcess"
+	Guest_SessionMemory_FullMethodName          = "/cloudfield.guest.v1.Guest/SessionMemory"
 )
 
 // GuestClient is the client API for Guest service.
@@ -182,6 +183,9 @@ type GuestClient interface {
 	// helper; DEADLINE_EXCEEDED processes that did not end in time after
 	// the kill, or after SIGTERM while frozen.
 	StopHelperProcess(ctx context.Context, in *StopHelperProcessRequest, opts ...grpc.CallOption) (*StopHelperProcessReply, error)
+	// SessionMemory reads the session cgroup's limit and the memory Linux
+	// has online. Only a VM booted with a ceiling accepts this call.
+	SessionMemory(ctx context.Context, in *SessionMemoryRequest, opts ...grpc.CallOption) (*SessionMemoryReply, error)
 }
 
 type guestClient struct {
@@ -514,6 +518,16 @@ func (c *guestClient) StopHelperProcess(ctx context.Context, in *StopHelperProce
 	return out, nil
 }
 
+func (c *guestClient) SessionMemory(ctx context.Context, in *SessionMemoryRequest, opts ...grpc.CallOption) (*SessionMemoryReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SessionMemoryReply)
+	err := c.cc.Invoke(ctx, Guest_SessionMemory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GuestServer is the server API for Guest service.
 // All implementations must embed UnimplementedGuestServer
 // for forward compatibility.
@@ -640,6 +654,9 @@ type GuestServer interface {
 	// helper; DEADLINE_EXCEEDED processes that did not end in time after
 	// the kill, or after SIGTERM while frozen.
 	StopHelperProcess(context.Context, *StopHelperProcessRequest) (*StopHelperProcessReply, error)
+	// SessionMemory reads the session cgroup's limit and the memory Linux
+	// has online. Only a VM booted with a ceiling accepts this call.
+	SessionMemory(context.Context, *SessionMemoryRequest) (*SessionMemoryReply, error)
 	mustEmbedUnimplementedGuestServer()
 }
 
@@ -742,6 +759,9 @@ func (UnimplementedGuestServer) HelperStats(context.Context, *HelperStatsRequest
 }
 func (UnimplementedGuestServer) StopHelperProcess(context.Context, *StopHelperProcessRequest) (*StopHelperProcessReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method StopHelperProcess not implemented")
+}
+func (UnimplementedGuestServer) SessionMemory(context.Context, *SessionMemoryRequest) (*SessionMemoryReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method SessionMemory not implemented")
 }
 func (UnimplementedGuestServer) mustEmbedUnimplementedGuestServer() {}
 func (UnimplementedGuestServer) testEmbeddedByValue()               {}
@@ -1304,6 +1324,24 @@ func _Guest_StopHelperProcess_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_SessionMemory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SessionMemoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).SessionMemory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_SessionMemory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).SessionMemory(ctx, req.(*SessionMemoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Guest_ServiceDesc is the grpc.ServiceDesc for Guest service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1426,6 +1464,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StopHelperProcess",
 			Handler:    _Guest_StopHelperProcess_Handler,
+		},
+		{
+			MethodName: "SessionMemory",
+			Handler:    _Guest_SessionMemory_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

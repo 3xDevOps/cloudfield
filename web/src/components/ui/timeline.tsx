@@ -231,7 +231,7 @@ export function WorkGroup({
   expanded: boolean
   controls?: string
   wrap?: boolean
-  /** The panel sits above the row, so the row and its arrow stay put as it opens. */
+  /** The panel sits above the row, so the row stays put as it opens; the arrow follows the summary, whose own mark leads. */
   opensUp?: boolean
   className?: string
   onToggle: () => void
@@ -250,10 +250,9 @@ export function WorkGroup({
         className,
       )}
     >
-      {opensUp
-        ? <ChevronUp className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-180')} />
-        : <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />}
-      <span className={cn('min-w-0 flex-1', wrap ? 'break-words' : 'truncate')}>{summary}</span>
+      {!opensUp && <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />}
+      <span className={cn('min-w-0', !opensUp && 'flex-1', wrap ? 'break-words' : 'truncate')}>{summary}</span>
+      {opensUp && <ChevronUp className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-180')} />}
       {trailing !== undefined && <span className="shrink-0 tabular-nums">{trailing}</span>}
     </button>
   )

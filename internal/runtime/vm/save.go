@@ -63,6 +63,9 @@ func (e *engine) save(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	if rec.Growth != nil {
+		return fmt.Errorf("vm runtime: save VM %s: the increase to %d MiB is unconfirmed", key, rec.Growth.TargetMiB)
+	}
 	if rec.CaptureMain {
 		return fmt.Errorf("vm runtime: save VM %s: it runs a capture's stand-in for its command, nothing of its session", key)
 	}
@@ -74,6 +77,11 @@ func (e *engine) save(ctx context.Context, key string) error {
 	booted, err := readLaunch(e.dir(key))
 	if err != nil {
 		return err
+	}
+	// A wake requires the whole memory file to map privately. That has
+	// not been verified for the extra ranges of a virtio-mem device.
+	if booted.virtioMem() {
+		return fmt.Errorf("vm runtime: save VM %s: restoring a virtio-mem VM from disk is unsupported", key)
 	}
 	if len(booted.Shares) > 0 {
 		sources := make([]string, len(booted.Shares))

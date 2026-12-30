@@ -29,6 +29,8 @@ type Services struct {
 	System SystemReader
 	// Held reads what held a session's VM back for CPU.
 	Held HeldReader
+	// ResourceMap is available only with -resource-map.
+	ResourceMap ResourceMapReader
 	// Files reads workspace trees and run checkouts without exposing host paths.
 	Files FileReader
 	// ServerUpdate replaces the server's own binaries and restarts ().

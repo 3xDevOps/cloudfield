@@ -34,6 +34,8 @@ export type CloudfieldDesktop = {
   readIgnored?: (identity: string) => string[] | undefined
   saveIgnored?: (identity: string, keys: string[]) => void
   setNeedsYouCount?: (count: number) => void
+  /** Brings this window up. Absent in older shells. */
+  raise?: () => void
 }
 
 export function desktopBridge(): CloudfieldDesktop | undefined {
