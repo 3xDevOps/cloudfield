@@ -9,7 +9,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
-	"github.com/cloudfield-ai/cloudfield/wire/release/v1"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
 
 func (s *workerSessions) beforeRelease(ctx context.Context, op workerrelease.Operation) error {

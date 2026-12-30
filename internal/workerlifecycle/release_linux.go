@@ -69,8 +69,8 @@ func (l *Lifecycle) releaseWith(ctx context.Context, run domain.RunID, work Work
 	}
 	send := func(sendCtx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
 		if l.cfg.BeforeRelease != nil {
-			if err := l.cfg.BeforeRelease(sendCtx, op); err != nil {
-				return none, err
+			if checkErr := l.cfg.BeforeRelease(sendCtx, op); checkErr != nil {
+				return none, checkErr
 			}
 		}
 		worker, reachErr := l.reach(sendCtx, p.Worker)

@@ -44,7 +44,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
-	"github.com/cloudfield-ai/cloudfield/wire/release/v1"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
 
 const (

@@ -12,7 +12,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
-	"github.com/cloudfield-ai/cloudfield/wire/release/v1"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 

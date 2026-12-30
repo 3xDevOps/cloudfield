@@ -17,7 +17,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
-	"github.com/cloudfield-ai/cloudfield/wire/release/v1"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
 
 // WorkerSessions is what a controller creates its team's sessions on
