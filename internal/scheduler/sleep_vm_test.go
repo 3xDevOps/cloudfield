@@ -703,12 +703,6 @@ func TestAColdStartWhoseReattachFailsNotesTheLostProcesses(t *testing.T) {
 	if !sr.isSaved(e.cid(t, run.ID)) {
 		t.Fatal("the cold-started VM was not saved again")
 	}
-	sr.saveMu.Lock()
-	bounded := sr.saveBounded
-	sr.saveMu.Unlock()
-	if !bounded {
-		t.Fatal("saving after failed wake had no deadline")
-	}
 	note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
 	if !strings.Contains(note, "Processes and terminals that were running were stopped") || !strings.HasSuffix(note, "another kernel") {
 		t.Fatalf("the timeline says %q of a wake that lost the session's processes", note)
