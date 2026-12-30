@@ -119,8 +119,8 @@ type HelloReply struct {
 	Protocol    int32  `protobuf:"varint,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	MinProtocol int32  `protobuf:"varint,4,opt,name=min_protocol,json=minProtocol,proto3" json:"min_protocol,omitempty"`
 	Release     string `protobuf:"bytes,5,opt,name=release,proto3" json:"release,omitempty"`
-	// joined | named | on | off. The controller calls a worker only in on
-	// and off.
+	// joined | named | on | off. The controller can call the worker in
+	// named, on and off.
 	Mode string `protobuf:"bytes,6,opt,name=mode,proto3" json:"mode,omitempty"`
 	// How long without an answered heartbeat the link counts as up.
 	GraceSeconds int32 `protobuf:"varint,7,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`

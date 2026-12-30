@@ -48,9 +48,9 @@ type VMsClient interface {
 	// worker, the link's team, this vm_id and a shape and end that cover the
 	// spec, and uses the grant up: without one the answer is
 	// PERMISSION_DENIED. An exact repeat, the same vm_id, spec and grant,
-	// answers with the VM that exists. The same vm_id with another spec is
-	// ALREADY_EXISTS, and a used grant with any other request is
-	// PERMISSION_DENIED.
+	// answers with the VM that exists. Changing the spec with the used grant
+	// returns PERMISSION_DENIED. With a fresh valid grant for the new
+	// spec, the same vm_id returns ALREADY_EXISTS.
 	Create(ctx context.Context, in *CreateRequest, opts ...grpc.CallOption) (*CreateReply, error)
 	// End stops the VM and removes everything the worker kept for it. Ending
 	// a VM that does not exist succeeds.
@@ -121,9 +121,9 @@ type VMsServer interface {
 	// worker, the link's team, this vm_id and a shape and end that cover the
 	// spec, and uses the grant up: without one the answer is
 	// PERMISSION_DENIED. An exact repeat, the same vm_id, spec and grant,
-	// answers with the VM that exists. The same vm_id with another spec is
-	// ALREADY_EXISTS, and a used grant with any other request is
-	// PERMISSION_DENIED.
+	// answers with the VM that exists. Changing the spec with the used grant
+	// returns PERMISSION_DENIED. With a fresh valid grant for the new
+	// spec, the same vm_id returns ALREADY_EXISTS.
 	Create(context.Context, *CreateRequest) (*CreateReply, error)
 	// End stops the VM and removes everything the worker kept for it. Ending
 	// a VM that does not exist succeeds.
