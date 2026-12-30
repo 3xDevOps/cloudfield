@@ -852,6 +852,8 @@ type supervised struct {
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.
 	lifecycleMu ctxlock.Mutex
+	// Orders the final terminal write against marking the session paused.
+	typedMu sync.Mutex
 	// runUser is the resolved "uid:gid" for the container and ownership pass;
 	// empty means root (no ownership pass).
 	runUser string

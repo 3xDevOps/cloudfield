@@ -1097,6 +1097,9 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 	bracketed := modes.set[2004]
 	tr := s.tr
 	s.mu.Unlock()
+	if !pasted && !s.glance.draftAt.load().IsZero() {
+		return fmt.Errorf("%w: finish the draft in the terminal before sending another message", domain.ErrPromptNotSent)
+	}
 	if pasted && !bracketed {
 		return ErrPasteModeOff
 	}

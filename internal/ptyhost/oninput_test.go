@@ -2,6 +2,7 @@ package ptyhost
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -100,6 +101,11 @@ func TestDraftingFollowsWhatAPersonTypedSinceTheirLastEnter(t *testing.T) {
 			t.Fatalf("after %q: drafting %v, want %v", step.keys, got, step.draft)
 		}
 	}
+	if err := h.Inject(t.Context(), key, "bob", "", "another message", "\r"); !errors.Is(err, domain.ErrPromptNotSent) || h.Drafting(key).IsZero() {
+		t.Fatalf("inject over draft = %v, want refusal with draft intact", err)
+	}
+	a.typeKeys(t, "mpt\r")
+	a.typeKeys(t, "\x1b[I")
 	if err := h.Inject(context.Background(), key, "Cloudfield", "", "read your inbox", "\r"); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}

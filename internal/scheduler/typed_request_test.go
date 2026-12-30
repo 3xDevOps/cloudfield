@@ -97,3 +97,24 @@ func TestTheAnswerToAReportedQuestionIsTyped(t *testing.T) {
 		t.Fatalf("the answer: outcome %q, typed %q; want it typed", outcome, e.typed(run))
 	}
 }
+
+func TestPauseAtTerminalReadRefusesMessage(t *testing.T) {
+	e := newSwitchEnv(t)
+	var armed atomic.Bool
+	supervisor := e.rt.execHandler
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		code, out, err := supervisor(id, argv)
+		if len(argv) == 5 && argv[3] == "cloudfield-state" && armed.CompareAndSwap(true, false) {
+			e.sched.mu.Lock()
+			e.sched.runs[e.sup.run].paused = true
+			e.sched.mu.Unlock()
+		}
+		return code, out, err
+	}
+	run := e.launchTerminal(t, "omp", true)
+	armed.Store(true)
+	_, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "wait"}, false, nil)
+	if !errors.Is(err, domain.ErrPromptNotSent) || len(e.typed(run)) != 0 {
+		t.Fatalf("paused delivery = %v, typed %q", err, e.typed(run))
+	}
+}
