@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -102,8 +104,23 @@ func (w *timedWorkerLink) ReleaseTimed(ctx context.Context, i store.WorkerCaptur
 		if err != nil {
 			return workerrelease.Confirmation{}, err
 		}
-		if w.phase == "new work after stop" {
+		switch w.phase {
+		case "lost reply":
+			if w.sends == 0 {
+				if killErr := w.s.Kill(ctx, i.Run, w.run.MemberID); !errors.Is(killErr, errReleasing) {
+					return workerrelease.Confirmation{}, errors.New("kill did not refuse the running release")
+				}
+			}
+		case "new work after stop":
 			w.s.NoteWork(i.Run)
+		case "missing archive":
+			w.archive.kept = nil
+		case "message during export":
+			prompt := domain.AgentPrompt{MessageID: "later", Text: "continue"}
+			outcome, messageErr := w.s.Inject(ctx, i.Run, w.run.MemberID, prompt, false, nil)
+			if messageErr != nil || outcome != acphost.OutcomeQueued {
+				return workerrelease.Confirmation{}, errors.New("message during export was not queued")
+			}
 		}
 		digest, err := approve(ctx, op, point, park)
 		if err != nil {
@@ -112,6 +129,9 @@ func (w *timedWorkerLink) ReleaseTimed(ctx context.Context, i store.WorkerCaptur
 		sc, err := w.s.readSidecar(i.Run)
 		if err != nil || sc.Ending == nil || sc.Ending.Step != protocol.SandboxStepRemove {
 			return workerrelease.Confirmation{}, errors.New("removal is not recorded")
+		}
+		if w.phase == "message during export" && !sc.Ending.StartAfter {
+			return workerrelease.Confirmation{}, errors.New("missing request for a new sandbox")
 		}
 		w.sends++
 		if w.phase == "lost reply" && w.sends == 1 {
@@ -147,6 +167,17 @@ func (w *timedWorkerLink) ReleaseTimed(ctx context.Context, i store.WorkerCaptur
 	return src, w.db.UnplaceReleasedRun(ctx, i.Run, src, at)
 }
 
+type busyWorkerArchive struct {
+	*workerArchive
+	s *Scheduler
+}
+
+func (a busyWorkerArchive) CaptureWork(ctx context.Context, r *domain.Run, c artifact.Capture) ([]artifact.Receipt, error) {
+	receipts, err := a.workerArchive.CaptureWork(ctx, r, c)
+	a.s.NoteWork(r.ID)
+	return receipts, err
+}
+
 type workerSource struct {
 	runtime.Runtime
 	destroyed bool
@@ -158,7 +189,10 @@ func (r *workerSource) Destroy(context.Context, runtime.ID) error {
 }
 
 func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
-	for _, phase := range []string{"confirmed", "lost reply", "new use", "new work after stop", "stage failed"} {
+	for _, phase := range []string{
+		"confirmed", "lost reply", "new use", "new work before stop", "stage failed",
+		"new work after stop", "message during export", "missing archive",
+	} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, f := t.Context(), newWorkerCapture(t)
 			run := f.run.ID
@@ -201,14 +235,33 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 			at := f.at.Add(-2 * time.Hour)
 			entry := f.s.entryFromSidecar(row, sidecar{ContainerID: "vm", AsleepSince: &at, AgentSessionID: "conversation-1", Timed: timedClock{Finished: at}})
 			f.s.runs[run] = entry
+			wakeAttempted := false
+			switch phase {
+			case "new work before stop":
+				f.s.capture = busyWorkerArchive{f.archive, f.s}
+			case "message during export":
+				f.git.GitEngine = newFakeGit(t.TempDir())
+				f.s.parked = make(map[domain.RunID]*parked)
+				// Observe the queued wake at the compute check, before it can boot a sandbox.
+				f.s.cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) {
+					wakeAttempted = entry.gone
+					return wakeAttempted, false
+				}}
+			}
 			if !f.s.tryTimedRelease(ctx, entry, f.at) {
 				t.Fatalf("release did not start: %s", entry.timedHold)
 			}
 			f.s.wg.Wait()
 			if phase == "lost reply" {
-				p, err := f.db.WorkerPlacement(ctx, run)
-				if err != nil || p.State != store.WorkerReleasing || entry.gone || entry.end == nil || entry.end.Step != protocol.SandboxStepRemove || link.sends != 1 {
-					t.Fatalf("unconfirmed release: placement %s, sends %d, error %v", p.State, link.sends, err)
+				p, placeErr := f.db.WorkerPlacement(ctx, run)
+				if placeErr != nil || p.State != store.WorkerReleasing || entry.gone || entry.end == nil || entry.end.Step != protocol.SandboxStepRemove || link.sends != 1 {
+					t.Fatalf("unconfirmed release: placement %s, sends %d, error %v", p.State, link.sends, placeErr)
+				}
+				if entry.endDone != nil || entry.end.RetryAt.IsZero() {
+					t.Fatal("unconfirmed release is not waiting to retry")
+				}
+				if killErr := f.s.Kill(ctx, run, f.run.MemberID); !errors.Is(killErr, errReleasing) || entry.killRequested {
+					t.Fatalf("kill during retry returned %v", killErr)
 				}
 				f.reopen(t)
 				f.s, _ = f.scheduler(t)
@@ -230,19 +283,22 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if phase == "new work after stop" {
-				_, _, decision, err := f.db.WorkerCapture(ctx, f.intent)
-				if err != nil || decision != (artifact.Digest{}) || p.State != store.WorkerReleasing || entry.gone ||
-					entry.end == nil || entry.end.Step != protocol.SandboxStepSave || entry.end.RetryAt.IsZero() || link.sends != 0 || !f.vm.saved {
-					t.Fatalf("work after stop did not hold removal: %v", err)
+			if phase == "missing archive" {
+				_, _, decision, readErr := f.db.WorkerCapture(ctx, f.intent)
+				if readErr != nil || decision != (artifact.Digest{}) || p.State != store.WorkerReleasing || entry.gone ||
+					entry.end == nil || !entry.end.WorkerStopping || entry.end.Step != protocol.SandboxStepSave || entry.end.RetryAt.IsZero() || link.sends != 0 || !f.vm.saved {
+					t.Fatalf("missing archive did not hold removal: %v", readErr)
 				}
 				return
 			}
-			if phase == "new use" || phase == "stage failed" {
+			if phase == "new use" || phase == "new work before stop" || phase == "stage failed" {
 				if p.State != store.WorkerPlaced || entry.gone || entry.end != nil || entry.timed.Retry.IsZero() || link.sends != 0 || f.vm.saved {
 					t.Fatal("stage failure did not leave the original sandbox asleep and placed")
 				}
 				return
+			}
+			if phase == "message during export" && (!wakeAttempted || f.s.Awaiting(run, "later") != store.CauseSandbox) {
+				t.Fatalf("message lost or no wake attempted after release: wake %t", wakeAttempted)
 			}
 			want := 1
 			if phase == "lost reply" {

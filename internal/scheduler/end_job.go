@@ -66,7 +66,10 @@ type endIntent struct {
 	KeepPlace bool `json:"keep_place,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
-	Park  *parkRequest `json:"park,omitempty"`
+	// WorkerStopping records the last reversible check before the worker
+	// powers down the frozen guest. Removal still needs verified receipts.
+	WorkerStopping bool         `json:"worker_stopping,omitempty"`
+	Park           *parkRequest `json:"park,omitempty"`
 	// Captured marks a timed release made from captured work
 	// (captured_release.go).
 	Captured *capturedRelease `json:"captured,omitempty"`
@@ -117,7 +120,10 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 	case s.runs[entry.runID] != entry:
 		s.mu.Unlock()
 		return nil, errRecordGone
-	case releasing && recorded.Timed != nil && recorded.Timed.Worker != nil, !releasing && (recorded != nil || entry.finalizing):
+	case releasing && recorded.Timed != nil && recorded.Timed.Worker != nil:
+		s.mu.Unlock()
+		return nil, errReleasing
+	case !releasing && (recorded != nil || entry.finalizing):
 		s.mu.Unlock()
 		return nil, errEnding
 	case s.superCtx.Err() != nil:

@@ -37,14 +37,6 @@ func (s *Scheduler) timedTarget() workerTarget {
 }
 
 func (s *Scheduler) checkTimedWorker(ctx context.Context, e *supervised, t *timedIntent, commit bool) error {
-	// Repeating delivery after a lost reply still needs a fresh proof of the
-	// bytes. A later use now asks for a new sandbox after the release.
-	s.mu.Lock()
-	decided := s.runs[e.runID] == e && e.releasingLocked() && e.end.Timed == t && e.end.Step == protocol.SandboxStepRemove
-	s.mu.Unlock()
-	if decided {
-		return nil
-	}
 	if err := s.returnStill(ctx, e.runID); err != nil {
 		return err
 	}
@@ -71,6 +63,28 @@ func (s *Scheduler) checkTimedWorker(ctx context.Context, e *supervised, t *time
 	if !commit {
 		return nil
 	}
+	return s.persistEndLocked(e, func(end *endIntent) { end.WorkerStopping = true })
+}
+
+// After the worker begins its stop there may be no guest to return to.
+// A new instruction is for the next sandbox. Its arrival cannot undo a
+// stop or substitute for the proof required to remove the original.
+func (s *Scheduler) stoppedWorker(e *supervised, t *timedIntent, commit bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[e.runID] != e || !e.releasingLocked() || e.end.Timed != t || !e.end.WorkerStopping ||
+		sandboxInstance(e) != t.Sandbox || !e.asleepSince.Equal(t.Asleep) {
+		return errors.New("scheduler: the worker stop does not match its recorded release")
+	}
+	if e.end.Step == protocol.SandboxStepRemove {
+		return nil
+	}
+	if s.heldLocked(e.runID) != nil || e.diskHeld {
+		return errors.New("scheduler: a hold prevents removal of the stopped sandbox")
+	}
+	if !commit {
+		return nil
+	}
 	return s.persistEndLocked(e, func(end *endIntent) { end.Step = protocol.SandboxStepRemove })
 }
 
@@ -82,10 +96,18 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, t *timedI
 		return false, false
 	}
 	c := workerCapture{s: s, intent: i, at: t.Worker.At, eligible: func(ctx context.Context) error { return s.checkTimedWorker(ctx, e, t, false) }}
+	stage := func(ctx context.Context, frozen artifact.Capture) error {
+		if err := c.Stage(ctx, frozen); err != nil {
+			return err
+		}
+		return s.checkTimedWorker(ctx, e, t, true)
+	}
+	stopped := c
+	stopped.eligible = func(context.Context) error { return s.stoppedWorker(e, t, false) }
 	approve := func(ctx context.Context, op workerrelease.Operation, point artifact.Point, park artifact.Park) (artifact.Digest, error) {
-		digest, err := c.Approve(ctx, op, point, park)
+		digest, err := stopped.Approve(ctx, op, point, park)
 		if err == nil {
-			err = s.checkTimedWorker(ctx, e, t, true)
+			err = s.stoppedWorker(e, t, true)
 		}
 		if err != nil {
 			return artifact.Digest{}, err
@@ -93,7 +115,7 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, t *timedI
 		return digest, nil
 	}
 	db := s.cfg.StatePoints.(*store.DB)
-	src, err := w.ReleaseTimed(ctx, i, c.at, c.Stage, approve)
+	src, err := w.ReleaseTimed(ctx, i, c.at, stage, approve)
 	if err == nil {
 		err = confirmTimedWorker(ctx, db, i, src)
 		if err == nil {
