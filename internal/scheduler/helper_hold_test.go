@@ -60,8 +60,10 @@ func TestASessionKeepsItsVMWhileALaunchHoldsAPlaceBesideIt(t *testing.T) {
 func TestALaunchBesideAClaimedSessionTakesAVMOfItsOwn(t *testing.T) {
 	t.Parallel()
 	for name, claim := range map[string]func(*supervised){
-		"a move":        func(e *supervised) { e.finalizing, e.moving = true, true },
-		"a mode switch": func(e *supervised) { e.switching = domain.LaunchTUI },
+		"a move":          func(e *supervised) { e.finalizing, e.moving = true, true },
+		"an account swap": func(e *supervised) { e.accountSwap = &accountSwap{} },
+		"a replacement":   func(e *supervised) { e.replacing = true },
+		"a mode switch":   func(e *supervised) { e.switching = domain.LaunchTUI },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
