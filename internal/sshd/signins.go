@@ -318,8 +318,8 @@ func (s *Server) readAddedSignIns(ctx context.Context, member domain.MemberID, a
 			leave(item, err.Error())
 			continue
 		}
-		if identity.Kind == memberhome.LoginConsole {
-			leave(item, "a Console sign-in: "+signInAgain)
+		if identity.PerUse() {
+			leave(item, "a Console sign-in or API key: "+signInAgain)
 			continue
 		}
 		data, err := s.cfg.Logins.ReadCredential(member, signinfile.Claude, l.ID, signInFileLimit)

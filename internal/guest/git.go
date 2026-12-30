@@ -121,6 +121,7 @@ type Checkout struct {
 	UID, GID   int
 	Spare      bool
 	Head       string
+	Advance    bool `json:",omitempty"`
 	// Settings and Exclude are the .git/config and .git/info/exclude the
 	// boot puts in place after a confined sandbox
 	// (gitengine.ResetCarriedGit), or "". A VM's record never keeps them.
@@ -148,7 +149,8 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) (map[string]Reset
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings), Exclude: []byte(c.Exclude), ResetToken: c.ResetToken, ResetAgent: c.ResetAgent,
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Advance: c.Advance,
+			Settings: []byte(c.Settings), Exclude: []byte(c.Exclude), ResetToken: c.ResetToken, ResetAgent: c.ResetAgent,
 		})
 	}
 	reply, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) })

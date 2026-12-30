@@ -18,6 +18,20 @@ func (r *Runtime) DiskUse(context.Context) (map[runtime.ID]runtime.DiskParts, er
 	return r.vms.diskUse()
 }
 
+// SessionDiskReading measures a session without migrating its record.
+// Unlike DiskUse, it reports whether every file could be counted.
+func (r *Runtime) SessionDiskReading(id runtime.ID) (runtime.DiskParts, bool) {
+	key, ok := vmKey(id)
+	if !ok || checkKey(key) != nil {
+		return runtime.DiskParts{}, false
+	}
+	rec, err := r.vms.meterRecord(key)
+	if err != nil || !rec.session() {
+		return runtime.DiskParts{}, false
+	}
+	return r.vms.diskParts(key, rec)
+}
+
 func (r *Runtime) HoldDisks(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
 		return v.notHere("hold the disks of")

@@ -69,6 +69,8 @@ type Store interface {
 	CheckoutRefusal(ctx context.Context, run domain.RunID) (store.CheckoutRefusal, bool, error)
 	TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, since, at time.Time) error
 	UntoldCheckouts(ctx context.Context) ([]domain.RunID, error)
+	PendingConnectorNotices(ctx context.Context, now time.Time) ([]*store.ConnectorNotice, error)
+	SetConnectorNoticeDone(ctx context.Context, n *store.ConnectorNotice, push, done bool, now time.Time) (bool, error)
 	store.PushStore
 }
 
@@ -304,6 +306,7 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Unlock()
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
 	s.wg.Go(func() { s.digests(loopCtx) })
+	s.wg.Go(func() { s.watchConnectors(loopCtx) })
 	if s.holds != nil {
 		s.wg.Go(func() { s.recheckOwed(loopCtx) })
 	}

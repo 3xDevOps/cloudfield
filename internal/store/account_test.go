@@ -153,6 +153,8 @@ func TestPersonalLoginMigrationPreservesAccountHistory(t *testing.T) {
 	if logins, err := db.ListAgentLogins(ctx, "owner", "claude"); err != nil || len(logins) != 2 || logins[0].Automatic || !logins[1].Automatic || logins[1].ID != "lgn-work" {
 		t.Fatalf("migrated logins = %+v, %v", logins, err)
 	}
+	checkUseAtLimit(t, db, "owner", "claude", domain.DefaultLogin, true)
+	checkUseAtLimit(t, db, "owner", "claude", "lgn-work", true)
 	if saved, err := db.LaunchDefaults(ctx, "launcher"); err != nil || saved.Agent != "claude" || saved.Agents["claude"].Model != "opus" || saved.Permission != domain.PermissionRoot || saved.Revision <= 1 {
 		t.Fatalf("migrated defaults = %+v, %v", saved, err)
 	}

@@ -45,11 +45,10 @@ Repeat until `connection` starts with `connected since`.
 ## 2. Install the client on your computer
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
-"$HOME/.local/bin/cloudfield" gui
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
 ```
 
-Leave it open.
+Sign in when Cloudfield opens. If needed, start it from your applications.
 
 ## 3. Connect to the server
 

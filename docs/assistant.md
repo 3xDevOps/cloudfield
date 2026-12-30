@@ -244,6 +244,8 @@ npm registry.
 - Select **Assistant** in the sidebar next to **New session**, in the top bar
   when the sidebar is hidden, or the **Assistant** tab on a phone. A short
   peach stroke at its corner means an action waits for your approval.
+- During onboarding, select **Ask the Assistant** in the header or the
+  **Assistant** tab on a phone. Closing it keeps your step and task draft.
 - Press `Ctrl+Shift+Space` (`⌘Shift+Space` on macOS), even while a text field or
   a terminal has focus.
 - Run **Ask Cloudfield** from the command palette.
@@ -892,8 +894,8 @@ The assistant reads only the server browser. While you share a desktop
 preview of a session ([local-gateway.md](local-gateway.md)), its browser
 reads and its read of who controls the browser fail with `the session is
 showing a desktop preview; the Assistant uses only the server browser`,
-before anything reaches your desktop; click **Server browser** to read the
-browser again. A screenshot taken in a desktop preview is left out of the
+before anything reaches your desktop; choose **Server browser** in **Browser
+actions** to read the browser again. A screenshot taken in a desktop preview is left out of the
 assistant's capture lists and evidence packets, a question's picture of it
 reaches the assistant with its caption only, and `show` answers not found for
 it. You still see and open it yourself.

@@ -54,6 +54,8 @@ type workerParts struct {
 	// Project how a team's sessions count for a placement and for its
 	// weight. The machine's accounts are kept with them: a team with no
 	// share, or one of another revision, is held to nothing and gets no VM.
+	// A finished agent can still hold a reservation until its controller
+	// releases it. Project must distinguish that hold from an awake session.
 	Basis   func() (fleetsession.Basis, error)
 	Share   func(team teamkey.Key) (fleetsession.Share, bool, error)
 	Project fleetsession.Projection
@@ -355,7 +357,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
+	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.ListForCensus) }
 	opts.Released = func() error { return workerNeverHeld(dir) }
 	if parts.Own {
 		// The one server of the machine releases each VM itself, or
@@ -383,7 +385,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	loaded := func(records func() []workercheck.Resident) error {
 		opened, openErr := fleetsession.OpenAccounts(fleetsession.AccountParts{
 			Path: filepath.Join(dir, "host", "attempts.json"), Project: parts.Project, Basis: parts.Basis, Share: parts.Share,
-			Census: fleetsession.CensusOf(records, engine.List, staged),
+			Census: fleetsession.CensusOf(records, engine.ListForCensus, staged),
 		})
 		if openErr != nil {
 			return openErr
@@ -526,26 +528,36 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		refused, feed = ownRefusedRetry, freezer.FeedLifted
 	}
 	return serveWithWorkerFence(ctx, sessions.KeepFence, feed, func(serving context.Context) error {
-		background, stop := context.WithCancel(serving)
-		var running sync.WaitGroup
-		running.Go(func() { residents.EndSignIns(background) })
-		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
-		running.Go(func() { sendInventory(background, dir, sender) })
-		if parts.Own {
-			running.Go(func() { engine.WatchExits(background) })
-			running.Go(func() { copyEnvironments(background, dir, joined, images) })
-		}
-		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
-		defer func() {
-			stop()
-			running.Wait()
-		}()
+		defer parts.startJobs(serving, engine,
+			func(ctx context.Context) { copyEnvironments(ctx, dir, joined, images) },
+			residents.EndSignIns,
+			func(ctx context.Context) { sessions.KeepLinks(ctx, connect, refused) },
+			func(ctx context.Context) { sendInventory(ctx, dir, sender) },
+			func(ctx context.Context) { fetchImages(ctx, images, parts.Images, parts.Fetched) },
+		)()
 		link := sessions.Options(opts)
 		link.DenyListPending = beforeWorkerLinks(link.DenyListPending, func() error {
 			return sessions.FinishHeldVMs(serving, held, time.Now())
 		})
 		return fleetlink.Serve(serving, dir, link)
 	})
+}
+
+func (parts workerParts) startJobs(ctx context.Context, engine *vm.Host, copyEnvs func(context.Context), jobs ...func(context.Context)) func() {
+	background, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	// Remote controllers learn about agent exits from the worker's VM list.
+	running.Go(func() { engine.WatchExits(background) })
+	if parts.Own {
+		running.Go(func() { copyEnvs(background) })
+	}
+	for _, job := range jobs {
+		running.Go(func() { job(background) })
+	}
+	return func() {
+		cancel()
+		running.Wait()
+	}
 }
 
 const workerResourcesEnv = "CLOUDFIELD_WORKER_RESOURCES"

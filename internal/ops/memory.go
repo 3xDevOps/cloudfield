@@ -25,11 +25,11 @@ type memoryPinInput struct {
 
 var memoryOps = []Op{
 	opOf("cloudfield_memory_add", "Add team memory", ScopeWrite, false, nextWorkspaces,
-		"Use this when the user wants a fact remembered for the workspace; a note with a secret is refused.", memoryAdd).
+		"Use this when asked to save a workspace fact. Secrets are refused.", memoryAdd).
 		enum("kind", protocol.MemoryKindDecision, protocol.MemoryKindConvention, protocol.MemoryKindGotcha, protocol.MemoryKindPreference).
 		hints(false, false).offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodMemoryAdd, protocol.MethodMemoryShow),
 	opOf("cloudfield_memory_pin", "Pin team memory", ScopeWrite, true, "call cloudfield_memory_search for note ids",
-		"Use this when the user pins a note into new sessions' briefs, or unpins it.", memoryPin).
+		"Use this when asked to pin or unpin a note in new session briefs.", memoryPin).
 		hints(false, false).offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin),
 }
 

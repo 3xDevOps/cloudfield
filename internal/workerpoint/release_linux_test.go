@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -485,5 +488,99 @@ func TestAFinishedSandboxIsReleasedFromItsOwnStoppedPoint(t *testing.T) {
 	}
 	if len(f.sent) != 1 || f.sent[0].Wake != point.Wake {
 		t.Fatalf("sent %+v; want one operation at wake %d", f.sent, point.Wake)
+	}
+}
+
+func TestReleaseChecksStoredBytesBeforeRetry(t *testing.T) {
+	for _, kind := range []string{"state", "checkout", "storage", "unselected", "corrupt"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newReleasing(t)
+			p := f.points(t)
+			f.lose = 1
+			if _, err := p.Release(t.Context(), f.s, f.stored); !errors.Is(err, workerrelease.ErrUnconfirmed) || len(f.sent) != 1 {
+				t.Fatalf("first release: %v", err)
+			}
+			switch kind {
+			case "state":
+				f.trial.lose(t, f.sent[0].Request.Receipts[0].Manifest)
+			case "checkout":
+				f.trial.lose(t, sha256.Sum256([]byte(f.worker.checkout)))
+			case "corrupt":
+				id := sha256.Sum256([]byte(f.worker.checkout))
+				if err := os.Truncate(f.objectPath(t, id), 1); err != nil {
+					t.Fatal(err)
+				}
+			case "unselected":
+				if err := f.db.UnselectParks(t.Context(), f.s.Run, []domain.RunID{f.s.Run}); err != nil {
+					t.Fatal(err)
+				}
+			case "storage":
+				f.stored.Objects = nil
+			}
+			if _, kept, err := p.Resume(t.Context(), f.s, f.stored); err == nil || !kept || len(f.sent) != 1 || len(f.worker.requests) != 1 {
+				t.Fatalf("retry kept=%v err=%v sends=%d exports=%d", kept, err, len(f.sent), len(f.worker.requests))
+			}
+		})
+	}
+}
+
+func TestReleaseChecksCheckoutAfterDurabilityMark(t *testing.T) {
+	for _, fault := range []string{"missing block", "full disk", "interrupted"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newReleasing(t)
+			marked := false
+			kept, err := workerrelease.OpenDeliveries(t.TempDir(), func(context.Context) error {
+				marked = true
+				switch fault {
+				case "full disk":
+					return syscall.ENOSPC
+				case "interrupted":
+					return context.Canceled
+				}
+				f.trial.lose(t, sha256.Sum256([]byte(f.worker.checkout)))
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.stored.Kept = kept
+			if _, err := f.points(t).Release(t.Context(), f.s, f.stored); !marked || err == nil || len(f.sent) != 0 {
+				t.Fatalf("marked=%v err=%v sends=%d", marked, err, len(f.sent))
+			}
+		})
+	}
+}
+
+func TestReleaseRejectsChangedEvidence(t *testing.T) {
+	f := newReleasing(t)
+	if _, err := f.points(t).Release(t.Context(), f.s, f.stored); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"inventory", "state", "checkout", "time", "order"} {
+		op := f.sent[0]
+		op.Request.Receipts = slices.Clone(op.Request.Receipts)
+		switch change {
+		case "order":
+			slices.Reverse(op.Request.Receipts)
+		case "inventory":
+			op.InventoryDigest[0] ^= 1
+		case "state":
+			op.Request.Receipts[0].Manifest[0] ^= 1
+		case "checkout":
+			op.Request.Receipts[1].Manifest[0] ^= 1
+		case "time":
+			op.Request.Receipts[1].At = op.Request.Receipts[1].At.Add(time.Second)
+		}
+		if err := workercapture.VerifyStored(t.Context(), f.db, f.objects, op); err == nil {
+			t.Errorf("accepted changed %s", change)
+		}
+	}
+}
+
+func TestReleaseRequiresAReturnableCheckout(t *testing.T) {
+	f := newReleasing(t)
+	f.stored.Readable = false
+	if _, err := f.points(t).Release(t.Context(), f.s, f.stored); err == nil || len(f.sent) != 0 {
+		t.Fatalf("release: %v, sends: %d", err, len(f.sent))
 	}
 }

@@ -116,10 +116,13 @@ logs it on the server.
 
 ## What it sends
 
-Exactly what web push sends ([the table of needs and lines](networking.md#notifications)),
-to the same member when a session needs them. A message that mentions you is
-not sent to Slack. Budget warnings and cap
-notifications go to the workspace owner and super admins who linked Slack.
+Slack sends [session notifications](networking.md#notifications) to the
+same member as web push. It skips mentions and requests to
+[change a session's size](failure-handling.md#needs-you). Review a size
+change in **Needs you** or open the card from its web push notification.
+
+Budget warnings and cap notifications go to the workspace owner and super
+admins who linked Slack.
 While you use a dashboard, nothing is sent until you have left every dashboard
 alone for a minute. A budget notice is a new direct message with a link to the
 workspace's budget.

@@ -27,12 +27,13 @@ const (
 	// Environment terminal. While sessions of that agent use the default
 	// login it refuses with CodeConflict, naming the caller's own sessions
 	// and counting their teammates'. It takes AgentLoginParams without a login id.
-	MethodAgentLoginCheck     = "agent.login.check"
-	MethodAgentLoginAPIKey    = "agent.login.api_key"
-	MethodAgentLoginRename    = "agent.login.rename"
-	MethodAgentLoginRemove    = "agent.login.remove"
-	MethodAgentLoginOrder     = "agent.login.order"
-	MethodAgentLoginAutomatic = "agent.login.automatic"
+	MethodAgentLoginCheck      = "agent.login.check"
+	MethodAgentLoginAPIKey     = "agent.login.api_key"
+	MethodAgentLoginRename     = "agent.login.rename"
+	MethodAgentLoginRemove     = "agent.login.remove"
+	MethodAgentLoginOrder      = "agent.login.order"
+	MethodAgentLoginAutomatic  = "agent.login.automatic"
+	MethodAgentLoginUseAtLimit = "agent.login.use_at_limit"
 )
 
 // A sign-in agent.login.add reserved waits AgentLoginSignInOpenWithin for
@@ -126,6 +127,14 @@ type AgentLoginAutomaticParams struct {
 	Automatic *bool  `json:"automatic"`
 }
 
+// AgentLoginUseAtLimitParams sets the caller's choice for one Claude
+// subscription, including "default". It never changes provider billing.
+type AgentLoginUseAtLimitParams struct {
+	Agent      string `json:"agent"`
+	LoginID    string `json:"login_id"`
+	UseAtLimit *bool  `json:"use_at_limit"`
+}
+
 // AgentLoginListResult lists the caller's logins in order and their running
 // sign-in, if any. AddedRefused, when set, is why no added login of the agent can
 // start the caller's sessions on this server, the server's words verbatim;
@@ -157,6 +166,7 @@ type AgentLoginSignIn struct {
 // empty when Cloudfield finds none. Plan, Email and the organisation are
 // what Claude Code recorded at sign-in, empty when it recorded none.
 // PerUse is a login billed per use rather than by a subscription's windows.
+// UseAtLimit is present in agent.login.list when the caller can change it.
 // Problem is why an added login cannot sign its agent in, the words a launch on it is
 // refused with; empty when it can.
 type AgentLogin struct {
@@ -169,6 +179,7 @@ type AgentLogin struct {
 	OrganizationName string `json:"organization_name,omitempty"`
 	PerUse           bool   `json:"per_use,omitempty"`
 	Automatic        bool   `json:"automatic"`
+	UseAtLimit       *bool  `json:"use_at_limit,omitempty"`
 	Position         int    `json:"position"`
 	Problem          string `json:"problem,omitempty"`
 

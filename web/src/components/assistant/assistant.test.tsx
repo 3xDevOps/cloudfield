@@ -214,9 +214,20 @@ describe('entry points', () => {
     useStore.setState({ route: { name: 'onboarding', params: {} } })
     render(<AppShell />)
     const offer = await screen.findByRole('button', { name: 'Ask the Assistant' })
+    expect(offer.classList).toContain('shadow-button')
     await userEvent.click(offer)
     await userEvent.click(within(await panel()).getByRole('button', { name: 'Close assistant' }))
     await waitFor(() => expect(document.activeElement).toBe(offer))
+  })
+
+  it('keeps the Assistant on the phone tab bar without a second button in onboarding', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ route: { name: 'onboarding', params: {} } })
+    render(<AppShell />)
+    await screen.findByRole('region', { name: 'Repository' })
+    expect(screen.queryByRole('button', { name: 'Ask the Assistant' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
+    expect(await screen.findByRole('dialog', { name: 'Assistant' })).toBeDefined()
   })
 
   it('leaves the wizard on its step with the task draft when the panel closes', async () => {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
@@ -76,7 +77,7 @@ func Capture(ctx context.Context, db *store.DB, objects *artifact.Folder, admitt
 		err = errors.New("no database or no artifact folder")
 	}
 	if err == nil {
-		err = current(ctx, db, st)
+		err = current(ctx, db, run, st.Worker, st.Generation)
 	}
 	var receipts []artifact.Receipt
 	if err == nil {
@@ -84,7 +85,7 @@ func Capture(ctx context.Context, db *store.DB, objects *artifact.Folder, admitt
 		receipts, err = save(ctx, db, objects, c, snapshot, images)
 	}
 	if err == nil {
-		err = current(ctx, db, st)
+		err = current(ctx, db, run, st.Worker, st.Generation)
 	}
 	if err == nil {
 		err = artifact.VerifyDelete(run, st.Generation, inv.Wake, inv.Disk, inv.Checkouts, receipts)
@@ -127,14 +128,14 @@ func bound(a Admitted, s Snapshot, images Images) error {
 
 // current refuses unless db holds the statement's session with its
 // sandbox on the statement's worker, at the statement's generation.
-func current(ctx context.Context, db *store.DB, st placementv1.Statement) error {
-	r, err := db.GetRun(ctx, domain.RunID(st.Session))
+func current(ctx context.Context, db *store.DB, run domain.RunID, worker string, generation int64) error {
+	r, err := db.GetRun(ctx, run)
 	switch {
 	case err != nil:
 		return fmt.Errorf("read the session: %w", err)
-	case r.Machine != st.Worker:
+	case r.Machine != worker:
 		return errors.New("the session's sandbox is not on the statement's worker")
-	case r.VMGeneration != st.Generation:
+	case r.VMGeneration != generation:
 		return errors.New("the session's sandbox is of another generation")
 	case len(r.Extras) != 0:
 		return errors.New("the session has more than its own checkout")
@@ -185,4 +186,73 @@ func save(ctx context.Context, db *store.DB, objects *artifact.Folder, c artifac
 		},
 		park,
 	}, nil
+}
+
+// VerifyStored checks the kept operation against the current recovery
+// references while the caller excludes changes to the session.
+func VerifyStored(ctx context.Context, db *store.DB, objects *artifact.Folder, op workerrelease.Operation) error {
+	q := op.Request
+	if db == nil || objects == nil {
+		return errors.New("workercapture: missing recovery storage")
+	}
+	head, park, err := Stored(ctx, db, op)
+	if err != nil {
+		return err
+	}
+	inv := workerrelease.Inventory{Worker: q.Worker, Booted: true, Stopped: true, Wake: head.Wake, Disk: head.Disk, Checkouts: []domain.RunID{q.Run}}
+	if err := workerrelease.VerifyInventory(op, inv); err != nil {
+		return err
+	}
+	if err := objects.CheckState(ctx, head); err != nil {
+		return fmt.Errorf("workercapture: read state: %w", err)
+	}
+	if err := objects.CheckPark(ctx, park); err != nil {
+		return fmt.Errorf("workercapture: read checkout: %w", err)
+	}
+	return current(ctx, db, q.Run, q.Worker, q.Generation)
+}
+
+// Stored requires the same recovery records before sending a release and
+// when returning from it. Neither path can substitute an earlier point.
+func Stored(ctx context.Context, db *store.DB, op workerrelease.Operation) (artifact.Point, artifact.Park, error) {
+	q := op.Request
+	points, err := db.StatePoints(ctx, q.Run)
+	if err != nil {
+		return artifact.Point{}, artifact.Park{}, err
+	}
+	parks, err := db.SelectedParks(ctx, q.Run)
+	if err != nil {
+		return artifact.Point{}, artifact.Park{}, err
+	}
+	park, ok := parks[q.Run]
+	if len(points) == 0 || !ok || len(parks) != 1 {
+		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the release's point or its parked checkout is not kept")
+	}
+	head := points[0]
+	if head.Run != q.Run || head.Generation != q.Generation || head.Wake != op.Wake || head.Live ||
+		park.Capture != head.Capture || park.Checkout != q.Run || !park.Readable {
+		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the session's newest point and readable parked checkout are not of the released sandbox")
+	}
+	want := []artifact.Receipt{
+		{
+			Run: head.Run, Generation: head.Generation, Wake: head.Wake, Kind: "state",
+			Manifest: head.Manifest, Size: head.Size, At: head.At, Clean: head.Clean, Disk: head.Disk,
+		},
+		{
+			Run: park.Run, Generation: park.Generation, Wake: park.Wake, Checkout: park.Checkout, Kind: "park",
+			Manifest: park.Manifest, Size: park.Size, At: park.At, Clean: park.Clean,
+		},
+	}
+	if !slices.EqualFunc(q.Receipts, want, sameReceipt) {
+		return artifact.Point{}, artifact.Park{}, errors.New("workercapture: the kept point and parked checkout are not the ones the release's receipts name")
+	}
+	return head, park, nil
+}
+
+// sameReceipt compares the time as an instant: a stored one comes back
+// in another location.
+func sameReceipt(a, b artifact.Receipt) bool {
+	same := a.At.Equal(b.At)
+	a.At = b.At
+	return same && a == b
 }

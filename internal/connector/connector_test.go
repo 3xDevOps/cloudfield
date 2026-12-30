@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -151,20 +152,27 @@ func TestConnectorEndToEnd(t *testing.T) {
 	second := e.connect(t, allScopes...)
 	next := e.refresh(t, second, second.token.RefreshToken, http.StatusOK)
 	if raced := e.refresh(t, second, second.token.RefreshToken, http.StatusBadRequest); raced.Error != "invalid_grant" ||
-		!strings.Contains(raced.Description, "less than a minute ago") {
+		!strings.Contains(raced.Description, "less than a minute ago") || raced.URI != "" || strings.Contains(raced.Description, "Signed out") {
 		t.Fatalf("refresh token rotated just now = %+v", raced)
 	}
 	if status, _, body := e.bearer(next.AccessToken); status != http.StatusOK {
 		t.Fatalf("connector after a refresh token rotated just now was used again = %d %s, want kept", status, body)
 	}
 	e.skew.Store(int64(store.RefreshReuseGrace))
-	if reused := e.refresh(t, second, second.token.RefreshToken, http.StatusBadRequest); !strings.Contains(reused.Description, "already used") {
+	if reused := e.refresh(t, second, second.token.RefreshToken, http.StatusBadRequest); !strings.Contains(reused.Description, "already used") || reused.URI != signInGuide {
 		t.Fatalf("reused refresh token = %+v", reused)
 	}
 	if status, _, body := e.bearer(next.AccessToken); status != http.StatusUnauthorized {
 		t.Fatalf("connector after a reused refresh token = %d %s, want revoked", status, body)
 	}
-	e.refresh(t, second, next.RefreshToken, http.StatusBadRequest)
+	if lost := e.refresh(t, second, next.RefreshToken, http.StatusBadRequest); lost.URI != signInGuide || !strings.Contains(lost.Description, signInAgain) {
+		t.Error("missing sign-in instructions after revocation")
+	}
+	var lost protocol.ConnectorListResult
+	if err := e.admin.Call(protocol.MethodConnectorList, struct{}{}, &lost); err != nil || len(lost.Connectors) != 0 ||
+		len(lost.SignedOut) != 1 || lost.SignedOut[0].Reason != "reused" {
+		t.Fatalf("connector list after automatic revocation = %+v, %v", lost, err)
+	}
 	var audit protocol.AuditListResult
 	if err := e.admin.Call(protocol.MethodAuditList, protocol.AuditListParams{Limit: 1}, &audit); err != nil {
 		t.Fatal(err)
@@ -181,8 +189,26 @@ func TestConnectorEndToEnd(t *testing.T) {
 	if status, _, body := e.bearer(third.token.AccessToken); status != http.StatusUnauthorized || !strings.Contains(body, "revoked") {
 		t.Fatalf("connector of a revoked device = %d %s", status, body)
 	}
-	if refused := e.refresh(t, third, third.token.RefreshToken, http.StatusBadRequest); !strings.Contains(refused.Description, "revoked") {
+	if refused := e.refresh(t, third, third.token.RefreshToken, http.StatusBadRequest); !strings.Contains(refused.Description, "revoked") || refused.URI != signInGuide {
 		t.Fatalf("refresh on a revoked device = %+v", refused)
+	}
+}
+
+func TestConnectorRejectsEarlierControlConsent(t *testing.T) {
+	h := &handler{ssh: new(sshd.Server), now: time.Now, unnoticed: map[string]time.Time{}, wrong: map[netip.Prefix]wrongCodes{}}
+	res := resource{base: "https://connector.example/mcp"}
+	payload, err := json.Marshal(authRequest{Resource: res.base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []string{"consent", "consent-v2"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/authorize", nil)
+		req.PostForm = url.Values{"request": {h.sign(purpose, payload)}, "scope": {"control"}}
+		out := httptest.NewRecorder()
+		h.authorizeAllow(out, req, res)
+		if out.Code != http.StatusBadRequest {
+			t.Errorf("old consent form %q reached code verification, status %d", purpose, out.Code)
+		}
 	}
 }
 
@@ -210,6 +236,7 @@ func TestConnectorScopes(t *testing.T) {
 		"cloudfield_launch_session":  {"workspace_id": e.ws.ID, "harness": "claude", "task": "t"},
 		"cloudfield_message_session": {"run_id": "run-1", "message": "m"},
 		"cloudfield_stop_session":    {"run_id": "run-1", "acknowledge": true},
+		"cloudfield_allow_for_now":   {"state": "on", "hours": 8, "confirm": true},
 		"cloudfield_answer":          {"run_id": "run-1", "answer_id": "q-1", "answer": "a"},
 	} {
 		res, err := reader.session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -220,7 +247,7 @@ func TestConnectorScopes(t *testing.T) {
 	if got := e.runs.launches(); len(got) != 0 {
 		t.Fatalf("launches without the write scope = %v", got)
 	}
-	writer := e.connect(t, "write", "admin")
+	writer := e.connect(t, "write", "admin", protocol.ConnectorControlV2, protocol.ConnectorControlV3)
 	if got, want := tools(writer), sorted(readTools, writeTools); !slices.Equal(got, want) {
 		t.Fatalf("tools with write checked = %v, want %v", got, want)
 	}
@@ -322,6 +349,33 @@ func TestRevokeEndsEveryTokenAndOpenSession(t *testing.T) {
 	}
 }
 
+func TestConnectorRollingRefreshWindow(t *testing.T) {
+	e := newEnv(t)
+	c := e.connect(t)
+	const window = 30 * 24 * time.Hour
+	e.skew.Store(int64(window - time.Second))
+	first := e.refresh(t, c, c.token.RefreshToken, http.StatusOK)
+	e.skew.Store(int64(window + time.Hour))
+	second := e.refresh(t, c, first.RefreshToken, http.StatusOK)
+	if status, _, _ := e.bearer(second.AccessToken); status != http.StatusOK {
+		t.Fatalf("access after renewal returned %d", status)
+	}
+	e.skew.Store(int64(2*window + time.Hour))
+	if expired := e.refresh(t, c, second.RefreshToken, http.StatusBadRequest); expired.Error != "invalid_grant" ||
+		expired.URI != signInGuide || !strings.Contains(expired.Description, "lapsed after 30 days unused") ||
+		!strings.Contains(expired.Description, "Signed out. Sign in again here ("+signInGuide+")") {
+		t.Fatalf("refresh at inactivity deadline returned %q", expired.Error)
+	}
+	if _, err := e.db.PendingConnectorNotices(t.Context(), time.Now().Add(2*window+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if swept := e.refresh(t, c, second.RefreshToken, http.StatusBadRequest); swept.Error != "invalid_grant" ||
+		swept.URI != signInGuide || !strings.Contains(swept.Description, "lapsed, or the connector was revoked") ||
+		!strings.Contains(swept.Description, "Signed out. Sign in again here ("+signInGuide+")") {
+		t.Fatalf("refresh after cleanup returned %q", swept.Error)
+	}
+}
+
 // Refreshes racing with one refresh token must rotate it once and keep
 // the connector.
 func TestConnectorExpiryAndConcurrentRefresh(t *testing.T) {
@@ -330,7 +384,7 @@ func TestConnectorExpiryAndConcurrentRefresh(t *testing.T) {
 	e.skew.Store(int64(accessTokenTTL))
 	status, header, body := e.bearer(c.token.AccessToken)
 	if challenge := header.Get("WWW-Authenticate"); status != http.StatusUnauthorized || !strings.Contains(challenge, "resource_metadata=") ||
-		!strings.Contains(body, "the access token expired at") {
+		!strings.Contains(body, "the access token expired at") || strings.Contains(body, "Signed out") {
 		t.Fatalf("expired access token = %d %q %s, want 401 naming the metadata", status, challenge, body)
 	}
 	refreshed := e.refresh(t, c, c.token.RefreshToken, http.StatusOK)
@@ -687,8 +741,8 @@ var (
 	writeTools = []string{"cloudfield_launch_session", "cloudfield_message_session", "cloudfield_answer", "cloudfield_pause_session",
 		"cloudfield_resume_session", "cloudfield_mark_reviewed", "cloudfield_session_lifecycle", "cloudfield_memory_add", "cloudfield_memory_pin",
 		"cloudfield_watch", "cloudfield_unwatch", "cloudfield_ask_assistant", "cloudfield_decide_assistant_card"}
-	controlTools = []string{"cloudfield_decide_approval", "cloudfield_stop_session", "cloudfield_handoff_session",
-		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_switch_session_mode"}
+	controlTools = []string{"cloudfield_allow_for_now", "cloudfield_decide_approval", "cloudfield_stop_session", "cloudfield_handoff_session",
+		"cloudfield_pr_create", "cloudfield_pr_merge", "cloudfield_publish_session", "cloudfield_switch_session_mode"}
 )
 
 func sorted(lists ...[]string) []string {
@@ -762,8 +816,9 @@ func (e *env) consent(authURL, code string, scopes []string) (*auth.Authorizatio
 	m := requestField.FindStringSubmatch(page)
 	if resp.StatusCode != http.StatusOK || m == nil || !strings.Contains(page, "Connect <strong>Test client ("+e.clientHost+")</strong> to <strong>devbox</strong>") ||
 		!strings.Contains(page, `value="write">`) || !strings.Contains(page, `value="control">`) ||
-		!strings.Contains(page, "merging pull requests") || !strings.Contains(page, "edge decrypts") {
-		return nil, fmt.Errorf("consent page = %d %s", resp.StatusCode, page)
+		strings.Contains(page, "autofocus") || !strings.Contains(page, "edge decrypts") ||
+		!strings.Contains(page, `<strong class="warn">This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for <span class="limit">up to 8 hours</span> in your open and new sessions.</strong>`) {
+		return nil, fmt.Errorf("unexpected consent page or scope description (status %d)", resp.StatusCode)
 	}
 	if resp, err = browser.PostForm(authURL, url.Values{"request": {m[1]}, "code": {"zzzz-zzzz"}}); err != nil {
 		return nil, err

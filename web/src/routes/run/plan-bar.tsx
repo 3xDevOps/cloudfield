@@ -11,7 +11,8 @@ import { useStore } from '@/store'
 
 const rowID = 'plan-bar'
 
-export function PlanBar({ runID }: { runID: string }) {
+/** `brief`: something else needs the row, so it leaves the to-do in hand out. */
+export function PlanBar({ runID, brief }: { runID: string; brief?: boolean }) {
   const plan = useStore((s) => s.acpSessions[runID]?.state?.plan)
   const working = useStore((s) => s.acpSessions[runID]?.state?.turn_in_flight === true)
   const open = useStore((s) => s.expandedRows[runID]?.[rowID] === true)
@@ -45,7 +46,7 @@ export function PlanBar({ runID }: { runID: string }) {
           <span className={shelfFold.words}>To-dos </span>
           <span className="font-medium text-text">{done}</span> of {plan!.length}
         </span>
-        {!open && <span aria-hidden className={cn('max-w-64 min-w-0 truncate text-text', shelfFold.entry)}>{shown.content}</span>}
+        {!open && !brief && <span aria-hidden className={cn('max-w-64 min-w-0 truncate text-text', shelfFold.entry)}>{shown.content}</span>}
         <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', shelfFold.detail, chevronTurn, open && '-rotate-90')} />
       </Button>
     </section>

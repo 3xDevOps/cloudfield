@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fallback"
 	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
@@ -64,7 +66,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// A session's login is mounted by what its files hold now, which must
 	// still be what it signed in as: a session could plant another kind of
 	// sign-in in a directory it could write.
-	console := false
+	console, subscription := false, false
 	if purpose != EnvironmentPurposeLogin {
 		recorded, idErr := s.cfg.Logins.Identity(run.AccountMemberID, profile.Name, run.AccountLogin)
 		if idErr != nil {
@@ -87,13 +89,21 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		if payer := s.payer(env, launcher, profile.Name, run.Mode); payer != "" {
 			return nil, EnvironmentPays(run.AccountLogin, payer)
 		}
+		if shape.Kind == memberhome.LoginAPIKey {
+			key, keyErr := s.cfg.Logins.APIKey(run.AccountMemberID, run.AccountLogin)
+			if keyErr != nil {
+				return nil, fmt.Errorf("scheduler: %w", keyErr)
+			}
+			env[claudeAPIKey] = key
+			profile = approvingAPIKey(profile, key)
+		}
 		// Empty, not absent: an image's own ENV would fill an absent one.
 		for _, key := range append(slices.Clone(profile.EnvPassthrough), SignInKeys(profile.Name, run.Mode)...) {
 			if _, set := env[key]; !set {
 				env[key] = ""
 			}
 		}
-		console = shape.Kind == memberhome.LoginConsole
+		console, subscription = shape.Kind == memberhome.LoginConsole, shape.Kind == memberhome.LoginSubscription
 		if isolated && console {
 			return nil, errors.New("scheduler: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login")
 		}
@@ -111,11 +121,11 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// Subpath mounts: the runtime checks each one's inode in the container
 	// before the agent starts, so a dropped mount fails the launch instead of
 	// signing the agent in with the default login under this one's name.
-	// The store the login does not use is read-only, so nothing can plant
+	// A store the login does not use is read-only, so nothing can plant
 	// a sign-in of the other kind there.
 	sign := purpose == EnvironmentPurposeLogin
 	mounts := []runtime.Mount{
-		s.pinned(runtime.Mount{HostPath: dir, Subpath: memberhome.LoginCredentials, ContainerPath: path.Join(home, paths[0]), ReadOnly: !sign && console}),
+		s.pinned(runtime.Mount{HostPath: dir, Subpath: memberhome.LoginCredentials, ContainerPath: path.Join(home, paths[0]), ReadOnly: !sign && !subscription}),
 		{HostPath: dir, Subpath: memberhome.LoginAnthropic, ContainerPath: path.Join(home, memberhome.AnthropicProfileDir), ReadOnly: !sign && !console},
 	}
 	configDir := filepath.Join(s.accountConfigRoot(), string(run.ID))
@@ -151,6 +161,29 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// none. Claude Code reads an empty one as unset.
 	env["ANTHROPIC_PROFILE"] = ""
 	return append(mounts, config...), nil
+}
+
+// claudeAPIKey is the variable a session on an API key login gets the key
+// in: Claude Code writes a key it is given in its configuration to that
+// file's backups in the home, and one from the environment to no file.
+const claudeAPIKey = "ANTHROPIC_API_KEY"
+
+// approvingAPIKey is profile with key approved in the session's copy of the
+// configuration: Claude Code asks before it uses a key from the environment,
+// and knows an approved one by its last 20 characters.
+func approvingAPIKey(profile harness.Profile, key string) harness.Profile {
+	file := profile.AccountConfig.File
+	state := maps.Clone(profile.BorrowedState[file])
+	if state == nil {
+		state = map[string]any{}
+	}
+	state["customApiKeyResponses"] = map[string][]string{"approved": {key[max(0, len(key)-20):]}}
+	profile.BorrowedState = maps.Clone(profile.BorrowedState)
+	if profile.BorrowedState == nil {
+		profile.BorrowedState = map[string]map[string]any{}
+	}
+	profile.BorrowedState[file] = state
+	return profile
 }
 
 // addedLoginPath reports whether host is where an added login's subpath
@@ -196,12 +229,9 @@ func AddedLoginProblem(logins *memberhome.Logins, account domain.Account, agent 
 		if identity != recorded {
 			return "the named Codex login changed account or billing method", nil
 		}
-		if identity.Kind == memberhome.LoginAPIKey {
-			return "", nil
-		}
 	}
 	switch identity.Kind {
-	case memberhome.LoginConsole:
+	case memberhome.LoginConsole, memberhome.LoginAPIKey:
 		return "", nil
 	case memberhome.LoginSubscription:
 		data, err := logins.ReadCredential(account.Member, agent, account.Login, 1<<20)
@@ -459,6 +489,57 @@ func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID
 		return s.StartLogin(ctx, workspace, owner, account, harness, mode, permission)
 	}
 	return loginOf(inherited), nil
+}
+
+type LoginPlanLimitError struct {
+	login  string
+	window quota.Window
+}
+
+func (e *LoginPlanLimitError) Error() string {
+	if e.login == "" {
+		return "Session not started. The selected Claude login is at its plan limit. Wait for the reset. The login owner can change “Start new sessions at the plan limit” in Agents."
+	}
+	allowance := "5-hour"
+	if e.window.ID == "seven_day" {
+		allowance = "weekly"
+	}
+	var reset string
+	if e.window.ResetsAt != nil {
+		reset = " It resets at " + e.window.ResetsAt.UTC().Format("2 Jan 2006 15:04:05 MST") + "."
+	}
+	return fmt.Sprintf("Session not started. The %s login has used %.0f%% of its %s allowance.%s Wait for the reset, turn on “Start new sessions at the plan limit”, or choose this login by name for one session without a template. This may spend usage credits.", e.login, e.window.UsedPercent, allowance, reset)
+}
+
+// Check the chosen login after selection. Refusing a login here cannot
+// move the session to another one.
+func (s *Scheduler) checkClaudePlanLimit(ctx context.Context, workspace domain.WorkspaceID, login domain.Account, profile harness.Profile, mode domain.LaunchMode, owner bool) error {
+	services := s.subscriptionServices()
+	if services == nil || services.Usage == nil {
+		return nil
+	}
+	id := cmp.Or(login.Login, domain.DefaultLogin)
+	if on, err := s.cfg.Store.AgentLoginUseAtLimit(ctx, login.Member, "claude", id); err != nil || on {
+		return err
+	}
+	window := fallback.ClaudePlanLimit(ctx, services.Usage, login)
+	if window == nil {
+		return nil
+	}
+	if !id.Added() {
+		if payer, err := s.loginPayer(ctx, workspace, login.Member, "claude", profile, mode); err != nil || payer != "" {
+			return err
+		}
+	}
+	// Queued, scheduled and subsession failures can reach other people or agents.
+	if !owner {
+		return &LoginPlanLimitError{}
+	}
+	name := string(domain.DefaultLogin)
+	if id.Added() {
+		name = s.addedLoginName(ctx, login, "claude")
+	}
+	return &LoginPlanLimitError{login: name, window: *window}
 }
 
 // LoginPerUse reports whether login of agent, in a session in home's home,

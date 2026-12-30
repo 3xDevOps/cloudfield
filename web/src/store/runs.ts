@@ -36,7 +36,7 @@ export type RunRecord = Omit<Run, 'status_changed_at' | 'subsessions'> & {
 const accountFields = ['account_member_id', 'requested_account_member_id', 'account_login', 'account_login_name', 'account_login_per_use', 'accountSeq'] as const
 
 export function autoAllowFields(run: Run) {
-  return { auto_allow: run.auto_allow, auto_allow_off: run.auto_allow_off, auto_allow_lost_by: run.auto_allow_lost_by }
+  return { allow_for_now: run.allow_for_now, auto_allow: run.auto_allow, auto_allow_off: run.auto_allow_off, auto_allow_lost_by: run.auto_allow_lost_by }
 }
 
 export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
