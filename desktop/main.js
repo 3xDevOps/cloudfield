@@ -50,6 +50,8 @@ if (!locked) {
 function main() {
   /** @type {BrowserWindow | null} */
   let win = null
+  /** One view of a session each, opened from the dashboard's window and closed with it: window to its zoom. */
+  const popOuts = new Map()
   let zoomWindow = null
   /** @type {import('node:child_process').ChildProcess | null} */
   let child = null
@@ -327,8 +329,9 @@ function main() {
   // sender, never from the `win` closure variable: a stale reference must not
   // be able to drive a different window than the one that asked.
   function senderWindow(event) {
-    if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame) return null
-    return gatewayOrigin && event.senderFrame.url.startsWith(gatewayOrigin + '/') ? win : null
+    const target = [win, ...popOuts.keys()].find((each) => each && !each.isDestroyed() && event.sender === each.webContents)
+    if (!target || event.senderFrame !== event.sender.mainFrame) return null
+    return gatewayOrigin && event.senderFrame.url.startsWith(gatewayOrigin + '/') ? target : null
   }
 
   ipcMain.handle('preview:command', (event, guestID, runID, request) => {
@@ -345,6 +348,13 @@ function main() {
     if (target.isMaximized()) target.unmaximize()
     else target.maximize()
   })
+  ipcMain.on('window:raise', (event) => {
+    const target = senderWindow(event)
+    if (!target) return
+    if (target.isMinimized()) target.restore()
+    target.show()
+    target.focus()
+  })
   ipcMain.on('window:close', (event) => {
     senderWindow(event)?.close()
   })
@@ -354,8 +364,10 @@ function main() {
   // title bar opens this one in its place.
   function popupWindowMenu(target, x, y) {
     Menu.buildFromTemplate([
-      { label: 'Check for Updates…', click: () => !target.isDestroyed() && target.webContents.send('updates:check') },
-      { type: 'separator' },
+      ...(target === win ? [
+        { label: 'Check for Updates…', click: () => !target.isDestroyed() && target.webContents.send('updates:check') },
+        { type: 'separator' },
+      ] : []),
       { label: 'Minimize', click: () => target.minimize() },
       target.isMaximized()
         ? { label: 'Restore', click: () => target.unmaximize() }
@@ -374,7 +386,7 @@ function main() {
   })
   ipcMain.on('window:zoom', (event, step) => {
     const target = senderWindow(event)
-    if (target && (step === 'in' || step === 'out' || step === 'reset')) zoomWindow(step)
+    if (target && (step === 'in' || step === 'out' || step === 'reset')) (popOuts.get(target) ?? zoomWindow)(step)
   })
 
   ipcMain.on('attention:read-ignored', (event, identity) => {
@@ -469,20 +481,14 @@ function main() {
 
   // --- window ---------------------------------------------------------------
 
-  function openWindow() {
-    const url = gatewayURL + pendingSuffix
-    pendingSuffix = ''
-    if (win && !win.isDestroyed()) {
-      win.loadURL(url)
-      focusWindow()
-      return
-    }
-    const wayland = process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland'
-    win = new BrowserWindow({
+  const onWayland = () => process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland'
+
+  // Every dashboard window is made with these, a popped-out one too.
+  function windowOptions() {
+    return {
       // Shown until the page sets its own, and on Windows and Linux would
       // otherwise be app.name (cloudfield-desktop).
       title: 'Cloudfield',
-      ...zoom.initialSize(wayland),
       // Keep native macOS traffic lights centered in the 44px navigation row.
       ...(process.platform === 'darwin'
         ? { titleBarStyle: 'hidden', trafficLightPosition: zoom.TRAFFIC_LIGHTS }
@@ -499,19 +505,30 @@ function main() {
         preload: path.join(__dirname, 'preload.js'),
         additionalArguments: shellVersion ? ['--cloudfield-shell-version=' + shellVersion] : [],
       },
-    })
+    }
+  }
 
+  // The dashboard's own address for one view of a session in a window of its own.
+  function isPopOut(target) {
+    if (!gatewayOrigin || !URL.canParse(target)) return false
+    const url = new URL(target)
+    return url.origin === gatewayOrigin && url.pathname === '/' && url.searchParams.get('window') === '1'
+  }
+
+  // Wires and locks down one dashboard window. Returns its zoom.
+  function manageWindow(created) {
     // The SPA's maximize/restore button needs to track state changes it did
     // not cause (double-click on the bar, window manager shortcuts). Bound to
     // this window, not the `win` closure, so a later window cannot be driven
     // by an older window's events.
-    const created = win
-    zoomWindow = zoom.manageWindow(created, wayland)
+    const zoomCreated = zoom.manageWindow(created, onWayland())
     preview.install(created.webContents)
     // DOM blur also fires when the page hands focus to a guest.
     created.on('blur', () => {
       if (!created.webContents.isDestroyed()) created.webContents.send('window:blur')
     })
+    // Chromium gives the keyboard back to a focused guest without a DOM event in the page.
+    created.on('focus', () => created.webContents.send('window:focus'))
     const sendMaximized = (maximized) => () => {
       if (created.isDestroyed()) return
       created.webContents.send('window:maximized-change', maximized)
@@ -541,23 +558,48 @@ function main() {
         // Invalid navigation targets are denied without launching anything.
       }
     }
-    win.webContents.setWindowOpenHandler(({ url: target }) => {
+    created.webContents.setWindowOpenHandler(({ url: target }) => {
+      if (created === win && isPopOut(target)) return { action: 'allow', overrideBrowserWindowOptions: windowOptions() }
       openExternalURL(target)
       return { action: 'deny' }
     })
-    win.webContents.on('will-redirect', (event, target) => {
+    created.webContents.on('did-create-window', (popOut) => {
+      popOuts.set(popOut, manageWindow(popOut))
+      popOut.on('closed', () => popOuts.delete(popOut))
+    })
+    created.webContents.on('will-redirect', (event, target) => {
       if (!gatewayOrigin || !target.startsWith(gatewayOrigin + '/')) event.preventDefault()
     })
-    win.webContents.on('will-navigate', (event, target) => {
+    created.webContents.on('will-navigate', (event, target) => {
       if (!gatewayOrigin || !target.startsWith(gatewayOrigin + '/')) {
         event.preventDefault()
         openExternalURL(target)
       }
     })
 
+    return zoomCreated
+  }
+
+  function closePopOuts() {
+    for (const popOut of popOuts.keys()) if (!popOut.isDestroyed()) popOut.close()
+  }
+
+  function openWindow() {
+    const url = gatewayURL + pendingSuffix
+    pendingSuffix = ''
+    if (win && !win.isDestroyed()) {
+      // A new gateway answers at a new address, which a window left at the old one cannot reach.
+      closePopOuts()
+      win.loadURL(url)
+      focusWindow()
+      return
+    }
+    win = new BrowserWindow({ ...windowOptions(), ...zoom.initialSize(onWayland()) })
+    zoomWindow = manageWindow(win)
     win.on('closed', () => {
       win = null
       zoomWindow = null
+      closePopOuts()
     })
     win.loadURL(url)
   }

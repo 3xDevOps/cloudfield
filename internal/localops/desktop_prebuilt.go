@@ -28,16 +28,16 @@ const desktopExe = "cloudfield-desktop.exe"
 const desktopDownloadPattern = ".cloudfield-desktop-*.zip"
 
 // DownloadDesktop fetches tag's signed manifest from baseURL and downloads
-// the prebuilt Windows desktop app for goarch into dir, verified against
+// the prebuilt desktop app for goarch into dir, verified against
 // the size and sha256 the manifest lists. The caller holds
 // LockDesktopBuild on dir and removes the returned zip. A release whose
 // manifest lists no such app is ErrNoPrebuiltDesktop.
-func DownloadDesktop(ctx context.Context, baseURL, tag, goarch, dir string, out io.Writer) (string, error) {
+func DownloadDesktop(ctx context.Context, baseURL, tag, goos, goarch, dir string, out io.Writer) (string, error) {
 	m, err := selfupdate.FetchManifestFrom(ctx, baseURL, tag)
 	if err != nil {
 		return "", fmt.Errorf("localops: %w", err)
 	}
-	name := selfupdate.DesktopAssetName(goarch)
+	name := selfupdate.DesktopAssetName(goos, goarch)
 	want, ok := m.Assets[name]
 	if !ok {
 		return "", fmt.Errorf("%w: release %s does not publish %s", ErrNoPrebuiltDesktop, tag, name)
@@ -67,10 +67,8 @@ func DownloadDesktop(ctx context.Context, baseURL, tag, goarch, dir string, out 
 	return f.Name(), nil
 }
 
-// DesktopFromZip extracts a prebuilt Windows desktop app: electron-builder's
-// win-unpacked directory, zipped with its contents at the root. A zip
-// without cloudfield-desktop.exe at its root is refused.
-func DesktopFromZip(archive string) DesktopSource {
+// DesktopFromZip extracts the contents of a packaged app into staging.
+func DesktopFromZip(goos, archive string) DesktopSource {
 	return func(dir string) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("localops: create %s: %w", dir, err)
@@ -80,11 +78,15 @@ func DesktopFromZip(archive string) DesktopSource {
 			return fmt.Errorf("localops: %w", err)
 		}
 		defer func() { _ = root.Close() }()
-		if err = extractZip(archive, root, maxDesktopTree); err != nil {
+		if err = extractZip(archive, root, maxDesktopTree, goos == "darwin"); err != nil {
 			return fmt.Errorf("localops: extract %s: %w", archive, err)
 		}
-		if info, err := root.Lstat(desktopExe); err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("localops: %s is not a Windows desktop app: it has no %s at its root", archive, desktopExe)
+		exe := DesktopAppExe(goos, "")
+		if goos == "darwin" {
+			exe = "Contents/MacOS/Cloudfield"
+		}
+		if info, err := root.Lstat(exe); err != nil || !info.Mode().IsRegular() || (goos != "windows" && info.Mode()&0111 == 0) {
+			return fmt.Errorf("localops: %s has no %s at its root or it is not executable", archive, exe)
 		}
 		return nil
 	}

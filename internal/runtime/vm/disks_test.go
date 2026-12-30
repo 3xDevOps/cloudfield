@@ -89,6 +89,34 @@ func TestAnExistingVMKeepsItsDataDisk(t *testing.T) {
 	}
 }
 
+func TestSessionDiskReadingRejectsAPartialCount(t *testing.T) {
+	h := newHarness(t)
+	const key = "run-a"
+	id := runtime.ID(idPrefix + key)
+	if _, err := h.engine.create(t.Context(), key, sessionSpec(key), options{Kind: vmkind.Session}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.engine.path(key, rootDisk), bytes.Repeat([]byte{1}, 1<<14), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := &Runtime{vms: h.engine}
+	if parts, whole := rt.SessionDiskReading(id); !whole || parts.Root == 0 {
+		t.Fatalf("intact VM: %+v, whole %t", parts, whole)
+	}
+	if err := os.Remove(h.engine.path(key, dataDisk)); err != nil {
+		t.Fatal(err)
+	}
+	if parts, whole := rt.SessionDiskReading(id); whole || parts.Root == 0 {
+		t.Errorf("missing data disk: %+v, whole %t, want partial root count", parts, whole)
+	}
+	if err := os.Remove(h.engine.recordPath(key)); err != nil {
+		t.Fatal(err)
+	}
+	if _, whole := rt.SessionDiskReading(id); whole {
+		t.Error("VM without a record reported a complete disk count")
+	}
+}
+
 func TestDiskUseCountsTheBlocksOfEachVMsDisks(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))

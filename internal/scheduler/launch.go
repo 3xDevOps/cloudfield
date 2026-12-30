@@ -379,6 +379,11 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	var awake awakeHold
 	var ask domain.StartAsk
 	if sp == nil {
+		if harness == "claude" && !opts.NamedLogin && !perUse {
+			if err = s.checkClaudePlanLimit(ctx, workspace, domain.Account{Member: account, Login: opts.AccountLogin}, profile, mode, opts.LoginOwner); err != nil {
+				return nil, err
+			}
+		}
 		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
 			return nil, err
 		}
@@ -1706,7 +1711,7 @@ func (s *Scheduler) noteLaunchChoice(ctx context.Context, run *domain.Run, membe
 		s.publishTimeline(ctx, run.WorkspaceID, run.ID, member, events.TimelineNote, "launched with permission prompts set to "+string(opts.PermissionPrompts))
 		return
 	}
-	word := "off: its permission requests wait for a person"
+	word := "off in this session's saved settings"
 	if opts.PermissionPrompts == domain.PermissionPromptsAllow {
 		word = "on for this session and the sessions under it"
 	}

@@ -81,6 +81,29 @@ func Usage(ctx context.Context, usage QuotaReader, login domain.Account, harness
 	return highestUsed(provider, windows[harness], time.Now())
 }
 
+// ClaudePlanLimit returns the last of the exhausted general windows to
+// reset, as New session does. An unknown reset takes precedence.
+func ClaudePlanLimit(ctx context.Context, usage QuotaReader, login domain.Account) *quota.Window {
+	cache, ok := usage.(interface {
+		CachedClaudeWindows(context.Context, domain.Account) []quota.Window
+	})
+	if !ok {
+		return nil
+	}
+	read := cache.CachedClaudeWindows(ctx, login)
+	now := time.Now()
+	var last *quota.Window
+	for _, w := range read {
+		if !slices.Contains(windows["claude"], w.ID) || w.UsedPercent < ExhaustedPercent || w.ResetsAt != nil && !w.ResetsAt.After(now) {
+			continue
+		}
+		if last == nil || last.ResetsAt != nil && (w.ResetsAt == nil || w.ResetsAt.After(*last.ResetsAt)) {
+			last = &w
+		}
+	}
+	return last
+}
+
 // readUsage reads account's current quota for harness, waiting at most
 // ReadTimeout.
 func readUsage(ctx context.Context, usage QuotaReader, account domain.Account, harness string) (quota.Provider, bool) {

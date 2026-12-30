@@ -288,6 +288,10 @@ type VM struct {
 // State reads key's VM, recording a booted one whose unit is gone as lost,
 // as Inspect does. It returns runtime.ErrNotFound when key has no directory.
 func (h *Host) State(ctx context.Context, key string) (VM, error) {
+	return h.state(ctx, key, h.e.halted)
+}
+
+func (h *Host) state(ctx context.Context, key string, isHalted func(context.Context, string) bool) (VM, error) {
 	if err := checkKey(key); err != nil {
 		return VM{}, fmt.Errorf("%w: %w", runtime.ErrNotFound, err)
 	}
@@ -322,7 +326,7 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	vm.Booted, vm.Booting, vm.Boots = rec.Booted, h.e.flag(h.e.booting, key), rec.Boots
 	vm.WakeCount = rec.WakeCount
 	// A frozen monitor takes the API's connection and never answers.
-	halted := up && !vm.Frozen && !h.e.groupFrozen(key) && h.e.halted(ctx, key)
+	halted := up && !vm.Frozen && !h.e.groupFrozen(key) && isHalted(ctx, key)
 	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
 	vm.Image, vm.Fingerprint, vm.User, vm.Env, vm.SecretEnv = rec.Image, rec.Fingerprint, rec.User, rec.Env, rec.SecretEnv
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
@@ -331,13 +335,33 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 
 // List reads every VM directory, partial ones included.
 func (h *Host) List(ctx context.Context) ([]VM, error) {
+	return h.list(ctx, false)
+}
+
+// ListForCensus gives each monitor a share of the observation budget.
+// An unanswered probe is no evidence of a pause. The unit and record
+// reads still have the full census deadline.
+func (h *Host) ListForCensus(ctx context.Context) ([]VM, error) {
+	return h.list(ctx, true)
+}
+
+func (h *Host) list(ctx context.Context, census bool) ([]VM, error) {
 	folders, err := h.e.folders()
 	if err != nil {
 		return nil, err
 	}
+	isHalted := h.e.halted
+	if census && len(folders) > 0 {
+		share := time.Until(meterDeadline(ctx)) / time.Duration(len(folders))
+		isHalted = func(ctx context.Context, key string) bool {
+			probe, cancel := context.WithTimeout(ctx, share)
+			defer cancel()
+			return h.e.halted(probe, key)
+		}
+	}
 	var vms []VM
 	for _, key := range folders {
-		vm, err := h.State(ctx, key)
+		vm, err := h.state(ctx, key, isHalted)
 		if errors.Is(err, runtime.ErrNotFound) {
 			continue
 		}

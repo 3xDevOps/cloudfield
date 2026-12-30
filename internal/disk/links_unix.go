@@ -54,3 +54,11 @@ func (s *FileSet) MeasureStoredTree(ctx context.Context, parent, name, except st
 	}
 	return measureTree(ctx, parent, name, "vm", except, s)
 }
+
+// MeasureStoredFS measures a stored tree through the caller's filesystem.
+func (s *FileSet) MeasureStoredFS(ctx context.Context, tree fs.FS, name, except string) (map[string]int64, bool, error) {
+	if s.counted == nil {
+		s.counted = make(seen)
+	}
+	return s.measureFS(ctx, tree, name, "vm", except)
+}

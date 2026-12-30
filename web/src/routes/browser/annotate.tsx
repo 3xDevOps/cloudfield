@@ -15,6 +15,7 @@ import type { BrowserPick, BrowserSurfaceHandle } from './surface'
 
 const methodNotFound = -32601
 const hoverInterval = 100
+const localHoverInterval = 16
 const cardWidth = 320
 /** The height a card is given room for when choosing the side of its element. */
 const cardRoom = 200
@@ -83,7 +84,7 @@ export function AnnotateLayer({ ref, runID, page, surface, picking, onUnavailabl
   const latest = useRef({ page, onUnavailable, onNotice })
   latest.current = { page, onUnavailable, onNotice }
 
-  const inspect = (point: { x: number; y: number }, shown: DevBrowserFrameMetadata) => api.devBrowserInspect({
+  const inspect = (point: { x: number; y: number }, shown: DevBrowserFrameMetadata) => surface.current?.inspect?.(point) ?? api.devBrowserInspect({
     run_id: runID, session_id: shown.session_id, page_id: shown.page_id, page_revision: shown.page_revision, viewport_id: shown.viewport_id, ...point,
   })
   const unavailable = (cause: unknown) => {
@@ -112,7 +113,7 @@ export function AnnotateLayer({ ref, runID, page, surface, picking, onUnavailabl
           if (!alive.current || unavailable(cause)) return
           setHover(null)
         }
-        await new Promise((resolve) => setTimeout(resolve, Math.max(0, hoverInterval - (performance.now() - started))))
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, (surface.current?.inspect ? localHoverInterval : hoverInterval) - (performance.now() - started))))
       }
     } finally { reading.current = false }
   }

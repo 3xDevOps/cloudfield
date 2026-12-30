@@ -223,6 +223,20 @@ type CacheRuntime interface {
 	SetCacheMount(context.Context, ID, Mount) error
 }
 
+// MemoryLimitRuntime optionally gives a stopped container another memory
+// limit for its next Start, on the disks it has. FinishSizeStop ends any
+// checkout service left by Stop before state capture. SetMemoryLimit refuses a
+// container that runs or holds saved state, which belongs to the memory it
+// was saved with. MemoryLimit is the limit a container has, or starts with.
+// HostMemory is the most host memory a container with a limit of that many
+// bytes holds: the limit and what runs the container around it.
+type MemoryLimitRuntime interface {
+	MemoryLimit(context.Context, ID) (int64, error)
+	FinishSizeStop(context.Context, ID) error
+	SetMemoryLimit(ctx context.Context, id ID, bytes int64) error
+	HostMemory(limit int64) int64
+}
+
 var (
 	ErrNotSaved  = errors.New("it has no saved state")
 	ErrNotLoaded = errors.New("its saved state was not loaded")

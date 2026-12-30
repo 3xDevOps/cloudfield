@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
+import { openChat, receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -99,7 +99,7 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
         {tone === 'done' && <Check aria-hidden className="size-3.5 shrink-0 text-state-done" />}
         <p role="status" className={cn('min-w-0 flex-1', tone === 'failed' ? 'text-state-failed' : 'text-text')}>
           {text}{' '}
-          <Button variant="link" size="sm" onClick={() => useStore.getState().navigate('run', { runId: run.id, view: 'session' })}>
+          <Button variant="link" size="sm" onClick={() => openChat(run.id)}>
             Open the chat
           </Button>
         </p>

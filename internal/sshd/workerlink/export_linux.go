@@ -50,9 +50,10 @@ type exportBody struct {
 	err   error
 	// blocks is set where the worker sends the disks in blocks, and known
 	// and read are then what this controller has of the state disk's.
-	blocks bool
-	known  []artifact.Digest
-	read   func(artifact.Digest) ([]byte, error)
+	blocks  bool
+	batches bool
+	known   []artifact.Digest
+	read    func(artifact.Digest) ([]byte, error)
 	// disks is what the bytes of the state disk and of the checkout are
 	// read from.
 	disks [2]io.Reader
@@ -64,14 +65,14 @@ func (b *exportBody) ask() error {
 	if !b.blocks {
 		return linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Body: true})
 	}
-	if err := linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Blocks: true, Have: len(b.known)}); err != nil {
+	if err := linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Blocks: true, Batches: b.batches, Have: len(b.known)}); err != nil {
 		return err
 	}
 	raw := make([]byte, 0, len(b.known)*len(artifact.Digest{}))
 	for _, id := range b.known {
 		raw = append(raw, id[:]...)
 	}
-	b.disks = [2]io.Reader{linkwire.NewBlocks(b.ch, b.left[0], b.known, b.read), linkwire.NewBlocks(b.ch, b.left[1], nil, nil)}
+	b.disks = [2]io.Reader{linkwire.NewBlocks(b.ch, b.left[0], b.known, b.read), linkwire.NewCheckoutBlocks(b.ch, b.left[1], b.batches)}
 	_, err := b.ch.Write(raw)
 	return err
 }
@@ -173,7 +174,7 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 		_ = linkwire.WriteExportLine(ch, linkwire.ExportLine{Error: "the header is refused"})
 		return err
 	}
-	body := &exportBody{ch: ch, left: [2]int64{h.Size, h.CheckoutSize}, blocks: x.Blocks && h.Blocks == artifact.BlockSize}
+	body := &exportBody{ch: ch, left: [2]int64{h.Size, h.CheckoutSize}, blocks: x.Blocks && h.Blocks == artifact.BlockSize, batches: parked && h.Batches}
 	e := fleetsession.Export{
 		Kind: fleetsession.ExportKind(h.Kind), Inventory: h.Inventory, Instance: h.Instance, Clean: h.Clean,
 		StateName: h.StateName, StateTarget: h.StateTarget, Size: h.Size, State: exportPart{body, 0},

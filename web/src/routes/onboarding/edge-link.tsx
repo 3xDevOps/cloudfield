@@ -373,7 +373,7 @@ export function EdgeSignIn({
           )}
         </p>
         {phase.name === 'waiting' && (
-          <Button variant="quiet" className="mt-2" onClick={() => void signIn.cancel()}>
+          <Button variant="secondary" className="mt-2" onClick={() => void signIn.cancel()}>
             Cancel
           </Button>
         )}
