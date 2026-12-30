@@ -101,7 +101,9 @@ Grants stay at the original address. A retiring address works until
 retirement. A retired address rejects calls. Use the replacement URL in
 Settings or `cfd mcp`. If none appears, ask the server admin.
 
-Add the connector again in the client and verify a read at the new
+A retiring or retired address has no **Reconnect** or **Move**.
+Add the connector again in the client, choose the permissions on
+the consent page and verify a read at the new
 address. Remove the old entry in the client and [revoke the old
 grant](#revoke-a-connector) in Settings. A retirement notice can stop
 a move or reconnect without revoking the old grant.
@@ -115,7 +117,9 @@ If moving manually, verify a read first, then run `cfd mcp revoke <old id>`.
 
 ### Change permissions
 
-In **Settings → Connections → MCP connectors**, choose **Reconnect**.
+For a [retiring or retired address](#adding-a-connector-again-at-a-new-address),
+use the replacement URL. Otherwise, in **Settings → Connections → MCP connectors**,
+choose **Reconnect**.
 Review the URL and [scopes](#scopes) before authorizing.
 
 For either a move or reconnect, **keep Settings open** until the same
@@ -154,7 +158,7 @@ only [inside Assistant turns](#ask-your-assistant).
 
 To publish a session branch or manage timed approvals with a connector
 added before the consent page named that action,
-select **Reconnect** in **Settings → Connections → MCP connectors** and check
+[change permissions](#change-permissions) and check
 **Stop and approve** again. Renewing the existing sign-in keeps its original permissions.
 
 ## What it can do
@@ -240,6 +244,9 @@ if history changed. Use `cloudfield_pr_status` for CI.
 
 ### Writes
 
+For timed approvals see [Questions and approvals](#questions-and-approvals).
+For stopping or reviewing sessions see [Session and repository changes](#session-and-repository-changes).
+
 To publish a live session's work on GitHub, use the same `run_id` throughout.
 For an extra repository, also pass its `repos[].workspace_id` as `repo` on each call.
 
@@ -323,7 +330,7 @@ admin has disabled timers on the server.
 | `cloudfield_resume_session` | Continues work or creates a new sandbox on the branch. Ended Background reopens as Standard. Verify the session state. `cloudfield_session_lifecycle` also accepts `relaunch`, protect/unprotect and archive/restore. |
 | `cloudfield_stop_session` | Ends the session and settles subsessions. Cloudfield tries to save work to the branch before removing the sandbox, ignored files and processes. Check `publish_refusals` and [what stays](failure-handling.md#what-stays-after-a-session-ends). `outcome` closes as `merged` or `abandoned`. Omitting it kills, usually as abandoned, and requires `acknowledge: true`. Poll until ended. |
 | `cloudfield_mark_reviewed` | `complete` closes a reported success awaiting review. Use `later` or `not-yet` otherwise. Review `untrusted.warnings` before closing or killing. **A first call with `acknowledge: true` can run immediately** without prior warning review. If warnings cannot be read, check the dashboard. |
-| `all: true` with `complete` | Closes eligible unwarned sessions of yours. Check `untrusted.warned`. Only after review, pass its exact nonempty identifiers in `run_ids` with `all` and `acknowledge` true. Changed entries return for review. Check closed, `unconfirmed` and `not_attempted` on partial failure. |
+| `all: true` with `complete` | Closes eligible unwarned sessions of yours. Check `untrusted.warned`. Only after review, pass its exact nonempty identifiers in `run_ids` with `all` and `acknowledge` true. Changed entries return for review. Check closed, `untrusted.not_closed`, `unconfirmed` and `not_attempted` on partial failure. |
 | `cloudfield_switch_session_mode` | Discards the live turn. Check the target (`standard` or `enhanced`). A dashboard controller blocks the switch. Repeating the current mode changes nothing. |
 | `cloudfield_handoff_session` | Transfers ownership and control. Check the teammate ID or exact unique display name and role. Viewers cannot receive it. |
 | `cloudfield_pr_status` | Select an extra repository with `repo`. Verify head, checks, reviews, comments and merge state. After sandbox removal a recorded pull request can lack merge state and comments. Check `comments_unavailable` and `reviews_unavailable`. |
@@ -455,11 +462,12 @@ does not send a notice.
 | The app asks you to [sign in again](#sign-in-again) | Start the connection from that app. |
 | `connector.code: this server has no edge` or `this server is not connected to its edge` | Have an admin [enable the edge](edge.md#turning-it-on) and check `sudo cfd-server edge status` on the server. |
 | `connector.revoke: no connector` | Check the ID, ownership and whether already revoked. |
-| `needs the control scope` or `needs the write scope` | Review consequences before **Reconnect** and selecting the named scope. For `no connector can` use Cloudfield directly. |
+| `needs the control scope` or `needs the write scope` | Review the named scope before [changing permissions](#change-permissions). For `no connector can` use Cloudfield directly. |
 | `That code is wrong, expired or already used.` | Get one new code. After ten wrong codes per address (IPv6 /64) or 300 server-wide in a minute, wait a minute after guesses stop. |
 | `This server does not accept MCP client metadata from` | Check HTTPS and [supported hosts](#client-compatibility). |
 | `None of your servers can take this connection.` | Read **Not available**. Check connectivity and pending invitations. For a missing server, check the linked account, [link it](teams.md#link-or-merge-sign-ins) or use a server-specific URL with a code. |
-| `Cannot connect with your edge sign-in`, `already opened in another browser`, expired or reused sign-in | Restart from the client in one browser. After server restart allow 30 seconds before retrying. |
+| `is not a member of` | Sign in with the linked account, ask an admin for an invitation or use the server’s own URL with a code. |
+| `already opened in another browser`, expired or reused sign-in | Restart from the client in one browser. After server restart allow 30 seconds before retrying. |
 | `The edge put its sign-in in the URL` | Ask the operator to update the edge. Until then, use [the server's own URL with a fresh code](#the-universal-url). |
 | `used its 30 write calls` | Wait until the stated time. Each connector regains one call per two seconds up to 30. |
 | `503 this server already has 8 MCP connector requests in progress through the edge` | Wait for `Retry-After`. Up to 16 requests wait 15 seconds. Check [edge monitoring](edge.md#monitoring). |
