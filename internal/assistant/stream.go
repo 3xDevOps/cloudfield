@@ -208,13 +208,17 @@ func (s *Service) logReadable(id domain.MemberID) bool {
 		return err == nil
 	}
 	defer func() { _ = log.Close() }()
+	return !errors.Is(checkItemPayloads(log), acphost.ErrItemDecode)
+}
+
+func checkItemPayloads(log *acphost.Log) error {
 	for before := int64(math.MaxInt64); ; {
 		page, err := log.History(before, 64)
 		if err != nil {
-			return !errors.Is(err, acphost.ErrItemDecode)
+			return err
 		}
 		if len(page.Items) == 0 {
-			return true
+			return nil
 		}
 		before = page.Items[0].Seq
 	}

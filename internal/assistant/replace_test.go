@@ -1313,7 +1313,11 @@ func TestResetUnreadableClearsADamagedItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.boot()
+	w.svc.cfg.Sandbox = true
 	if _, kept, err := w.svc.ResetUnreadable(t.Context(), w.member); err != nil || kept {
 		t.Fatalf("reset damaged conversation = kept %v, %v", kept, err)
+	}
+	if told, err := w.svc.toldDiscarded(w.member); err != nil || !told {
+		t.Fatalf("discard notice = %v, %v", told, err)
 	}
 }

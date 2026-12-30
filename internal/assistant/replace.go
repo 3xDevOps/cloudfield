@@ -156,10 +156,15 @@ func (s *Service) seqFloor(id domain.MemberID, stored int64) (floor int64, unrea
 		return stored + info.Size()/minItemLine, unreadable, nil
 	}
 	last := l.LastSeq()
+	if s.cfg.Sandbox || s.cfg.Wake {
+		if readErr := checkItemPayloads(l); errors.Is(readErr, acphost.ErrItemDecode) {
+			unreadable = readErr
+		}
+	}
 	if err = l.Close(); err != nil {
 		return 0, nil, fmt.Errorf("assistant: read the item log's last seq: %w", err)
 	}
-	return max(stored, last), nil, nil
+	return max(stored, last), unreadable, nil
 }
 
 // ensureLog creates the member's missing item log after the stored floor,
