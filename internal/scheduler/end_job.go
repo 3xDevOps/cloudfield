@@ -117,7 +117,7 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 	case s.runs[entry.runID] != entry:
 		s.mu.Unlock()
 		return nil, errRecordGone
-	case !releasing && (recorded != nil || entry.finalizing):
+	case releasing && recorded.Timed != nil && recorded.Timed.Worker != nil, !releasing && (recorded != nil || entry.finalizing):
 		s.mu.Unlock()
 		return nil, errEnding
 	case s.superCtx.Err() != nil:
@@ -342,6 +342,10 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	// A hold that is live now: the disk guard's or an operator's.
 	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
+	if releasing && intent.Timed != nil && intent.Timed.Worker != nil {
+		released, startAfter = s.runTimedWorker(ctx, entry, intent.Timed, releaseResult{began: began, conns: conns})
+		return
+	}
 	if shares && !down && (!paused || !held) && cid != "" && intent.Failures+intent.Unsaved > 0 {
 		// A VM that stopped while this end waited for its next try left
 		// no exit on record: the run was the end's by then. A stop the

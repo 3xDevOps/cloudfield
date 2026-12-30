@@ -5293,6 +5293,14 @@ CREATE TABLE usage_size (
 	observed INTEGER NOT NULL
 );
 `,
+	// v231: the frozen checkout and the decision for a worker's stopped VM.
+	`
+CREATE TABLE worker_captures (
+	run_id     TEXT PRIMARY KEY REFERENCES worker_placements(run_id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL CHECK (generation > 0),
+	capture    BLOB NOT NULL
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

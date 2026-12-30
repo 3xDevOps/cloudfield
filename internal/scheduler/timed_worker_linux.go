@@ -1,0 +1,141 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+)
+
+type timedWorkerReleaser interface {
+	TimedReleaseEnabled() bool
+	TimedReleaseTarget(context.Context, domain.RunID) (store.WorkerCaptureIntent, error)
+	ReleaseTimed(context.Context, store.WorkerCaptureIntent, time.Time, func(context.Context, artifact.Capture) error, func(context.Context, workerrelease.Operation, artifact.Point, artifact.Park) (artifact.Digest, error)) (store.WorkerReturn, error)
+}
+
+func (s *Scheduler) timedWorkers() timedWorkerReleaser {
+	w, ok := s.cfg.WorkerSessions.(timedWorkerReleaser)
+	_, git := s.capture.(workerCaptureGit)
+	db, _ := s.cfg.StatePoints.(*store.DB)
+	if !ok || !w.TimedReleaseEnabled() || !git || db == nil || s.cfg.StateObjects == nil || s.cfg.Machines != nil {
+		return nil
+	}
+	return w
+}
+
+func (s *Scheduler) timedTarget() workerTarget {
+	if w := s.timedWorkers(); w != nil {
+		return w.TimedReleaseTarget
+	}
+	return nil
+}
+
+func (s *Scheduler) checkTimedWorker(ctx context.Context, e *supervised, t *timedIntent, commit bool) error {
+	// Repeating delivery after a lost reply still needs a fresh proof of the
+	// bytes. A later use now asks for a new sandbox after the release.
+	s.mu.Lock()
+	decided := s.runs[e.runID] == e && e.releasingLocked() && e.end.Timed == t && e.end.Step == protocol.SandboxStepRemove
+	s.mu.Unlock()
+	if decided {
+		return nil
+	}
+	if err := s.returnStill(ctx, e.runID); err != nil {
+		return err
+	}
+	r, err := s.readTimed(ctx, e)
+	if err != nil {
+		return err
+	}
+	working := s.agentAtWork(e)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := t.Worker.Intent
+	if s.runs[e.runID] != e || !e.releasingLocked() || e.end.Timed != t || e.end.StartAfter || s.heldLocked(e.runID) != nil ||
+		working || !r.remote || !r.single || r.machine != i.Worker || r.generation != i.Generation || sandboxInstance(e) != t.Sandbox ||
+		!e.asleepSince.Equal(t.Asleep) || latest(e.lastUsed, e.timed.Work).After(t.Base) {
+		return errors.New("scheduler: the sleeping session changed during capture")
+	}
+	facts := s.timedFactsLocked(e, r)
+	facts.change, facts.remote = "", false
+	now := s.cfg.Now()
+	due, hold := judgeTimed(facts, now)
+	if hold != "" || r.rule != t.Rule || due.IsZero() || now.Before(due) || !due.Equal(t.Due) {
+		return fmt.Errorf("scheduler: the worker release is no longer due: %s", hold)
+	}
+	if !commit {
+		return nil
+	}
+	return s.persistEndLocked(e, func(end *endIntent) { end.Step = protocol.SandboxStepRemove })
+}
+
+func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, t *timedIntent, result releaseResult) (bool, bool) {
+	w := s.timedWorkers()
+	i := t.Worker.Intent
+	if w == nil || i.Run != e.runID {
+		s.retryEnd(e, errors.New("scheduler: the recorded worker release is unavailable"))
+		return false, false
+	}
+	c := workerCapture{s: s, intent: i, at: t.Worker.At, eligible: func(ctx context.Context) error { return s.checkTimedWorker(ctx, e, t, false) }}
+	approve := func(ctx context.Context, op workerrelease.Operation, point artifact.Point, park artifact.Park) (artifact.Digest, error) {
+		digest, err := c.Approve(ctx, op, point, park)
+		if err == nil {
+			err = s.checkTimedWorker(ctx, e, t, true)
+		}
+		if err != nil {
+			return artifact.Digest{}, err
+		}
+		return digest, nil
+	}
+	db := s.cfg.StatePoints.(*store.DB)
+	src, err := w.ReleaseTimed(ctx, i, c.at, c.Stage, approve)
+	if err == nil {
+		err = confirmTimedWorker(ctx, db, i, src)
+		if err == nil {
+			result.saved, result.removed = true, true
+			return s.releaseDone(ctx, e, nil, result)
+		}
+	} else if p, readErr := db.WorkerPlacement(ctx, i.Run); readErr == nil && p.State == store.WorkerPlaced && p.Generation == i.Generation && p.Worker == i.Worker {
+		// The worker has not begun a stop. Return this still sleeping guest
+		// to the session, including a person who asked for it during staging.
+		s.mu.Lock()
+		if s.runs[i.Run] == e && e.releasingLocked() && e.end.Timed == t && e.end.Step != protocol.SandboxStepRemove {
+			start := e.end.StartAfter
+			old := e.end
+			e.end, e.finalizing = nil, false
+			e.timed.Retry = s.cfg.Now().Add(timedRetry)
+			if writeErr := s.writeSidecar(e.sidecar()); writeErr == nil {
+				s.mu.Unlock()
+				s.timedHeld(e, "F5: "+err.Error(), timedRetry, t)
+				s.publishSleep(e)
+				return false, start
+			} else {
+				e.end, e.finalizing = old, true
+				err = errors.Join(err, writeErr)
+			}
+		}
+		s.mu.Unlock()
+	}
+	s.retryEnd(e, err)
+	return false, false
+}
+
+func confirmTimedWorker(ctx context.Context, db *store.DB, i store.WorkerCaptureIntent, src store.WorkerReturn) error {
+	_, _, digest, err := db.WorkerCapture(ctx, i)
+	if err != nil {
+		return err
+	}
+	recorded, err := db.WorkerReturnOf(ctx, i.Run)
+	if err != nil {
+		return err
+	}
+	if src != recorded || src.Generation != i.Generation || src.Worker != i.Worker || src.Operation != i.ID || src.Wake != i.Wake || digest == (artifact.Digest{}) || src.Digest != digest {
+		return errors.New("scheduler: the worker did not confirm this release")
+	}
+	return db.ReleaseCapture(ctx, i.Run, i.Generation, i.Wake, []domain.RunID{i.Run})
+}

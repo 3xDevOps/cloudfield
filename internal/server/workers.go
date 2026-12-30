@@ -67,6 +67,9 @@ type WorkerSessions struct {
 	// Claude Code logins, each in a VM of its own. It needs HoldPath and
 	// FinalizePath. Off, they run where they did.
 	SignIns bool
+	// TimedRelease allows the scheduler to release a sleeping session
+	// through its worker. Joined machines never take this path.
+	TimedRelease bool
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one

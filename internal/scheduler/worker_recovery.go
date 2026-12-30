@@ -199,9 +199,30 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 	}
 	asleep := sc.AsleepSince != nil
 	// Each of these goes on from a step that may remove the sandbox.
-	if sc.RunID != string(r.ID) || sc.ContainerID == "" || sc.Ending != nil || sc.DestroyPending || sc.ExitObserved ||
+	if sc.RunID != string(r.ID) || sc.DestroyPending || sc.ExitObserved ||
 		sc.Starting != nil || sc.AccountSwap != nil || sc.Retained || sc.RetainedUntil != nil || sc.HelperHost != "" || asleep && sc.KillRequested {
 		return fmt.Errorf("%w: a step of its start, move or end was under way", errWorkerLeft)
+	}
+	if sc.Ending != nil {
+		if !asleep || sc.ContainerID == "" || sc.Ending.Kind != endKindReleasing || sc.Ending.Timed == nil || sc.Ending.Timed.Worker == nil {
+			return errWorkerLeft
+		}
+		i := sc.Ending.Timed.Worker.Intent
+		if i.Run != r.ID || i.Generation != r.VMGeneration || (r.Machine != i.Worker && r.Machine != store.WorkersNone) {
+			return errWorkerLeft
+		}
+		s.mu.Lock()
+		if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
+			s.adoptEnding(r, sc)
+		}
+		s.mu.Unlock()
+		return nil
+	}
+	if sc.ContainerID == "" {
+		if r.SandboxReleasedAt != nil && r.Machine == store.WorkersNone && s.recoverNoSandbox(ctx, r, &sc) {
+			return nil
+		}
+		return errWorkerLeft
 	}
 	cid := runtime.ID(sc.ContainerID)
 	agent := sc.AgentExec
