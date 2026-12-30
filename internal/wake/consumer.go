@@ -67,7 +67,7 @@ type Result struct {
 // The errors of a one-off that did not start.
 var (
 	// ErrBusy: the Assistant runs a person's turn or another one-off.
-	ErrBusy = errors.New("assistant: the Assistant is busy. The one-off will retry when it is free.")
+	ErrBusy = errors.New("assistant: the Assistant is busy. The one-off will retry when it is free")
 	// ErrOff: the member's Assistant is off.
 	ErrOff = errors.New("wake: the Assistant is off")
 )
