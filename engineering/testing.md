@@ -1854,11 +1854,17 @@ rather than skip. It runs only the tests named `TestKVM...`: the
 unit tests already run in `make test`, and the helper's reap every child of
 the test binary, the VM monitor's too. The `internal/runtime/vm` tests apply the
 [server's huge page settings](../docs/server-admin.md#hosts-for-vm-sessions)
-until reboot. They set `khugepaged/max_ptes_none` to 0 and change
-`shmem_enabled` only from `never` to `advise`. If `shmem_enabled` is
-`deny`, they leave both settings alone and the tests
-`TestKVMGuestMemoryUsesHugePages` and
-`TestKVMReturnedGuestMemoryStaysWithTheHost` skip. Build the kernel first:
+until reboot. If `shmem_enabled` is `deny`, setup leaves both settings
+alone and `TestKVMGuestMemoryUsesHugePages` and
+`TestKVMReturnedGuestMemoryStaysWithTheHost` skip.
+
+Otherwise, setup sets `khugepaged/max_ptes_none` to 0 and changes
+`shmem_enabled` only from `never` to `advise`.
+`TestKVMGuestMemoryUsesHugePages` also writes `never` for its first
+measurement, then leaves `shmem_enabled` at `advise` even if it started
+at `always`, `within_size` or `force`.
+
+Build the kernel first:
 
 ```sh
 make kernel
