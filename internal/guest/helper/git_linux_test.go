@@ -1058,14 +1058,19 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 		}
 		runGit(t, child, "add", "child.txt")
 		runGit(t, child, "commit", "--quiet", "-m", "child work")
-		runGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/cloudfield/run-child")
-		want := runGit(t, child, "rev-parse", "HEAD")
-		got, err := p.host.FetchRunBranch(ctx, testWorkspace, "cloudfield/run-child", testRun, "refs/remotes/children/c1")
-		if err != nil || got != want {
-			t.Fatalf("fetch = %s, %v; want %s", got, err, want)
-		}
-		if ref := runGit(t, p.checkout, "rev-parse", "refs/remotes/children/c1"); ref != want {
-			t.Fatalf("checkout's children ref is %s, want %s", ref, want)
+		for i := range 2 {
+			if i > 0 {
+				runGit(t, child, "commit", "--quiet", "--allow-empty", "-m", "more child work")
+			}
+			runGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/cloudfield/run-child")
+			want := runGit(t, child, "rev-parse", "HEAD")
+			got, err := p.host.FetchRunBranch(ctx, testWorkspace, "cloudfield/run-child", testRun, "refs/remotes/children/c1")
+			if err != nil || got != want {
+				t.Fatalf("fetch = %s, %v; want %s", got, err, want)
+			}
+			if ref := runGit(t, p.checkout, "rev-parse", "refs/remotes/children/c1"); ref != want {
+				t.Fatalf("checkout's children ref is %s, want %s", ref, want)
+			}
 		}
 	})
 
