@@ -48,6 +48,14 @@ func TestWorkerTerminalOwnsAndQuiescesItsDraft(t *testing.T) {
 				t.Fatal(err)
 			}
 			g := h.guest(key)
+			g.sessionErr = context.DeadlineExceeded
+			if err := host.Pause(ctx, key); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("failed pause: %v", err)
+			}
+			if after := mustLoad(t, h.engine, key); after.Frozen || after.WakeCount != 2 {
+				t.Fatal("pause rollback did not advance the wake")
+			}
+			g.sessionErr = nil
 			if err := host.Pause(ctx, key); err != nil || !g.isSessionFrozen() {
 				t.Fatalf("freeze draft: %v", err)
 			}
@@ -63,7 +71,7 @@ func TestWorkerTerminalOwnsAndQuiescesItsDraft(t *testing.T) {
 			export, err := host.CloneState(ctx, key, true)
 			if err == nil {
 				_ = export.State.Close()
-				if !export.Frozen || export.Clean || export.Stopped || export.Wake != 1 {
+				if !export.Frozen || export.Clean || export.Stopped || export.Wake != 2 {
 					t.Fatal("unexpected checkpoint state")
 				}
 			} else if !errors.Is(err, unix.EOPNOTSUPP) && !errors.Is(err, unix.ENOTTY) {
@@ -72,6 +80,14 @@ func TestWorkerTerminalOwnsAndQuiescesItsDraft(t *testing.T) {
 			if g.flushes != flushed+1 {
 				t.Fatal("frozen draft was not flushed")
 			}
+			g.sessionErr = guest.ErrNotFrozen
+			if err = host.Resume(ctx, key); !errors.Is(err, guest.ErrNotFrozen) {
+				t.Fatalf("failed thaw: %v", err)
+			}
+			if after := mustLoad(t, h.engine, key); !after.Frozen || after.WakeCount != 3 {
+				t.Fatal("failed thaw did not reserve the next wake while paused")
+			}
+			g.sessionErr = nil
 			if err = host.Resume(ctx, key); err != nil {
 				t.Fatal(err)
 			}
@@ -100,7 +116,7 @@ func TestWorkerTerminalOwnsAndQuiescesItsDraft(t *testing.T) {
 				}
 			}
 			if err = host.ExportStopped(ctx, key, func(e Exported) error {
-				if !e.Stopped || e.Clean != (tc.exit == 0 && !tc.interrupt && tc.freezeErr == nil) || e.State == nil || e.Instance == "" || len(e.Checkouts) != 0 {
+				if !e.Stopped || e.Wake != 4 || e.Clean != (tc.exit == 0 && !tc.interrupt && tc.freezeErr == nil) || e.State == nil || e.Instance == "" || len(e.Checkouts) != 0 {
 					t.Fatal("incorrect terminal export")
 				}
 				return nil

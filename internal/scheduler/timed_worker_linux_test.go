@@ -383,9 +383,9 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 					t.Fatal(err)
 				}
 				sc.Ending.WorkerStopping = false
-				damaged, err := json.Marshal(sc)
-				if err != nil || InspectTimedWorker(damaged, row.WorkspaceID, f.intent, f.at) == nil {
-					t.Fatalf("missing stop decision: %v", err)
+				damaged, marshalErr := json.Marshal(sc)
+				if marshalErr != nil || InspectTimedWorker(damaged, row.WorkspaceID, f.intent, f.at) == nil {
+					t.Fatalf("missing stop decision: %v", marshalErr)
 				}
 				if err = os.RemoveAll(row.Worktree); err != nil {
 					t.Fatal(err)

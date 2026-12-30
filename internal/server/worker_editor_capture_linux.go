@@ -249,11 +249,47 @@ func editorState(ctx context.Context, x workerlink.Resident, route EditorRoute) 
 	return found, nil
 }
 
-// A resume may have succeeded before its reply was lost. Advance only
-// from the retained pause to the very next operation on this admission.
+// The guest reserves a wake before thawing, including when rolling back
+// a failed pause. Only the worker's answer for this wake and sequence
+// can distinguish those cases after a lost reply.
+func editorWakeCall(ctx context.Context, x workerlink.Resident, route EditorRoute, v *hostpb.VMState) (string, error) {
+	for _, op := range []string{"resume", "pause"} {
+		id := editorCallID(route, op, v.GetSeq())
+		reply, err := x.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: route.Session, Generation: route.Generation})
+		if err != nil {
+			return "", err
+		}
+		if reply.GetOpId() != id || !reply.GetRepeat() {
+			continue
+		}
+		switch reply.GetStatus() {
+		case hostcall.StatusDone:
+			if op != "resume" || v.GetPaused() {
+				return "", errInstallScope
+			}
+		case hostcall.StatusFailed, hostcall.StatusInterrupted:
+		default:
+			return "", errInstallScope
+		}
+		return op, nil
+	}
+	return "", errInstallScope
+}
+
 func (i *installations) resumedEditor(ctx context.Context, job assistant.InstallJob, route EditorRoute, r workerplacement.Reservation, v *hostpb.VMState) (EditorRoute, error) {
-	if v.GetPaused() || v.GetWake() == 0 || v.GetWake() != route.Wake+1 {
+	if v.GetWake() == 0 || v.GetWake() != route.Wake+1 || v.GetSeq() <= r.Boot.Seq {
 		return EditorRoute{}, errInstallScope
+	}
+	w, err := i.server.editorWorkers()
+	if err != nil {
+		return EditorRoute{}, err
+	}
+	if err = i.liveEditor(ctx, job, route); err != nil {
+		return EditorRoute{}, err
+	}
+	op, err := editorWakeCall(ctx, editorResident(w, r), route, v)
+	if err != nil {
+		return EditorRoute{}, err
 	}
 	tx, err := i.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -263,12 +299,22 @@ func (i *installations) resumedEditor(ctx context.Context, job assistant.Install
 	if err = i.checkEditorRoute(ctx, tx, job, route); err != nil {
 		return EditorRoute{}, err
 	}
-	e, removed, err := retainedCapture(ctx, tx, job.Edit)
-	if err != nil {
-		return EditorRoute{}, err
-	}
-	if removed || e.Stopped || e.Reservation != r || e.Sequence+1 != v.GetSeq() || e.Wake != route.Wake {
-		return EditorRoute{}, errInstallScope
+	if op == "resume" {
+		e, removed, readErr := retainedCapture(ctx, tx, job.Edit)
+		if readErr != nil {
+			return EditorRoute{}, readErr
+		}
+		if removed || e.Stopped || e.Reservation != r || e.Sequence+1 != v.GetSeq() || e.Wake != route.Wake {
+			return EditorRoute{}, errInstallScope
+		}
+	} else {
+		e, removed, readErr := readEditorCapture(ctx, tx, job.Edit)
+		if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
+			return EditorRoute{}, readErr
+		}
+		if readErr == nil && (removed || e.Stopped || e.Reservation != r || e.Sequence >= v.GetSeq() || e.Wake >= route.Wake) {
+			return EditorRoute{}, errInstallScope
+		}
 	}
 	route.Wake = v.GetWake()
 	raw, err := json.Marshal(route)
@@ -281,13 +327,17 @@ func (i *installations) resumedEditor(ctx context.Context, job assistant.Install
 	return route, tx.Commit()
 }
 
+func editorCallID(route EditorRoute, op string, seq int64) string {
+	id := sha256.Sum256(fmt.Appendf(nil, "editor %q %q %q %d %d %d", route.CreateID, route.Session, op, route.Generation, route.Wake, seq))
+	return hex.EncodeToString(id[:])
+}
+
 func (i *installations) editorCall(ctx context.Context, x workerlink.Resident, job assistant.InstallJob, route EditorRoute, v *hostpb.VMState, op string) error {
 	if err := i.liveEditor(ctx, job, route); err != nil {
 		return err
 	}
 	seq := v.GetSeq() + 1
-	id := sha256.Sum256(fmt.Appendf(nil, "editor %q %q %q %d %d", route.CreateID, route.Session, op, route.Generation, seq))
-	req := &hostpb.CallRequest{OpId: hex.EncodeToString(id[:]), Op: op, RunId: route.Session, Generation: route.Generation, Seq: seq}
+	req := &hostpb.CallRequest{OpId: editorCallID(route, op, seq), Op: op, RunId: route.Session, Generation: route.Generation, Seq: seq}
 	reply, err := x.Call(ctx, req)
 	return editorReply(reply, req.OpId, err)
 }

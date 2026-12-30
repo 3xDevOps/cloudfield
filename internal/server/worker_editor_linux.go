@@ -137,7 +137,8 @@ func (s *Server) CheckEditor(ctx context.Context, tx *sql.Tx, job assistant.Inst
 		return 0, errInstallScope
 	}
 	if t == (draftterminal.Transfer{}) {
-		if route.Sequence != 0 || route.Point != (artifact.Point{}) || route.Wake != 1 && r.Boot.State != hostcall.StatusDone || r.Closed || !r.Request.EndBy.After(time.Now()) {
+		if route.Sequence != 0 || route.Point != (artifact.Point{}) || route.Wake != 1 && r.Boot.State != hostcall.StatusDone ||
+			r.Closed && r.Create.State != workerplacement.Sent && r.Create.State != hostcall.StatusDone || !r.Request.EndBy.After(time.Now()) {
 			return 0, errInstallScope
 		}
 		if _, err = w.assignedOrder(r); err != nil {
@@ -234,6 +235,16 @@ func (s *Server) RunEditor(ctx context.Context, job assistant.InstallJob, route 
 				return check(ctx, r)
 			}}
 		if err = stage.StageDraft(ctx, nil); err != nil {
+			return none, nil, err
+		}
+	}
+	// An expired create cannot leave again. A lost answer can still
+	// be settled by the selected worker's VM and exact create record.
+	if r.Create.State == workerplacement.Sent && r.Expired(time.Now()) {
+		if err = w.madeWhole(ctx, r); err != nil {
+			return none, nil, err
+		}
+		if r, err = w.placer.Settle(route.Session, route.Generation); err != nil {
 			return none, nil, err
 		}
 	}

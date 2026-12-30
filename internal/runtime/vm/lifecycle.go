@@ -743,7 +743,7 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if len(rec.CheckoutDisks) == 0 && !(rec.Kind == vmkind.Terminal && rec.Instance != "") {
+	if len(rec.CheckoutDisks) == 0 && (rec.Kind != vmkind.Terminal || rec.Instance == "") {
 		e.syncState(ctx, rec)
 		// As in save: a pause that lands is not left behind an error.
 		err = newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx))

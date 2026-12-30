@@ -159,17 +159,17 @@ func TestTerminalDestroyRequiresTheSameStoppedExport(t *testing.T) {
 	}
 	check := func(req *hostpb.CallRequest, want string) *hostpb.CallReply {
 		t.Helper()
-		reply, err := h.service.Call(ctx, req)
-		if err != nil || reply.GetStatus() != want {
-			t.Fatalf("%s (seq %d) = %v, %v, want %s", req.Op, req.Seq, reply, err, want)
+		reply, callErr := h.service.Call(ctx, req)
+		if callErr != nil || reply.GetStatus() != want {
+			t.Fatalf("%s (seq %d) = %v, %v, want %s", req.Op, req.Seq, reply, callErr, want)
 		}
 		return reply
 	}
 	destroy := func(seq int64, wake uint64, data string) *hostpb.CallRequest {
 		t.Helper()
-		call, err := TerminalDestroy(testWorker, teamA, l.Controller, name, 2, record.Admission, wake, sha256.Sum256([]byte(data)), seq)
-		if err != nil {
-			t.Fatal(err)
+		call, destroyErr := TerminalDestroy(testWorker, teamA, l.Controller, name, 2, record.Admission, wake, sha256.Sum256([]byte(data)), seq)
+		if destroyErr != nil {
+			t.Fatal(destroyErr)
 		}
 		return call
 	}

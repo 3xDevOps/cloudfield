@@ -37,7 +37,7 @@ func (h *Host) WatchExits(ctx context.Context) {
 			}
 			at := h.e.place(key)
 			kind, sandbox := vmkind.WorkerSandbox(at.name)
-			if !rec.session() && !(sandbox && at.team != "" && rec.Kind == kind) {
+			if !rec.session() && (!sandbox || at.team == "" || rec.Kind != kind) {
 				continue
 			}
 			mu.Lock()
