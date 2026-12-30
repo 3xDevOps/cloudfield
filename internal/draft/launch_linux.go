@@ -3,6 +3,7 @@ package draft
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -26,6 +27,13 @@ type ProgramSource interface {
 // Retry the same request and directory after a lost reply or local I/O error.
 // Only a pinned result with a nil error supplies a disk. It grants no launch authority.
 func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, vmimage.Disk, error) {
+	return s.PinOnLaunch(ctx, r, dir, nil)
+}
+
+// PinOnLaunch runs finish only for an authorized launch still waiting on
+// its edit. The approval receipt, publication and selection commit together.
+// An explicit request for a previous version never finishes an edit.
+func (s *Store) PinOnLaunch(ctx context.Context, r Request, dir string, finish func(context.Context, *sql.Tx, *Store) (Result, error)) (Result, vmimage.Disk, error) {
 	source, ok := s.source.(ProgramSource)
 	if !ok || r.Action != "pin" || dir == "" {
 		return Result{}, vmimage.Disk{}, errors.New("invalid program request")
@@ -38,6 +46,41 @@ func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, 
 	out, err := s.ApplyTx(ctx, tx, r)
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
+	}
+	if out.Status == "pending" && r.PreviousGeneration == 0 && finish != nil {
+		receipt, finishErr := finish(ctx, tx, s)
+		if finishErr != nil {
+			return Result{}, vmimage.Disk{}, finishErr
+		}
+		if receipt.Version != 1 || receipt.Owner != r.Owner || receipt.Draft != r.Draft || receipt.Generation != r.Expected ||
+			receipt.Replayed || receipt.Operation == r.Operation || receipt.Operation == "" {
+			return Result{}, vmimage.Disk{}, errors.New("unexpected publication receipt")
+		}
+		if receipt.Status == "failed" && (receipt.Failure == "oversize" || receipt.Failure == "invalid") {
+			// Preserve the measured rejection on retries of the same launch.
+			out.Status, out.Failure, out.Total = "failed", receipt.Failure, receipt.Total
+			raw, marshalErr := json.Marshal(out)
+			if marshalErr != nil {
+				return Result{}, vmimage.Disk{}, marshalErr
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE draft_operations SET result=? WHERE operation=?", raw, r.Operation); err != nil {
+				return Result{}, vmimage.Disk{}, err
+			}
+			if err = s.source.Authorize(ctx, tx, r); err != nil {
+				return Result{}, vmimage.Disk{}, err
+			}
+			if r.Expires <= time.Now().Unix() {
+				return Result{}, vmimage.Disk{}, errors.New("draft request expired")
+			}
+			return out, vmimage.Disk{}, tx.Commit()
+		}
+		out, err = s.ApplyTx(ctx, tx, r)
+		if err != nil {
+			return Result{}, vmimage.Disk{}, err
+		}
+		if receipt.Status != "published" || out.Status != "pinned" || out.Digest != receipt.Digest || out.Total != receipt.Total {
+			return Result{}, vmimage.Disk{}, errors.New("unexpected publication result")
+		}
 	}
 	if out.Status != "pinned" {
 		if out.Status != "pending" && out.Status != "failed" {

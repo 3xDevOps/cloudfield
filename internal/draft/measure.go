@@ -91,10 +91,14 @@ func (s Snapshot) validate(owner Owner, draft string, generation int64) (int64, 
 	return total, err
 }
 
+func (s Seal) validIdentity(owner Owner, draft string, generation int64) bool {
+	return s.Version == 1 && s.Complete && s.Verified && s.RootMount != 0 && vmimage.ValidDigest(s.Digest) &&
+		owner.Cluster != "" && owner.Team != "" && owner.Member != "" && owner == s.Owner &&
+		draft != "" && draft == s.Draft && generation > 0 && generation == s.Generation
+}
+
 func (s Seal) measure(owner Owner, draft string, generation int64) (int64, error) {
-	if s.Version != 1 || !s.Complete || !s.Verified || s.RootMount == 0 || !vmimage.ValidDigest(s.Digest) ||
-		owner.Cluster == "" || owner.Team == "" || owner.Member == "" || owner != s.Owner ||
-		draft == "" || draft != s.Draft || generation <= 0 || generation != s.Generation {
+	if !s.validIdentity(owner, draft, generation) {
 		return 0, errInvalid
 	}
 	return (Inventory{RootMount: s.RootMount, Files: s.Files}).measureFiles()
