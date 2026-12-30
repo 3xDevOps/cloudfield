@@ -93,6 +93,9 @@ func TestDraftingFollowsWhatAPersonTypedSinceTheirLastEnter(t *testing.T) {
 		{"line one\x1b\r", true},
 		{"\r", false},
 		{"half a pro", true},
+		{"\x1b", true},
+		{"\x1b[D", true},
+		{"\x03", true},
 	} {
 		a.typeKeys(t, step.keys)
 		// The attach reads this focus report only after it recorded the
@@ -132,5 +135,24 @@ func TestInjectBetweenPasteChunks(t *testing.T) {
 	a.typeKeys(t, "\x1b[I")
 	if !errors.Is(err, domain.ErrPromptNotSent) || strings.Contains(input.String(), "another message") {
 		t.Fatalf("inject during paste = %v, stdin %q", err, input.String())
+	}
+}
+
+func TestInterruptThenRedirectThroughChat(t *testing.T) {
+	h, _ := newTestHost(t)
+	run := domain.RunID("run-interrupt")
+	key := RunSession(run)
+	att := newFakeAtt()
+	att.captureStdin()
+	if err := h.StartSession(t.Context(), key, att); err != nil {
+		t.Fatal(err)
+	}
+	a := startAttach(t, h, run, "bob", 80, 24, false)
+	for _, keys := range []string{"\x1b", "\x03", "\x1b[A", "\x1bOB", "\x1b[C\x1b[D"} {
+		a.typeKeys(t, keys)
+		a.typeKeys(t, "\x1b[I")
+		if err := h.Inject(t.Context(), key, "bob", "", "try a different approach", "\r"); err != nil {
+			t.Fatalf("redirect after %q: %v", keys, err)
+		}
 	}
 }

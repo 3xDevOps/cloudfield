@@ -733,15 +733,31 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 }
 
 // noteTyped records what a person typed on an attach: p ending in Enter
-// submits what is in the agent's input box, and anything else leaves a
-// draft there. Alt+Enter, ESC CR, is a newline in the draft. submitted is
-// whether p holds an Enter outside a paste (submitScanner).
+// submits what is in the agent's input box. Interrupts and arrow keys
+// alone neither start nor clear a draft. Alt+Enter, ESC CR, is a newline.
+// submitted is whether p holds an Enter outside a paste (submitScanner).
 func (s *session) noteTyped(p []byte, submitted bool) {
 	s.mu.Lock()
 	if submitted {
 		s.glance.submitAt.store(time.Now())
 	}
-	if p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
+keys:
+	for len(p) > 0 && !s.keys.pasting {
+		n := len(p)
+		switch {
+		case p[n-1] == esc || p[n-1] == 0x03:
+			p = p[:n-1]
+		case n >= 3 && p[n-3] == esc && (p[n-2] == '[' || p[n-2] == 'O') && p[n-1] >= 'A' && p[n-1] <= 'D':
+			p = p[:n-3]
+		default:
+			break keys
+		}
+	}
+	if len(p) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	if !s.keys.pasting && p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
 		s.glance.draftAt.store(time.Time{})
 	} else {
 		s.glance.draftAt.store(time.Now())
