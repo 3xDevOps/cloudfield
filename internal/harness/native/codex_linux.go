@@ -210,6 +210,7 @@ func (t codexThread) valid(c Codex) bool {
 	}
 	first := true
 	user := false
+	settingsPending := false
 	var turn string
 	var page codexPage
 	fields, depth := codexField, 8
@@ -348,9 +349,11 @@ func (t codexThread) valid(c Codex) bool {
 			}
 			switch event.Type {
 			case "thread_settings_applied":
-				if !t.Paginated || turn == "" || !validCodexSettings(e.Payload, t.ID, c.Cwd) {
+				if !t.Paginated || !validCodexSettings(e.Payload, t.ID, c.Cwd) {
 					return false
 				}
+				// Resuming a thread can record settings before the next turn starts.
+				settingsPending = turn == ""
 			case "item_completed":
 				if !t.Paginated || turn == "" || !page.completed(e.Payload, t.ID, turn) {
 					return false
@@ -396,6 +399,7 @@ func (t codexThread) valid(c Codex) bool {
 					return false
 				}
 				turn = start.Turn
+				settingsPending = false
 			case "task_complete":
 				var end struct {
 					Type      string
@@ -462,7 +466,7 @@ func (t codexThread) valid(c Codex) bool {
 			return false
 		}
 	}
-	return user && turn == "" && (t.Receipt != nil) == t.Paginated && page.validReceipt(t.Receipt)
+	return user && turn == "" && !settingsPending && (t.Receipt != nil) == t.Paginated && page.validReceipt(t.Receipt)
 }
 
 // Capture reads one tree in a single SQLite snapshot. The caller must stop

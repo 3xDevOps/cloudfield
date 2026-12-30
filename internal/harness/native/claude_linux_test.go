@@ -1,6 +1,7 @@
 package native
 
 import (
+	"encoding/json"
 	"os"
 	"path"
 	"reflect"
@@ -308,6 +309,122 @@ func TestClaudeAttachmentData(t *testing.T) {
 		putClaude(t, src, mainLog, data)
 		if _, err := CaptureClaude(src, claudeID, "/workspace"); (err == nil) != tc.valid {
 			t.Errorf("attachment %s: %v", tc.attachment, err)
+		}
+	}
+}
+
+func TestClaudeSDKQueue(t *testing.T) {
+	const (
+		attribution = `"turnAttributionKey":"11111111-1111-4111-8111-111111111111"`
+		prompt      = `"content":[{"type":"text","text":"Count lines"}]`
+	)
+	data := strings.NewReplacer(
+		`"operation":"enqueue","content":"Count lines"`, `"operation":"enqueue"`,
+		`"entrypoint":"sdk-cli"`, `"entrypoint":"sdk-ts"`,
+		`"turnOrigin":"sdk"`, `"turnOrigin":"human","origin":{"kind":"human"},`+attribution,
+		`"role":"user","content":"Count lines"`, `"role":"user",`+prompt,
+	).Replace(claudeTextHistory(false, false))
+	src := home(t)
+	putClaude(t, src, mainLog, data)
+	h, err := CaptureClaude(src, claudeID, "/workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := home(t)
+	if err = h.RestoreClaude(dst, claudeID, "/workspace", h.Digest()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dst.ReadFile(mainLog)
+	if err != nil || string(got) != data {
+		t.Fatal("changed SDK history", err)
+	}
+	lines := strings.Split(data, "\n")
+	enqueue, dequeue := lines[2]+"\n", lines[3]+"\n"
+	for _, bad := range []string{
+		strings.Replace(data, enqueue, "", 1),
+		strings.Replace(data, dequeue, "", 1),
+		strings.Replace(data, enqueue, enqueue+enqueue, 1),
+		strings.Replace(data, dequeue, dequeue+dequeue, 1),
+		strings.Replace(data, enqueue, strings.Replace(enqueue, claudeID, otherClaude, 1), 1),
+		strings.Replace(data, `"operation":"enqueue"`, `"operation":"enqueue","content":null`, 1),
+		strings.Replace(data, `"operation":"enqueue"`, `"operation":"enqueue","content":""`, 1),
+		strings.Replace(data, `"operation":"dequeue"`, `"operation":"dequeue","content":[]`, 1),
+		strings.Replace(data, `"operation":"dequeue"`, `"operation":"dequeue","Content":"other"`, 1),
+		strings.Replace(data, attribution, `"turnAttributionKey":"`+otherClaude+`"`, 1),
+		strings.Replace(data, `"turnAttributionKey"`, `"TurnAttributionKey"`, 1),
+		strings.Replace(data, `"sdk-ts"`, `"sdk-cli"`, 1),
+		strings.Replace(data, `"turnOrigin":"human"`, `"turnOrigin":"sdk"`, 1),
+		strings.Replace(data, prompt, `"content":"Count lines"`, 1),
+		strings.Replace(data, prompt, `"content":[{"type":"tool_result","text":"Count lines"}]`, 1),
+		strings.Replace(data, prompt, `"content":[{"type":"text","text":"Count lines"},{"type":"text","text":"extra"}]`, 1),
+		data + enqueue + dequeue,
+	} {
+		putClaude(t, src, mainLog, bad)
+		if _, err = CaptureClaude(src, claudeID, "/workspace"); err == nil {
+			t.Fatal("accepted invalid SDK queue")
+		}
+	}
+}
+
+func TestClaudeResumedEnvironment(t *testing.T) {
+	const (
+		node        = `"version":"2.1.358","timestamp":"2026-01-01T00:00:00.000Z","sessionId":"` + claudeID + `"`
+		user        = `"88888888-8888-4888-8888-888888888888"`
+		update      = `"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"`
+		attachment  = `{"type":"attachment","parentUuid":` + user + `,"uuid":` + update + `,` + node + `,"cwd":"/workspace","isSidechain":false,"attachment":{"type":"environment","snapshot":{"workingDirectory":"/workspace","platform":"linux","osVersion":"Linux 2","additionalWorkingDirectories":[]}},"renderedRole":"system","rendered":[{"content":"<system-reminder>\nLinux 2\n</system-reminder>"}]}` + "\n"
+		initial     = `{"role":"system","content":[{"type":"text","text":"Linux 1"}]}`
+		changed     = `{"role":"system","content":[{"type":"text","text":"Linux 2"}]}`
+		request     = `{"type":"api-request",`
+		firstAnswer = `"1cc931db707650e6674f86f934b65c6bc21f3526ea7b99fe36ee8a1c024429ef"`
+		nextPrompt  = `"ed7a097e6bba7cb34e05d179f89e8ca3754c80d3fd63bee5e1975e4305353e41"`
+	)
+	blob := func(msg string) (string, string) {
+		hash := `"` + claudeDigest(json.RawMessage(msg)) + `"`
+		return hash, `{"type":"api-request-blob","sessionId":"` + claudeID + `","hash":` + hash + `,"message":` + msg + `}` + "\n"
+	}
+	firstHash, firstBlob := blob(initial)
+	build := func(message string) string {
+		hash, system := blob(message)
+		data := claudeTextHistory(false, true)
+		data = strings.Replace(data, request, firstBlob+request, 1)
+		data = strings.Replace(data, `],"cacheControl":[{"path":["messages",0`, `,`+firstHash+`],"cacheControl":[{"path":["messages",1`, 1)
+		i := strings.LastIndex(data, request)
+		data = data[:i] + attachment + system + data[i:]
+		data = strings.Replace(data, `"type":"assistant","parentUuid":`+user, `"type":"assistant","parentUuid":`+update, 1)
+		return strings.Replace(data, firstAnswer+`,`+nextPrompt+`]`, firstHash+`,`+firstAnswer+`,`+nextPrompt+`,`+hash+`],"cacheControl":[{"path":["messages",4,"content",0],"value":{"type":"ephemeral"}}]`, 1)
+	}
+	data := build(changed)
+	src := home(t)
+	putClaude(t, src, mainLog, data)
+	h, err := CaptureClaude(src, claudeID, "/workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := home(t)
+	if err = h.RestoreClaude(dst, claudeID, "/workspace", h.Digest()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dst.ReadFile(mainLog)
+	if err != nil || string(got) != data {
+		t.Fatal("changed environment history", err)
+	}
+	_, system := blob(changed)
+	for _, bad := range []string{
+		build(initial),
+		build(`{"role":"user","content":[{"type":"text","text":"Linux 2"}]}`),
+		build(`{"role":"system","content":[{"type":"text","text":"Linux 2"}],"output_config":{"effort":"high"}}`),
+		build(`{"role":"system","content":[{"type":"text","text":"Linux 2"},{"type":"text","text":"extra"}]}`),
+		strings.Replace(data, attachment, strings.Replace(attachment, "/workspace", "/other", 1), 1),
+		strings.Replace(data, attachment, strings.Replace(attachment, `"renderedRole":"system"`, `"renderedRole":"user"`, 1), 1),
+		strings.Replace(data, `<system-reminder>`, `<other>`, 1),
+		strings.Replace(data, system, system+system, 1),
+		strings.Replace(data, system, "", 1),
+		strings.Replace(data, firstAnswer+`,`+nextPrompt, nextPrompt+`,`+firstAnswer, 1),
+		strings.Replace(data, `"text":"Three lines."`, `"text":"Two lines."`, 1),
+	} {
+		putClaude(t, src, mainLog, bad)
+		if _, err := CaptureClaude(src, claudeID, "/workspace"); err == nil {
+			t.Fatal("accepted invalid resumed environment")
 		}
 	}
 }

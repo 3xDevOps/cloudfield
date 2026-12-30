@@ -339,6 +339,51 @@ func TestCodexPaginatedConversation(t *testing.T) {
 	if !event.valid(c) {
 		t.Fatal("expected a completed exchange")
 	}
+
+	t.Run("thread settings on resume", func(t *testing.T) {
+		resumed := event
+		lines := strings.Split(strings.TrimSuffix(original, "\n"), "\n")
+		preferences := strings.Replace(lines[4], `"model":"local"`, `"model":"local","service_tier":"default","reasoning_effort":"medium","reasoning_summary":"none"`, 1)
+		var history strings.Builder
+		history.WriteString(original)
+		next := len(lines)
+		add := func(row string) {
+			_, rest, ok := strings.Cut(row, ",")
+			if !ok {
+				t.Fatal("invalid thread row")
+			}
+			fmt.Fprintf(&history, `{"ordinal":%d,%s`+"\n", next, rest)
+			next++
+		}
+		add(strings.Replace(preferences, `"reasoning_effort":"medium",`, "", 1))
+		resumed.Rollout = []byte(history.String())
+		if resumed.valid(c) {
+			t.Fatal("accepted pending settings without a new turn")
+		}
+		add(preferences)
+		second := strings.NewReplacer(turn, "00000000-0000-4000-8000-000000000004",
+			`"history_sequence":1`, `"history_sequence":3`, `"history_sequence":2`, `"history_sequence":4`)
+		for _, row := range lines[1:] {
+			add(second.Replace(row))
+		}
+		resumed.Rollout = []byte(history.String())
+		if !resumed.valid(c) {
+			t.Fatal("expected settings before the second turn")
+		}
+		tail := history.String()[len(original):]
+		for _, change := range [][2]string{
+			{`"thread_id":"` + thread + `"`, `"thread_id":"other"`},
+			{`"runtime_workspace_roots":["/workspace"]`, `"runtime_workspace_roots":["/elsewhere"]`},
+			{`"reasoning_summary":"none"`, `"reasoning_summary":"unknown"`},
+			{`"service_tier":"default"`, `"service_tier":"other"`},
+		} {
+			changed := strings.Replace(tail, change[0], change[1], 1)
+			resumed.Rollout = []byte(original + changed)
+			if changed == tail || resumed.valid(c) {
+				t.Fatal("unexpected settings", change[0])
+			}
+		}
+	})
 	for _, pair := range [][2]string{
 		{`"account_scoped":true`, `"account_scoped":false`},
 		{`"ordinal":5`, `"ordinal":7`},

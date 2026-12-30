@@ -217,11 +217,18 @@ func validCodexSettings(raw json.RawMessage, thread, cwd string) bool {
 		Settings struct {
 			codexPreferences
 			Provider          string   `json:"model_provider_id"`
+			Tier              string   `json:"service_tier"`
+			Effort            string   `json:"reasoning_effort"`
+			Summary           string   `json:"reasoning_summary"`
 			RequestedReviewer string   `json:"requested_approvals_reviewer"`
 			Roots             []string `json:"runtime_workspace_roots"`
 		} `json:"thread_settings"`
 	}
-	return decode(raw, &s) && s.Thread == thread && s.Settings.Cwd == cwd && len(s.Settings.Roots) == 1 && s.Settings.Roots[0] == cwd
+	if !decode(raw, &s) || s.Thread != thread || s.Settings.Cwd != cwd || len(s.Settings.Roots) != 1 || s.Settings.Roots[0] != cwd {
+		return false
+	}
+	return s.Settings.Tier == "" && s.Settings.Effort == "" && s.Settings.Summary == "" ||
+		s.Settings.Tier == "default" && (s.Settings.Effort == "" || s.Settings.Effort == "medium") && s.Settings.Summary == "none"
 }
 
 func validCodexWorld(raw json.RawMessage, cwd string) bool {

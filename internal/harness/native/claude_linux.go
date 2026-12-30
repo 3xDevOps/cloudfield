@@ -155,10 +155,10 @@ type claudeLog struct {
 	leaf, prompt, snapshot, queued, permission string
 	shape, request, model                      string
 	tail, blobs                                []string
-	reply, last                                string
+	reply, last, environment                   string
 	tools                                      map[string]claudeTool
 	messages                                   int
-	extraSnapshot, dequeue                     bool
+	extraSnapshot, enqueued, dequeue           bool
 }
 
 func (l *claudeLog) node(n claudeNode) bool {
@@ -242,12 +242,13 @@ func (l *claudeLog) message(line []byte, user bool) bool {
 			Origin     struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
-			Source     string `json:"promptSource"`
-			Sent       uint64 `json:"sentAtMs"`
-			RowSource  string `json:"rowSource"`
-			TurnOrigin string `json:"turnOrigin"`
-			TurnPrompt string `json:"turnPromptId"`
-			Position   struct {
+			Source      string          `json:"promptSource"`
+			Sent        uint64          `json:"sentAtMs"`
+			RowSource   string          `json:"rowSource"`
+			TurnOrigin  string          `json:"turnOrigin"`
+			TurnPrompt  string          `json:"turnPromptId"`
+			Attribution json.RawMessage `json:"turnAttributionKey"`
+			Position    struct {
 				Prompt uint64 `json:"promptIndex"`
 				Turn   uint64 `json:"turnIndex"`
 			} `json:"turnPosition"`
@@ -259,6 +260,17 @@ func (l *claudeLog) message(line []byte, user bool) bool {
 			l.permission != "" && l.permission != r.Permission || r.Origin.Kind != "" && r.Origin.Kind != "human" ||
 			r.Source != "" && r.Source != "typed" && r.Source != "sdk" || r.RowSource != "" && r.RowSource != "local" ||
 			r.TurnOrigin != "" && r.TurnOrigin != "human" && r.TurnOrigin != "sdk" {
+			return false
+		}
+		if l.enqueued && !l.dequeue {
+			return false
+		}
+		if l.enqueued && l.queued == "" {
+			if r.Version != claudeVersion || r.Entrypoint != "sdk-ts" || r.Source != "sdk" ||
+				r.TurnOrigin != "human" || r.Origin.Kind != "human" || string(r.Attribution) != `"`+r.UUID+`"` {
+				return false
+			}
+		} else if len(r.Attribution) != 0 {
 			return false
 		}
 		l.permission = r.Permission
@@ -312,10 +324,13 @@ func (l *claudeLog) message(line []byte, user bool) bool {
 		return false
 	}
 	if user {
-		if l.queued != "" && (!l.dequeue || l.queued != text) {
-			return false
+		if l.enqueued {
+			if len(blocks) != 1 || l.queued != text {
+				return false
+			}
+			text = blocks[0].Text
+			l.queued, l.enqueued, l.dequeue = "", false, false
 		}
-		l.queued = ""
 		l.prompt = text
 	} else {
 		l.reply = claudeDigest(map[string]any{"role": "assistant", "content": blocks})
@@ -395,19 +410,21 @@ func (l *claudeLog) add(line []byte) bool {
 	case "queue-operation":
 		var r struct {
 			claudeEntry
-			Op        string    `json:"operation"`
-			Timestamp time.Time `json:"timestamp"`
-			Content   *string   `json:"content"`
+			Op        string          `json:"operation"`
+			Timestamp time.Time       `json:"timestamp"`
+			Content   json.RawMessage `json:"content"`
 		}
 		if !claudeDecode(line, &r) || r.Timestamp.IsZero() {
 			return false
 		}
-		if r.Op == "enqueue" && l.queued == "" && r.Content != nil && *r.Content != "" {
-			l.queued = *r.Content
-			l.dequeue = false
+		if r.Op == "enqueue" && !l.enqueued && l.messages%2 == 0 {
+			if len(r.Content) > 0 && (json.Unmarshal(r.Content, &l.queued) != nil || l.queued == "") {
+				return false
+			}
+			l.enqueued = true
 			return true
 		}
-		if r.Op == "dequeue" && l.queued != "" && !l.dequeue && r.Content == nil {
+		if r.Op == "dequeue" && l.enqueued && !l.dequeue && len(r.Content) == 0 {
 			l.dequeue = true
 			return true
 		}
@@ -422,8 +439,27 @@ func (l *claudeLog) add(line []byte) bool {
 			Role   string `json:"renderedRole"`
 			Beside bool   `json:"renderedBesideToolResult"`
 		}
-		return claudeDecode(line, &r) && r.Version == claudeVersion && l.messages > 0 && l.node(r.claudeNode) &&
-			(r.Role == "" || r.Role == "system" || r.Role == "user") && l.attachment(r.Attachment)
+		if !claudeDecode(line, &r) || r.Version != claudeVersion || l.messages == 0 || !l.node(r.claudeNode) ||
+			r.Role != "" && r.Role != "system" && r.Role != "user" || !l.attachment(r.Attachment) {
+			return false
+		}
+		var kind claudeKind
+		if json.Unmarshal(r.Attachment, &kind) != nil {
+			return false
+		}
+		if kind.Type == "environment" && l.messages > 1 {
+			if l.messages%2 != 1 || l.request != "" || len(l.tail) == 0 || len(l.blobs) != 0 || l.environment != "" ||
+				r.Role != "system" || len(r.Rendered) != 1 || r.Beside {
+				return false
+			}
+			text, open := strings.CutPrefix(r.Rendered[0].Content, "<system-reminder>\n")
+			text, close := strings.CutSuffix(text, "\n</system-reminder>")
+			if !open || !close || text == "" {
+				return false
+			}
+			l.environment = text
+		}
+		return true
 	case "system":
 		var r struct {
 			claudeNode
@@ -551,7 +587,14 @@ func (l *claudeLog) api(line []byte, kind string) bool {
 			r.Hash == "" || claudeDigest(r.Message) != r.Hash {
 			return false
 		}
-		if len(l.blobs) == 0 {
+		if l.environment != "" {
+			// On resume the user prompt is inline and the changed environment is a separate message.
+			if r.Hash != claudeDigest(map[string]any{"role": "system", "content": []claudeText{{Type: "text", Text: l.environment}}}) {
+				return false
+			}
+			l.blobs = append(l.blobs, claudeDigest(map[string]any{"role": "user", "content": []claudeText{{Type: "text", Text: l.prompt}}}))
+			l.environment = ""
+		} else if len(l.blobs) == 0 {
 			if message.Role != "user" || message.Content[len(message.Content)-1].Text != l.prompt {
 				return false
 			}
@@ -595,7 +638,7 @@ func (l *claudeLog) api(line []byte, kind string) bool {
 	}
 	if !claudeDecode(line, &r) || r.Version != claudeVersion || r.Timestamp.IsZero() || !l.uuid.MatchString(r.ID) ||
 		l.seen[r.ID] || r.Hash == "" || r.Hash != l.shape || !claudeHash.MatchString(r.Digest) || r.Source != "sdk" && r.Source != "repl_main_thread" ||
-		r.Thread.Type != "none" || r.Echo || r.Keep != 0 || l.prompt == "" ||
+		l.environment != "" || r.Thread.Type != "none" || r.Echo || r.Keep != 0 || l.prompt == "" ||
 		!claudeModel.MatchString(r.Params.Model) || l.model != "" && r.Params.Model != l.model {
 		return false
 	}
@@ -667,7 +710,7 @@ func (h ClaudeHistory) validClaude(base, edits, id, cwd string) bool {
 				return false
 			}
 		}
-		if log.messages == 0 || log.messages%2 != 0 || log.snapshot != "" || log.queued != "" ||
+		if log.messages == 0 || log.messages%2 != 0 || log.snapshot != "" || log.enqueued ||
 			log.request != "" || len(log.blobs) != 0 || len(log.tools) != 0 || log.shape != "" && log.last != log.leaf {
 			return false
 		}
