@@ -1,5 +1,5 @@
 import { addNote, feedback } from '@/routes/browser/feedback'
-import { listenToPopOuts, popOut, showPopOut, usePopOuts } from '@/lib/pop-out'
+import { browseInDashboard, keepDashboardTold, listenToPopOuts, moveBack, popOut, showPopOut, usePopOuts } from '@/lib/pop-out'
 import type { DevArtifact } from '@/lib/types'
 import { useStore } from '@/store'
 import { run } from '@/test/fixtures'
@@ -37,15 +37,15 @@ it('opens one window per view, brings it up when asked again, and forgets it onc
 
 it('keeps the view in the dashboard when the browser blocks the window', () => {
   vi.spyOn(window, 'open').mockReturnValue(null)
-  expect(popOut('run_1', 'files')).toBe(false)
+  expect(popOut('run_1', 'changes')).toBe(false)
   expect(usePopOuts.getState()).toEqual({})
 })
 
 it('sends a link into a popped-out view to its window and any other to the dashboard', () => {
   const popped = held()
   vi.spyOn(window, 'open').mockReturnValue(popped)
-  popOut('run_1', 'files')
-  const params = { runId: 'run_1', view: 'files', file: 'README.md' }
+  popOut('run_1', 'changes')
+  const params = { runId: 'run_1', view: 'changes', file: 'README.md' }
   useStore.getState().navigate('run', params)
   expect(popped.postMessage).toHaveBeenCalledWith({ channel, type: 'show', params }, window.location.origin)
   expect(useStore.getState().route.name).toBe('board')
@@ -57,7 +57,7 @@ it('learns of a window again after a reload, takes its view back, and heeds no o
   const navigate = vi.fn()
   const browser = vi.fn()
   vi.spyOn(window, 'focus').mockImplementation(() => {})
-  const stop = listenToPopOuts({ navigate, browser })
+  const stop = listenToPopOuts({ navigate, browser, publish: vi.fn(), answer: vi.fn() })
   const popped = held()
   say({ type: 'here', runId: 'run_1', view: 'terminal' }, popped, 'https://elsewhere.example')
   say({ type: 'navigate', name: 'settings', params: {} }, popped, 'https://elsewhere.example')
@@ -71,18 +71,55 @@ it('learns of a window again after a reload, takes its view back, and heeds no o
   stop()
 })
 
-it('hands unsent annotations to the window, leaves none behind, and takes them back as it closes', () => {
-  const stop = listenToPopOuts({ navigate: vi.fn(), browser: vi.fn() })
+it('hands unsent annotations and where the page runs to the window once, and takes them back as it closes', () => {
+  const stop = listenToPopOuts({ navigate: vi.fn(), browser: vi.fn(), publish: vi.fn(), answer: vi.fn() })
   const popped = held()
-  addNote('run_1', { kind: 'screenshot', id: 'shot', body: 'Too wide', page: { url: 'http://localhost:3000/', width: 800, height: 600 }, artifact: { id: 'shot' } as DevArtifact })
-  say({ type: 'here', runId: 'run_1', view: 'browser' }, popped)
+  const shot = (id: string) => addNote('run_1', { kind: 'screenshot', id, body: 'Too wide', page: { url: 'http://localhost:3000/', width: 800, height: 600 }, artifact: { id } as DevArtifact })
+  useStore.setState({ browserOnServer: { run_1: true }, browserPresets: { run_1: 'phone' } })
+  shot('first')
+  say({ type: 'here', runId: 'run_1', view: 'browser', first: true }, popped)
   const [[sent]] = popped.postMessage.mock.calls
-  expect(sent).toMatchObject({ type: 'carry', carried: { notes: [{ id: 'shot' }] } })
+  expect(sent).toMatchObject({ type: 'carry', carried: { feedback: { notes: [{ id: 'first' }] }, onServer: true, preset: 'phone' } })
   expect(feedback('run_1').notes).toEqual([])
-  // It says so every two seconds; there is nothing more to hand over.
+  // Later it only says it is still there: nothing written here meanwhile is pulled away.
+  shot('second')
   say({ type: 'here', runId: 'run_1', view: 'browser' }, popped)
-  expect(popped.postMessage).toHaveBeenCalledTimes(1)
-  say({ type: 'left', runId: 'run_1', view: 'browser', carried: sent.carried }, popped)
+  expect(popped.postMessage).toHaveBeenLastCalledWith({ channel, type: 'heard' }, window.location.origin)
   expect(feedback('run_1').notes).toHaveLength(1)
+  say({ type: 'left', runId: 'run_1', view: 'browser', carried: { ...sent.carried, onServer: false, preset: null } }, popped)
+  expect(feedback('run_1').notes.map((note) => note.id)).toEqual(['second', 'first'])
+  expect(useStore.getState().browserOnServer).toEqual({})
   stop()
+})
+
+describe('in the window', () => {
+  const own = { runId: 'run_1', view: 'browser' as const }
+  const setOpener = (opener: Window | null) => Object.defineProperty(window, 'opener', { configurable: true, value: opener })
+  afterEach(() => setOpener(null))
+
+  it('moves back only to a dashboard that still answers, and otherwise keeps what it holds', () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    const dashboard = held()
+    setOpener(dashboard)
+    const ready = vi.fn()
+    const stop = keepDashboardTold(own, { ready, show: vi.fn() })
+    expect(dashboard.postMessage).toHaveBeenCalledWith({ channel, type: 'here', first: true, ...own }, window.location.origin)
+    say({ type: 'carry' }, dashboard)
+    expect(ready).toHaveBeenCalled()
+    // Its tab went to another site: it is open, and nothing here reaches it.
+    vi.advanceTimersByTime(4000)
+    moveBack(own)
+    expect(close).not.toHaveBeenCalled()
+    say({ type: 'heard' }, dashboard)
+    moveBack(own)
+    expect(close).toHaveBeenCalled()
+    stop()
+  })
+
+  it('opens a link in a new dashboard once its own closed', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    setOpener(Object.assign(held(), { closed: true }))
+    browseInDashboard('run_1', 'http://localhost:3000', '/?run=run_1&view=browser')
+    expect(open).toHaveBeenCalledWith('/?run=run_1&view=browser', '_blank')
+  })
 })

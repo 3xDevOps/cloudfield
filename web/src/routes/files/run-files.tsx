@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, type Api } from '@/lib/api'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { branchLabel } from '@/lib/repos'
-import { registerCarrier } from '@/lib/pop-out'
 import { runLabel } from '@/lib/status'
 import type { Run } from '@/lib/types'
 import { useRepoPatch } from '@/routes/diff/repo-patches'
@@ -19,23 +18,6 @@ import { fileTabFromSource, fileTabToSelection, sourceKey, type FileSource, type
 import { useRunParams } from '@/routes/run/agent-context'
 import { OpenInEditorButton } from '@/routes/run/open-in-editor'
 import { useStore } from '@/store'
-import type { FileDraftState, FileTab } from '@/store/files'
-
-// Edits not saved yet, with the tabs they are in.
-registerCarrier<{ drafts: Record<string, FileDraftState>; tabs: FileTab[] }>('files', {
-  take: (runID) => {
-    const { drafts, fileTabs } = useStore.getState()
-    const tabs = fileTabs.filter((tab) => tab.kind === 'workspace' && tab.runID === runID && tab.key in drafts)
-    if (tabs.length === 0) return undefined
-    const keys = new Set(tabs.map((tab) => tab.key))
-    useStore.setState({ drafts: Object.fromEntries(Object.entries(drafts).filter(([key]) => !keys.has(key))) })
-    return { tabs, drafts: Object.fromEntries(tabs.map(({ key }) => [key, { ...drafts[key]!, saving: false }])) }
-  },
-  put: (_, { drafts, tabs }) => {
-    for (const tab of tabs) useStore.getState().openFileTab(tab, false)
-    useStore.setState((s) => ({ drafts: { ...s.drafts, ...drafts } }))
-  },
-})
 
 /** Each run's open file, since activeFileKey is shared by every run's tabs. */
 const lastSelected = new Map<string, string>()

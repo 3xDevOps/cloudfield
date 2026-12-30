@@ -45,8 +45,8 @@ export interface BenchPanel {
   detach?: 'beside' | 'tab'
   /** Moves the panel's view into a window of its own. */
   popOut?: () => void
-  /** The panel's view is in a window of its own, which this brings up. */
-  window?: () => void
+  /** The panel's view is in a window of its own: brings that up, or closes it and shows the view here again. */
+  window?: { show: () => void; back: () => void }
   /** The panel's view is on screen in another tile, and the words that say where. */
   arrow?: { tile: string; where: string }
   /** The panel's view is the one this tile shows in its chat card: its chip stays pressed and does nothing. */
@@ -249,7 +249,7 @@ export function useWorkbench(config: BenchConfig) {
   const toggle = (id: string) => {
     if (dragged.current) return
     const elsewhere = panels.find((panel) => panel.id === id)?.window
-    if (elsewhere) return elsewhere()
+    if (elsewhere) return elsewhere.show()
     if (!big) return order.includes(id) ? close(id) : add(id)
     if (big === id) return restore()
     if (!order.includes(id)) add(id)
@@ -450,6 +450,7 @@ function MoveMenu({ bench, id }: { bench: Bench; id: string }) {
         {panel.detach && (
           <>
             <MenuSeparator />
+            {panel.popOut && <MenuItem icon={<AppWindow aria-hidden />} onSelect={panel.popOut}>Open in its own window</MenuItem>}
             <MenuItem icon={<ArrowUpRight aria-hidden />} onSelect={() => config.onDetach(id, bench.nodes.current.get(id) ?? document.body)}>
               {panel.detach === 'beside' ? 'Open in its own tile' : 'Open in a new tab'}
             </MenuItem>
@@ -502,13 +503,13 @@ function PanelHead({ bench, panel, folded, slot }: { bench: Bench; panel: BenchP
           <Button variant="ghost" size="icon-sm" label={`Expand ${panel.label}`} data-bench="expand" onClick={() => bench.keep(panel.id, 'back', () => bench.expand(panel.id))}>
             <Maximize2 aria-hidden />
           </Button>
+          {panel.popOut && (
+            <Button variant="ghost" size="icon-sm" label={`Open ${panel.label} in its own window`} onClick={panel.popOut}>
+              <AppWindow aria-hidden />
+            </Button>
+          )}
           <MoveMenu bench={bench} id={panel.id} />
         </>
-      )}
-      {!folded && panel.popOut && (
-        <Button variant="ghost" size="icon-sm" label={`Open ${panel.label} in its own window`} onClick={panel.popOut}>
-          <AppWindow aria-hidden />
-        </Button>
       )}
       {!folded && (
         <Button

@@ -3,8 +3,11 @@ import { create } from 'zustand'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { isRunView, type RunView } from '@/routes/run/views'
 
-/** The views worth a window of their own: a tool to work in beside the session, not the conversation it belongs to. */
-export const popOutViews: readonly RunView[] = ['changes', 'files', 'terminal', 'browser']
+/**
+ * The views worth a window of their own: a tool to work in beside the session, not the conversation it belongs to. Files
+ * stays: its unsaved edits are shared with the Files page and guard a server switch, which another window cannot see.
+ */
+export const popOutViews: readonly RunView[] = ['changes', 'terminal', 'browser']
 
 export interface PoppedView {
   runId: string
@@ -13,7 +16,7 @@ export interface PoppedView {
 
 type Params = Record<string, string>
 
-/** Unsent work a view holds in its window's memory, which moves with the view. `take` leaves none of it behind. */
+/** What a view holds in its window's memory and moves with it. `take` leaves no unsent work behind. */
 export interface Carrier<T = unknown> {
   take: (runId: string) => T | undefined
   put: (runId: string, carried: T) => void
@@ -30,15 +33,17 @@ export const interruptedSend = 'The window closed while this was being sent. Che
 
 /** What a popped-out window tells the one it came from. */
 type FromWindow =
-  /** It is open: also said again and again, so a reloaded dashboard learns of it. */
-  | ({ type: 'here' } & PoppedView)
+  /** It is open, said again and again and answered each time; `first` once it can take over what the view holds. */
+  | ({ type: 'here'; first?: boolean } & PoppedView)
   | ({ type: 'back' } & PoppedView)
   /** It is closing or reloading, and hands over what it held unsent. */
   | ({ type: 'left'; carried: unknown } & PoppedView)
   | { type: 'navigate'; name: string; params: Params }
   | { type: 'browser'; runId: string; address: string }
+  | { type: 'publish'; runId: string; key: string }
+  | { type: 'answer'; runId: string; fact: string }
 /** What the dashboard tells a popped-out window. */
-type ToWindow = { type: 'show'; params?: Params; address?: string } | { type: 'back' } | { type: 'carry'; carried: unknown }
+type ToWindow = { type: 'show'; params?: Params; address?: string } | { type: 'back' } | { type: 'heard' } | { type: 'carry'; carried: unknown }
 
 const channel = 'cloudfield:window'
 const sayHereEvery = 2000
@@ -121,14 +126,16 @@ export function bringBack(runId: string, view: RunView) {
 export function listenToPopOuts(on: {
   navigate: (name: string, params: Params) => void
   browser: (runId: string, address: string) => void
+  publish: (runId: string, key: string) => void
+  answer: (runId: string, fact: string) => void
 }): () => void {
   const listen = (event: MessageEvent<(FromWindow & { channel?: string }) | undefined>) => {
     const said = event.data
     if (event.origin !== window.location.origin || said?.channel !== channel || !event.source) return
     if (said.type === 'here') {
       hold(said.runId, said.view, event.source as Window)
-      const carried = carriers[said.view]?.take(said.runId)
-      if (carried !== undefined) (event.source as Window).postMessage({ channel, type: 'carry', carried } satisfies ToWindow & { channel: string }, window.location.origin)
+      const reply: ToWindow = said.first ? { type: 'carry', carried: carriers[said.view]?.take(said.runId) } : { type: 'heard' }
+      ;(event.source as Window).postMessage({ channel, ...reply }, window.location.origin)
       return
     }
     if (said.type === 'left') return carriers[said.view]?.put(said.runId, said.carried)
@@ -136,58 +143,93 @@ export function listenToPopOuts(on: {
       forget(said.runId, said.view)
       on.navigate('run', { runId: said.runId, view: said.view })
     } else if (said.type === 'navigate') on.navigate(said.name, said.params)
+    else if (said.type === 'publish') on.publish(said.runId, said.key)
+    else if (said.type === 'answer') on.answer(said.runId, said.fact)
     else on.browser(said.runId, said.address)
     raise()
   }
   window.addEventListener('message', listen)
+  // A dashboard that reloaded holds none of its windows, so it asks them to speak up.
+  const call = new BroadcastChannel(channel)
+  call.postMessage('who')
+  call.close()
   return () => window.removeEventListener('message', listen)
 }
 
-/** The popped-out window's side: what it asks of the dashboard, which is the window that opened it. */
+// The popped-out window's side. Its dashboard is the window that opened it, for as long as that answers: one that closed, or
+// went to another site, does not.
+let unanswered: number | null = null
+const answerWithin = 1500
+
 function tell(message: FromWindow): boolean {
   const opener = window.opener as Window | null
-  if (!opener || opener.closed) return false
+  if (!opener || opener.closed || (unanswered !== null && performance.now() - unanswered > answerWithin)) return false
   opener.postMessage({ channel, ...message }, window.location.origin)
   return true
 }
 
-/** Whether a dashboard is there to take over what this window holds unsent. */
-export const canHandBack = () => Boolean(poppedView && window.opener && !(window.opener as Window).closed)
-
 /** Goes somewhere in the dashboard, or in a new one when the window's own is gone. */
 export function navigateDashboard(name: string, params: Params, href: string) {
-  if (!tell({ type: 'navigate', name, params })) window.open(href, '_blank')
+  if (tell({ type: 'navigate', name, params })) (window.opener as Window).focus()
+  else window.open(href, '_blank')
 }
 
-export function browseInDashboard(runId: string, address: string) {
-  tell({ type: 'browser', runId, address })
+export function browseInDashboard(runId: string, address: string, href: string) {
+  if (!tell({ type: 'browser', runId, address })) window.open(href, '_blank')
+}
+
+const gone = () => toast.error('The dashboard this window came from is closed. Finish here, then open Cloudfield again.')
+
+/** Opens a Publish dialog in the dashboard, which keeps what is typed in it while Changes moves. */
+export function publishInDashboard(runId: string, key: string) {
+  if (!tell({ type: 'publish', runId, key })) gone()
+}
+
+export function answerInDashboard(runId: string, fact: string) {
+  if (!tell({ type: 'answer', runId, fact })) gone()
 }
 
 /** Closes this window and shows its view in the dashboard again. */
 export function moveBack(own: PoppedView) {
-  tell({ type: 'back', ...own })
-  window.close()
+  if (tell({ type: 'back', ...own })) window.close()
+  else gone()
 }
 
-export function keepDashboardTold(own: PoppedView, onShow: (to: { params?: Params; address?: string }) => void): () => void {
-  const here = () => tell({ type: 'here', ...own })
-  here()
-  const timer = setInterval(here, sayHereEvery)
+/** Keeps the dashboard told that this window is open. `onReady` runs once what the view held there has arrived. */
+export function keepDashboardTold(own: PoppedView, on: { ready: () => void; show: (to: { params?: Params; address?: string }) => void }): () => void {
+  const here = (first?: boolean) => {
+    const opener = window.opener as Window | null
+    if (!opener || opener.closed) return
+    unanswered ??= performance.now()
+    opener.postMessage({ channel, type: 'here', first, ...own } satisfies FromWindow & { channel: string }, window.location.origin)
+  }
+  here(true)
+  const late = setTimeout(on.ready, answerWithin)
+  const timer = setInterval(() => here(), sayHereEvery)
+  const call = new BroadcastChannel(channel)
+  call.onmessage = () => here()
   const leave = () => {
     const carried = carriers[own.view]?.take(own.runId)
     if (carried !== undefined) tell({ type: 'left', ...own, carried })
   }
   const listen = (event: MessageEvent<(ToWindow & { channel?: string }) | undefined>) => {
     if (event.origin !== window.location.origin || event.source !== window.opener || event.data?.channel !== channel) return
+    unanswered = null
+    if (event.data.type === 'heard') return
     if (event.data.type === 'back') return moveBack(own)
-    if (event.data.type === 'carry') return carriers[own.view]?.put(own.runId, event.data.carried)
+    if (event.data.type === 'carry') {
+      if (event.data.carried !== undefined) carriers[own.view]?.put(own.runId, event.data.carried)
+      return on.ready()
+    }
     raise()
-    onShow(event.data)
+    on.show(event.data)
   }
   window.addEventListener('message', listen)
   window.addEventListener('pagehide', leave)
   return () => {
+    clearTimeout(late)
     clearInterval(timer)
+    call.close()
     window.removeEventListener('pagehide', leave)
     window.removeEventListener('message', listen)
   }

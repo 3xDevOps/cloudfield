@@ -3,14 +3,14 @@ import { MissingRun } from '@/components/missing-run'
 import { ReconnectPill } from '@/components/shell/connection'
 import { StaleBanner } from '@/components/shell/stale-banner'
 import { TopBar } from '@/components/shell/top-bar'
-import { PanelLeft } from '@/components/icons'
+import { PanelRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { keepDashboardTold, moveBack, type PoppedView } from '@/lib/pop-out'
+import { answerInDashboard, keepDashboardTold, moveBack, type PoppedView } from '@/lib/pop-out'
+import { useKeybindings } from '@/lib/keybindings'
 import { runLabel } from '@/lib/status'
 import { BrowserView } from '@/routes/browser'
 import { ChangesView } from '@/routes/diff'
-import { RunFiles } from '@/routes/files/run-files'
 import { RunAgentContext, RunParamsContext } from '@/routes/run/agent-context'
 import { CapturesDialog } from '@/routes/run/captures'
 import { RunSession } from '@/routes/run/session-host'
@@ -29,7 +29,6 @@ function View({ run, view }: { run: RunRecord } & Pick<PoppedView, 'view'>) {
     <>
       {view === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}
       {view === 'changes' && <ChangesView runID={run.id} agent={agent} agentName={agentName} />}
-      {view === 'files' && <RunFiles run={run} shown />}
       {view === 'browser' && <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />}
       <CapturesDialog
         runID={run.id}
@@ -37,9 +36,9 @@ function View({ run, view }: { run: RunRecord } & Pick<PoppedView, 'view'>) {
         open={captures !== null}
         returnTo={captures === true ? null : captures}
         onOpenChange={(open) => { if (!open) setCaptures(null) }}
-        onAnswer={() => {
+        onAnswer={(fact) => {
           setCaptures(null)
-          useStore.getState().navigate('run', { runId: run.id })
+          answerInDashboard(run.id, fact)
         }}
       />
     </>
@@ -55,11 +54,22 @@ export function PopOutWindow({ own }: { own: PoppedView }) {
   const Icon = runViewIcon[own.view]
   const title = run && runLabel(run)
   // Not before the session is read: signing in to the store drops what the dashboard would hand over by then.
-  const ready = Boolean(run)
-  useEffect(() => ready ? keepDashboardTold(own, ({ params: to, address }) => {
-    if (to) useStore.setState({ route: { name: 'run', params: to } })
-    if (address !== undefined) useStore.getState().requestBrowser(own.runId, address)
-  }) : undefined, [own, ready])
+  const read = Boolean(run)
+  const [ready, setReady] = useState(false)
+  useEffect(() => read ? keepDashboardTold(own, {
+    ready: () => setReady(true),
+    show: ({ params: to, address }) => {
+      if (to) useStore.setState({ route: { name: 'run', params: to } })
+      if (address !== undefined) useStore.getState().requestBrowser(own.runId, address)
+    },
+  }) : undefined, [own, read])
+  useKeybindings('browser', {
+    'browser-address': own.view === 'browser' ? (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      useStore.getState().requestBrowser(own.runId, '')
+    } : undefined,
+  })
   useEffect(() => {
     document.title = title ? `${label}: ${title}` : label
   }, [label, title])
@@ -74,7 +84,12 @@ export function PopOutWindow({ own }: { own: PoppedView }) {
             {title && <span className="min-w-0 truncate text-muted">{title}</span>}
           </span>
         )}
-        trailing={<Button variant="ghost" size="sm" onClick={() => moveBack(own)}><PanelLeft aria-hidden />Move back</Button>}
+        trailing={(
+          <Button variant="ghost" size="sm" hint="Closing the window does this too. Unsent work comes along." onClick={() => moveBack(own)}>
+            <PanelRight aria-hidden />
+            Move back to session
+          </Button>
+        )}
       />
       <StaleBanner />
       <main id="main" tabIndex={-1} className="relative mx-(--panel-gap) mb-(--panel-gap) min-h-0 flex-1 overflow-clip rounded-panel bg-canvas shadow-panel outline-none forced-colors:outline-1 forced-colors:outline-solid">
@@ -82,7 +97,7 @@ export function PopOutWindow({ own }: { own: PoppedView }) {
           : !offered ? <EmptyState icon={<Icon />} title={`${label} is not available`}>This session has ended.</EmptyState>
             : (
               <RunSession run={run} views={[own.view]}>
-                <RunParamsContext value={params}><View run={run} view={own.view} /></RunParamsContext>
+                <RunParamsContext value={params}>{ready && <View run={run} view={own.view} />}</RunParamsContext>
               </RunSession>
             )}
       </main>

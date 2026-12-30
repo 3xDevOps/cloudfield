@@ -4475,30 +4475,37 @@ opens.
 
 ### Popped-out windows
 
-Changes, Files, Terminal and Browser can move into a window of their own
+Changes, Terminal and Browser can move into a window of their own
 (`src/lib/pop-out.ts`, `routes/run/pop-out-window.tsx`), from their panel's
-head or, where one is a tile's main view, from the chat card's head.
-`window.open` loads the same bundle at `/?run=…&view=…&window=1`, which `App`
-draws as `PopOutWindow` instead of the shell: a title bar, that one view, no
-navigation and no update checks. It never writes `cloudfield.ui`, so its layout
-cannot replace the dashboard's.
+head and **Move** menu or, where one is a tile's main view, from the chat card's
+head. Files stays: its unsaved edits are shared with the Files page and guard a
+server switch, which another window cannot see. `window.open` loads the same
+bundle at `/?run=…&view=…&window=1`, which `App` draws as `PopOutWindow` instead
+of the shell: a title bar, that one view, no navigation and no update checks. It
+never writes `cloudfield.ui`, so its layout cannot replace the dashboard's.
 
 - The view is in one place. `usePopOuts` holds the open windows by session and
-  view; meanwhile the view's chip brings its window up, `navigate` sends a link
-  into the view there, and a main view leaves **… is in its own window** with
-  **Show the window** and **Move it back here**. A Standard session's dashboard
-  stops asking for control of a terminal that moved.
+  view; meanwhile the view's chip, marked with a window, brings it up,
+  `navigate` sends a link into the view there, and a main view leaves **… is in
+  its own window** with **Show the window** and **Move it back here**. A panel
+  keeps its place in the tab's `panels`, so it returns once the window closes;
+  the Layout menu offers **Move … back here**.
 - The two windows talk over `postMessage`, checked for the dashboard's origin.
-  The window says `here` every two seconds, so a reloaded dashboard learns of
-  it. In it, `navigate` and `requestBrowser` go to the dashboard, which comes to
-  the front.
-- Unsent work is in a window's memory, so each view that has some registers a
-  carrier: annotations, review comments, unsaved file edits. The dashboard hands
-  it over on `here`; the window hands it back on `pagehide`, which covers Move
-  back, closing and reloading.
+  The window says `here` every two seconds and counts the dashboard gone when
+  that goes unanswered: a link then opens a new one, and **Move back to session**
+  keeps the window and says why. A dashboard that reloads calls its windows over
+  a `BroadcastChannel`. In the window, `navigate` and `requestBrowser` go to the
+  dashboard, which comes to the front.
+- What a view holds in memory moves through its `registerCarrier`, once as the
+  window loads and back on `pagehide`: unsent annotations, the viewport and where
+  the page runs; review comments; the shell on show. The window draws its view
+  only after that arrived. Publish stays in the dashboard, which keeps Changes
+  mounted, so its button in the window opens the dialog there.
+- A Standard session's dashboard gives up control of a terminal that moved, and
+  asks for it again once it is back.
 - In the desktop app `desktop/main.js` allows only that address as a new window,
-  gives it the main window's options and guards, and closes it with the
-  dashboard's window.
+  and only from the dashboard's own; it gets the main window's options and guards
+  and closes with it.
 
 ### Panels
 

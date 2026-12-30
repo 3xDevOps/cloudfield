@@ -36,6 +36,18 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
   // A terminal in a window of its own is typed in there, so this one asks for control no more.
   const away = usePopOuts((windows) => isPoppedOut(windows, run.id, defaultView(run)))
   const agent = useAgentTerminal(run, surfaceShown.current && !away)
+  // Control a person asked for by hand is given up as well, and asked for again once the terminal is back.
+  const gaveUp = useRef(false)
+  const { localControl, session } = agent
+  useEffect(() => {
+    if (away && localControl) {
+      gaveUp.current = true
+      session.releaseControl()
+    } else if (!away && gaveUp.current) {
+      gaveUp.current = false
+      session.takeControl()
+    }
+  }, [away, localControl])
   const { agents } = useAgentList()
   const agentName = agentDisplayNames(agents)[run.harness] ?? run.harness
   const agentEntry = agents?.find((entry) => entry.name === run.harness)

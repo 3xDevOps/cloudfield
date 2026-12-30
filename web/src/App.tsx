@@ -9,7 +9,7 @@ import { Toaster } from '@/components/ui/toast'
 import { UpdateChecks } from '@/components/update-checks'
 import { UpdateGate } from '@/components/update-gate'
 import { useKeyboardInset } from '@/lib/keyboard-inset'
-import { browseInDashboard, canHandBack, listenToPopOuts, navigateDashboard, poppedView } from '@/lib/pop-out'
+import { browseInDashboard, listenToPopOuts, navigateDashboard, poppedView, showPopOut } from '@/lib/pop-out'
 import { bindRouteToUrl, hrefFor, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { scriptReloadKey } from '@/app/script-load-script'
@@ -17,6 +17,8 @@ import { useStore } from '@/store'
 import { unsavedFiles } from '@/store/files'
 import { connect } from '@/store/sync'
 import { gatedBy } from '@/store/updates'
+import { openPublish } from '@/routes/diff/publish-dialog'
+import { notesSection } from '@/routes/run/note-thread'
 import { PopOutWindow } from '@/routes/run/pop-out-window'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 
@@ -31,18 +33,25 @@ const toastPhoneOffset = {
   right: 'calc(16px + env(safe-area-inset-right))',
 }
 
+function dashboardHref(name: string, params: Record<string, string>): string {
+  const href = new URL(hrefFor(window.location.href, { name, params }))
+  href.searchParams.delete('window')
+  return href.toString()
+}
+
 if (poppedView) {
   const own = poppedView
   const { navigate, requestBrowser } = useStore.getState()
   useStore.setState({
     navigate: (name, params = {}, options) => {
       if (name === 'run' && params.runId === own.runId && params.view === own.view) return navigate(name, params, options)
-      const href = new URL(hrefFor(window.location.href, { name, params }))
-      href.searchParams.delete('window')
-      navigateDashboard(name, params, href.toString())
+      navigateDashboard(name, params, dashboardHref(name, params))
     },
     ...(own.view !== 'browser' && {
-      requestBrowser: (runID: string, address: string | null) => (address === null ? requestBrowser(runID, address) : browseInDashboard(runID, address)),
+      requestBrowser: (runID: string, address: string | null) => {
+        if (address === null) return requestBrowser(runID, address)
+        browseInDashboard(runID, address, dashboardHref('run', { runId: runID, view: 'browser' }))
+      },
     }),
   })
 }
@@ -70,8 +79,7 @@ export function App() {
   const [handed, setHanded] = useState(handedLink)
   useEffect(() => onHandedLink(setHanded), [])
   useEffect(() => onHandedLinkForgotten(() => setHanded(null)), [])
-  // What a popped-out window holds goes back to the dashboard as it closes.
-  useLeaveWarning(dirty && !canHandBack())
+  useLeaveWarning(dirty)
   const theme = useStore((s) => s.theme)
   // A retry remounts the connection effect; a page reload would lose the
   // in-memory session token.
@@ -79,7 +87,22 @@ export function App() {
   useKeyboardInset()
   useEffect(() => poppedView ? undefined : listenToPopOuts({
     navigate: (name, params) => useStore.getState().navigate(name, params),
-    browser: (runID, address) => useStore.getState().requestBrowser(runID, address),
+    browser: (runID, address) => {
+      if (showPopOut(runID, 'browser', { address })) return
+      useStore.getState().navigate('run', { runId: runID, view: 'browser' })
+      useStore.getState().requestBrowser(runID, address)
+    },
+    publish: (runID, key) => {
+      useStore.getState().navigate('run', { runId: runID, view: 'session' })
+      openPublish(key)
+    },
+    answer: (runID, fact) => {
+      const s = useStore.getState()
+      s.setNoteDraft(runID, fact)
+      s.setDetailsFolded(notesSection, false)
+      s.setDetailsOpen(true)
+      s.navigate('run', { runId: runID })
+    },
   }), [])
   // Browsers match :focus-visible after any key press followed by a scripted
   // focus move (Enter to send, a shortcut, a closing dialog); focus outlines

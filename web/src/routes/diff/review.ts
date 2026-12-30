@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { RoomMessage } from '@/lib/types'
 import { linePrefix, type PatchFile, type PatchLine } from '@/routes/diff/parse'
-import { interruptedSend, registerCarrier } from '@/lib/pop-out'
+import { interruptedSend, poppedView, registerCarrier } from '@/lib/pop-out'
 import { useStore } from '@/store'
 import { pruneRuns } from '@/store/runs'
 
@@ -251,7 +251,7 @@ export function reviewMessage(entries: ReviewEntry[], repo?: string): string {
 // A repo of a session with several has a review of its own.
 registerCarrier<Record<string, Pick<Review, 'comments' | 'error'>>>('changes', {
   take: (runID) => {
-    const held = Object.entries(useReviews.getState()).filter(([key, { comments }]) => comments.length > 0 && (key === runID || key.startsWith(runID + repoSeparator)))
+    const held = Object.entries(useReviews.getState()).filter(([key, { comments, sending }]) => comments.length > 0 && !(sending && !poppedView) && (key === runID || key.startsWith(runID + repoSeparator)))
     if (held.length === 0) return undefined
     for (const [key] of held) patchReview(key, { comments: [], error: undefined, sending: undefined })
     return Object.fromEntries(held.map(([key, { comments, error, sending }]) => [key, { comments, error: sending ? interruptedSend : error }]))

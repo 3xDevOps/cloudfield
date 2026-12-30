@@ -26,7 +26,7 @@ import { RawEventsDialog } from '@/routes/run/raw-events'
 import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { RunDetails } from '@/routes/run/details'
-import { isPoppedOut, popOut, popOutViews, showPopOut, usePopOuts } from '@/lib/pop-out'
+import { bringBack, isPoppedOut, popOut, popOutViews, showPopOut, usePopOuts } from '@/lib/pop-out'
 import { PoppedOut } from '@/routes/run/popped-out'
 import { arrive, firstOpen, markOpened, settle } from '@/routes/run/first-open'
 import { ChatHead, RunHeader, type RunNavigation } from '@/routes/run/header'
@@ -117,7 +117,10 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
   const { tabId, panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
-  const open = panelOrder.filter((item) => panels.includes(item as RunView)) as RunView[]
+  const windows = usePopOuts()
+  const away = (item: RunView) => isPoppedOut(windows, run.id, item)
+  // A panel keeps its place while its view is in a window of its own, and is back there once that closes.
+  const open = panelOrder.filter((item) => panels.includes(item as RunView) && !away(item as RunView)) as RunView[]
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
   const mobile = useIsMobile()
@@ -177,9 +180,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const visited = useVisited([view], elsewhere)
   // Changes and Files stay mounted once closed as panels, as they do as views, so a Publish draft or an open file survives.
   const opened = useVisited(open, elsewhere)
-  const windows = usePopOuts()
-  const away = (item: RunView) => isPoppedOut(windows, run.id, item)
-  const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && opened.has(item) && !open.includes(item) && !visited.has(item) && !away(item))
+  const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && opened.has(item) && !open.includes(item) && (!visited.has(item) || away(item)))
   // A link's file, line or review is for the one panel the route names; Changes elsewhere keeps the repo its tab holds.
   const named = usePageRoute((route) => (focused ? route.params.view : undefined))
   const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
@@ -283,11 +284,6 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     navigate('run', viewHolder(s.tiles, run.id, next, viewContext(s)) ? { ...params, focus: 'view' } : params, options)
   }, [mobile, navigate, run.id])
 
-  /** Moves a view into a window of its own; a panel leaves its room to the others. */
-  const pop = (item: RunView) => {
-    if (popOut(run.id, item) && open.includes(item)) bench.close(item)
-  }
-
   const benchPanels: BenchPanel[] = mobile ? [] : panelOrder.flatMap((id): BenchPanel[] => {
     if (id === 'details') return [{ id, label: 'Details', Icon: Info, minWidth: panelMinWidth[id], name: 'Session details', aside: 'run-details', keys: shortcutLabel('run-details') }]
     if (!views.includes(id) || !isPanelView(run, id)) return []
@@ -298,8 +294,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       minWidth: panelMinWidth[id],
       count: id === 'changes' && changedFiles > 0 ? changedFiles : undefined,
       detach: roomBeside ? 'beside' : 'tab',
-      popOut: () => pop(id),
-      window: away(id) ? () => showPopOut(run.id, id) : undefined,
+      popOut: popOutViews.includes(id) ? () => popOut(run.id, id) : undefined,
+      window: away(id) ? { show: () => showPopOut(run.id, id), back: () => bringBack(run.id, id) } : undefined,
       arrow: arrows[id],
       own: id === view,
       tools: id === 'terminal' || id === 'browser',
@@ -317,7 +313,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     onApply: (ids) => {
       setDetails(ids.includes('details'))
       // The tile's own view, and a view another tab holds, stay where they are.
-      const panels = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
+      const panels = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !panel.window && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
       changeTiles((layout) => withTabPanels(layout, tabId, panels.map((panel) => panel.id as RunView)))
     },
     onDetach: (id, card) => {
@@ -608,7 +604,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           bare={mobile}
           chat={(
             <>
-              {!mobile && <ChatHead run={run} view={view} views={main} covering={covered} peeking={Boolean(bench.big && bench.peek)} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} onPopOut={popOutViews.includes(view) && !away(view) ? () => pop(view) : undefined} />}
+              {!mobile && <ChatHead run={run} view={view} views={main} covering={covered} peeking={Boolean(bench.big && bench.peek)} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} onPopOut={popOutViews.includes(view) && !away(view) ? () => popOut(run.id, view) : undefined} />}
               {mainPane}
             </>
           )}

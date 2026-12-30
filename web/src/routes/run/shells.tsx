@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FadeStrip } from '@/components/ui/fade-strip'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { registerCarrier } from '@/lib/pop-out'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { onTabListKeyDown } from '@/lib/keys'
@@ -15,7 +16,7 @@ import type { DevControlFence, DevController, DevTerminal } from '@/lib/types'
 import { headChip } from '@/components/ui/head-tools'
 import { cn } from '@/lib/utils'
 import { useStore, type RootState } from '@/store'
-import { getShellSocket, initialRunShellDock, shellEnded } from '@/store/terminal'
+import { getShellSocket, initialRunShellDock, shellEnded, type RunShellDockState } from '@/store/terminal'
 
 /** Mirrors maxRunShells in internal/scheduler/run_shell.go. */
 const maxOwnShells = 4
@@ -454,3 +455,12 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
     </>
   )
 }
+
+// Which shell is on show moves with Terminal; the shells themselves are read from the server.
+registerCarrier<Pick<RunShellDockState, 'hidden' | 'activeTab' | 'shellShown'>>('terminal', {
+  take: (runID) => {
+    const held = useStore.getState().shellDocks[runID]
+    return held && { hidden: held.hidden, activeTab: held.activeTab, shellShown: held.shellShown }
+  },
+  put: (runID, carried) => useStore.setState((s) => ({ shellDocks: { ...s.shellDocks, [runID]: { ...(s.shellDocks[runID] ?? initialRunShellDock), ...carried } } })),
+})

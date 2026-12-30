@@ -14,32 +14,34 @@ test('a panel moves into its own window and back', async ({ page, cloudfield }) 
   await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   await cloudfield.installACPMock(alice, await memberID(alice))
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Look at the files' })
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Review in a window' })
   await page.goto(`${alice.url}&run=${run.id}`)
   const views = new SessionViews(page)
-  await views.show('Files')
+  await views.show('Changes')
 
-  const [files] = await Promise.all([page.waitForEvent('popup'), views.panel('Files').getByRole('button', { name: 'Open Files in its own window' }).click()])
-  await expect(files.getByRole('heading', { name: 'Files', exact: true })).toBeVisible()
-  await expect(files.getByRole('treeitem', { name: /README\.md/ })).toBeVisible()
-  await expect(files).toHaveTitle('Files: Look at the files')
-  await expect(views.panel('Files')).toHaveCount(0)
+  const [changes] = await Promise.all([page.waitForEvent('popup'), views.panel('Changes').getByRole('button', { name: 'Open Changes in its own window' }).click()])
+  await expect(changes.getByRole('heading', { name: 'Changes', exact: true })).toBeVisible()
+  await expect(changes).toHaveTitle('Changes: Review in a window')
+  await expect(views.panel('Changes')).toHaveCount(0)
 
   // Its chip and a link into it lead to the window, not to a second copy.
-  await views.toggle('Files').click()
-  await expect(views.panel('Files')).toHaveCount(0)
+  const away = page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Changes, in its own window' })
+  await away.click()
+  await expect(views.panel('Changes')).toHaveCount(0)
   expect(page.context().pages()).toHaveLength(2)
 
   await page.reload()
-  await expect(views.toggle('Files')).toHaveAttribute('aria-pressed', 'false')
-  // The window says every two seconds that it is there.
-  await expect(async () => {
-    await views.toggle('Files').hover()
-    await expect(page.getByRole('tooltip')).toContainText('its own window', { timeout: 500 })
-  }).toPass()
+  await expect(away).toBeVisible()
+  await expect(views.panel('Changes')).toHaveCount(0)
 
-  await Promise.all([files.waitForEvent('close'), files.getByRole('button', { name: 'Move back' }).click()])
-  await expect(views.panel('Files')).toBeVisible()
+  await Promise.all([changes.waitForEvent('close'), changes.getByRole('button', { name: 'Move back to session' }).click()])
+  await expect(views.panel('Changes')).toBeVisible()
+
+  // Closing the window brings the view back as well.
+  const [again] = await Promise.all([page.waitForEvent('popup'), views.panel('Changes').getByRole('button', { name: 'Open Changes in its own window' }).click()])
+  await expect(again.getByRole('heading', { name: 'Changes', exact: true })).toBeVisible()
+  await again.close()
+  await expect(views.panel('Changes')).toBeVisible()
 })
 
 test('a Standard session is typed in where its terminal is', async ({ page, cloudfield }) => {
