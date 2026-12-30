@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
+import { isPoppedOut, usePopOuts } from '@/lib/pop-out'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useAgentTerminal } from '@/routes/run/agent-terminal'
@@ -32,7 +33,9 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
   // Latched: a session that has shown its default view keeps asking for write control from any other view.
   const surfaceShown = useRef(false)
   surfaceShown.current ||= views.includes(defaultView(run))
-  const agent = useAgentTerminal(run, surfaceShown.current)
+  // A terminal in a window of its own is typed in there, so this one asks for control no more.
+  const away = usePopOuts((windows) => isPoppedOut(windows, run.id, defaultView(run)))
+  const agent = useAgentTerminal(run, surfaceShown.current && !away)
   const { agents } = useAgentList()
   const agentName = agentDisplayNames(agents)[run.harness] ?? run.harness
   const agentEntry = agents?.find((entry) => entry.name === run.harness)

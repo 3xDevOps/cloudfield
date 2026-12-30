@@ -1,3 +1,4 @@
+import { showPopOut } from '@/lib/pop-out'
 import { clampDockHeight } from '@/components/dock'
 import { defaultLayout, type BenchLayout } from '@/components/workbench/layout'
 import { clampTerminalFontSize, defaultTerminalFontSize } from '@/lib/term-font'
@@ -410,6 +411,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   rememberRunView: (runId, view) => set((s) => rememberedView(s, runId, view)),
   navigate: (name, params = {}, options) => {
     const s = get()
+    // A link into a view that is in a window of its own leads there; Back and Forward stay in this one.
+    if (name === 'run' && params.runId && isRunView(params.view) && !options?.restore && showPopOut(params.runId, params.view, { params })) return
     const ctx = viewContext(s)
     const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId], options?.restore)) : undefined
     const route = { name, params: tiles ? withMain(tiles.tiles, params, ctx) : params }

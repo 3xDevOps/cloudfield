@@ -149,6 +149,14 @@ and choose **Server browser**. The session stays on it until you choose
 local preview. The server browser has its own tabs and cookies. Use it for
 sites outside the session.
 
+To work on a larger screen, choose **Open Browser in its own window** in the
+pane's header. Changes, Files and Terminal have the same button, in the
+desktop app and in a browser that allows pop-ups. The view moves: its button in
+the session brings the window up, and **Move back** or closing the window
+returns it. Annotations, review comments and file edits you haven't sent or
+saved move with it. A site in Browser opens afresh in the new window. In the
+desktop app, closing the dashboard closes its windows too.
+
 The shared desktop preview only loads resources from this session's forwarded
 sites. If a site uses a separate API, forward its port too. For third-party
 services, CDN assets, popups or workers, use the server browser or open the

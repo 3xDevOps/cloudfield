@@ -52,6 +52,8 @@ const localFitDelay = 50
 // Open in my browser and your avatar while you drive each need their own room on top.
 const narrowBelow = 300
 const compactBelow = 380
+// Under this Screenshot, which Browser actions always holds too, gives its place to the address.
+const tightBelow = 345
 // From here the viewport chip fits beside the rest.
 const wideFrom = 580
 // A desktop preview that ran this long and then lost its connection, as over a laptop's sleep, is opened again.
@@ -860,6 +862,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // takes the place of Keyboard, which a page being annotated has no use for.
   const narrow = bar.width > 0 && room < narrowBelow
   const compact = bar.width > 0 && room < compactBelow
+  const tight = bar.width > 0 && room < tightBelow
   const wide = bar.width === 0 || room >= wideFrom
   const missingSite = local && page && isRunLocal(page.url) && ports?.forwards && !site
   const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError }
@@ -919,7 +922,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         <Button ref={annotateToggle} variant="ghost" size="icon" label="Annotate" hint={unannotatable || `Annotate for the agent / ${shortcutLabel('browser-annotate')}`}
           aria-pressed={annotating} aria-disabled={!page || (unannotatable !== '' && !annotating) || undefined} onClick={() => annotate(!annotating)}><MessageSquarePlus /></Button>
       )}
-      {!narrow && <Button variant="ghost" size="icon" label="Screenshot" aria-disabled={!page || undefined} onClick={() => { if (page) screenshot() }}><Camera /></Button>}
+      {!tight && <Button variant="ghost" size="icon" label="Screenshot" aria-disabled={!page || undefined} onClick={() => { if (page) screenshot() }}><Camera /></Button>}
       {!compact && (
         <Button variant="ghost" size="sm" aria-label="Console and network" hint={unseenLogs ? `Console and network: ${unseenLogs} new` : 'Console and network'}
           aria-pressed={logsOpen} aria-disabled={!page || undefined} className="min-w-7 gap-1 px-1.5" onClick={() => { if (page) setLogsOpen(!logsOpen) }}>

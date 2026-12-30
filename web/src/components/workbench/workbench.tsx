@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, Columns2, GripVertical, Maximize2, MessageSquare, Minimize2, Move, Rows2, X, type LucideIcon } from '@/components/icons'
+import { AppWindow, ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, Columns2, GripVertical, Maximize2, MessageSquare, Minimize2, Move, Rows2, X, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
@@ -43,6 +43,10 @@ export interface BenchPanel {
   aside?: string
   /** The panel's view can open in a tile of its own. */
   detach?: 'beside' | 'tab'
+  /** Moves the panel's view into a window of its own. */
+  popOut?: () => void
+  /** The panel's view is in a window of its own, which this brings up. */
+  window?: () => void
   /** The panel's view is on screen in another tile, and the words that say where. */
   arrow?: { tile: string; where: string }
   /** The panel's view is the one this tile shows in its chat card: its chip stays pressed and does nothing. */
@@ -244,6 +248,8 @@ export function useWorkbench(config: BenchConfig) {
   }
   const toggle = (id: string) => {
     if (dragged.current) return
+    const elsewhere = panels.find((panel) => panel.id === id)?.window
+    if (elsewhere) return elsewhere()
     if (!big) return order.includes(id) ? close(id) : add(id)
     if (big === id) return restore()
     if (!order.includes(id)) add(id)
@@ -498,6 +504,11 @@ function PanelHead({ bench, panel, folded, slot }: { bench: Bench; panel: BenchP
           </Button>
           <MoveMenu bench={bench} id={panel.id} />
         </>
+      )}
+      {!folded && panel.popOut && (
+        <Button variant="ghost" size="icon-sm" label={`Open ${panel.label} in its own window`} onClick={panel.popOut}>
+          <AppWindow aria-hidden />
+        </Button>
       )}
       {!folded && (
         <Button

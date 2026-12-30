@@ -4473,6 +4473,33 @@ See
 [Changes view and Publish](#changes-view-and-publish) for the panel the button
 opens.
 
+### Popped-out windows
+
+Changes, Files, Terminal and Browser can move into a window of their own
+(`src/lib/pop-out.ts`, `routes/run/pop-out-window.tsx`), from their panel's
+head or, where one is a tile's main view, from the chat card's head.
+`window.open` loads the same bundle at `/?run=…&view=…&window=1`, which `App`
+draws as `PopOutWindow` instead of the shell: a title bar, that one view, no
+navigation and no update checks. It never writes `cloudfield.ui`, so its layout
+cannot replace the dashboard's.
+
+- The view is in one place. `usePopOuts` holds the open windows by session and
+  view; meanwhile the view's chip brings its window up, `navigate` sends a link
+  into the view there, and a main view leaves **… is in its own window** with
+  **Show the window** and **Move it back here**. A Standard session's dashboard
+  stops asking for control of a terminal that moved.
+- The two windows talk over `postMessage`, checked for the dashboard's origin.
+  The window says `here` every two seconds, so a reloaded dashboard learns of
+  it. In it, `navigate` and `requestBrowser` go to the dashboard, which comes to
+  the front.
+- Unsent work is in a window's memory, so each view that has some registers a
+  carrier: annotations, review comments, unsaved file edits. The dashboard hands
+  it over on `here`; the window hands it back on `pagehide`, which covers Move
+  back, closing and reloading.
+- In the desktop app `desktop/main.js` allows only that address as a new window,
+  gives it the main window's options and guards, and closes it with the
+  dashboard's window.
+
 ### Panels
 
 Details, Browser, Changes, Files and, on an Enhanced session, Terminal open
@@ -4545,7 +4572,8 @@ makes through the workbench stores the layout of the panels open in that
 tile. A preset or a saved layout opens exactly its panels.
 
 A panel's head carries its name (a grip under the pointer, to drag it),
-**Expand**, **Move** and **Close**. **Move** lists Move up, Move down, Put
+**Expand**, **Move**, **Open … in its own window** (not Details; see
+[Popped-out windows](#popped-out-windows)) and **Close**. **Move** lists Move up, Move down, Put
 beside and Put below, then **Open in its own tile**, or **Open in a new
 tab** where the tile area has no room to split the tile, which moves the
 keyboard to the heading of the tile the view lands in and keeps the repo

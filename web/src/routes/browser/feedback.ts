@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { DevArtifact, DevBrowserConsoleEntry, DevBrowserElement, DevBrowserNetworkEntry, RoomMessage } from '@/lib/types'
 import { fenced } from '@/routes/diff/review'
+import { interruptedSend, registerCarrier } from '@/lib/pop-out'
 import { useStore } from '@/store'
 import { pruneRuns } from '@/store/runs'
 
@@ -259,3 +260,16 @@ export function feedbackMessage(notes: Note[], logs: LogEntry[]): string {
     logBlock('Failed requests', logs.filter((entry) => entry.kind === 'network')),
   ].filter(Boolean).join('\n\n')
 }
+
+registerCarrier<Pick<Feedback, 'notes' | 'logs' | 'error'>>('browser', {
+  take: (runID) => {
+    const { notes, logs, error, sending } = feedback(runID)
+    if (notes.length + logs.length === 0) return undefined
+    patchFeedback(runID, { notes: [], logs: [], error: undefined, sending: undefined })
+    return { notes, logs, error: sending ? interruptedSend : error }
+  },
+  put: (runID, { notes, logs, error }) => {
+    const held = feedback(runID)
+    patchFeedback(runID, { notes: [...held.notes, ...notes], logs: [...held.logs, ...logs], error })
+  },
+})
