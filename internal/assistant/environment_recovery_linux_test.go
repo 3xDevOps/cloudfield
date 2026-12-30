@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,17 @@ func TestEnvironmentRecovery(t *testing.T) {
 	}
 	if job, changedErr := installs.Reserve(ctx, op.reservation(), changeEditor); changedErr == nil || job != (InstallJob{}) {
 		t.Fatal("pickup for a replaced editor")
+	}
+	late := *installs
+	delayed := func(ctx context.Context, tx *sql.Tx, job InstallJob) error {
+		if reserveErr := reserve(ctx, tx, job); reserveErr != nil {
+			return reserveErr
+		}
+		late.records.now = func() time.Time { return time.Unix(op.Expires, 0) }
+		return nil
+	}
+	if job, lateErr := late.Reserve(ctx, pending[0], delayed); !errors.Is(lateErr, ErrInstallDenied) || job != (InstallJob{}) {
+		t.Fatal("reservation at the deadline", lateErr)
 	}
 	job, err := installs.Reserve(ctx, pending[0], reserve)
 	if err != nil || job.Edit != op.edit() || job.Package != op.Package || job.Version != op.Version || job.Digest != op.Digest {

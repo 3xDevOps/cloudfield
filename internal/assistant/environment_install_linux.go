@@ -304,7 +304,7 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 	if err != nil {
 		return InstallJob{}, err
 	}
-	if current != job {
+	if current != job || job.Edit.Expires <= i.records.now().Unix() {
 		return InstallJob{}, ErrInstallDenied
 	}
 	if err = tx.Commit(); err != nil {
