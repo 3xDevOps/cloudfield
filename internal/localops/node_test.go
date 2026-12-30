@@ -13,30 +13,18 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 )
 
-// The pinned version is the one thing in node.go that goes stale on its
-// own. It has to stay a release on the 22-or-newer line, because that is
-// what electron-builder needs.
 func TestNodeVersionPin(t *testing.T) {
-	semver := regexp.MustCompile(`^([0-9]+)\.[0-9]+\.[0-9]+$`)
-	parts := semver.FindStringSubmatch(nodeVersion)
-	if parts == nil {
-		t.Fatalf("nodeVersion = %q, want a semver like 22.23.2", nodeVersion)
-	}
-	major, err := strconv.Atoi(parts[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if major < nodeMinMajor {
-		t.Fatalf("nodeVersion = %q, want major %d or newer", nodeVersion, nodeMinMajor)
+	if !selfupdate.ValidTag("v"+nodeVersion) || selfupdate.Behind("v"+nodeVersion, nodeMinimum) {
+		t.Fatalf("nodeVersion = %q, want %s or newer", nodeVersion, nodeMinimum)
 	}
 }
 
@@ -157,7 +145,7 @@ func TestEnsureNodeDownloadsThenReusesTheCache(t *testing.T) {
 // is what keeps a build on a normal machine free of a 50 MB download.
 func TestEnsureNodeUsesAGoodNodeOnPath(t *testing.T) {
 	requireScriptableNode(t)
-	stubNodeOnPath(t, "v24.11.0")
+	stubNodeOnPath(t, "v22.12.0")
 	_, dist := serveFakeNode(t, fakeNodeTree(), "")
 
 	if _, err := ensureNode(t.Context(), t.TempDir(), io.Discard); err != nil {
@@ -210,7 +198,7 @@ func TestEnsureNodeIgnoresAnOldNodeOnPath(t *testing.T) {
 	root := t.TempDir()
 	// A node too old for electron-builder must not be used, and must not
 	// stop the build either.
-	stubNodeOnPath(t, "v18.20.0")
+	stubNodeOnPath(t, "v22.11.0")
 	rel, dist := serveFakeNode(t, fakeNodeTree(), "")
 
 	var out bytes.Buffer
@@ -224,7 +212,7 @@ func TestEnsureNodeIgnoresAnOldNodeOnPath(t *testing.T) {
 	if got := dist.downloads.Load(); got != 1 {
 		t.Errorf("archive downloaded %d times, want 1", got)
 	}
-	if !strings.Contains(out.String(), "older than v22") {
+	if !strings.Contains(out.String(), "older than v22.12.0") {
 		t.Errorf("build output should say why the machine's node was skipped:\n%s", out.String())
 	}
 }
