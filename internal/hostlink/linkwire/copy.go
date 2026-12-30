@@ -16,6 +16,7 @@ type BlockRecord struct {
 	Version           int
 	Scope, Base, Root artifact.Digest
 	Size              int64
+	disk              artifact.Digest
 }
 
 func (r BlockRecord) matches(other BlockRecord) bool {
@@ -39,6 +40,8 @@ func ReceiveBlocks(ctx context.Context, dir string, key [32]byte, want, offered 
 	if err != nil {
 		return nil, err
 	}
+	whole := sha256.New()
+	check := want.disk != (artifact.Digest{})
 	buf := make([]byte, size)
 	empty := sha256.Sum256(buf)
 	tail := sha256.Sum256(buf[:want.Size%size])
@@ -54,6 +57,9 @@ func ReceiveBlocks(ctx context.Context, dir string, key [32]byte, want, offered 
 		}
 		n := min(int64(size), want.Size-int64(i)*size)
 		if isZero(i, d) {
+			if check {
+				_, _ = whole.Write(zeroBlock[:n])
+			}
 			continue
 		}
 		data, err := store.Get(ctx, d)
@@ -79,6 +85,12 @@ func ReceiveBlocks(ctx context.Context, dir string, key [32]byte, want, offered 
 		if int64(len(data)) != n {
 			return nil, fmt.Errorf("unexpected size of block %d", i)
 		}
+		if check {
+			_, _ = whole.Write(data)
+		}
+	}
+	if check && artifact.Digest(whole.Sum(nil)) != want.disk {
+		return nil, errors.New("blockcopy: unexpected image digest")
 	}
 	for i, d := range blocks {
 		if !isZero(i, d) {

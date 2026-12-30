@@ -56,11 +56,15 @@ type exportBody struct {
 	read    func(artifact.Digest) ([]byte, error)
 	// disks is what the bytes of the state disk and of the checkout are
 	// read from.
-	disks [2]io.Reader
+	disks     [2]io.Reader
+	copyImage func(int) (io.Reader, error)
 }
 
 // ask asks for the bytes, once.
 func (b *exportBody) ask() error {
+	if b.copyImage != nil {
+		return linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Copy: true})
+	}
 	b.disks = [2]io.Reader{b.ch, b.ch}
 	if !b.blocks {
 		return linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Body: true})
@@ -103,6 +107,12 @@ func (p exportPart) Read(buf []byte) (int, error) {
 	if int64(len(buf)) > b.left[p.part] {
 		buf = buf[:b.left[p.part]]
 	}
+	if b.disks[p.part] == nil && b.copyImage != nil {
+		b.disks[p.part], b.err = b.copyImage(p.part)
+		if b.err != nil {
+			return 0, b.err
+		}
+	}
 	n, err := b.disks[p.part].Read(buf)
 	b.left[p.part] -= int64(n)
 	if err != nil {
@@ -125,9 +135,10 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 	if err != nil {
 		return err
 	}
-	ask, err := json.Marshal(linkwire.ExportAsk{
+	request := linkwire.ExportAsk{
 		Export: 1, Run: string(req.Run), Generation: req.Generation, Create: req.CreateID, Epoch: req.Epoch, Kind: int(req.Kind), Finish: req.Finish,
-	})
+	}
+	ask, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
@@ -162,7 +173,10 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 	}
 	// Every bound is checked before a byte of an image is asked for.
 	parked := req.Kind == fleetsession.ExportParked
+	copies := link.Conn.Copies(x.Scope, ch)
 	switch {
+	case h.Copy != (copies != nil) || h.Copy && h.Blocks != 0:
+		err = errors.New("unexpected export transport")
 	case h.Kind != int(req.Kind):
 		err = errors.New("the header is of another kind of export")
 	case h.Size <= 0 || h.Size > linkwire.ExportMaxState:
@@ -175,6 +189,18 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 		return err
 	}
 	body := &exportBody{ch: ch, left: [2]int64{h.Size, h.CheckoutSize}, blocks: x.Blocks && h.Blocks == artifact.BlockSize, batches: parked && h.Batches}
+	if copies != nil {
+		body.copyImage = func(part int) (io.Reader, error) {
+			current, _, err := x.Links.ForResident(x.Scope, x.Worker)
+			if err != nil {
+				return nil, err
+			}
+			if !current.Conn.Same(link.Conn) {
+				return nil, sshd.ErrHostNotLinked
+			}
+			return copies.Receive(ctx, h.ExportImage(request, part == 1))
+		}
+	}
 	e := fleetsession.Export{
 		Kind: fleetsession.ExportKind(h.Kind), Inventory: h.Inventory, Instance: h.Instance, Clean: h.Clean,
 		StateName: h.StateName, StateTarget: h.StateTarget, Size: h.Size, State: exportPart{body, 0},

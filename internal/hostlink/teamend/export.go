@@ -45,7 +45,7 @@ func exportAsk(extra []byte) (linkwire.ExportAsk, bool) {
 // The machine's own reads before its header are not the stream's idle
 // time: the controller bounds them, and the stream is bounded from the
 // header on.
-func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewChannel) {
+func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewChannel, dial copyDial) {
 	raw, reqs, err := nc.Accept()
 	if err != nil {
 		return
@@ -58,7 +58,20 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 	}, func(e fleetsession.Export) error {
 		ch := linkwire.NewIdle(raw, x.Budgets.Idle)
 		defer ch.Stop()
-		return x.send(ch, e)
+		var send func(io.Reader, linkwire.ExportHeader) error
+		if dial != nil {
+			send = func(lines io.Reader, h linkwire.ExportHeader) error {
+				copies := dial(lines)
+				if err := copies.Send(ctx, h.ExportImage(ask, false), e.State); err != nil {
+					return err
+				}
+				if e.CheckoutSize > 0 {
+					return copies.Send(ctx, h.ExportImage(ask, true), e.Checkout)
+				}
+				return nil
+			}
+		}
+		return x.send(ch, e, send)
 	})
 	if err != nil {
 		slog.Warn("teamend: an export is refused or was cut", "session", ask.Run, "kind", ask.Kind, "error", err)
@@ -68,15 +81,16 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 // send is the take of fleetsession.Exports.Export: it returns nil only
 // once the controller said it kept the export. Once the last byte is
 // sent the controller has Budgets.Answer to say so.
-func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
+func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export, send func(io.Reader, linkwire.ExportHeader) error) error {
 	var blocks int64
 	if x.Blocks {
 		blocks = artifact.BlockSize
 	}
-	head, err := json.Marshal(linkwire.ExportHeader{
+	h := linkwire.ExportHeader{Copy: send != nil,
 		Kind: int(e.Kind), Inventory: e.Inventory, Instance: e.Instance, Clean: e.Clean, StateName: e.StateName, StateTarget: e.StateTarget,
 		Size: e.Size, CheckoutSize: e.CheckoutSize, CheckoutDigest: e.CheckoutDigest, Blocks: blocks, Batches: x.Blocks && e.CheckoutSize > 0,
-	})
+	}
+	head, err := json.Marshal(h)
 	if err != nil {
 		return err
 	}
@@ -89,9 +103,20 @@ func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
 	if err != nil {
 		return fmt.Errorf("send the export's header: %w", err)
 	}
-	lines := bufio.NewReader(io.LimitReader(ch, 2*linkwire.ExportMaxLine+linkwire.ExportMaxNext+linkwire.ExportMaxBlocks*int64(len(artifact.Digest{}))))
+	lines := bufio.NewReader(io.LimitReader(ch, 2*linkwire.ExportMaxLine+64+linkwire.ExportMaxNext+linkwire.ExportMaxBlocks*int64(len(artifact.Digest{}))))
 	line, err := linkwire.ReadExportLine(lines)
-	if err == nil && line.Blocks {
+	if err == nil && line.Copy {
+		if send == nil || line.Body || line.Blocks {
+			return errors.New("unexpected export transport")
+		}
+		if err = send(lines, h); err != nil {
+			return err
+		}
+		ch.Bound(x.Budgets.Answer)
+		line, err = linkwire.ReadExportLine(lines)
+	} else if err == nil && send != nil && (line.Blocks || line.Body) {
+		return errors.New("unexpected export transport")
+	} else if err == nil && line.Blocks {
 		if blocks == 0 || line.Have < 0 || line.Have > linkwire.ExportMaxBlocks {
 			return fmt.Errorf("the controller asks for blocks of this export with %d of its own", line.Have)
 		}

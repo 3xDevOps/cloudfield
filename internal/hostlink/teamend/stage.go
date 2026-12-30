@@ -73,7 +73,7 @@ type Stage struct {
 // refused, since the reason may name this machine's paths, or, to a server
 // that sends blocks, as no room where that is the reason. A stream that
 // admit refuses is answered so before any of its images' bytes are read.
-func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel) {
+func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel, dial copyDial) {
 	ch, reqs, err := nc.Accept()
 	if err != nil {
 		return
@@ -102,6 +102,14 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		return
 	}
 	h = named
+	var copies *linkwire.Copies
+	if h.Op != linkwire.OpDiscard && (h.Copy != (dial != nil) || h.Copy && h.Blocks != 0) {
+		answer(h.Op, errors.New("unexpected stage transport"))
+		return
+	}
+	if h.Copy && dial != nil {
+		copies = dial(ch)
+	}
 	booked, err := s.admit(ctx, link, h, b)
 	if err != nil {
 		answer(h.Op, err)
@@ -109,7 +117,7 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	}
 	// Return any bookings still held if the transfer ends early.
 	defer booked.release()
-	held, err := s.receive(ctx, ch, h, b, booked)
+	held, err := s.receive(ctx, ch, h, b, booked, copies)
 	defer func() {
 		for _, path := range held {
 			_ = os.Remove(path)
@@ -233,6 +241,11 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 		brings = true
 		if h.Blocks == 0 || image.of == h.Pack {
 			need += image.copies * uint64(image.of.Size)
+			if h.Copy {
+				// The encrypted cache and the ordinary staged image coexist.
+				const overhead = 12 + 16 // AES-GCM nonce and tag per block.
+				need += uint64(image.of.Size) + overhead*uint64(1+(image.of.Size-1)/artifact.BlockSize)
+			}
 		}
 	}
 	if !brings {
@@ -262,6 +275,7 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 // and create, the checkout it names, and the size and digest of each image
 // it brings. The team is the link's.
 func requestDigest(h linkwire.Header) (string, error) {
+	h.Copy = false // Transport does not change a retry of the same request.
 	raw, err := json.Marshal(h)
 	if err != nil {
 		return "", err
@@ -316,7 +330,7 @@ func (w holes) Write(p []byte) (int, error) {
 // team's staged packs, which a checkout names by commit and digest, and
 // each disk image into a file under Scratch, returned by its name in the
 // header, where no create finds it.
-func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b hostvm.Binding, booked *room) (map[string]string, error) {
+func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b hostvm.Binding, booked *room, copies *linkwire.Copies) (map[string]string, error) {
 	held := map[string]string{}
 	// The images come in this order.
 	for _, name := range []string{"state", "park"} {
@@ -327,6 +341,13 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 		digest, err := image.Sum()
 		if err != nil {
 			return held, err
+		}
+		body := ch
+		if copies != nil {
+			body, err = copies.Receive(ctx, h.StageImage(name))
+			if err != nil {
+				return held, err
+			}
 		}
 		tmp, err := os.CreateTemp(s.Scratch, "received-*")
 		if err != nil {
@@ -347,7 +368,7 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 			}
 			continue
 		}
-		body, file := ch, holes{f: tmp}
+		file := holes{f: tmp}
 		if h.Blocks != 0 {
 			file.take = booked.take
 			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
@@ -371,6 +392,12 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 			return held, err
 		}
 		body := io.LimitReader(ch, h.Pack.Size)
+		if copies != nil {
+			body, err = copies.Receive(ctx, h.StageImage("pack"))
+			if err != nil {
+				return held, err
+			}
+		}
 		err = packs.Receive(ctx)(hoststage.Header{
 			Kind: hoststage.KindPack, Digest: "sha256:" + h.Pack.Digest, Size: h.Pack.Size, Commit: b.Checkout.GetCommit(),
 		}, body)

@@ -58,7 +58,12 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 			continue
 		}
 		var body io.Reader = ch
-		if h.Blocks != 0 && i < 2 {
+		if h.Copy {
+			body, err = b.copies.dial(ch).Receive(context.Background(), h.StageImage([...]string{"state", "park", "pack"}[i]))
+			if err != nil {
+				return
+			}
+		} else if h.Blocks != 0 && i < 2 {
 			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
 		}
 		read := make([]byte, image.Size)

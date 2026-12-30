@@ -222,9 +222,27 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 		_ = ch.Close()
 	}()
 
+	copies := on.Copies(w.r.Scope, ch)
+	h.Copy = copies != nil && len(bodies) > 0
 	err = linkwire.WriteHeader(ch, h)
-	for i := 0; err == nil && i < len(bodies); i++ {
-		err = bodies[i].send(ch)
+	if h.Copy {
+		for i, body := range bodies {
+			if err != nil {
+				break
+			}
+			if err = w.still(ctx, on); err != nil {
+				return err
+			}
+			part := "pack"
+			if h.State != nil {
+				part = [...]string{"state", "park", "pack"}[i]
+			}
+			err = copies.Send(ctx, h.StageImage(part), body.data)
+		}
+	} else {
+		for i := 0; err == nil && i < len(bodies); i++ {
+			err = bodies[i].send(ch)
+		}
 	}
 	if err != nil && h.Blocks == 0 {
 		return err

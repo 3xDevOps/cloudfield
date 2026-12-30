@@ -239,3 +239,36 @@ func TestCopyStreamInput(t *testing.T) {
 		t.Fatal("copy still pending")
 	}
 }
+
+func TestCopyStreamImageScope(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &CopyConfig{Timeout: 5 * time.Second, Cache: func(context.Context, string) (string, [32]byte, error) {
+		return dir, [32]byte{1}, nil
+	}}
+	data := []byte("disk")
+	h := Header{Copy: true, Op: OpStage, Run: "run", Create: "create", Generation: 3, State: ImageOf(int64(len(data)), sha256.Sum256(data))}
+	for _, test := range []struct {
+		from, to   string
+		generation int64
+		offsets    int
+		ok         bool
+	}{{"a", "a", 3, 1, true}, {"a", "a", 3, 0, true}, {"b", "b", 3, 1, true}, {"a", "b", 3, 0, false}, {"a", "a", 4, 0, false}} {
+		a, b := net.Pipe()
+		sender := Copies{Config: cfg, Team: test.from, Epoch: 2, Open: func(context.Context) (CopyStream, error) { return fixtureStream(a, false), nil }}
+		receiver := Copies{Config: cfg, Team: test.to, Epoch: 2, Open: func(context.Context) (CopyStream, error) { return fixtureStream(b, true), nil }}
+		done := make(chan error, 1)
+		image := &copyImage{Reader: bytes.NewReader(data)}
+		go func() { done <- sender.Send(t.Context(), h.StageImage("state"), image) }()
+		want := h
+		want.Generation = test.generation
+		body, err := receiver.Receive(t.Context(), want.StageImage("state"))
+		if sent := <-done; (sent == nil) != test.ok || (err == nil) != test.ok || len(image.offsets) != test.offsets {
+			t.Fatalf("%+v: sender %v, receiver %v, offsets %v", test, sent, err, image.offsets)
+		}
+		if err == nil {
+			if got, err := io.ReadAll(body); err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("received %d bytes: %v", len(got), err)
+			}
+		}
+	}
+}
