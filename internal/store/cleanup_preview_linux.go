@@ -157,7 +157,7 @@ func (d *DB) previewCleanup(ctx context.Context, member domain.MemberID, count, 
 	}
 	var roots []root
 	if estimate != nil {
-		refs, refErr := tx.QueryContext(ctx, `SELECT run_id,manifest FROM state_points UNION ALL SELECT run_id,manifest FROM parked_checkouts ORDER BY run_id,manifest`)
+		refs, refErr := recoveryReferences(ctx, tx)
 		if refErr != nil {
 			return CleanupPreview{}, fmt.Errorf("store: read cleanup references: %w", refErr)
 		}

@@ -163,25 +163,32 @@ func requireDurableWriter(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func (d *DB) RecoveryManifests(ctx context.Context) ([]artifact.Digest, error) {
+// A draft reference belongs to no session. It survives any selection
+// of sessions in a preview and remains a root during collection.
+func recoveryReferences(ctx context.Context, q querier) (*sql.Rows, error) {
 	// The draft journal creates its tables on first use.
 	var drafts bool
-	if err := d.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='draft_points')").Scan(&drafts); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='draft_points')").Scan(&drafts); err != nil {
 		return nil, err
 	}
-	query := "SELECT manifest FROM state_points UNION ALL SELECT manifest FROM parked_checkouts"
+	query := "SELECT run_id,manifest FROM state_points UNION ALL SELECT run_id,manifest FROM parked_checkouts"
 	if drafts {
-		query += ` UNION ALL SELECT unhex(json_extract(CAST(point AS TEXT), '$.Point.Manifest')) FROM draft_points`
+		query += ` UNION ALL SELECT '',unhex(json_extract(CAST(point AS TEXT), '$.Point.Manifest')) FROM draft_points`
 	}
-	rows, err := d.db.QueryContext(ctx, query)
+	return q.QueryContext(ctx, query+" ORDER BY run_id,manifest")
+}
+
+func (d *DB) RecoveryManifests(ctx context.Context) ([]artifact.Digest, error) {
+	rows, err := recoveryReferences(ctx, d.db)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []artifact.Digest
 	for rows.Next() {
+		var run domain.RunID
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&run, &raw); err != nil {
 			return nil, err
 		}
 		if len(raw) != len(artifact.Digest{}) {
