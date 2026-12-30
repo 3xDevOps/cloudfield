@@ -1514,7 +1514,7 @@ malformed ones.
 The server decides the rest. It takes the assertion only with
 `edge-reviewer` on (off by default; set it on
 the server's host with `sudo cfd-server config set edge-reviewer true`
-and restart), and once an admin bound the login to a member who is no admin
+and restart), and once a super admin bound the login to a member who is no admin
 with `cfd member link --reviewer <login> <member-id>`. Otherwise the
 consent page refuses with the reason. A connector the reviewer authorized acts as that
 member, and every call checks again: `cfd member unlink <member-id>

@@ -77,6 +77,11 @@ func TestGitHubConnect(t *testing.T) {
 			err: named("github: authorization expired after 15 minutes; connect again\nrun cloudfield github connect for a new code"),
 		},
 		{
+			name:    "scoped sessions use a broker",
+			replies: map[string]*fakeReply{protocol.MethodGitHubConnect: {err: notLoggedIn}, protocol.MethodGitHubOAuthStart: {err: &protocol.Error{Code: protocol.CodeDenied, Message: "github.oauth.start: scoped sessions cannot use personal GitHub logins"}}},
+			err:     "See GitHub access in docs/scoped-sessions.md",
+		},
+		{
 			name: "viewer uses the terminal",
 			replies: map[string]*fakeReply{
 				protocol.MethodGitHubConnect:    {err: notLoggedIn},
