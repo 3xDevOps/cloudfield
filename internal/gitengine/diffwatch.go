@@ -155,39 +155,31 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	if meta.VM {
 		return e.startVMWatch(ctx, workspace, run, meta)
 	}
-	head, err := e.checkoutHead(ctx, run, checkout)
-	if err != nil {
-		slog.Warn("gitengine: diff snapshot failed", "run", string(run), "error", err)
-	}
-	// The first interval of a fresh run is measured from the fork-point
-	// tree; a run whose store already records a snapshot resumes its chain,
-	// so a watch or server restart does not lose an interval boundary.
-	lastTree := e.lastSnapshotTree(run)
-	if lastTree == "" {
-		lastTree, _ = e.gitCheckout(ctx, run, checkout, "rev-parse", meta.Base+"^{tree}")
-	}
-
 	if active, err := e.registerWatch(workspace, run, meta); err != nil || active {
 		return err
 	}
 
-	// Left empty when the published stats were measured against another
-	// base, so a restarted watch republishes them over an unchanged tree.
-	lastBase := e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
-	if published := e.publishedBaseTree(ctx, run); published != "" {
-		if tree, _ := e.gitCheckout(ctx, run, checkout, "rev-parse", lastBase+"^{tree}"); tree != published {
-			lastBase = ""
-		}
-	}
-	// A branch that cannot be read leaves what was published unknown: the
-	// watch's first check reads it again before it publishes. Inside a VM
-	// the branch is out of reach, so the watch reports its HEAD once, the
-	// fork point included, which a reset may have gone back to; the server
-	// tells a HEAD it published from one to publish.
-	published := ""
+	// In a VM the server already owns the published interval. The guest
+	// reports its first checked HEAD and tree even at the fork point. Don't
+	// make boot wait for the same object checks to read them here too.
+	var head, lastTree, lastBase, published string
 	if e.cfg.Relay == nil {
-		var tipErr error
-		if published, tipErr = e.branchPublished(ctx, run, meta, head); tipErr != nil {
+		head, err = e.checkoutHead(ctx, run, checkout)
+		if err != nil {
+			slog.Warn("gitengine: diff snapshot failed", "run", string(run), "error", err)
+		}
+		lastTree = e.lastSnapshotTree(run)
+		if lastTree == "" {
+			lastTree, _ = e.gitCheckout(ctx, run, checkout, "rev-parse", meta.Base+"^{tree}")
+		}
+		// Republish even an unchanged tree when the base has moved.
+		lastBase = e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
+		if prior := e.publishedBaseTree(ctx, run); prior != "" {
+			if tree, _ := e.gitCheckout(ctx, run, checkout, "rev-parse", lastBase+"^{tree}"); tree != prior {
+				lastBase = ""
+			}
+		}
+		if published, err = e.branchPublished(ctx, run, meta, head); err != nil {
 			published = ""
 		}
 	}
@@ -210,7 +202,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		lastSnap:   time.Now().Add(-e.cfg.MinInterval),
 		lastHead:   published,
 		lastBranch: cmp.Or(meta.WorkingBranch, meta.Branch),
-		headDirty:  published != head,
+		headDirty:  e.cfg.Relay != nil || published != head,
 		headEvent:  time.Now(),
 		lastTree:   lastTree,
 		lastBase:   lastBase,
@@ -297,14 +289,18 @@ func (w *diffWatch) watchCheckout(ctx context.Context) error {
 	w.refresh = make(chan bool)
 	w.stopErrors = make(chan struct{})
 	go w.readWatchErrors()
-	if ignoreErr := w.loadIgnoreState(ctx); ignoreErr != nil {
-		// A failure to ask git about excludes must never turn a working
-		// checkout blind. Falling back to the full walk costs watches, but
-		// preserves change detection and makes the failure visible.
-		slog.Warn("gitengine: cannot load git ignore state; watching all directories",
-			"run", string(w.run), "error", ignoreErr)
+	if w.e.cfg.Relay != nil {
+		// Arm the root and Git metadata before setup can write. The first
+		// full snapshot covers edits below the root while Git checks the
+		// objects needed to find the non-ignored subdirectories.
+		err = w.addWatch(w.checkout, false)
+	} else {
+		if ignoreErr := w.loadIgnoreState(ctx); ignoreErr != nil {
+			slog.Warn("gitengine: cannot load git ignore state; watching all directories",
+				"run", string(w.run), "error", ignoreErr)
+		}
+		err = w.addRecursive(w.checkout)
 	}
-	err = w.addRecursive(w.checkout)
 	for _, dir := range []string{
 		filepath.Join(w.checkout, ".git"),
 		filepath.Join(w.checkout, ".git", "info"),
@@ -764,6 +760,11 @@ func (w *diffWatch) loop() {
 	if w.watcher != nil {
 		defer w.closeWatcher()
 		fsEvents = w.watcher.Events
+		if w.e.cfg.Relay != nil {
+			ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
+			w.reconcileIgnoreState(ctx)
+			cancel()
+		}
 	}
 	w.arm(timer, time.Now())
 
