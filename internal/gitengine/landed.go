@@ -91,6 +91,14 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, s
 		return false, nil
 	}
 	if err != nil {
+		// A malformed loose ref also makes show-ref exit 1.
+		if _, statErr := os.Lstat(filepath.Join(repo, ref)); errors.Is(statErr, os.ErrNotExist) {
+			_, checkErr := e.git(ctx, repo, "show-ref", "--verify", "--quiet", ref)
+			var exit *exec.ExitError
+			if errors.As(checkErr, &exit) && exit.ExitCode() == 1 {
+				return false, nil
+			}
+		}
 		return false, err
 	}
 	key := landedKey{repo: repo, base: base, tip: tip, since: since}

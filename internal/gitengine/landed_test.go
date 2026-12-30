@@ -200,6 +200,9 @@ func TestLandedReportsBrokenBaseRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if merged, readErr := e.Landed(t.Context(), "ws", "deleted", strings.Repeat("a", 40), ""); merged || readErr != nil {
+		t.Fatalf("missing base = %v, %v, want not landed", merged, readErr)
+	}
 	if err := os.WriteFile(filepath.Join(repo, "refs", "heads", "main"), []byte("broken\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
