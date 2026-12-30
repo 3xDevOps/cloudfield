@@ -102,6 +102,7 @@ rm /var/lib/cloudfield/ssh/host_ed25519_key`, "/var/lib/cloudfield.before-restor
 			"/var/lib/cloudfield/.before-restore holds ssh/host_ed25519_key and no database"},
 	} {
 		h.must("systemctl stop cloudfield-server\n" + step.setAside)
+		h.must("systemctl reset-failed cloudfield-server")
 		h.startFails("cloudfield-server", 1)
 		refusal := h.journalLine("cloudfield-server", "refusing to start: a start would make a new host key in /var/lib/cloudfield, and every member's client would report a host key change"+
 			". Found: data-dir /var/lib/cloudfield holds cloudfield.db (modified ")
