@@ -272,7 +272,7 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 		// another connector's turn raised, is not this call's.
 		if decodeErr != nil || row.Generation != conv.Generation || row.Method != c.Method || row.Params != string(c.Params) ||
 			held.Summary != c.Summary || held.LevelNote != c.LevelNote || held.NotAlone != c.NotAlone || !reflect.DeepEqual(held.Daily, c.Daily) ||
-			!row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
+			!row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant || held.Origin.Batch != origin.Batch {
 			continue
 		}
 		c.ID, c.CreatedAt, c.ExpiresAt, c.State = row.ID, row.CreatedAt, row.ExpiresAt, row.State
