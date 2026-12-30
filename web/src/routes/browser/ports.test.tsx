@@ -290,6 +290,21 @@ describe('opening a port on this computer', () => {
       expect(previews()).toHaveLength(0)
     })
 
+    it('opens nothing on a page list that arrives while the driver is still being read', async () => {
+      const onServer = { ...page, url: 'http://localhost:5173/cart' }
+      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, state: 'running', session_id: page.session_id })
+      vi.mocked(api.devBrowserPages).mockRejectedValueOnce(new Error('connection lost')).mockResolvedValue({ pages: [onServer], selected_page_id: page.page_id })
+      const driver = Promise.withResolvers<{ surface: typeof surface; controller: DevController }>()
+      vi.mocked(api.devControlStatus).mockReturnValue(driver.promise)
+      render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByText('connection lost')
+      await waitFor(() => expect(api.devBrowserPages).toHaveBeenCalledTimes(2), { timeout: 3000 })
+      expect(previews()).toHaveLength(0)
+      await act(async () => { driver.resolve({ surface, controller: { kind: 'run_agent', control_session_id: 'agent', control_generation: 4, connected: true, acquired_at: '2026-09-26T00:00:00Z' } }) })
+      await screen.findByText('The agent is driving')
+      expect(previews()).toHaveLength(0)
+    })
+
     it('opens the page also when the window loses focus meanwhile', async () => {
       render(<BrowserView {...shared} runID="run_1" />)
       await waitFor(() => expect(previews()).toHaveLength(1))
@@ -312,6 +327,19 @@ describe('opening a port on this computer', () => {
       pane.unmount()
       await act(async () => { forward.resolve({ target: 'run:run_1', port: 4000, local_port: 4000, state: 'active' }) })
       expect(previews()).toHaveLength(0)
+    })
+
+    it('gives way to another driver’s command that overtakes the answer to its own release', async () => {
+      const released = Promise.withResolvers<{ released: boolean }>()
+      vi.mocked(api.devControlRelease).mockReturnValue(released.promise)
+      render(<BrowserView {...shared} runID="run_1" />)
+      await connected()
+      await external()
+      await waitFor(() => expect(api.devControlRelease).toHaveBeenCalled())
+      controller = { kind: 'run_agent', control_session_id: 'agent', control_generation: 9, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+      act(() => previews()[0]!.onmessage!({ data: JSON.stringify({ id: 1, request: { session_id, operation: 'click', page_id: 'gone' } }) }))
+      await screen.findByText('The agent is driving', undefined, { timeout: 900 })
+      released.resolve({ released: true })
     })
 
     it('gives way to another driver’s first command also while it still believes it holds the lease', async () => {

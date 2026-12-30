@@ -179,10 +179,12 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // Set by a menu item that moves focus itself once its work is done.
   const leavingMenu = useRef(false)
   const inFlight = useRef(false)
+  /** This pane's own commands may reach the page now. */
+  const commanding = useRef(false)
   const fitting = useRef(false)
   const alive = useRef(true)
   const reading = useRef(false)
-  const owning = useRef(false)
+  const owning = useRef<Promise<boolean> | null>(null)
   const lastSurface = useRef<DevSurface | null>(null)
   const mutation = useRef(0)
   const focused = useRef(!document.hidden)
@@ -310,14 +312,13 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // Who holds the browser is read on its own, from the last session the
   // status named: status and the page list wait behind a step that holds
   // the browser, such as an Assistant's wait, and the lease does not.
-  const owner = useCallback(async () => {
-    if (owning.current) return
-    owning.current = true
-    const version = mutation.current
-    const session = lastSurface.current
-    try {
+  const owner = useCallback(() => {
+    // Resolves true once the holder it read is the one shown.
+    const read = async () => {
+      const version = mutation.current
+      const session = lastSurface.current
       const holder = session ? (await api.devControlStatus({ run_id: runID, surface: session })).controller ?? null : null
-      if (!alive.current || version !== mutation.current || session !== lastSurface.current) return
+      if (!alive.current || version !== mutation.current || session !== lastSurface.current) return false
       const mine = session && holder?.control_session_id === controlSession ? { surface: session, fence: fenceOf(holder) } : null
       if (mine && !wanted()) void release(mine)
       else {
@@ -325,7 +326,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         held.current = mine
         setLease((previous) => previous?.surface.incarnation === mine?.surface.incarnation && previous?.fence.control_generation === mine?.fence.control_generation ? previous : mine)
       }
-    } finally { owning.current = false }
+      return true
+    }
+    return owning.current ??= read().finally(() => { owning.current = null })
   }, [runID, controlSession, release])
 
   const refresh = useCallback(async () => {
@@ -342,7 +345,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       if (session?.incarnation !== lastSurface.current?.incarnation) lastSurface.current = session
       // Take control acts on this status while a step still holds the page list.
       if (alive.current && version === mutation.current) setStatus(next)
-      const [inventory] = await Promise.all([
+      const [inventory, owned] = await Promise.all([
         next.running && next.session_id ? api.devBrowserPages({ run_id: runID, session_id: next.session_id }) : null,
         owner(),
       ])
@@ -354,7 +357,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       setStatus(next)
       setReadError('')
       setPages(inventory?.pages ?? [])
-      setRead(true)
+      if (owned) setRead(true)
       setSelected(shown)
       if (arrived.length) setUnseen((previous) => [...previous, ...arrived])
     } catch (cause) {
@@ -462,9 +465,11 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     mutation.current++
     try {
       await surfaceHandle.current?.lift()
+      commanding.current = true
       await operation()
     } catch (cause) { if (alive.current) setNotice({ tone: 'failed', text: message(cause) }) }
     finally {
+      commanding.current = false
       mutation.current++
       // An action that outlasted its user's stay gives the lease back.
       if (away.current) await release()
@@ -551,7 +556,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       // The pane may have closed while its site was being forwarded.
       if (!alive.current || !guests.current) return false
       const preview = new PreviewHost(guests.current, bridge, runID, (command) => {
-        if (hosting.current !== preview || settling.current || (command && inFlight.current)) return false
+        if (hosting.current !== preview || (command ? commanding.current : settling.current)) return false
         yieldInput()
         return true
       }, (reason) => { if (hosting.current === preview) stopHosting(reason) },

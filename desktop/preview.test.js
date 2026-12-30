@@ -265,8 +265,10 @@ test('names the first outside host a document was refused, from a request or the
   const { result: { page } } = await command(initial)
   const host = async () => (await command({ ...page, operation: 'pages' })).result.page.blocked_host
   guest.emit('console-message', {}, 3, 'an app error about https://noise.example')
+  // The site's own policy holds in the server browser too.
+  guest.emit('console-message', {}, 3, `Refused to connect to 'http://127.0.0.1:4200/api' because it violates the following Content Security Policy directive: "connect-src 'none'".`)
   assert.equal(await host(), undefined)
-  guest.emit('console-message', {}, 3, `Refused to connect to 'https://api.example.com/items' because it violates the following Content Security Policy directive: "connect-src 'self'".`)
+  guest.emit('console-message', {}, 3, `Refused to connect to 'https://api.example.com/items' because it violates the following Content Security Policy directive: "connect-src 'self' http://localhost:3000 ws://localhost:3000".`)
   hooks.onBeforeRequest({ url: 'https://fonts.example.com/a.css', webContentsId: 10 }, () => {})
   assert.equal(await host(), 'api.example.com')
   guest.emit('did-navigate')
