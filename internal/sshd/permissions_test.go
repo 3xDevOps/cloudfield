@@ -282,6 +282,19 @@ func TestSteerOthersAdminsOnly(t *testing.T) {
 	if sr.Workspace.SteerOthers != domain.SteerOthersAdminsOnly {
 		t.Fatalf("workspace.settings result steer_others = %q", sr.Workspace.SteerOthers)
 	}
+	for _, params := range []map[string]any{
+		{"workspace_id": e.ws.ID},
+		{"workspace_id": e.ws.ID, "future_setting": true},
+		{"workspace_id": e.ws.ID, "steer_others": nil},
+	} {
+		var result protocol.WorkspaceSettingsResult
+		if err := admin.Call(protocol.MethodWorkspaceSettings, params, &result); err != nil {
+			t.Fatalf("workspace.settings %v: %v", params, err)
+		}
+		if result.Workspace.SteerOthers != domain.SteerOthersAdminsOnly {
+			t.Fatalf("workspace.settings %v changed steering to %q", params, result.Workspace.SteerOthers)
+		}
+	}
 	select {
 	case ev := <-sub.Events():
 		p, ok := ev.Payload.(events.TimelinePayload)

@@ -51,8 +51,6 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if string(raw.BranchPrefix) == "null" {
 		return nil, invalidParams(`branch_prefix must be a string; "" names branches at the top level`)
 	}
-	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(params, &keys)
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
@@ -74,7 +72,7 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	others := p.Questions != nil || p.Knowledge != nil || p.BranchPrefix != nil
-	if _, steer := keys["steer_others"]; !steer && others {
+	if p.SteerOthers == nil {
 		return s.workspaceSwitches(ctx, member, id, p)
 	}
 
