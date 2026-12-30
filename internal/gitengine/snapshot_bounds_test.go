@@ -426,16 +426,16 @@ func TestCaptureChecksScratchFreeDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	free, err := disk.Free(dir)
+	scratch, err := disk.Filesystem(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	capacity, err := disk.Free(checkout)
+	available, err := disk.Free(checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	size := free + (1 << 20)
-	if size >= capacity {
+	size := scratch.TotalBytes + (1 << 20)
+	if size >= available {
 		t.Skip("need less space on scratch than checkout")
 	}
 	file := filepath.Join(checkout, "large")
