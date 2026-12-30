@@ -779,40 +779,9 @@ func (e *Engine) PublishCaptured(ctx context.Context, run *domain.Run, receipts 
 	fail := func(err error) (string, error) {
 		return "", fmt.Errorf("gitengine: publish the capture of session %s: %w", run.ID, err)
 	}
-	keys, workspaces, err := captureCheckouts(run)
+	checkouts, err := e.readCaptured(ctx, run, receipts)
 	if err != nil {
-		return "", err
-	}
-	if len(receipts) != 2*len(keys) {
-		return fail(errors.New("the proof does not hold one tree and one carry of each checkout"))
-	}
-	proofs := make(map[domain.RunID]map[string]artifact.Receipt, len(keys))
-	first := receipts[0]
-	for _, r := range receipts {
-		if r.Run != run.ID || r.Generation != run.VMGeneration || r.Wake == 0 || r.Generation != first.Generation || r.Wake != first.Wake || !r.At.Equal(first.At) || r.Clean != first.Clean {
-			return fail(errors.New("a proof is not of the session's captured sandbox"))
-		}
-		if _, known := workspaces[r.Checkout]; !known || r.Kind != "tree" && r.Kind != "carry" {
-			return fail(fmt.Errorf("unexpected %q proof of checkout %q", r.Kind, r.Checkout))
-		}
-		if proofs[r.Checkout] == nil {
-			proofs[r.Checkout] = make(map[string]artifact.Receipt, 2)
-		}
-		if _, dup := proofs[r.Checkout][r.Kind]; dup {
-			return fail(fmt.Errorf("repeated %s proof of checkout %s", r.Kind, r.Checkout))
-		}
-		proofs[r.Checkout][r.Kind] = r
-	}
-	var checkouts []captured
-	for _, key := range keys {
-		if len(proofs[key]) != 2 {
-			return fail(fmt.Errorf("incomplete proof of checkout %s", key))
-		}
-		c, loadErr := e.loadCaptured(ctx, key, workspaces[key], keys, proofs[key]["tree"], proofs[key]["carry"])
-		if loadErr != nil {
-			return fail(fmt.Errorf("checkout %s: %w", key, loadErr))
-		}
-		checkouts = append(checkouts, c)
+		return fail(err)
 	}
 	var commits []string
 	for _, c := range checkouts {
@@ -833,6 +802,52 @@ func (e *Engine) PublishCaptured(ctx context.Context, run *domain.Run, receipts 
 		}
 	}
 	return commits[0], ctx.Err()
+}
+
+// VerifyCaptured rereads the saved checkout proofs without committing or
+// moving a branch. A worker release needs this before each delivery.
+func (e *Engine) VerifyCaptured(ctx context.Context, run *domain.Run, receipts []artifact.Receipt) error {
+	_, err := e.readCaptured(ctx, run, receipts)
+	return err
+}
+
+func (e *Engine) readCaptured(ctx context.Context, run *domain.Run, receipts []artifact.Receipt) ([]captured, error) {
+	keys, workspaces, err := captureCheckouts(run)
+	if err != nil {
+		return nil, err
+	}
+	if len(receipts) != 2*len(keys) {
+		return nil, errors.New("the proof does not hold one tree and one carry of each checkout")
+	}
+	proofs := make(map[domain.RunID]map[string]artifact.Receipt, len(keys))
+	first := receipts[0]
+	for _, r := range receipts {
+		if r.Run != run.ID || r.Generation != run.VMGeneration || r.Wake == 0 || r.Generation != first.Generation || r.Wake != first.Wake || !r.At.Equal(first.At) || r.Clean != first.Clean {
+			return nil, errors.New("a proof is not of the session's captured sandbox")
+		}
+		if _, known := workspaces[r.Checkout]; !known || r.Kind != "tree" && r.Kind != "carry" {
+			return nil, fmt.Errorf("unexpected %q proof of checkout %q", r.Kind, r.Checkout)
+		}
+		if proofs[r.Checkout] == nil {
+			proofs[r.Checkout] = make(map[string]artifact.Receipt, 2)
+		}
+		if _, dup := proofs[r.Checkout][r.Kind]; dup {
+			return nil, fmt.Errorf("repeated %s proof of checkout %s", r.Kind, r.Checkout)
+		}
+		proofs[r.Checkout][r.Kind] = r
+	}
+	var checkouts []captured
+	for _, key := range keys {
+		if len(proofs[key]) != 2 {
+			return nil, fmt.Errorf("incomplete proof of checkout %s", key)
+		}
+		c, loadErr := e.loadCaptured(ctx, key, workspaces[key], keys, proofs[key]["tree"], proofs[key]["carry"])
+		if loadErr != nil {
+			return nil, fmt.Errorf("checkout %s: %w", key, loadErr)
+		}
+		checkouts = append(checkouts, c)
+	}
+	return checkouts, ctx.Err()
 }
 
 // loadCaptured checks the stored manifests the two proofs of key name

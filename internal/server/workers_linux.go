@@ -490,15 +490,16 @@ type workerSessions struct {
 	// basePack writes the pack of base in ws's repository.
 	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
 	// saveFiles copies the checkout of a session on a joined machine.
-	saveFiles func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
-	recovery  *workerrecovery.Controller
-	kept      *workerrelease.Deliveries
-	streams   sessionStreams
-	packs     *checkoutPacks
-	state     workerpoint.Mapping
-	class     string
-	lifetime  time.Duration
-	joined    bool
+	saveFiles    func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
+	recovery     *workerrecovery.Controller
+	kept         *workerrelease.Deliveries
+	streams      sessionStreams
+	packs        *checkoutPacks
+	state        workerpoint.Mapping
+	class        string
+	lifetime     time.Duration
+	joined       bool
+	timedRelease bool
 	// environment is Config.Workers.Environment.
 	environment func(ctx context.Context, run, image string) (string, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
@@ -599,7 +600,8 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 				return db.KeepStatePoints(ctx, run.ID, points...)
 			}})
 		},
-		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, environment: cfg.Environment, fleet: cfg.Fleet,
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, timedRelease: cfg.TimedRelease,
+		environment: cfg.Environment, fleet: cfg.Fleet,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
