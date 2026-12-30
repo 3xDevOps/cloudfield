@@ -285,6 +285,46 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			if _, err = records.outcome(ctx, read, "other", op); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("wrong recipient", err)
 			}
+			pin := draft.Result{Version: 1, Owner: finish.Owner, Draft: op.Draft, Operation: "launch", Generation: edit.Generation,
+				Status: "pinned", Digest: seal.Digest, Total: size}
+			check := func(out draft.Result) error {
+				return installs.CheckPublication(ctx, read, op.reservation(), out)
+			}
+			if result != "published" {
+				if check(pin) == nil {
+					t.Fatal("accepted a failed install")
+				}
+				return
+			}
+			must(check(pin))
+			_, err = read.ExecContext(ctx, "UPDATE drafts SET generation=generation+1")
+			must(err)
+			pin.Replayed = true
+			must(check(pin))
+			for _, change := range []func(*draft.Result){
+				func(r *draft.Result) { r.Member = "other" },
+				func(r *draft.Result) { r.Team = "other" },
+				func(r *draft.Result) { r.Draft = "other" },
+				func(r *draft.Result) { r.Generation++ },
+				func(r *draft.Result) { r.Digest = op.Digest },
+				func(r *draft.Result) { r.Total-- },
+				func(r *draft.Result) { r.Status = "pending" },
+			} {
+				other := pin
+				change(&other)
+				if check(other) == nil {
+					t.Fatal("accepted a changed pin", other)
+				}
+			}
+			live.PermissionRevision++
+			if check(pin) == nil {
+				t.Fatal("accepted a stale grant")
+			}
+			live.PermissionRevision--
+			must(records.revoke(ctx, read, op.Member, op))
+			if check(pin) == nil {
+				t.Fatal("accepted a revoked approval")
+			}
 		})
 	}
 }

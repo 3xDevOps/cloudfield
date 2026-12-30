@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/assistant"
@@ -11,107 +12,37 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
-	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
-// InstallWitness comes from the controller's current independent read of
-// membership, its writer and the grant for this session. The local journal
-// supplies the membership sequence after checking the binding in tx.
-type InstallWitness struct {
-	Access           assistant.InstallAccess
-	Subject          string
-	Binding          store.Membership
-	WriterGeneration int64
-}
-
-type InstallLaunch struct {
-	Launch      draftterminal.Launch
-	ImageDigest string
-	Stage       func(context.Context, draft.Result, vmimage.Disk) error
-}
-
-// InstallController is supplied by the trusted controller. Observe must
-// reject a stale observation or an inactive writer. Reserve must fence the
-// editor in tx and deduplicate the operation before any work is issued.
-// Current and Source independently authorize the capture and each launch.
-type InstallController struct {
-	Cluster            string
-	Observe            func(context.Context, *sql.Tx, domain.MemberID) (InstallWitness, error)
-	Reserve            func(context.Context, *sql.Tx, assistant.InstallJob) error
-	AuthorizeInterrupt assistant.AuthorizeInterrupt
-	Current            draftterminal.Current
-	Source             draftterminal.Publications
-	Resolve            func(context.Context, string, string) (InstallLaunch, error)
-}
-
 type installations struct {
-	controller InstallController
-	team       string
-	objects    *artifact.Folder
-	installs   *assistant.EnvironmentInstalls
+	InstallController
+	server   *Server
+	db       *sql.DB
+	objects  *artifact.Folder
+	installs *assistant.EnvironmentInstalls
 }
 
 var errInstallScope = errors.New("Environment publication unavailable")
 
-func (i *installations) access(ctx context.Context, tx *sql.Tx, member domain.MemberID) (assistant.InstallAccess, error) {
-	w, err := i.controller.Observe(ctx, tx, member)
-	if err != nil {
-		return assistant.InstallAccess{}, err
-	}
-	a := w.Access
-	if a.Cluster != i.controller.Cluster || a.Team != i.team || a.Member != member || a.Session == "" || !a.Granted ||
-		a.OutsideRead || a.ControllerRevision <= 0 || a.ControllerRevision != w.WriterGeneration || a.PermissionRevision <= 0 {
-		return assistant.InstallAccess{}, assistant.ErrInstallDenied
-	}
-	seq, err := store.MembershipRevisionTx(ctx, tx, member, "github", w.Subject, w.Binding)
-	if errors.Is(err, store.ErrMembershipUncertain) {
-		return assistant.InstallAccess{}, assistant.ErrInstallDenied
-	}
-	if err != nil {
-		return assistant.InstallAccess{}, err
-	}
-	if a.MembershipRevision != 0 && a.MembershipRevision != seq {
-		return assistant.InstallAccess{}, assistant.ErrInstallDenied
-	}
-	a.MembershipRevision = seq
-	return a, nil
-}
-
 func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, objects *artifact.Folder) (*installations, error) {
 	if !cfg.AssistantSandbox || !cfg.DurableCommits || objects == nil || cfg.Workers == nil || cfg.Workers.Joined ||
-		c.Cluster == "" || c.Observe == nil || c.Reserve == nil || c.AuthorizeInterrupt == nil || c.Current == nil || c.Source == nil || c.Resolve == nil {
+		c.team == "" || cfg.Workers.Team != c.team {
 		return nil, errInstallScope
 	}
 	workers := *cfg.Workers
-	i := &installations{controller: c, team: workers.Team, objects: objects}
-	err := workers.PublishOnLaunch(func(ctx context.Context, run, image string) (WorkerPublication, error) {
-		p, err := c.Resolve(ctx, run, image)
-		if err != nil {
-			return WorkerPublication{}, err
-		}
-		edit := p.Launch.Edit
-		if edit.Owner != p.Launch.Pin.Owner || edit.Draft != p.Launch.Pin.Draft || p.Launch.Pin.Session != run || p.Stage == nil {
-			return WorkerPublication{}, errInstallScope
-		}
-		publisher, err := i.publisher(ctx, edit)
-		if err != nil {
-			return WorkerPublication{}, err
-		}
-		return WorkerPublication{Publisher: publisher, Launch: p.Launch, ImageDigest: p.ImageDigest, Stage: p.Stage,
-			afterPin: func() {
-				if s.assistant != nil {
-					s.assistant.InstallChanged(domain.MemberID(edit.Member))
-				}
-			}}, nil
-	})
-	if err != nil {
+	i := &installations{InstallController: c, server: s, objects: objects}
+	if err := workers.PublishOnLaunch(i.resolve); err != nil {
 		return nil, err
 	}
-	if _, _, err = s.db.MembershipHistory(ctx, nil); err != nil {
+	if _, _, err := s.db.MembershipHistory(ctx, nil); err != nil {
 		return nil, err
 	}
-	err = s.db.AttachDraftJournal(ctx, func(db *sql.DB) error {
+	err := s.db.AttachDraftJournal(ctx, func(db *sql.DB) error {
+		if _, err := db.ExecContext(ctx, installTables); err != nil {
+			return err
+		}
+		i.db = db
 		var openErr error
 		i.installs, openErr = assistant.NewEnvironmentInstalls(ctx, db, i.access)
 		return openErr
@@ -123,34 +54,127 @@ func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, 
 	return i, nil
 }
 
-func (i *installations) publisher(ctx context.Context, edit draftterminal.Edit) (draftterminal.Publisher, error) {
-	c := i.controller
-	if edit.Team != i.team || edit.Cluster != c.Cluster || edit.Member == "" {
-		return draftterminal.Publisher{}, errInstallScope
+func (i *installations) resolve(ctx context.Context, run, image string) (WorkerPublication, error) {
+	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return WorkerPublication{}, err
 	}
-	return i.installs.Publisher(ctx, edit, i.objects, c.Current, installPublications{c.Source, i, edit.Owner})
+	defer func() { _ = tx.Rollback() }()
+	var g InstallLaunchGrant
+	if err = i.readGrant(ctx, tx, "launch", run, &g); err != nil {
+		return WorkerPublication{}, err
+	}
+	l := g.Launch
+	if l.Pin.Session != run || g.Image != image {
+		return WorkerPublication{}, errInstallScope
+	}
+	if err = i.checkLaunch(ctx, tx, g); err != nil {
+		return WorkerPublication{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return WorkerPublication{}, err
+	}
+	publisher, err := i.publisher(ctx, l.Edit, g)
+	if err != nil {
+		return WorkerPublication{}, err
+	}
+	return WorkerPublication{Publisher: publisher, Launch: l, ImageDigest: g.ImageDigest,
+		Stage: func(ctx context.Context, out draft.Result, disk vmimage.Disk) error {
+			// The worker's image lookup can outlive a permission or approval.
+			if err := i.checkStage(ctx, g, out); err != nil {
+				return err
+			}
+			if err := i.grants.Stage(ctx, l, out, disk); err != nil {
+				return err
+			}
+			return i.checkStage(ctx, g, out)
+		},
+		afterPin: func() {
+			if i.server.assistant != nil {
+				i.server.assistant.InstallChanged(domain.MemberID(l.Edit.Member))
+			}
+		},
+	}, nil
 }
 
-// A pinned launch can skip completion. It still needs a current member
-// and writer in addition to the launch authorization from Publications.
+func (i *installations) publisher(ctx context.Context, edit draftterminal.Edit, g InstallLaunchGrant) (draftterminal.Publisher, error) {
+	if edit.Team != i.team || edit.Cluster != i.cluster || edit.Member == "" {
+		return draftterminal.Publisher{}, errInstallScope
+	}
+	return i.installs.Publisher(ctx, edit, i.objects, i.current, installPublications{i.grants.Images, i, g})
+}
+
 type installPublications struct {
-	draftterminal.Publications
+	InstallImages
 	installs *installations
-	owner    draft.Owner
+	grant    InstallLaunchGrant
 }
 
 func (p installPublications) Authorize(ctx context.Context, tx *sql.Tx, r draft.Request) error {
-	if r.Owner != p.owner {
+	l := p.grant.Launch
+	finish := r == l.Finish && r.Action == "finish" && !p.grant.AllowPrevious
+	if (r != l.Pin && !finish) || r.Expires <= time.Now().Unix() {
 		return errInstallScope
 	}
-	access, err := p.installs.access(ctx, tx, domain.MemberID(r.Member))
+	var live InstallLaunchGrant
+	if err := p.installs.readGrant(ctx, tx, "launch", l.Pin.Session, &live); err != nil {
+		return err
+	}
+	if live != p.grant {
+		return errInstallScope
+	}
+	return p.installs.checkLaunch(ctx, tx, live)
+}
+
+func (p installPublications) AuthorizePrevious(ctx context.Context, tx *sql.Tx, r draft.Request) error {
+	if !p.grant.AllowPrevious || r != p.grant.Launch.Pin {
+		return errInstallScope
+	}
+	return p.Authorize(ctx, tx, r)
+}
+
+func (p installPublications) checkPin(ctx context.Context, tx *sql.Tx, r draft.Request, out draft.Result) error {
+	l := p.grant.Launch
+	if r != l.Pin || out.Operation != r.Operation || out.Digest != p.grant.ImageDigest {
+		return errInstallScope
+	}
+	if err := p.Authorize(ctx, tx, r); err != nil {
+		return err
+	}
+	return p.installs.installs.CheckPublication(ctx, tx, l.Edit, out)
+}
+
+func (p installPublications) Program(ctx context.Context, tx *sql.Tx, r draft.Request, out draft.Result, snapshot *draft.Snapshot) (draft.Publication, string, error) {
+	if err := p.checkPin(ctx, tx, r, out); err != nil {
+		return draft.Publication{}, "", err
+	}
+	pub, path, err := p.InstallImages.Program(ctx, tx, r, out, snapshot)
+	if err == nil {
+		err = p.checkPin(ctx, tx, r, out)
+	}
+	return pub, path, err
+}
+
+func (i *installations) checkStage(ctx context.Context, g InstallLaunchGrant, out draft.Result) error {
+	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
-	if r.MembershipRevision != access.MembershipRevision || r.ControllerRevision != access.ControllerRevision {
-		return errInstallScope
+	defer func() { _ = tx.Rollback() }()
+	source := installPublications{i.grants.Images, i, g}
+	if err = source.checkPin(ctx, tx, g.Launch.Pin, out); err != nil {
+		return err
 	}
-	return p.Publications.Authorize(ctx, tx, r)
+	return tx.Commit()
+}
+
+func (i *installations) interrupt(ctx context.Context, tx *sql.Tx, original, stop draft.Request) (assistant.InterruptGrant, error) {
+	a := assistant.InstallAuthority{Cluster: stop.Cluster, Team: stop.Team, Member: domain.MemberID(stop.Member), Session: stop.Session,
+		ControllerRevision: stop.ControllerRevision, PermissionRevision: stop.AuthorizationRevision, MembershipRevision: stop.MembershipRevision}
+	if err := i.checkIdentity(ctx, tx, a); err != nil {
+		return assistant.InterruptGrant{}, err
+	}
+	return i.grants.Released(ctx, tx, original, stop)
 }
 
 // RequestInstall proposes an installation from the authenticated Assistant
@@ -172,11 +196,11 @@ func (s *Server) ReserveInstall(ctx context.Context, edit draftterminal.Edit) (a
 	if i == nil {
 		return assistant.InstallJob{}, nil, errInstallScope
 	}
-	p, err := i.publisher(ctx, edit)
+	p, err := i.publisher(ctx, edit, InstallLaunchGrant{})
 	if err != nil {
 		return assistant.InstallJob{}, nil, err
 	}
-	job, err := i.installs.Reserve(ctx, edit, i.controller.Reserve)
+	job, err := i.installs.Reserve(ctx, edit, i.reserve)
 	if err != nil {
 		return assistant.InstallJob{}, nil, err
 	}
@@ -187,10 +211,10 @@ func (s *Server) ReserveInstall(ctx context.Context, edit draftterminal.Edit) (a
 // the former editor. This path never supplies a publication.
 func (s *Server) InterruptInstall(ctx context.Context, edit draftterminal.Edit, stop draft.Request) (draft.Result, error) {
 	i := s.installs
-	if i == nil || edit.Cluster != i.controller.Cluster || edit.Team != i.team || stop.Owner != edit.Owner {
+	if i == nil || edit.Cluster != i.cluster || edit.Team != i.team || stop.Owner != edit.Owner {
 		return draft.Result{}, errInstallScope
 	}
-	result, err := i.installs.Interrupt(ctx, edit, stop, i.controller.AuthorizeInterrupt)
+	result, err := i.installs.Interrupt(ctx, edit, stop, i.interrupt)
 	if err == nil && !result.Replayed {
 		s.assistant.InstallChanged(domain.MemberID(edit.Member))
 	}
