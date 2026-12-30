@@ -21,7 +21,8 @@ Use the review tailnet instructions only with all of the following.
 2. An always-on `cloudfield-server` on that tailnet with MagicDNS and HTTPS
    certificates enabled, `tailnet-sign-in` enabled and `web-port` set to 443
    ([Tailscale access](../../docs/networking.md#tailscale)).
-3. Access for that member to the sample sessions
+3. A viewer or collaborator role with access only to the samples.
+   Restrict the review account to the test server on the tailnet
    ([docs/teams.md](../../docs/teams.md)).
 4. A workspace with a few sessions in different states, including one with a diff
    and one waiting on a permission request, so the reviewer sees the app
@@ -30,6 +31,7 @@ Use the review tailnet instructions only with all of the following.
 For tailnet review, keep it running until the review clears. Fill the account's sign-in details
 and the server's MagicDNS name into [app-access.md](app-access.md)'s
 instruction set 1 at submission; neither value is in the repository.
+Remove review access when it is no longer needed.
 
 ## Files
 

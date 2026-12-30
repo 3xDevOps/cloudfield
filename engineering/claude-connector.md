@@ -165,7 +165,9 @@ Checklist:
 Community review requires no test account. For Verified review,
 prepare a populated demo server with sample data and step-by-step
 [setup instructions](https://claude.com/docs/connectors/building/testing).
-A reviewer requests access by email. Never put credentials in the portal.
+A reviewer requests access by email. Confirm the request came from
+Anthropic and matches your submission before sharing review access.
+Never put credentials in the portal.
 
 Use the [edge reviewer account](chatgpt-plugin.md#reviewer-setup).
 GitHub can challenge a new device. An edge has one reviewer account.
