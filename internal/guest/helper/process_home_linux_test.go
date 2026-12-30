@@ -73,6 +73,7 @@ func (c *slowConn) Read(b []byte) (int, error) {
 func TestKVMStartExecsAProgramFromASlowHome(t *testing.T) {
 	// Both the home and helper socket paths must fit in a Unix address.
 	t.Setenv("TMPDIR", "/tmp")
+	t.Setenv("GOTMPDIR", "/tmp")
 	dir := t.TempDir()
 	share, mnt, socket := filepath.Join(dir, "home"), filepath.Join(dir, "mnt"), filepath.Join(dir, "home.sock")
 	for _, d := range []string{share, mnt} {
