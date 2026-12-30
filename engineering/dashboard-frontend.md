@@ -1545,7 +1545,8 @@ and a shared link agree. Other query parameters and the hash are kept; the
 token is removed on first load as before.
 
 Both shells deliver `cloudfield://run/<id>`, or the same link spelled
-`cloudfield://`, as `<dashboard>?run=<id>`. The desktop shell alone delivers
+`cloudfield://`, as `<dashboard>?run=<id>`. The desktop shell and the Android
+app in Edge mode also deliver
 `cloudfield://join?…#<secret>` and `cloudfield://claim?…#<secret>`, as
 `<dashboard>#join=<link>` and `#claim=<link>` with the whole link
 URL-encoded in the fragment, which never reaches the server
@@ -4917,11 +4918,12 @@ lists are taller than a phone, and the list opens above the items, so no
 item moves. It counts the session's whole worktree against
 its base, the Changes view's **All changes**, so edits made by shell
 commands count too. Its source is the newest `run.diff`
-stat set. Until the page has received one live, it reads the newest with
-`workspace.timeline` (`types: ["run.diff"]`, `newest: true`, `limit: 1`)
-on load and again whenever the connection returns, since the page may hold
-no replay cursor yet; after that, a resumed event stream replays any it
-missed. It starts collapsed and stays expanded per session
+stat set. Until the page receives a live snapshot, it reads
+`workspace.timeline` on load and reconnect. It requests up to 50
+`run.diff` events at a time, newest first, and pages back past snapshots
+from extra repositories until it finds one for the main repository or
+runs out of events. After a live snapshot, the resumed stream replays
+missed events. It starts collapsed and stays expanded per session
 once opened. Expanded, it lists each file with its status letter and
 `+a −d`, at most 192px tall (30% of the viewport on a phone). A file opens
 the Changes view at that file; **Review** opens its **All changes**. A
