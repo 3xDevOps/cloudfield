@@ -51,8 +51,8 @@ func Link(dir string) error {
 			path := filepath.Join(dir, link)
 			if target, _ := os.Readlink(path); link == "cfd" && target == "aether" {
 				if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
-					if err := os.Remove(path); err != nil {
-						return err
+					if removeErr := os.Remove(path); removeErr != nil {
+						return removeErr
 					}
 				}
 			}
