@@ -191,6 +191,44 @@ func oneLine(branch string) string {
 	return strings.ReplaceAll(lineBreaks.Replace(branch), "\n", " ")
 }
 
+// pendingSandboxLine recovers the checkout facts recorded before a restart
+// until the first user prompt in this conversation has reached the agent.
+func pendingSandboxLine(log *acphost.Log, adopted bool, delivered []string) (string, error) {
+	var interrupted int64
+	for before := log.LastSeq() + 1; before > 1; {
+		items, err := log.ReadBefore(before, 64)
+		if err != nil || len(items) == 0 {
+			return "", err
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			it := items[i]
+			switch {
+			case it.Kind == acphost.KindTurnEnd && it.StopReason == "interrupted" && adopted:
+				interrupted = it.Turn
+			case it.Kind == acphost.KindTurnStart:
+				interrupted = 0
+			case it.Kind == acphost.KindMessage && it.Message == nil:
+				return "", nil
+			case it.Kind == acphost.KindMessage && it.Message.Role == "user" && it.Message.ParentID == "":
+				// A prompt is logged before dispatch. The keeper confirms which tags reached it.
+				if interrupted != 0 && interrupted == it.Turn && it.Message.PromptTag != "" && !slices.Contains(delivered, it.Message.PromptTag) {
+					continue
+				}
+				return "", nil
+			case it.Kind == acphost.KindReset:
+				return "", nil
+			case it.Kind == acphost.KindNotice && it.Notice != nil && it.Notice.Title == "New sandbox":
+				if it.Truncated || !strings.HasPrefix(it.Notice.Description, "This session now runs in a new sandbox.") {
+					return "", nil
+				}
+				return fromCloudfield + it.Notice.Description, nil
+			}
+		}
+		before = items[0].Seq
+	}
+	return "", nil
+}
+
 // newSandboxLine tells the agent of run, and whoever reads its transcript,
 // that the session runs in a sandbox built for it anew: where each checkout
 // stands, as reopened made it, what a sandbox never carries over, the

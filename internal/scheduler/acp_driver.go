@@ -1828,6 +1828,23 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			line += "\n\n" + brief
 		}
 		brief = line
+	} else if !fresh && !oneShot {
+		d.mu.Lock()
+		queued := len(d.behind[runID]) != 0
+		d.mu.Unlock()
+		if !queued {
+			var delivered []string
+			if adopt != nil {
+				delivered = keeper.State().Delivered
+			}
+			line, readErr := pendingSandboxLine(sess.Log(), adopt != nil, delivered)
+			if readErr != nil {
+				slog.Warn("scheduler: omit the sandbox line because its notice could not be read", "run", runID, "error", readErr)
+			}
+			if line != "" {
+				brief = strings.TrimSpace(line + "\n\n" + brief)
+			}
+		}
 	}
 	// A session that started anew or refused its prompts so far has not
 	// had them yet.
