@@ -136,6 +136,9 @@ func TestMemoryCLIPrintsServerErrorsVerbatim(t *testing.T) {
 }
 
 func TestMemoryCLIUsage(t *testing.T) {
+	if !strings.Contains(memoryUsages["memory"], "Only non-isolated sessions can") {
+		t.Fatal(memoryUsages["memory"])
+	}
 	s := newCLISocket(t, func(protocol.Request) protocol.Response {
 		t.Error("a usage error reached the socket")
 		return protocol.Response{}

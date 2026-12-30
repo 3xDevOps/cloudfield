@@ -19,8 +19,8 @@ import (
 
 const memoryUsage = `usage: cloudfield memory <command> [--workspace <name-or-id>] [options]
 
-Every member reads every note. Only a member note's owner or an admin may
-pin, unpin, remove or replace it. Put -- before text that starts with a
+Every member reads every note. Only the owner can pin a member note for themselves. The owner or a workspace admin may
+unpin, remove or replace it. Put -- before text that starts with a
 dash. Guide: docs/memory.md
 
 commands:
@@ -34,7 +34,7 @@ commands:
   unpin   ID                                               take a note out of briefs
   rm      ID | --run RUN                                   delete a note, or every note a session wrote
   brief   [--member M]                                     print the brief a new session gets, byte for byte; --member is
-                                                           admin only`
+                                                           for workspace admins only`
 
 // memoryCall is a parsed memory command, run once connected.
 type memoryCall func(c *protocol.Client, w io.Writer) error
@@ -250,7 +250,7 @@ func parseMemory(args []string) (memoryCall, error) {
 			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "brief":
-		member := fs.String("member", "", "whose brief: member ID or display name (default: yours; another member's needs the admin role)")
+		member := fs.String("member", "", "whose brief: member ID or display name (default: yours; another member requires workspace administration rights)")
 		if words, err := memoryArgs(fs, args[1:]); err != nil || len(words) > 0 {
 			return nil, usage(cmp.Or(err, errors.New("brief takes no arguments")))
 		}
@@ -272,7 +272,7 @@ func parseMemory(args []string) (memoryCall, error) {
 				return err
 			}
 			if res.Text == "" {
-				_, err = fmt.Fprintln(os.Stderr, "no brief: the workspace has no notes and no session finished in the last 48h")
+				_, err = fmt.Fprintln(os.Stderr, "no brief: the workspace has no notes")
 				return err
 			}
 			if _, err = io.WriteString(w, res.Text); err != nil {

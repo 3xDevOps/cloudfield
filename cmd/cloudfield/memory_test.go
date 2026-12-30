@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -144,5 +145,26 @@ func TestParseMemoryRejectsBadInputBeforeAnyRPC(t *testing.T) {
 		if _, err := parseMemory(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("parseMemory(%q) = %v, want an error containing %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+func TestMemoryBriefEmpty(t *testing.T) {
+	if !strings.Contains(memoryUsage, "for workspace admins only") {
+		t.Fatal(memoryUsage)
+	}
+	c, _ := memoryControl(t, protocol.MethodMemoryBrief, protocol.MemoryBriefResult{})
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	saved := os.Stderr
+	defer func() { os.Stderr = saved }()
+	os.Stderr = f
+	if got := runMemoryCall(t, c, "brief"); got != "" {
+		t.Fatalf("stdout = %q", got)
+	}
+	if b, err := os.ReadFile(f.Name()); err != nil || string(b) != "no brief: the workspace has no notes\n" {
+		t.Fatalf("stderr = %q, %v", b, err)
 	}
 }
