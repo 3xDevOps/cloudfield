@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -349,14 +350,38 @@ func TestBytesOnAForwardedPortHoldATimedReleaseAndAreNoUse(t *testing.T) {
 	}
 }
 
+func (e *testEnv) interruptedTimed(t *testing.T, run domain.RunID, step string) sidecar {
+	t.Helper()
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	sc, seen := entry.sidecar(), sandboxInstance(entry)
+	e.sched.mu.Unlock()
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Recovery reads the activity and the last use from the session row.
+	if _, err := e.db.UpdateRunStatus(t.Context(), run, domain.RunNeedsAttention, "done", domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetRunsLastUsed(t.Context(), map[domain.RunID]time.Time{run: sc.Timed.Used}); err != nil {
+		t.Fatal(err)
+	}
+	sc.Timed.Rule, sc.Timed.Due = timedFinished, sc.Timed.Finished.Add(e.cfg.FinishedReleaseAfter)
+	sc.Ending = &endIntent{
+		Kind: endKindReleasing, Prefix: "wip: ", Step: step, Reason: timedFinishedReason,
+		Timed: &timedIntent{Rule: sc.Timed.Rule, Due: sc.Timed.Due, Sandbox: seen, Asleep: *sc.AsleepSince, Base: sc.Timed.Used},
+	}
+	return sc
+}
+
 // A timed release a restart cut short is checked again by the next server
 // before it removes anything: it goes on only for the sandbox the check saw
 // and with its work proven, and is taken back otherwise.
 func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testing.T) {
-	t.Parallel()
+	logs := captureLog(t)
 	for name, tc := range map[string]struct {
 		proof    error
-		unwired  bool
+		restart  func(*Config, time.Time)
 		sandbox  string
 		step     string
 		released bool
@@ -366,67 +391,78 @@ func TestARestartDuringATimedReleaseChecksAgainBeforeItRemovesAnything(t *testin
 		"proven while saving":      {step: protocol.SandboxStepSave, released: true, asked: 1},
 		"proven after the publish": {step: protocol.SandboxStepRemove, released: true, asked: 1},
 		"not proven":               {step: protocol.SandboxStepSave, proof: errors.New("one tree has no copy"), asked: 1, hold: "F5: one tree has no copy"},
-		"no proof on this server":  {step: protocol.SandboxStepSave, unwired: true, hold: "F5: this server cannot prove that the work is saved"},
-		"another sandbox":          {step: protocol.SandboxStepRemove, sandbox: "another", hold: "F3: the sandbox ran since the check"},
+		"no proof on this server":  {step: protocol.SandboxStepSave, restart: func(c *Config, _ time.Time) { c.WorkProof = nil }, hold: "F5: this server cannot prove that the work is saved"},
+		"timer disabled":           {step: protocol.SandboxStepSave, restart: func(c *Config, _ time.Time) { c.FinishedReleaseAfter = 0 }, asked: 1, hold: "F2: the session changed since its timed release was due"},
+		"timer extended":           {step: protocol.SandboxStepRemove, restart: func(c *Config, _ time.Time) { c.FinishedReleaseAfter = 3 * time.Hour }, asked: 1, hold: "F2: the session changed since its timed release was due"},
+		"clock moved back": {
+			step: protocol.SandboxStepRemove, asked: 1, hold: "F2: the session changed since its timed release was due",
+			restart: func(c *Config, due time.Time) { c.Now = func() time.Time { return due.Add(-10 * time.Minute) } },
+		},
+		"another sandbox": {step: protocol.SandboxStepRemove, sandbox: "another", hold: "F3: the sandbox ran since the check"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := &proofs{err: tc.proof}
-			e := newTestEnv(t, func(cfg *Config) {
-				cfg.FinishedReleaseAfter = time.Hour
-				if !tc.unwired {
-					cfg.WorkProof, cfg.ReturnProof = p, p
-				}
-			})
+			e := timedEnv(t, p)
 			ctx := t.Context()
-			run, _ := e.launchFake(t, "timed release across a restart")
-			e.sched.mu.Lock()
-			entry := e.sched.runs[run.ID]
-			sc, seen := entry.sidecar(), sandboxInstance(entry)
-			e.sched.mu.Unlock()
-			if err := e.sched.Close(); err != nil {
-				t.Fatal(err)
+			run := e.finishedAsleep(t, 2*time.Hour)
+			sc := e.interruptedTimed(t, run, tc.step)
+			if tc.restart != nil {
+				tc.restart(&e.cfg, sc.Timed.Due)
 			}
 			if tc.sandbox != "" {
-				seen = tc.sandbox
-			}
-			// This sandbox never slept, so the next server reads its last
-			// use as its own start: the check's reading is put past that.
-			sc.Ending = &endIntent{
-				Kind: endKindReleasing, Prefix: "wip: ", Step: tc.step, Reason: timedFinishedReason,
-				Timed: &timedIntent{Rule: timedFinished, Due: time.Now().UTC().Add(-time.Minute), Sandbox: seen, Base: time.Now().UTC().Add(time.Hour)},
+				sc.Ending.Timed.Sandbox = tc.sandbox
 			}
 			if err := e.sched.writeSidecar(sc); err != nil {
 				t.Fatal(err)
 			}
-			s2 := e.newScheduler(t, e.rt, newFakePTY())
+			s2 := e.newScheduler(t, e.cfg.Runtime, newFakePTY())
 			if err := s2.recoverRuns(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if got := s2.Sandbox(run.ID); got.State != protocol.SandboxReleasing {
+			if got := s2.Sandbox(run); got.State != protocol.SandboxReleasing {
 				t.Fatalf("sandbox after the restart = %+v; want the release waiting to go on", got)
 			}
 			s2.drainOne(ctx)
 			if tc.released {
-				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run.ID).State == protocol.SandboxNone })
-				if p.asked() != tc.asked || e.rt.byName(string(run.ID)) != nil {
-					t.Fatalf("asked for proof %d times, sandbox kept %v; want %d and the sandbox gone", p.asked(), e.rt.byName(string(run.ID)) != nil, tc.asked)
+				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run).State == protocol.SandboxNone })
+				if p.asked() != tc.asked || e.rt.byName(string(run)) != nil {
+					t.Fatalf("asked for proof %d times, sandbox kept %v; want %d and the sandbox gone", p.asked(), e.rt.byName(string(run)) != nil, tc.asked)
 				}
 				return
 			}
 			waitFor(t, "the release to be taken back", func() bool {
 				s2.mu.Lock()
 				defer s2.mu.Unlock()
-				entry := s2.runs[run.ID]
-				return entry != nil && entry.end == nil && entry.endDone == nil && entry.timedHold == tc.hold
+				entry := s2.runs[run]
+				return entry != nil && entry.end == nil && entry.endDone == nil
 			})
-			row, err := e.db.GetRun(ctx, run.ID)
-			if err != nil || !row.Status.Live() || row.SandboxReleasedAt != nil || e.rt.byName(string(run.ID)) == nil || p.asked() != tc.asked {
-				t.Fatalf("row %+v, %v, sandbox kept %v, proof asked %d times; want the session open with its sandbox and %d",
-					row, err, e.rt.byName(string(run.ID)) != nil, p.asked(), tc.asked)
+			s2.mu.Lock()
+			hold := s2.runs[run].timedHold
+			s2.mu.Unlock()
+			if hold != tc.hold {
+				t.Fatalf("held by %q, want %q", hold, tc.hold)
 			}
-			if left, err := s2.readSidecar(run.ID); err != nil || left.Ending != nil || time.Until(left.Timed.Retry) < 50*time.Minute {
-				t.Fatalf("record: release %+v, next try %s, %v; want no release and a try in an hour", left.Ending, left.Timed.Retry, err)
+			row, err := e.db.GetRun(ctx, run)
+			if err != nil || !row.Status.Live() || row.SandboxReleasedAt != nil || e.rt.byName(string(run)) == nil || p.asked() != tc.asked {
+				t.Fatalf("row %+v, %v, sandbox kept %v, proof asked %d times; want the session open with its sandbox and %d",
+					row, err, e.rt.byName(string(run)) != nil, p.asked(), tc.asked)
+			}
+			if !s2.timedOn() {
+				due := fmt.Sprintf(" due_unix=%d ", sc.Ending.Timed.Due.Unix())
+				for _, what := range []string{"held", "off"} {
+					lines := logs.of("scheduler: timed release "+what, run)
+					if len(lines) != 1 || !strings.Contains(lines[0], " rule=finished ") || !strings.Contains(lines[0], due) {
+						t.Fatalf("expected one %s record with the original rule and deadline", what)
+					}
+				}
+			}
+			minWait := 50 * time.Minute
+			if strings.HasPrefix(tc.hold, "F2:") {
+				minWait = 0
+			}
+			if left, err := s2.readSidecar(run); err != nil || left.Ending != nil || left.Timed.Retry.Sub(s2.cfg.Now()) < minWait {
+				t.Fatalf("record: release %+v, next try %s, %v; want no release and a retry", left.Ending, left.Timed.Retry, err)
 			}
 		})
 	}
@@ -713,46 +749,34 @@ func TestARestartedTimedReleaseHoldsWhereAReturnNoLongerWaits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := &proofs{}
-			e := newTestEnv(t, func(cfg *Config) {
-				cfg.FinishedReleaseAfter = time.Hour
-				cfg.WorkProof = p
-			})
+			e := timedEnv(t, p)
 			ctx := t.Context()
-			run, _ := e.launchFake(t, "timed release across a restart")
-			e.sched.mu.Lock()
-			entry := e.sched.runs[run.ID]
-			sc, seen := entry.sidecar(), sandboxInstance(entry)
-			e.sched.mu.Unlock()
-			if err := e.sched.Close(); err != nil {
-				t.Fatal(err)
-			}
-			sc.Ending = &endIntent{
-				Kind: endKindReleasing, Prefix: "wip: ", Step: protocol.SandboxStepSave, Reason: timedFinishedReason,
-				Timed: &timedIntent{Rule: timedFinished, Due: time.Now().UTC().Add(-time.Minute), Sandbox: seen, Base: time.Now().UTC().Add(time.Hour)},
-			}
+			run := e.finishedAsleep(t, 2*time.Hour)
+			sc := e.interruptedTimed(t, run, protocol.SandboxStepSave)
+			e.cfg.ReturnProof = nil
 			if err := e.sched.writeSidecar(sc); err != nil {
 				t.Fatal(err)
 			}
 			if waits {
 				e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
 			}
-			s2 := e.newScheduler(t, e.rt, newFakePTY())
+			s2 := e.newScheduler(t, e.cfg.Runtime, newFakePTY())
 			if err := s2.recoverRuns(ctx); err != nil {
 				t.Fatal(err)
 			}
 			s2.drainOne(ctx)
 			if waits {
-				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run.ID).State == protocol.SandboxNone })
+				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run).State == protocol.SandboxNone })
 				return
 			}
 			waitFor(t, "the release to be taken back", func() bool {
 				s2.mu.Lock()
 				defer s2.mu.Unlock()
-				entry := s2.runs[run.ID]
+				entry := s2.runs[run]
 				return entry != nil && entry.end == nil && entry.endDone == nil && strings.HasPrefix(entry.timedHold, "F6: ")
 			})
-			if e.rt.byName(string(run.ID)) == nil || p.asked() != 1 {
-				t.Fatalf("sandbox kept %v, proof asked %d times; want the sandbox kept after its work was proven once", e.rt.byName(string(run.ID)) != nil, p.asked())
+			if e.rt.byName(string(run)) == nil || p.asked() != 1 {
+				t.Fatalf("sandbox kept %v, proof asked %d times; want the sandbox kept after its work was proven once", e.rt.byName(string(run)) != nil, p.asked())
 			}
 		})
 	}
@@ -932,5 +956,40 @@ func TestASandboxOnAnotherMachineIsHeldBeforeItsReleaseStarts(t *testing.T) {
 	if hold := e.timedHold(row.ID); started || recorded || p.asked() != 0 || !strings.HasPrefix(hold, "F5: the sandbox is on another machine") {
 		t.Fatalf("release started %v, recorded %v, proof asked %d times, held by %q; want it held at F5 with no release recorded",
 			started, recorded, p.asked(), hold)
+	}
+}
+
+func TestTimedReleaseRechecksAttentionAndWakeDuringProof(t *testing.T) {
+	for _, tc := range []struct {
+		name, hold string
+		change     func(*supervised)
+	}{
+		{"paused", "F1: a person paused the session", func(e *supervised) { e.personPaused = true }},
+		{"later report", "F2: the session changed since its timed release was due", func(e *supervised) { e.timed.Finished = e.timed.Finished.Add(time.Minute) }},
+		{"work", "F3: the agent's work", func(e *supervised) { e.betweenTurns = true }},
+		{"conversation", "F4: no recorded conversation the agent can reopen", func(e *supervised) { e.conversationErr = "missing" }},
+		{"disk", "F6: the server paused the session while it was low on disk", func(e *supervised) { e.diskHeld = true }},
+		{"attention", "F3: a request waits for a person", func(e *supervised) { e.asleepCard = true }},
+		{"wake", "F3: the sandbox ran since the check", func(e *supervised) { e.asleepSince = e.asleepSince.Add(time.Second) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &proofs{}
+			e := timedEnv(t, p)
+			run := e.finishedAsleep(t, 2*time.Hour)
+			entry := e.entryOf(run)
+			cid := e.cid(t, run)
+			p.during = func() {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				tc.change(entry)
+			}
+			waitFor(t, "release taken back", func() bool {
+				e.sched.releaseIdle(t.Context())
+				return e.timedHold(run) == tc.hold
+			})
+			if p.asked() != 1 || e.cid(t, run) != cid || e.rt.byName(string(run)) == nil {
+				t.Fatal("expected one proof and the original sandbox")
+			}
+		})
 	}
 }

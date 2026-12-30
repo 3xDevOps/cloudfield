@@ -581,8 +581,16 @@ func timed(s *Scheduler, entry *supervised) timedIntent {
 	asleep := time.Now().Add(-2 * time.Hour)
 	s.cfg.Now = time.Now
 	s.cfg.WorkProof, s.cfg.ReturnProof = &proofs{}, &proofs{}
-	entry.asleepSince = asleep
-	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: asleep, Base: time.Now().Add(-time.Hour)}
+	s.acp = newACPDriver(s)
+	r := s.cfg.Store.(pointRunStore)
+	r.run.Harness = "claude"
+	s.cfg.Store = r
+	s.cfg.FinishedReleaseAfter = time.Hour
+	entry.status, entry.activity, entry.launchMode = domain.RunNeedsAttention, domain.ActivityFinished, r.run.Mode
+	entry.agentSessionID = "conversation-1"
+	entry.asleepSince, entry.lastUsed = asleep, asleep
+	entry.timed = timedClock{Rule: timedFinished, Finished: asleep, Due: asleep.Add(s.cfg.FinishedReleaseAfter)}
+	seen := timedIntent{Rule: timedFinished, Due: entry.timed.Due, Sandbox: sandboxInstance(entry), Asleep: asleep, Base: entry.lastUsed}
 	entry.end.Timed = &seen
 	return seen
 }
