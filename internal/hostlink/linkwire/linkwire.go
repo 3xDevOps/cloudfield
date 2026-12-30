@@ -33,6 +33,9 @@ const (
 // more, when they are where a create of exactly the header's session,
 // generation and create finds them.
 //
+// With Copy the control stream carries a one-use rendezvous per image,
+// in the same order. Each image travels on its own signed connection.
+//
 // Where the header's Blocks is artifact.BlockSize, the state and park images
 // come as SendBlocks writes them, and the digest of the park image is its
 // artifact.BlocksDigest. Only a server sends so, to a machine
@@ -87,6 +90,7 @@ type Header struct {
 	Park       *Image   `json:"park,omitempty"`
 	Pack       *Image   `json:"pack,omitempty"`
 	Blocks     int64    `json:"blocks,omitempty"`
+	Copy       bool     `json:"copy,omitempty"`
 }
 
 // Check is nil for a header whose step takes exactly the images it names:

@@ -54,7 +54,7 @@ func newServeBed(t *testing.T) *serveBed {
 	if b.public, b.private, err = ed25519.GenerateKey(rand.Reader); err != nil {
 		t.Fatal(err)
 	}
-	b.addr, b.hostKey = sshd.NewWorkerEnv(t, b.admit)
+	b.addr, b.hostKey = sshd.NewWorkerEnv(t, nil, b.admit)
 	return b
 }
 

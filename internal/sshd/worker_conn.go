@@ -77,9 +77,9 @@ func (s *Server) authenticateWorker(ctx context.Context, key ssh.PublicKey) (*ss
 }
 
 // serveWorker serves the connection of a certified worker. It reaches no
-// member code and no host record. The first channel is the admission, and
-// nothing else is taken before Config.WorkerAdmit admitted the
-// connection: a refusal ends it. Once admitted, the worker opens one
+// member code and no host record. A separate copy connection can only
+// answer a pending request of an admitted link. Every control connection
+// starts with Config.WorkerAdmit. Once admitted, the worker opens one
 // control channel, where only its heartbeats are answered, and one down
 // channel, where it serves the calls of its HostConn.
 func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request, abort func()) {
@@ -111,6 +111,9 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 		switch kind := nc.ChannelType(); {
 		case refused:
 			_ = nc.Reject(ssh.Prohibited, "the connection is not admitted")
+		case kind == hostproto.ChannelCopy && !asked && !s.cfg.WorkersAreHosts && s.cfg.WorkerCopies != nil:
+			s.serveWorkerCopy(ctx, conn, nc, idle)
+			return
 		case kind == linkwire.ChannelAdmit && !asked:
 			asked = true
 			if ended, admitted = s.admitWorker(ctx, conn, nc); !admitted {
