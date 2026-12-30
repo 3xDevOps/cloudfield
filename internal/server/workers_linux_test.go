@@ -738,10 +738,11 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 		t.Fatal("worker sessions started with nothing that says when a release is durable")
 	}
 	for name, without := range map[string]func(*WorkerSessions){
-		"state directory": func(c *WorkerSessions) { c.StateDir = "" },
-		"state target":    func(c *WorkerSessions) { c.StateTarget = "" },
-		"class":           func(c *WorkerSessions) { c.Class = "" },
-		"lifetime":        func(c *WorkerSessions) { c.Lifetime = 0 },
+		"state directory":      func(c *WorkerSessions) { c.StateDir = "" },
+		"state target":         func(c *WorkerSessions) { c.StateTarget = "" },
+		"class":                func(c *WorkerSessions) { c.Class = "" },
+		"lifetime":             func(c *WorkerSessions) { c.Lifetime = 0 },
+		"release confirmation": func(c *WorkerSessions) { c.TimedRelease = true },
 	} {
 		less := cfg
 		without(&less)

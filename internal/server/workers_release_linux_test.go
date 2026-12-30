@@ -20,8 +20,8 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
-	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
@@ -147,83 +147,155 @@ func releaseOverLink(t *testing.T, paused bool) {
 		}
 	})
 	end := func() error { return s.lifecycle.End(ctx, c.run) }
+	want := releasev1.Capture{
+		Operator: r.Operator, Cell: st.Cell, Team: st.Team, Controller: st.Controller, Epoch: st.Epoch,
+		Run: c.id, Worker: "w0", Generation: 1, Wake: inv.Wake, CreateID: st.CreateID, OperationID: "end-" + c.id + "-1-4",
+	}
+	var checks []releasev1.Capture
+	unavailable := errors.New("confirmation unavailable")
+	confirm := func(_ context.Context, got releasev1.Capture) (releasev1.Capture, error) {
+		if !s.lifecycle.Busy(c.run) || got.Challenge == ([32]byte{}) {
+			t.Fatal("asked outside the session hold or without a challenge")
+		}
+		for _, previous := range checks {
+			if got.Challenge == previous.Challenge {
+				t.Fatal("reused a challenge")
+			}
+			previous.Challenge = got.Challenge
+			if previous != got {
+				t.Fatal("changed the capture on retry")
+			}
+		}
+		checks = append(checks, got)
+		switch len(checks) {
+		case 1:
+			return releasev1.Capture{}, nil
+		case 2:
+			return got, unavailable
+		case 3:
+			got.Wake++
+		case 5:
+			return checks[3], nil // Replay the answer from before the lost reply.
+		}
+		return got, nil
+	}
+	s.confirmRelease = confirm
 	var staged, decisions int
 	if paused {
-		intent := workerlifecycle.StoppedRelease{Worker: "w0", Generation: 1, Wake: inv.Wake, CreateID: st.CreateID, Epoch: s.placing.Epoch, At: time.Now().UTC()}
-		end = func() error {
-			_, releaseErr := s.lifecycle.ReleaseStopped(ctx, c.run, intent)
-			return releaseErr
+		s.timedRelease = true
+		intent, targetErr := s.TimedReleaseTarget(ctx, c.run)
+		if targetErr != nil {
+			t.Fatal(targetErr)
 		}
-		if end() == nil {
+		at := time.Now().UTC()
+		if _, stopErr := s.ReleaseTimed(ctx, intent, at, nil, nil); stopErr == nil {
 			t.Fatal("no decision supplied")
 		}
-		var work artifact.Capture
-		intent.Stage = func(ctx context.Context, cap artifact.Capture) error {
-			if !s.lifecycle.Busy(c.run) || cap.Live || cap.Wake != inv.Wake || cap.Run != c.run || cap.Generation != 1 {
+		tree := artifact.Receipt{Run: c.run, Generation: 1, Wake: inv.Wake, At: at, Checkout: c.run, Kind: "tree", Manifest: artifact.Digest{1}, Size: 1}
+		carry := tree
+		carry.Kind, carry.Manifest = "carry", artifact.Digest{2}
+		candidates := []artifact.Receipt{tree, carry}
+		want.OperationID, want.Tree, want.Carry = intent.ID, tree.Manifest, carry.Manifest
+		stage := func(ctx context.Context, cap artifact.Capture) error {
+			if !s.lifecycle.Busy(c.run) || cap.Live || cap.Wake != inv.Wake || cap.Run != c.run || cap.Generation != 1 || !cap.At.Equal(at) {
 				t.Fatalf("stage: %+v", cap)
 			}
 			staged++
-			work = cap
-			return nil
+			pause, status, readErr := s.db.WorkerCallStatus(ctx, c.run, 1)
+			if readErr != nil || pause.Op != "pause" || status != store.HostOpDone {
+				t.Fatalf("pause: %+v, %s, %v", pause, status, readErr)
+			}
+			want.PauseID, want.PauseSeq = pause.ID, pause.Seq
+			return s.db.StageWorkerCapture(ctx, intent, cap, inv.Checkouts, candidates)
 		}
-		intent.Approve = func(ctx context.Context, op workerrelease.Operation, point artifact.Point, park artifact.Park) (artifact.Digest, error) {
+		approve := func(ctx context.Context, op workerrelease.Operation, point artifact.Point, park artifact.Park) (artifact.Digest, error) {
 			decisions++
-			if !s.lifecycle.Busy(c.run) || op.Frozen == nil || op.Frozen.Instance != "vm" || op.Frozen.Checkout != park.Disk || point.Wake != work.Wake || !point.At.Equal(work.At) {
+			if !s.lifecycle.Busy(c.run) || op.Frozen == nil || op.Frozen.Instance != "vm" || op.Frozen.Checkout != park.Disk || point.Wake != inv.Wake || !point.At.Equal(at) {
 				t.Fatal("different capture")
 			}
-			if decisions == 1 {
+			digest, digestErr := workerrelease.OperationDigest(op)
+			if digestErr != nil {
+				t.Fatal(digestErr)
+			}
+			switch decisions {
+			case 1:
 				return artifact.Digest{}, nil
+			case 2:
+				return digest, nil
+			case 3:
+				// Even complete receipts lack the decision binding them to this operation.
+				receipts := append(candidates, op.Request.Receipts[0])
+				if saveErr := s.db.RecordCapture(ctx, c.run, 1, inv.Wake, inv.Checkouts, inv.Disk, receipts); saveErr != nil {
+					t.Fatal(saveErr)
+				}
+				return digest, nil
 			}
-			if decisions == 2 {
-				return workerrelease.OperationDigest(op)
-			}
-			tree := artifact.Receipt{Run: c.run, Generation: 1, Wake: work.Wake, At: work.At, Checkout: c.run, Kind: "tree", Manifest: artifact.Digest{1}, Size: 1}
-			carry := tree
-			carry.Kind, carry.Manifest = "carry", artifact.Digest{2}
-			if saveErr := s.db.RecordCapture(ctx, c.run, 1, work.Wake, inv.Checkouts, inv.Disk, []artifact.Receipt{tree, carry, op.Request.Receipts[0]}); saveErr != nil {
-				t.Fatal(saveErr)
-			}
-			return workerrelease.OperationDigest(op)
+			return digest, s.db.DecideWorkerCapture(ctx, intent, op.Request.Receipts[0], candidates, digest)
 		}
-		for _, other := range []func(*workerlifecycle.StoppedRelease){
-			func(x *workerlifecycle.StoppedRelease) { x.Worker = "w1" }, func(x *workerlifecycle.StoppedRelease) { x.Generation++ },
-			func(x *workerlifecycle.StoppedRelease) { x.Wake++ }, func(x *workerlifecycle.StoppedRelease) { x.CreateID = "other" }, func(x *workerlifecycle.StoppedRelease) { x.Epoch++ },
+		end = func() error {
+			_, releaseErr := s.ReleaseTimed(ctx, intent, at, stage, approve)
+			return releaseErr
+		}
+		s.confirmRelease = nil
+		if end() == nil || staged != 0 {
+			t.Fatal("started a timed release without a confirmation source")
+		}
+		s.confirmRelease = confirm
+		for _, other := range []func(*store.WorkerCaptureIntent){
+			func(x *store.WorkerCaptureIntent) { x.Worker = "w1" }, func(x *store.WorkerCaptureIntent) { x.Generation++ },
+			func(x *store.WorkerCaptureIntent) { x.Wake++ }, func(x *store.WorkerCaptureIntent) { x.CreateID = "other" }, func(x *store.WorkerCaptureIntent) { x.Epoch++ },
 		} {
 			wrong := intent
 			other(&wrong)
-			if _, stopErr := s.lifecycle.ReleaseStopped(ctx, c.run, wrong); stopErr == nil || staged != 0 {
+			wrong.ID = timedReleaseID(wrong.Run, wrong.Generation, wrong.Wake)
+			if _, stopErr := s.ReleaseTimed(ctx, wrong, at, stage, approve); stopErr == nil || staged != 0 {
 				t.Fatal("accepted a different placement")
 			}
 		}
 	}
 	for attempt := int32(1); attempt <= 2; attempt++ {
 		err = end()
-		if err == nil || parks.Load() != attempt || releases.Load() != 0 {
+		if err == nil || parks.Load() != attempt || releases.Load() != 0 || len(checks) != 0 {
 			t.Fatalf("attempt %d: %v, %d exports, %d releases", attempt, err, parks.Load(), releases.Load())
 		}
 	}
 	if paused {
-		for n := 1; n <= 2; n++ {
-			if err = end(); err == nil || decisions != n || releases.Load() != 0 {
+		for n := 1; n <= 3; n++ {
+			if err = end(); err == nil || n == 3 && !errors.Is(err, store.ErrConflict) || decisions != n || releases.Load() != 0 || len(checks) != 0 {
 				t.Fatalf("decision %d: %v, %d decisions, %d releases", n, err, decisions, releases.Load())
 			}
 		}
 	}
-	if err = end(); !errors.Is(err, workerrelease.ErrUnconfirmed) || releases.Load() != 1 {
+	for n := 1; n <= 3; n++ {
+		if err = end(); err == nil || n == 2 && !errors.Is(err, unavailable) || len(checks) != n || releases.Load() != 0 {
+			t.Fatalf("confirmation %d: %v, %d checks, %d releases", n, err, len(checks), releases.Load())
+		}
+	}
+	if err = end(); !errors.Is(err, workerrelease.ErrUnconfirmed) || releases.Load() != 1 || len(checks) != 4 {
 		t.Fatalf("lost reply: %v, %d releases", err, releases.Load())
 	}
 	p, err := s.db.WorkerPlacement(ctx, c.run)
 	if err != nil || p.State != store.WorkerReleasing || p.Worker != "w0" || p.Generation != 1 {
 		t.Fatalf("before confirmation: %+v, %v", p, err)
 	}
-	if err = end(); err != nil || releases.Load() != 2 || parks.Load() != 3 {
+	if err = end(); err == nil || releases.Load() != 1 || len(checks) != 5 {
+		t.Fatalf("replayed confirmation: %v, %d checks, %d releases", err, len(checks), releases.Load())
+	}
+	if err = end(); err != nil || releases.Load() != 2 || parks.Load() != 3 || len(checks) != 6 {
 		t.Fatalf("retry: %v, %d exports, %d releases", err, parks.Load(), releases.Load())
 	}
 	closesWithin(t, "the released session's stream", c.lostEnd)
-	if paused {
-		if err = end(); err != nil || staged != 1 || decisions != 4 || releases.Load() != 2 {
-			t.Fatalf("replay: %v, %d stages, %d decisions", err, staged, decisions)
-		}
+	op, confirmation, err := s.kept.Delivered(want.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.OperationDigest, want.Challenge = confirmation.OperationDigest, checks[0].Challenge
+	want.State, want.Park = op.Request.Receipts[0].Manifest, op.Request.Receipts[1].Manifest
+	if checks[0] != want {
+		t.Fatal("confirmation did not cover the delivered operation and capture")
+	}
+	if err = end(); err != nil || paused && (staged != 1 || decisions != 3+len(checks)) || releases.Load() != 2 || len(checks) != 6 {
+		t.Fatalf("replay: %v, %d stages, %d decisions, %d checks", err, staged, decisions, len(checks))
 	}
 	if err = c.lost.client.Close(); err != nil {
 		t.Fatal(err)

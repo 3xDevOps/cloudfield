@@ -15,7 +15,7 @@ import (
 )
 
 func (s *workerSessions) TimedReleaseEnabled() bool {
-	return s.timedRelease && !s.joined
+	return s.timedRelease && !s.joined && s.confirmRelease != nil
 }
 
 func timedReleaseID(run domain.RunID, generation int64, wake uint64) string {

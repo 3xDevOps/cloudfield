@@ -12,13 +12,18 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
+
+func unexpectedConfirmation(context.Context, releasev1.Capture) (releasev1.Capture, error) {
+	return releasev1.Capture{}, errors.New("unexpected release")
+}
 
 func TestWorkerTimedReleaseUsesThePlacedGuest(t *testing.T) {
 	c := newRunningLinkCase(t)
 	ctx, s := c.ctx, c.e.s
-	for _, off := range []*workerSessions{s, {timedRelease: true, joined: true}} {
+	for _, off := range []*workerSessions{s, {timedRelease: true}, {timedRelease: true, joined: true, confirmRelease: unexpectedConfirmation}} {
 		if off.TimedReleaseEnabled() {
 			t.Fatal("timed release enabled by default or on a joined machine")
 		}
@@ -29,7 +34,7 @@ func TestWorkerTimedReleaseUsesThePlacedGuest(t *testing.T) {
 			t.Fatal("accepted a disabled release")
 		}
 	}
-	s.timedRelease = true
+	s.timedRelease, s.confirmRelease = true, unexpectedConfirmation
 	list := func(rows ...*hostpb.VMState) {
 		c.lost.set(func(l *linkEnd) { l.listed = rows })
 	}
@@ -103,7 +108,7 @@ func TestWorkerTimedReleaseUsesThePlacedGuest(t *testing.T) {
 func TestWorkerTimedReleaseChecksAnEarlierAdmissionOnTheCurrentLink(t *testing.T) {
 	c := newRunningLinkCase(t)
 	ctx, s := c.ctx, c.e.s
-	s.timedRelease = true
+	s.timedRelease, s.confirmRelease = true, unexpectedConfirmation
 	r, err := s.made(c.id, 1)
 	if err != nil {
 		t.Fatal(err)
