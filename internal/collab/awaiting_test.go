@@ -351,10 +351,16 @@ func TestHeldMessagesBeforeReplay(t *testing.T) {
 	if pending, err := svc.settleAgentQueued(t.Context(), map[string]bool{}, map[string]error{}); err != nil || !pending {
 		t.Fatalf("first replay pending = %v, %v", pending, err)
 	}
+	third := MessageInput{WorkspaceID: f.ws.ID, RunID: f.run.ID, ActorID: f.owner.ID, Kind: store.RoomMessageSteerRequest, Body: "third", IdempotencyKey: "third"}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := svc.Post(ctx, third); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "try again") {
+		t.Fatalf("post while keeper undecided = %v, want retryable conflict", err)
+	}
 	state = Restored
 	done := make(chan error, 1)
 	go func() {
-		_, err := svc.Post(t.Context(), MessageInput{WorkspaceID: f.ws.ID, RunID: f.run.ID, ActorID: f.owner.ID, Kind: store.RoomMessageSteerRequest, Body: "third", IdempotencyKey: "third"})
+		_, err := svc.Post(t.Context(), third)
 		done <- err
 	}()
 	select {

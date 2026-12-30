@@ -487,7 +487,15 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 	}
 
 	if in.Wake == nil {
-		if err := s.waitForReplay(ctx, run.ID); err != nil {
+		// A paused keeper may need a separate wake before it can replay.
+		// Refuse before storing a new message so retry cannot overtake it.
+		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := s.waitForReplay(wait, run.ID)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return Result{}, fmt.Errorf("collab: the session is recovering messages after a restart, try again: %w", store.ErrConflict)
+		}
+		if err != nil {
 			return Result{}, err
 		}
 	}
