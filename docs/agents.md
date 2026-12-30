@@ -177,7 +177,7 @@ clone and can fast-forward the checked-out branch.
 
 ## Add another laptop
 
-**Human only.** Install the [client](quickstart.md) on that laptop, then run these commands privately.
+**Human only.** Install the [client](client-install.md) on that laptop, then run these commands privately.
 
 ```sh
 cloudfield login
@@ -844,8 +844,8 @@ command to read a [saved VM console](terminal.md#saved-vm-console).
 
 `cloudfield messages <session-id>` lists agent mail, 50 messages by default.
 Use the printed `--before` cursor for older messages. A message from the
-session to itself can be a server wake. Some bodies are redacted for
-viewers. Member prompts sent with `cloudfield message` are separate.
+session to itself can be a server wake. Unless you own the session or have
+admin rights there, you see only the first line of a wait notification. Member prompts sent with `cloudfield message` are separate.
 
 `cloudfield message --attach <path> <session-id> "<text>"` sends a file from
 this computer with the message, and `--steer` adds the message to an Enhanced

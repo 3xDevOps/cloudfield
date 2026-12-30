@@ -181,7 +181,7 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 				"\n" + tc.name + " agent login claude --as work    # add a login named work\n",
 				"run `cloudfield help agents` or `cfd help agents`",
 				"The teammate runs\n`cloudfield login`, then `cloudfield link <server id>` or\n`cloudfield link '<invite link>'`",
-				"## Add another laptop\n\n**Human only.** Install the [client](quickstart.md) on that laptop, then run these commands privately.\n\n```sh\ncloudfield login\ncloudfield servers\n",
+				"## Add another laptop\n\n**Human only.** Install the [client](client-install.md) on that laptop, then run these commands privately.\n\n```sh\ncloudfield login\ncloudfield servers\n",
 				"run\n`" + tc.name + " workspace mirror adopt --workspace",
 				"the command fails; run\n`" + tc.name + " resume <session-id>` to wake it first.",
 				"\n" + tc.name + ": at most 6 terminal tabs are open; close one and try again\nthe sign-in runs",
