@@ -24,6 +24,8 @@ import (
 // whose agent is not running.
 type parked struct {
 	prompts []parkedPrompt
+	// Later arrivals inherit the hold while its first delivery is in flight.
+	cause string
 	// draining says deliverParked is handing them to the agent.
 	draining bool
 }
@@ -52,7 +54,7 @@ func (s *Scheduler) park(p parkedPrompt, shut func() bool) bool {
 		if !shut() {
 			return false
 		}
-		q = &parked{}
+		q = &parked{cause: s.awaits(p.run.ID)}
 		s.parked[p.run.ID] = q
 	}
 	q.prompts = append(q.prompts, p)
@@ -129,22 +131,20 @@ func (s *Scheduler) awaits(run domain.RunID) string {
 }
 
 // Awaiting is why room message message, which a person sent run, is still
-// held here: one of the store's causes, or "" when it is not held or waits
-// only for a change under way.
+// held here: one of the store's causes, or "" when it is not held.
 func (s *Scheduler) Awaiting(run domain.RunID, message string) string {
 	s.parkedMu.Lock()
 	q := s.parked[run]
-	held := q != nil && slices.ContainsFunc(q.prompts, func(p parkedPrompt) bool { return p.prompt.MessageID == message })
-	s.parkedMu.Unlock()
-	if !held {
+	defer s.parkedMu.Unlock()
+	if q == nil || !slices.ContainsFunc(q.prompts, func(p parkedPrompt) bool { return p.prompt.MessageID == message }) {
 		return ""
 	}
-	// Held messages wait for a started Codex agent's connection, which
-	// starts no hold of its own.
 	if s.codexWaits(run) {
-		return store.CauseSandbox
+		q.cause = store.CauseSandbox
+	} else if cause := s.awaits(run); cause != "" {
+		q.cause = cause
 	}
-	return s.awaits(run)
+	return q.cause
 }
 
 // codexWaits reports whether run's Codex agent runs within the wait for its
@@ -324,6 +324,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			s.parkedMu.Lock()
 			p.prompts = append([]parkedPrompt{next}, p.prompts...)
 			s.parkedMu.Unlock()
+			s.changedHold(run, next.prompt.MessageID)
 		}
 		s.endTransfer(run)
 	}

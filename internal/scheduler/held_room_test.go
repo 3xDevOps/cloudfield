@@ -127,3 +127,46 @@ func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
 		t.Fatalf("take back once the start failed: %v", err)
 	}
 }
+
+func TestTakeBackBehindDrainingHold(t *testing.T) {
+	e := newSwitchEnv(t)
+	run := e.launchTerminal(t, "omp", true)
+	e.agentExits(t, run, "0")
+	r, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, send := roomSender(t, e.testEnv, r, func(cfg *collab.Config) { cfg.Awaiting, cfg.TakeBackHeld = e.sched.Awaiting, e.sched.TakeBackHeld })
+	first, err := send("first", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	var once sync.Once
+	e.sched.UseHoldChanged(func(id domain.RunID, ids []string) error {
+		if len(ids) == 1 && ids[0] == first.Message.ID && e.sched.Awaiting(run, ids[0]) == "" {
+			once.Do(func() { close(started); <-release })
+		}
+		return room.HoldChanged(id, ids)
+	})
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hold did not drain")
+	}
+	next, err := send("second", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := e.db.GetRoomMessage(t.Context(), next.Message.ID)
+	if err != nil || msg.Cause != store.CauseAgentNotRunning || msg.AgentDelivery != store.AgentQueued {
+		t.Fatalf("waiting behind first: %+v, %v", msg, err)
+	}
+	if _, err := room.TakeBack(t.Context(), e.ws.ID, run, msg.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+}

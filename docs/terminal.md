@@ -180,7 +180,7 @@ jobs to [session shells](#session-shells) first.
 | --- | --- |
 | CLI on your computer | `cloudfield sessions --needs-you` lists stopped agents. `cloudfield resume SESSION_ID` says whether it woke, unpaused or restarted one. For a fresh conversation use `cloudfield session conversation SESSION_ID new` after unpausing. |
 | Paused or sleeping | Resume can just unpause when recovery is unavailable. Automatic unpause leaves the shell alone. **Open the shell** wakes a sleeping session. A disk restart follows the rules below. |
-| **Waits for the agent** | Messages survive server restart and wake nothing. **Take back** restores your draft. Agent mail waits too. Closing first yields **Not sent**. |
+| **Waits for the agent** | Messages survive server restart and wake nothing. **Take back** restores your draft, including while earlier held messages are being delivered. Agent mail waits too. Closing first yields **Not sent**. |
 | **Terminal in use** | A manually started agent in any shell or SSH gets no Cloudfield messages, status tracking or recorded conversation. Quit it before resuming. |
 | `vim runs in the agent's terminal, and starting the agent would end it; quit it there first` | Save and quit. Cloudfield also refuses replacement while the agent runs or another member controls the session. |
 | `the agent's terminal exited with code <n> as it started; the Terminal tab shows its output` | Read the error there. The shell and recorded id remain available. Use **Start a new conversation** if the conversation is gone. |
