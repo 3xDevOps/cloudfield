@@ -80,7 +80,7 @@ CLI only, into `~/.local/bin`, without `sudo`:
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 ```
 
-With the desktop app too (it downloads Electron and takes a few minutes):
+With the desktop app too:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh

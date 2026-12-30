@@ -315,12 +315,12 @@ While open, the app notifies you about sessions that need you and messages
 that mention you. It opens `cloudfield://run/<id>` and
 [edge join and claim links](edge.md#the-dashboard).
 
-Windows downloads the release ZIP and checks its size and SHA-256 against
-the signed manifest. For a local ZIP, compare `Get-FileHash -Algorithm SHA256
+Cloudfield downloads the release ZIP and checks its size and SHA-256 against
+the signed manifest. On Windows, for a local ZIP, compare `Get-FileHash -Algorithm SHA256
 <path>` with `checksums.txt` first. Only if they match, run
 `cloudfield gui build --zip <path>`. This option checks only the ZIP layout.
 
-Linux and macOS build from source, as does Windows with `--source` or when
+Cloudfield builds from source for development builds, with `--source` or when
 the manifest lists no ZIP. The first build downloads Electron. It uses
 Node.js 22 or newer with npm on `PATH`, or caches a pinned Node.js 22.
 Use `--build-dir <dir>` to change the build directory and `--json` for one
