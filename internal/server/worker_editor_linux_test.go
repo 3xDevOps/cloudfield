@@ -18,6 +18,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
@@ -49,7 +50,7 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 	s.installs = i
 	must(w.db.AttachDraftJournal(ctx, func(db *sql.DB) error {
 		i.db = db
-		_, err := db.ExecContext(ctx, installTables+`CREATE TABLE IF NOT EXISTS install_editors(operation TEXT PRIMARY KEY,job BLOB,route BLOB)`)
+		_, err := db.ExecContext(ctx, installTables+`CREATE TABLE IF NOT EXISTS install_editors(operation TEXT PRIMARY KEY,job BLOB,route BLOB,session TEXT NOT NULL,generation INTEGER NOT NULL)`)
 		return err
 	}))
 	live := assistant.InstallAccess{InstallAuthority: assistant.InstallAuthority{
@@ -100,7 +101,7 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO install_reservations(operation,request) VALUES(?,?)", card.ID, encode(job.Edit)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO install_editors(operation,job,route) VALUES(?,?,?)", card.ID, encode(job), encode(route))
+		_, err := tx.ExecContext(ctx, "INSERT INTO install_editors(operation,job,route,session,generation) VALUES(?,?,?,?,?)", card.ID, encode(job), encode(route), route.Session, route.Generation)
 		return err
 	})
 	must(err)
@@ -115,31 +116,54 @@ func TestWorkerEditorHeldDispatchAndRemoval(t *testing.T) {
 	p := artifact.Point{Capture: artifact.Capture{Run: src.Run, Generation: 1, Wake: 1, At: time.Now().UTC(), Clean: true}, Size: vm.DraftDiskBytes, Disk: artifact.Digest{1}}
 	e := editorCapture{EditorStop: EditorStop{Reservation: r, Edit: job.Edit, Wake: 1, Point: p, Sequence: r.Boot.Seq}, Stopped: true,
 		Admission: workercheck.Admission{Under: workercheck.UnderOrder, GrantID: r.OrderRef, Epoch: r.Request.Epoch, Seq: r.Seq, CreateID: route.CreateID, CreatedAt: signed.At(p.At)}}
-	req, err := e.destroy()
-	must(err)
-	e.RemovalID = req.GetOpId()
-	_, err = i.rememberCapture(ctx, job, route, e)
-	must(err)
 	// The synthetic image references a single authenticated block for all holes.
 	block := make([]byte, artifact.BlockSize)
 	id := artifact.Digest(sha256.Sum256(block))
 	must(i.objects.Put(ctx, id, block))
-	raw := encode(struct {
-		artifact.Capture
-		Kind   string            `json:"kind"`
-		Dirs   []string          `json:"dirs"`
-		Blocks []artifact.Digest `json:"blocks"`
-		Size   int64             `json:"size"`
-		Disk   artifact.Digest   `json:"disk"`
-	}{p.Capture, "state", []string{"draft"}, slices.Repeat([]artifact.Digest{id}, vm.DraftDiskBytes/artifact.BlockSize), p.Size, p.Disk})
-	p.Manifest = sha256.Sum256(raw)
-	must(i.objects.Put(ctx, p.Manifest, raw))
 	journal, err := draftterminal.NewJournal(ctx, i.db, edit.Owner, i.objects, func(ctx context.Context, tx *sql.Tx, _ draft.Request, tr draftterminal.Transfer) (int64, workerrecovery.Target, error) {
 		seq, err := s.CheckEditor(ctx, tx, job, route, tr)
 		return seq, tr.Target, err
 	})
 	must(err)
-	must(journal.Retain(ctx, draftterminal.Transfer{Version: 1, Edit: edit, Target: workerrecovery.Target{Source: src}, Point: p}))
+	retain := func(e editorCapture) artifact.Point {
+		t.Helper()
+		p := e.Point
+		_, err := i.rememberCapture(ctx, job, route, e)
+		must(err)
+		raw := encode(struct {
+			artifact.Capture
+			Kind   string            `json:"kind"`
+			Dirs   []string          `json:"dirs"`
+			Blocks []artifact.Digest `json:"blocks"`
+			Size   int64             `json:"size"`
+			Disk   artifact.Digest   `json:"disk"`
+		}{p.Capture, "state", []string{"draft"}, slices.Repeat([]artifact.Digest{id}, vm.DraftDiskBytes/artifact.BlockSize), p.Size, p.Disk})
+		p.Manifest = sha256.Sum256(raw)
+		must(i.objects.Put(ctx, p.Manifest, raw))
+		must(journal.Retain(ctx, draftterminal.Transfer{Version: 1, Edit: edit, Target: workerrecovery.Target{Source: src}, Point: p}))
+		return p
+	}
+	checkpoint := e
+	checkpoint.Sequence++
+	checkpoint.Stopped = false
+	checkpoint.Point.Clean = false
+	partial := route
+	partial.Point, partial.Sequence = retain(checkpoint), checkpoint.Sequence
+	if s.RemoveEditor(ctx, job, partial) == nil {
+		t.Fatal("accepted a paused checkpoint for removal")
+	}
+	resumed := &hostpb.VMState{Wake: 2, Seq: checkpoint.Sequence + 2}
+	if _, err = i.resumedEditor(ctx, job, route, r, resumed); err == nil {
+		t.Fatal("accepted another call after pause")
+	}
+	resumed.Seq--
+	route, err = i.resumedEditor(ctx, job, route, r, resumed)
+	must(err)
+	e.Wake, e.Sequence, e.Point.Wake = route.Wake, resumed.Seq, route.Wake
+	req, err := e.destroy()
+	must(err)
+	e.RemovalID = req.GetOpId()
+	p = retain(e)
 	route.Point, route.Sequence = p, e.Sequence
 	inspect := func() (EditorStop, error) {
 		tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

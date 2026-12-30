@@ -69,7 +69,7 @@ func readEditorCapture(ctx context.Context, tx *sql.Tx, edit draft.Request) (edi
 	if e.Edit != edit || q.Team != edit.Team || q.Session != edit.Session || q.Generation != 1 || kind != vmkind.Terminal || q.Kind != string(kind) ||
 		!r.Held || r.HoldID == "" || r.Worker == "" || r.Create.State != hostcall.StatusDone || r.Boot.State != hostcall.StatusDone ||
 		r.Boot.Seq < 3 || e.Sequence < r.Boot.Seq || a.Under != workercheck.UnderOrder || a.CreateID != q.CreateID || a.Epoch != q.Epoch || a.GrantID != r.OrderRef || a.Seq != r.Seq || a.CreatedAt.IsZero() ||
-		p.Manifest != (artifact.Digest{}) || p.At.IsZero() || p.Live || p.Size != vm.DraftDiskBytes || p.Disk == (artifact.Digest{}) || e.Wake != 1 || p.Wake != e.Wake ||
+		p.Manifest != (artifact.Digest{}) || p.At.IsZero() || p.Live || p.Size != vm.DraftDiskBytes || p.Disk == (artifact.Digest{}) || e.Wake == 0 || p.Wake != e.Wake ||
 		string(p.Run) != q.Session || p.Generation != q.Generation || !e.Stopped && (e.RemovalID != "" || p.Clean || removed) {
 		return zero, false, errInstallScope
 	}
@@ -238,7 +238,7 @@ func editorState(ctx context.Context, x workerlink.Resident, route EditorRoute) 
 		if v.GetRunId() != route.Session {
 			continue
 		}
-		if found != nil || v.GetGeneration() != route.Generation || !v.GetBooted() || v.GetPartial() || v.GetWake() != route.Wake || v.GetSeq() < 3 {
+		if found != nil || v.GetGeneration() != route.Generation || !v.GetBooted() || v.GetPartial() || v.GetWake() == 0 || v.GetSeq() < 3 {
 			return nil, errInstallScope
 		}
 		found = v
@@ -247,6 +247,38 @@ func editorState(ctx context.Context, x workerlink.Resident, route EditorRoute) 
 		return nil, errInstallScope
 	}
 	return found, nil
+}
+
+// A resume may have succeeded before its reply was lost. Advance only
+// from the retained pause to the very next operation on this admission.
+func (i *installations) resumedEditor(ctx context.Context, job assistant.InstallJob, route EditorRoute, r workerplacement.Reservation, v *hostpb.VMState) (EditorRoute, error) {
+	if v.GetPaused() || v.GetWake() == 0 || v.GetWake() != route.Wake+1 {
+		return EditorRoute{}, errInstallScope
+	}
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return EditorRoute{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = i.checkEditorRoute(ctx, tx, job, route); err != nil {
+		return EditorRoute{}, err
+	}
+	e, removed, err := retainedCapture(ctx, tx, job.Edit)
+	if err != nil {
+		return EditorRoute{}, err
+	}
+	if removed || e.Stopped || e.Reservation != r || e.Sequence+1 != v.GetSeq() || e.Wake != route.Wake {
+		return EditorRoute{}, errInstallScope
+	}
+	route.Wake = v.GetWake()
+	raw, err := json.Marshal(route)
+	if err != nil {
+		return EditorRoute{}, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE install_editors SET route=? WHERE operation=?", raw, job.Edit.Operation); err != nil {
+		return EditorRoute{}, err
+	}
+	return route, tx.Commit()
 }
 
 func (i *installations) editorCall(ctx context.Context, x workerlink.Resident, job assistant.InstallJob, route EditorRoute, v *hostpb.VMState, op string) error {
@@ -279,6 +311,12 @@ func (i *installations) captureEditor(ctx context.Context, w *workerSessions, jo
 		v, err := editorState(ctx, x, route)
 		if err != nil {
 			return none, nil, err
+		}
+		if v.GetWake() != route.Wake {
+			route, err = i.resumedEditor(ctx, job, route, r, v)
+			if err != nil {
+				return none, nil, err
+			}
 		}
 		if v.GetExited() {
 			return i.editorExport(ctx, w, job, route, r, v, true)

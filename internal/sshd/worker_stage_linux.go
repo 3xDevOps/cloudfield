@@ -159,7 +159,7 @@ func (r Replacement) StageDraft(ctx context.Context, disks *workerrecovery.Resto
 			return errors.New("invalid draft state")
 		}
 		h.State = linkwire.ImageOf(disks.Point.Size, disks.Point.Disk)
-		bodies = []stageBody{{data: artifact.VerifiedDisk(disks.State, disks.Point.Disk, disks.Point.Size), size: disks.Point.Size}}
+		bodies = []stageBody{{data: disks.State, size: disks.Point.Size}}
 	}
 	if err := h.Check(); err != nil {
 		return err
@@ -268,8 +268,11 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 			}
 		}
 		if !h.Copy {
-			if h.Op == linkwire.OpEnvironment {
-				image := [...]*linkwire.Image{h.Base, h.Program}[i]
+			if checked {
+				image := h.State
+				if h.Op == linkwire.OpEnvironment {
+					image = [...]*linkwire.Image{h.Base, h.Program}[i]
+				}
 				digest, sumErr := image.Sum()
 				if sumErr != nil {
 					return sumErr

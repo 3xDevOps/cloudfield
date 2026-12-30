@@ -126,7 +126,7 @@ func (s *Server) CheckEditor(ctx context.Context, tx *sql.Tx, job assistant.Inst
 	if err != nil {
 		return 0, err
 	}
-	if tx == nil || job.Edit.Cluster != s.installs.cluster || route.Generation != 1 || route.Wake != 1 {
+	if tx == nil || job.Edit.Cluster != s.installs.cluster || route.Generation != 1 || route.Wake == 0 {
 		return 0, errInstallScope
 	}
 	r, err := w.editorReservation(job, route.Generation)
@@ -137,7 +137,7 @@ func (s *Server) CheckEditor(ctx context.Context, tx *sql.Tx, job assistant.Inst
 		return 0, errInstallScope
 	}
 	if t == (draftterminal.Transfer{}) {
-		if route.Sequence != 0 || route.Point != (artifact.Point{}) || r.Closed || !r.Request.EndBy.After(time.Now()) {
+		if route.Sequence != 0 || route.Point != (artifact.Point{}) || route.Wake != 1 && r.Boot.State != hostcall.StatusDone || r.Closed || !r.Request.EndBy.After(time.Now()) {
 			return 0, errInstallScope
 		}
 		if _, err = w.assignedOrder(r); err != nil {

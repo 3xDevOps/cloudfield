@@ -40,6 +40,16 @@ func (y *terminalYard) Drop(context.Context, teamkey.Key, string, int64, string)
 	return nil
 }
 
+func (y *terminalYard) Start(ctx context.Context, key string) error {
+	if err := y.yard.Start(ctx, key); err != nil {
+		return err
+	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	y.vms[key].WakeCount++
+	return nil
+}
+
 func (y *terminalYard) Stop(_ context.Context, key string, _ time.Duration) error {
 	y.mu.Lock()
 	defer y.mu.Unlock()
@@ -56,7 +66,7 @@ func (y *terminalYard) Release(_ context.Context, key string, decide func(vm.Hel
 	}
 	defer func() { _ = disk.Close() }()
 	v := y.vms[key]
-	if _, err = decide(vm.Held{Instance: key, Booted: v.Booted, Stopped: v.Exited, Wake: 1, State: disk}); err != nil {
+	if _, err = decide(vm.Held{Instance: key, Booted: v.Booted, Stopped: v.Exited, Wake: v.WakeCount, State: disk}); err != nil {
 		return err
 	}
 	if err = marked(); err != nil {
@@ -138,7 +148,7 @@ func TestTerminalDestroyRequiresTheSameStoppedExport(t *testing.T) {
 	if err != nil || record.Kind != string(vmkind.Terminal) {
 		t.Fatalf("terminal record = %+v, %v", record, err)
 	}
-	if reply := h.boot(ctx, makeCall("booted", "boot", 3)); reply.GetStatus() != hostcall.StatusDone {
+	if reply := h.boot(ctx, makeCall("booted", "boot", 3)); reply.GetStatus() != hostcall.StatusDone || reply.GetState().GetWake() != 1 {
 		t.Fatalf("boot = %v", reply)
 	}
 	if _, err = h.service.own(ctx, name, 2); err == nil {
