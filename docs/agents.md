@@ -508,7 +508,8 @@ second:
 | **Anthropic Console** (`--console`) | `claude auth login --console` | Per API use, to the Console organisation |
 
 If Claude Code asks how to sign in, choose **Sign in with your Console
-account**. Claude Code's documentation describes that question, **Sign in
+account**, which creates no key. For an added login **Create an API key** works
+too, and signing in again a login that holds a key needs it. Claude Code's documentation describes that question, **Sign in
 with your Console account** or **Create an API key**, at its `/login` prompt,
 and lists settings under which the first answer is not offered, such as
 `forceLoginOrgUUID` in any settings file
