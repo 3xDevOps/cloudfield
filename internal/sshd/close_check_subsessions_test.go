@@ -190,3 +190,19 @@ func TestCloseCheckWarnsOfASubsessionsUnpublishedWork(t *testing.T) {
 		t.Fatalf("a check that cannot read them = %+v, want its error", res.Runs)
 	}
 }
+
+func TestReviewFinishedSecondPullRequest(t *testing.T) {
+	e := newTestEnv(t, nil)
+	parent := finishedRun(t, e, "parent", e.member.ID, false)
+	child := endedSubsession(t, e, parent, "child", "aaaa", nil)
+	recordPR(t, e, child, 1, "open", child.Branch, "main", time.Now())
+	row := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[parent.ID]
+	if len(row.Acknowledge) != 2 || row.Warnings[1].Number != 1 {
+		t.Fatalf("first check = %+v", row)
+	}
+	recordPR(t, e, child, 2, "open", child.Branch, "main", time.Now())
+	done := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{row.Shown(true)}})[parent.ID]
+	if done.Closed || done.Error == nil || len(done.Acknowledge) != 3 {
+		t.Fatalf("close after a second pull request = %+v", done)
+	}
+}
