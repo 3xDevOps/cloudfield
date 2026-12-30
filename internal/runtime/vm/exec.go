@@ -151,6 +151,11 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	if err != nil {
 		return nil, nil, err
 	}
+	return e.spawnOn(ctx, h, rec, spec)
+}
+
+func (e *engine) spawnOn(ctx context.Context, h helper, rec *record, spec guest.ProcessSpec) (process, runtime.Attachment, error) {
+	var err error
 	if spec.User == "" {
 		spec.User = rec.User
 	}
@@ -169,7 +174,7 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 		// the helper, and no process of a helper starts without it.
 		own, kept := rec.HelperEnv[spec.Helper.Run]
 		if !kept {
-			return nil, nil, fmt.Errorf("%w: helper %s of VM %s", ErrNoHelperEnv, spec.Helper.Run, key)
+			return nil, nil, fmt.Errorf("%w: helper %s of VM %s", ErrNoHelperEnv, spec.Helper.Run, rec.Key)
 		}
 		base = overrideEnv(base, own)
 	}
@@ -224,6 +229,10 @@ const helperExecStop = 10 * time.Second
 // execIn is exec in place: in the VM, or in a helper of its session.
 func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, workDir string) (code int, stdout, stderr string, err error) {
 	spec := guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper, OwnGroup: true}
+	h, rec, err := e.guestFor(ctx, place.key)
+	if err != nil {
+		return 0, "", "", fmt.Errorf("vm runtime: exec: %w", err)
+	}
 	// Stop by the chosen ID even if cancellation raced the spawn reply.
 	defer func() {
 		if ctx.Err() == nil {
@@ -231,10 +240,7 @@ func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, wor
 		}
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), helperExecStop)
 		defer cancel()
-		h, stopErr := e.helper(place.key)
-		if stopErr == nil {
-			stopErr = h.StopHelperProcess(stop, place.helper, spec.ID)
-		}
+		stopErr := h.StopHelperProcess(stop, place.helper, spec.ID)
 		if errors.Is(stopErr, errors.ErrUnsupported) {
 			// A guest from before the call ends the process it started
 			// for the command, whose shell ends with it; a process
@@ -248,7 +254,7 @@ func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, wor
 			}
 		}
 	}()
-	p, att, err := e.spawn(ctx, place.key, spec)
+	p, att, err := e.spawnOn(ctx, h, rec, spec)
 	var start *guest.StartError
 	// A helper's command the guest gave up starting did not run: its
 	// caller must not read that as the command's own exit.
