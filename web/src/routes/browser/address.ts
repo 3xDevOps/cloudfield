@@ -22,3 +22,22 @@ export function isRunLocal(uri: string): boolean {
   }
   return (url.protocol === 'http:' || url.protocol === 'https:') && runLocalHosts.includes(url.hostname)
 }
+
+const lastKey = (runID: string) => `cloudfield.browser.last:${runID}`
+
+/** Where a run's Browser was last, for this window and until it closes. */
+export function lastAddress(runID: string): string {
+  try {
+    return sessionStorage.getItem(lastKey(runID)) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function rememberAddress(runID: string, url: string) {
+  try {
+    sessionStorage.setItem(lastKey(runID), url)
+  } catch {
+    // Without storage the next opening offers the session's sites instead.
+  }
+}

@@ -146,7 +146,8 @@ func TestDailyLaunchCardShowsBranchEffortAndPromptsWhole(t *testing.T) {
 		t.Fatalf("summary = %q", card.Summary)
 	}
 	card, perr, _ = dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", PermissionPrompts: protocol.PermissionPromptsAsk})
-	if perr != nil || card.Daily == nil || card.Daily.Lines[len(card.Daily.Lines)-1].Value != "Ask me: tool requests in this session wait for you" {
+	if perr != nil || card.Daily == nil || card.Daily.Lines[len(card.Daily.Lines)-1].Value != "Ask me applies when Always allow for now is off." ||
+		!strings.Contains(card.Summary, "Ask me applies when Always allow for now is off") {
 		t.Fatalf("ask launch = %v, card %+v", perr, card)
 	}
 	if card, perr, _ = dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Effort: "high"}); perr != nil || card.Daily != nil {

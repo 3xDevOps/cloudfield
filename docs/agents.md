@@ -376,22 +376,23 @@ before sign-in starts. The CLI takes `--console` for the second.
 | **Claude subscription** | `claude auth login` | The subscription's usage windows |
 | **Anthropic Console** (`--console`) | `claude auth login --console` | Per API use, to the Console organisation |
 
-Check what the sign-in saved.
+For Anthropic Console, check what Claude Code saved. When signing in
+again with an added login, choose the method that matches its kind.
 
-- An Anthropic profile
-  holds no API key. As the default login it is kept under
+- **Sign in with your Console account** saves a profile (kind `console`)
+  without an API key. As the default login it is kept under
   `~/.config/anthropic`; as an added login, in the login's directory.
-- The default login stores a Console API key as `primaryApiKey` in Claude Code's configuration in your home,
-  kind `api_key`. As an added login Cloudfield refuses it and adds nothing
-  ([Add a login](#add-a-login)); signing an added login in again, it
-  replaces nothing.
+- **Create an API key** stores a Console key (kind `api_key`). The
+  default login keeps it as `primaryApiKey` in Claude Code's configuration.
+  An added login keeps it outside your home. Sessions using that login get
+  the key as `ANTHROPIC_API_KEY` ([Several logins](security.md#several-logins)).
 
 Either Console sign-in as the default login is billed per use
 ([harnesses.md](harnesses.md#claude-code)). For the default login, **Sign
 in with** starts at **Anthropic Console** when that login is of kind
 `console` or `api_key`, else at **Claude subscription**. **Sign in again** of
-an added login of kind `subscription` or `console` offers no choice: the
-server runs the sign-in of the kind the login recorded, also when the client
+an added login of kind `subscription`, `console` or `api_key` offers no
+choice: the server runs the sign-in of the kind the login recorded, also when the client
 sends no `console`, and refuses `console` for a subscription login, so the
 dialog says which kind it runs; to sign in with the other kind, add a new
 login. One of unknown kind offers **Sign in with**, and the server runs what
@@ -543,16 +544,12 @@ digit, and is unique among your logins. `default` and names starting with
 `lgn-`, the form of a login's id, are refused.
 
 You can add a Claude subscription (claude.ai) sign-in, or, with **Anthropic
-Console** or `--console`, an Anthropic Console sign-in that creates no API key.
-`agent.login.add` takes `console: true` for the second. Nothing is added when
-the sign-in:
+Console** or `--console`, an Anthropic Console sign-in, with or without
+creating an API key. `agent.login.add` takes `console: true` for the second.
+Removing a login that holds an API key deletes Cloudfield's copy and does not
+revoke the key: delete it in the Anthropic Console. Nothing is added when the
+sign-in:
 
-- saved a Console API key: `the sign-in saved an Anthropic Console API key,
-  which Cloudfield does not keep as an added login: Claude Code copies it into
-  backups in your home, where it would outlive the login. Keep the key as your
-  default login or as a workspace secret (docs/harnesses.md#use-an-api-key);
-  nothing was added` ([harnesses.md](harnesses.md#use-an-api-key)). Cloudfield
-  does not revoke the key;
 - saved nothing: `the sign-in ended before Claude Code saved a login; nothing
   was added`;
 - recorded the same email and organisation as a login you have: `this sign-in
@@ -592,7 +589,9 @@ returns as the login's `problem`. **Sign in again**, on the login's row on the
 dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add named login**
 without the **Name** step: it says which kind the login signs in with, as
 this login does, and that the other kind needs a new login, and for an
-Anthropic Console login what an API key leads to (nothing is replaced); then
+Anthropic Console login which answer to give Claude Code: **Create an API
+key** for a login of kind `api_key`, **Sign in with your Console account** for
+one of kind `console`; then
 **Start sign-in**, then the terminal. A login whose kind Cloudfield does not
 know offers **Sign in with** instead. On a server whose `agent.list` gives no
 `console_login_command`, an Anthropic Console login is not signed in again:
@@ -643,7 +642,7 @@ sure of the new sign-in.
 | --- | --- |
 | `#` | Position in your order |
 | `LOGIN` | Name; `default` is the login in your home |
-| `KIND` | `subscription`, `console` (a Console sign-in without a key), or `api_key` (a default login only) |
+| `KIND` | `subscription`, `console` (a Console sign-in without a key), or `api_key` (a Console API key) |
 | `PLAN`, `EMAIL`, `ORGANISATION` | What Claude Code recorded at sign-in |
 | `USAGE` | Each usage window's share used; otherwise the read's status, such as `unsupported` for a Console login, which has no windows, or `stale`; `not read` when the request failed; `-` when nothing was read. Errors are printed under the table |
 | `AUTOMATIC` | Whether the login is eligible by default |
@@ -665,7 +664,7 @@ cloudfield agent logins remove personal         # asks first; --yes without a te
 - **Order** sets the priority for launches without `--login`.
   A new login of kind `subscription` goes just before
   the first login in your order whose recorded kind is `console` or
-  `api_key`, or last when there is none; a new `console` login goes last. The
+  `api_key`, or last when there is none; a new `console` or `api_key` login goes last. The
   first eligible login with Automatic on is the
   [launch default](#which-login-a-session-starts-on).
 - **Rename** changes the name; the id stays.
@@ -709,11 +708,35 @@ remove your last added login. Restore it with `cloudfield agent logins auto defa
 
 ### Usage credits
 
+Usage credits can pay for work beyond a Claude subscription's limit.
 Check the provider's billing settings before running work that may incur charges.
-In **Agents**, open the Claude Code login list, or run `cloudfield agent logins`.
+In **Agents**, select the login count on the Claude Code card, such as
+**1 login**, or run `cloudfield agent logins`.
 Where Anthropic reports the amounts, you see `Usage credits spent: USD 12.34
 of USD 50.00` and `Usage credits balance: USD 5.00`. Only the login owner sees
 these amounts.
+The amounts alone do not tell you whether usage credits are on.
+
+**Start new sessions at the plan limit** is on by default for each
+Claude subscription login. Turn it off to stop an automatic launch on
+that login when the server's last valid reading shows at least 95% of
+the 5-hour or weekly allowance used. Cloudfield does not try another
+login. Running sessions keep going and can spend credits.
+
+The switch stays off across restarts. The usage reading does not.
+After a server restart or when Claude refreshes its sign-in, Cloudfield
+needs a new reading. An expired sign-in or a failed usage check can
+also leave Cloudfield without one. Until it gets a current reading,
+automatic starts can still spend credits. Check **Agents** for usage
+before relying on the pause.
+
+To start one session anyway, choose the login by name under
+**New session → Login** or name it on the command line. For example,
+to use the login in your home, run
+`cloudfield session "Review the README" --agent claude --login default`.
+This leaves the switch off. Templates do not accept `--login`. To retry
+a template, wait for the reset or turn the switch on. Only you can
+change the switch. It does not change your settings at Anthropic.
 
 ### Which login a session starts on
 
@@ -758,7 +781,7 @@ usage page. Wait for the limit to reset before continuing. See
 | `apiKeyHelper`, or a variable that signs Claude Code in under `env`, in `~/.claude/settings.json` | The first row's refusal, with `apiKeyHelper in ~/.claude/settings.json signs the agent in`, or `ANTHROPIC_API_KEY under env in ~/.claude/settings.json signs the agent in`, in place of `a workspace or server variable signs the agent in` | Claude Code prefers those settings to a login file. |
 | A `~/.claude/settings.json` the server cannot read: not a regular file, another hard link, not JSON, or over 1 MiB | The first row's refusal, with `~/.claude/settings.json may sign the agent in and cannot be read: <error>` in place of `a workspace or server variable signs the agent in` | It may hold either of the above. Fix the file the error names, or launch on the default login. |
 | An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: added logins require Claude Code or the shipped Codex agent. Codex also requires Docker with writable directory mounts and shared locks. Otherwise use the default login: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
-| An [Isolated](security.md#permission-tiers) session on an added Console login | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
+| An [Isolated](security.md#permission-tiers) session on an added Console profile (`console`) | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
 
 Follow your provider's terms for each login. Do not use multiple accounts to
 bypass usage limits.

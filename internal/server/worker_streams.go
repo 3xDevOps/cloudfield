@@ -428,12 +428,22 @@ func (s *workerStreams[C]) Ended(ctx context.Context, run domain.RunID, generati
 	if r.Held != nil {
 		return fmt.Errorf("server: generation %d of session %s is held in place of generation %d, whose route is kept", r.Held.Generation, run, generation)
 	}
+	return s.stopRoute(ctx, string(run), path, r)
+}
+
+// stopRoute keeps both generations until the unit confirms the stop. mu is held.
+func (s *workerStreams[C]) stopRoute(ctx context.Context, run, path string, r workerRoute) error {
+	if r.Held != nil {
+		held := *r.Held
+		held.Served = false
+		r.Held = &held
+	}
 	r.Stopped = true
-	if err = s.store(string(run), path, r); err != nil {
+	if err := s.store(run, path, r); err != nil {
 		return err
 	}
-	s.route(string(run), r)
-	if err = s.homes.Stop(ctx, string(run)); err != nil {
+	s.route(run, r)
+	if err := s.homes.Stop(ctx, run); err != nil {
 		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
 	}
 	return nil
@@ -537,14 +547,14 @@ func (s *workerStreams[C]) Unhold(ctx context.Context, run domain.RunID, to int6
 	case r.Held.Generation != to:
 		return fmt.Errorf("server: generation %d of session %s is held, not %d", r.Held.Generation, run, to)
 	}
+	if err = s.stopRoute(ctx, string(run), path, r); err != nil {
+		return err
+	}
 	r.Held, r.Stopped = nil, true
 	if err = s.store(string(run), path, r); err != nil {
 		return err
 	}
 	s.route(string(run), r)
-	if err = s.homes.Stop(ctx, string(run)); err != nil {
-		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
-	}
 	return nil
 }
 
@@ -634,15 +644,17 @@ func (s *workerStreams[C]) EndWorker(ctx context.Context, worker string) error {
 // end is End with mu held. The home's unit is stopped whether or not a
 // route says it runs: a unit outlives the controller that started it.
 func (s *workerStreams[C]) end(ctx context.Context, run, path string) error {
-	delete(s.routes, run)
-	delete(s.unchecked, run)
-	s.tunnel.End(run)
-	if err := s.homes.Stop(ctx, run); err != nil {
+	if r, ok := s.routes[run]; ok {
+		if err := s.stopRoute(ctx, run, path, r); err != nil {
+			return err
+		}
+	} else if err := s.homes.Stop(ctx, run); err != nil {
 		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("server: forget the route of session %s: %w", run, err)
 	}
+	delete(s.routes, run)
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -362,5 +363,74 @@ func TestAControllerReachesAWorkersResidentsOnItsAdmittedLink(t *testing.T) {
 	}
 	if _, err = resident.Release(ctx, op); !errors.Is(err, workeradmission.ErrNoLink) {
 		t.Fatalf("a release after the worker's connection closed = %v", err)
+	}
+}
+
+// A controller asks for the next batch only if the worker offered batches.
+// The last byte of the checkout is the only block of the second batch.
+func TestResidentCheckoutBatches(t *testing.T) {
+	const size = 256*artifact.BlockSize + 1
+	checkout, createErr := os.CreateTemp(t.TempDir(), "checkout")
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
+	defer func() { _ = checkout.Close() }()
+	if _, writeErr := checkout.WriteAt([]byte("x"), size-1); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	for _, offer := range []bool{false, true} {
+		guest := func(nc ssh.NewChannel) {
+			ch, reqs, err := nc.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = ch.Close() }()
+			go ssh.DiscardRequests(reqs)
+			head, err := json.Marshal(linkwire.ExportHeader{Kind: int(fleetsession.ExportParked), Size: 1, CheckoutSize: size, Blocks: artifact.BlockSize, Batches: offer})
+			if err != nil || binary.Write(ch, binary.BigEndian, uint32(len(head))) != nil {
+				return
+			}
+			if _, err = ch.Write(head); err != nil {
+				return
+			}
+			lines := bufio.NewReader(ch)
+			line, err := linkwire.ReadExportLine(lines)
+			if err != nil || !line.Blocks || line.Batches != offer {
+				return
+			}
+			if err = linkwire.SendBlocks(ch, strings.NewReader("s"), 1, nil); err != nil {
+				return
+			}
+			var next io.ByteReader
+			if offer {
+				next = lines
+			}
+			if err = linkwire.SendCheckoutBlocks(ch, io.NewSectionReader(checkout, 0, size), size, next); err != nil {
+				return
+			}
+			if line, err = linkwire.ReadExportLine(lines); err == nil && line.OK {
+				_, _ = ch.Write([]byte{linkwire.ExportEnded})
+			}
+		}
+		links, scope, row, client := newWorkerBed(t, guest, &residentBed{})
+		r := workerlink.Resident{Links: links, Scope: scope, Worker: row.Worker, Blocks: true, Budgets: linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute}}
+		req := fleetsession.ExportRequest{Run: "run-1", Generation: 2, CreateID: "create-1", Epoch: 3, Kind: fleetsession.ExportParked}
+		err := r.Export(t.Context(), req, func(e fleetsession.Export) error {
+			if _, err := io.Copy(io.Discard, e.State); err != nil {
+				return err
+			}
+			if _, err := io.CopyN(io.Discard, e.Checkout, size-1); err != nil {
+				return err
+			}
+			last, err := io.ReadAll(e.Checkout)
+			if err == nil && string(last) != "x" {
+				return errors.New("wrong checkout tail")
+			}
+			return err
+		})
+		_ = client.Close()
+		if err != nil {
+			t.Fatalf("batches offered %t: %v", offer, err)
+		}
 	}
 }

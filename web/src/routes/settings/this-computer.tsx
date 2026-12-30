@@ -1,3 +1,4 @@
+import { closePopOuts } from '@/lib/pop-out'
 import { useEffect, useState } from 'react'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Badge } from '@/components/ui/badge'
@@ -367,6 +368,7 @@ function ResetSection({ client }: { client: Api }) {
           onConfirm={() => client.localLinkReset()}
           onDone={() => {
             // The reload's pagehide would otherwise save the forgotten server's state again.
+            closePopOuts()
             refuseSnapshot(useStore)
             window.localStorage.clear()
             window.location.reload()

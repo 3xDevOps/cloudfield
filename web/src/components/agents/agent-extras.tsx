@@ -26,16 +26,22 @@ function Extra({ title, summary, open, children }: { title: string; summary: str
   )
 }
 
+export function canImportAgentConfig(caps: Capability) {
+  return caps.hasMethod('config.roots') && caps.hasMethod('config.import')
+}
+
 export function AgentExtras({
   client,
   caps,
   identity = false,
+  config = true,
   github,
   onConnectGitHub,
 }: {
   client: Api
   caps: Capability
   identity?: boolean
+  config?: boolean
   github: GitHubConnectResult | null
   onConnectGitHub: () => void
 }) {
@@ -63,7 +69,7 @@ export function AgentExtras({
           </p>
         )}
       </Extra>
-      {caps.hasMethod('config.roots') && caps.hasMethod('config.import') && (
+      {config && canImportAgentConfig(caps) && (
         <Extra title="Agent config files" summary="Have your agent upload ~/.claude, ~/.codex and similar">
           <ConfigPrompt />
         </Extra>

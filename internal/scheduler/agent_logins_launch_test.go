@@ -38,7 +38,8 @@ func newPersonalLoginEnv(t *testing.T) *personalLoginEnv {
 }
 
 // addLogin settles an added login of owner as a finished sign-in would;
-// file is its credentials, or "" for a keyless Console login.
+// file is its credentials, a configuration holding a primaryApiKey for an
+// API key login, or "" for a keyless Console login.
 func (e *personalLoginEnv) addLogin(t *testing.T, owner domain.MemberID, id domain.LoginID, name, file string) domain.Account {
 	t.Helper()
 	dir, err := e.logins.Add(owner, "claude", id)
@@ -46,11 +47,15 @@ func (e *personalLoginEnv) addLogin(t *testing.T, owner domain.MemberID, id doma
 		t.Fatal(err)
 	}
 	identity := memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}
-	if file == "" {
+	switch {
+	case strings.Contains(file, "primaryApiKey"):
+		identity = memberhome.LoginIdentity{Kind: memberhome.LoginAPIKey}
+		writeHomeFile(t, dir, memberhome.LoginConfig, file)
+	case file == "":
 		identity = memberhome.LoginIdentity{Kind: memberhome.LoginConsole}
 		writeHomeFile(t, dir, "anthropic/configs/default.json", `{"authentication":{"type":"user_oauth"}}`)
 		writeHomeFile(t, dir, "anthropic/credentials/default.json", `{"access_token":"test-console-`+name+`"}`)
-	} else {
+	default:
 		writeHomeFile(t, dir, memberhome.LoginCredentials, file)
 	}
 	if err := e.logins.Settle(owner, "claude", id, identity); err != nil {

@@ -79,6 +79,9 @@ func rpcError(err error) *protocol.Error {
 	if refusal := (*fallback.NoModelUsageError)(nil); errors.As(err, &refusal) {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
+	if _, ok := errors.AsType[*scheduler.LoginPlanLimitError](err); ok {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
+	}
 	code := protocol.CodeInternal
 	switch mirrorKind(err) {
 	case gitengine.MirrorErrorAuthFailed:

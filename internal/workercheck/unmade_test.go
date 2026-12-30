@@ -101,3 +101,58 @@ func TestAnUnmadeGenerationIsJournaledAsCreatedThenEndedOnce(t *testing.T) {
 		t.Errorf("once it is retired the journal holds %v, with %d records", got, len(w.Residents()))
 	}
 }
+
+func TestUnmadeAfterInventorySettlement(t *testing.T) {
+	v := newInventoryWorld(t)
+	w := v.start(true)
+	v.serve(w)
+	l := v.link(w)
+	v.create(w, l, "s1", 1, 1, vectorNow)
+	h := posted(t, v.capture(w, 0), inventoryv1.Applied{})
+	if err := w.InventorySending(h); err != nil {
+		t.Fatal(err)
+	}
+	wantApplied(t, "first create", w, h.Settled(), true)
+	const id = "create0000000001"
+	check := func(marked bool) {
+		t.Helper()
+		rec, err := w.VM(l, "s1")
+		if err != nil || rec.Unmade != marked || rec.Grant != id {
+			t.Fatalf("standing create = %+v, %v", rec, err)
+		}
+		c := v.capture(w, 1)
+		if c.Cursor != 1 || len(c.Snapshot.Events) != 0 || len(c.Snapshot.Holdings) != 1 || c.Snapshot.Holdings[0].Identity != underOrder(vectorTeam, "s1", 1, 1) {
+			t.Fatalf("inventory after settlement = %+v", c)
+		}
+	}
+	*v.failing = true
+	err := w.Unmade(l, "s1", 1, id)
+	*v.failing = false
+	if err == nil {
+		t.Fatal("mark succeeded without a save")
+	}
+	check(false)
+	w = v.start(true)
+	l = v.link(w)
+	check(false)
+	for range 2 {
+		if err := w.Unmade(l, "s1", 1, id); err != nil {
+			t.Fatal(err)
+		}
+		w = v.start(true)
+		l = v.link(w)
+		check(true)
+	}
+	if err := w.Destroy(l, "s1", 1); err != nil {
+		t.Fatal(err)
+	}
+	v.create(w, l, "s1", 2, 2, vectorNow)
+	wantRefusal(t, "earlier create", w.Unmade(l, "s1", 1, id), ErrGeneration)
+	if rec, err := w.VM(l, "s1"); err != nil || rec.Generation != 2 || rec.Unmade {
+		t.Fatalf("next create = %+v, %v", rec, err)
+	}
+	c := v.capture(w, 1)
+	if len(c.Snapshot.Holdings) != 1 || c.Snapshot.Holdings[0].Generation != 2 || len(c.Snapshot.Events) != 2 || c.Snapshot.Events[0].Type != inventoryv1.EventEnd || c.Snapshot.Events[1].Type != inventoryv1.EventCreate {
+		t.Fatalf("inventory after next create = %+v", c)
+	}
+}

@@ -1,3 +1,4 @@
+import { poppedView } from '@/lib/pop-out'
 import { toast } from 'sonner'
 import { api, ApiError, type Api, type ApiErrorData, type TypingSignalParams } from '@/lib/api'
 import { edgeHost, errorSentence, message } from '@/lib/format'
@@ -839,7 +840,7 @@ export async function applyEvent(
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
       // chose it came back, which no event says.
-      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow
+      if (automatic && ev.run_id && store.getState().runs[ev.run_id] && !store.getState().runs[ev.run_id].auto_allow && !store.getState().runs[ev.run_id].allow_for_now
         && !(await readAutoAllow(store, client, ev.run_id, signal))) return false
       // The workspace's steer-others rule decides who may steer, and so whether a teammate's Always allow answers; its change
       // is only this note. The workspace is read again too, for the controls that follow the rule.
@@ -1127,7 +1128,8 @@ export function connect(store: RootStore, client: Api = api): () => void {
   // A long live session would otherwise save once, at its first load.
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   const saveNow = () => {
-    if (!signal.aborted && store.getState().staleSince === null) saveSnapshot(store)
+    // The dashboard saves; a popped-out window may outlast its server.
+    if (!poppedView && !signal.aborted && store.getState().staleSince === null) saveSnapshot(store)
   }
   const scheduleSave = () => {
     if (saveTimer) clearTimeout(saveTimer)

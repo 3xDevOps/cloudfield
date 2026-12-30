@@ -289,9 +289,9 @@ func (s *Service) Delete(ctx context.Context, workspace domain.WorkspaceID, name
 
 // Launch renders a template and launches it as member. Permission is the
 // caller's business: this is the manually invoked path, guarded at the RPC
-// boundary like any other launch. created is domain.LaunchOptions.Created.
+// boundary like any other launch.
 func (s *Service) Launch(ctx context.Context, workspace domain.WorkspaceID, name string, member domain.MemberID, params map[string]string, version string,
-	created func(domain.RunID)) (*Launched, error) {
+	opts domain.LaunchOptions) (*Launched, error) {
 	t, err := s.store.GetTemplate(ctx, workspace, name)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", name, err)
@@ -299,7 +299,7 @@ func (s *Service) Launch(ctx context.Context, workspace domain.WorkspaceID, name
 	if current := Version(t); version != "" && version != current {
 		return nil, fmt.Errorf("%w: %s was saved again and is now version %s, not %s", ErrChanged, name, current, version)
 	}
-	return s.launch(ctx, t, member, params, domain.LaunchOptions{Created: created})
+	return s.launch(ctx, t, member, params, opts)
 }
 
 func (s *Service) launch(ctx context.Context, t *store.Template, member domain.MemberID, params map[string]string, opts domain.LaunchOptions) (*Launched, error) {

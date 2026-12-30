@@ -354,8 +354,10 @@ type Store interface {
 	LaunchReceiptStore
 	LaunchDefaultsStore
 	AutoAllowStore
+	AllowForNowStore
 	RunLimitStore
 	LimitEpisodeStore
+	SizeOpStore
 	SessionCapStore
 	AwakeSettingsStore
 	DelegateGrantStore

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
 )
@@ -26,7 +27,8 @@ type sessionCgroup struct {
 	dir       string
 	procs     *os.File
 	limit     atomic.Int64
-	memoryMax uint64
+	memoryMax atomic.Uint64
+	growth    *memoryGrowth
 	// helpers is set in a guest that runs helpers beside the session, in
 	// the helpers child.
 	helpers bool
@@ -52,7 +54,7 @@ const gitReserve = 96 << 20
 // beyond what was in use or held free; 0 means all the rest. With helpers
 // it makes their cgroup too, so the process limit finds it whenever it is
 // set.
-func newSessionCgroup(root string, git bool, limit uint64, helpers bool) (*sessionCgroup, error) {
+func newSessionCgroup(root, meminfoPath string, cfg guest.Config) (*sessionCgroup, error) {
 	if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+pids +memory"), 0); err != nil {
 		return nil, fmt.Errorf("enable the pids and memory controllers: %w", err)
 	}
@@ -61,38 +63,54 @@ func newSessionCgroup(root string, git bool, limit uint64, helpers bool) (*sessi
 	if err := os.MkdirAll(procs, 0o755); err != nil {
 		return nil, err
 	}
-	meminfo, err := readCounters("/proc/meminfo", 1024)
+	c := &sessionCgroup{dir: dir, helpers: cfg.Helpers}
+	if err := c.setBootMemory(meminfoPath, cfg); err != nil {
+		return nil, err
+	}
+	if err := newAgentCgroup(dir); err != nil {
+		return nil, fmt.Errorf("create the agent's cgroup: %w", err)
+	}
+	if cfg.Helpers {
+		if err := os.Mkdir(filepath.Join(dir, "helpers"), 0o755); err != nil {
+			return nil, fmt.Errorf("create the helpers' cgroup: %w", err)
+		}
+	}
+	var err error
+	c.procs, err = os.Open(procs)
 	if err != nil {
 		return nil, err
 	}
+	return c, nil
+}
+
+func (c *sessionCgroup) setBootMemory(meminfoPath string, cfg guest.Config) error {
+	meminfo, err := readCounters(meminfoPath, 1024)
+	if err != nil {
+		return err
+	}
 	reserve := uint64(sessionReserve)
-	if git {
+	if len(cfg.Checkouts) > 0 {
 		reserve += min(gitReserve, meminfo["MemTotal"]/16)
 	}
 	available := meminfo["MemAvailable"]
 	if available <= reserve {
-		return nil, fmt.Errorf("cap the session's memory: %d MiB is available and %d MiB stays outside the session", available>>20, reserve>>20)
+		return fmt.Errorf("cap the session's memory: %d MiB is available and %d MiB stays outside the session", available>>20, reserve>>20)
 	}
 	memoryMax := available - reserve
-	if limit > 0 {
-		memoryMax = min(memoryMax, limit)
+	if cfg.MemoryLimit > 0 {
+		memoryMax = min(memoryMax, cfg.MemoryLimit)
 	}
-	if err = os.WriteFile(filepath.Join(dir, "memory.max"), []byte(strconv.FormatUint(memoryMax, 10)), 0); err != nil {
-		return nil, fmt.Errorf("cap the session's memory: %w", err)
-	}
-	if err = newAgentCgroup(dir); err != nil {
-		return nil, fmt.Errorf("create the agent's cgroup: %w", err)
-	}
-	if helpers {
-		if err = os.Mkdir(filepath.Join(dir, "helpers"), 0o755); err != nil {
-			return nil, fmt.Errorf("create the helpers' cgroup: %w", err)
+	c.memoryMax.Store(memoryMax)
+	if cfg.MemoryCeiling > 0 {
+		if memoryMax != cfg.MemoryLimit || meminfo["MemTotal"] <= memoryMax {
+			return fmt.Errorf("memory growth needs the full boot limit of %d bytes, can give %d with %d online", cfg.MemoryLimit, memoryMax, meminfo["MemTotal"])
 		}
+		c.growth = &memoryGrowth{ceiling: cfg.MemoryCeiling, reserve: meminfo["MemTotal"] - memoryMax, meminfo: meminfoPath}
 	}
-	f, err := os.Open(procs)
-	if err != nil {
-		return nil, err
+	if err = os.WriteFile(filepath.Join(c.dir, "memory.max"), []byte(strconv.FormatUint(memoryMax, 10)), 0); err != nil {
+		return fmt.Errorf("cap the session's memory: %w", err)
 	}
-	return &sessionCgroup{dir: dir, procs: f, memoryMax: memoryMax, helpers: helpers}, nil
+	return nil
 }
 
 // agentMemoryMin is the most memory of the agent's cgroup that the session's
@@ -294,7 +312,7 @@ func readStats(cgroup *sessionCgroup) (*guestpb.StatsReply, error) {
 		if stats.MemoryBytes, err = sysstats.CgroupWorkingSet(cgroup.dir); err != nil {
 			return nil, err
 		}
-		stats.MemoryLimitBytes = cgroup.memoryMax
+		stats.MemoryLimitBytes = cgroup.memoryMax.Load()
 		stats.PidsLimit = uint64(cgroup.limit.Load())
 	}
 	stats.OomKills = kills - min(browser["oom_kill"], kills)

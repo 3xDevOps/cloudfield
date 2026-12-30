@@ -1,3 +1,4 @@
+import { closePopOuts } from '@/lib/pop-out'
 import type { Api } from '@/lib/api'
 import { refuseSnapshot } from '@/lib/snapshot-cache'
 import type { LinkStatus } from '@/lib/types'
@@ -41,6 +42,7 @@ export async function switchServer(client: Api, name: string): Promise<void> {
   }
   await client.localLinkSwitch(name)
   // The reload's pagehide would otherwise save this server's state for the next one to paint.
+  closePopOuts()
   refuseSnapshot(useStore)
   window.location.reload()
 }

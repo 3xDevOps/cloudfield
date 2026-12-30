@@ -182,11 +182,11 @@ func runRealClaude(t *testing.T, claude string, plan *EnvironmentPlan, laid []ru
 			env = append(env, key+"="+remap(v))
 		}
 	}
-	// The variables the plan sets empty, so an image's ENV cannot fill
-	// them; the stand-in's address stays.
+	// An API key login's key, and the variables the plan sets empty, so an
+	// image's ENV cannot fill them; the stand-in's address stays.
 	for key, v := range plan.Env {
-		if v == "" && key != "ANTHROPIC_BASE_URL" {
-			env = append(env, key+"=")
+		if (v == "" || key == claudeAPIKey) && key != "ANTHROPIC_BASE_URL" {
+			env = append(env, key+"="+v)
 		}
 	}
 	args := []string{"-rm", "sh", "-c", mountScript, "sh"}
@@ -252,8 +252,9 @@ func TestIntegrationRealClaudeCodeUsesTheAddedLogin(t *testing.T) {
 	added := map[string]string{
 		"subscription": `{"claudeAiOauth":{"accessToken":"test-access-added","refreshToken":"test-refresh-added","expiresAt":4102444800000,"scopes":["user:inference"]}}`,
 		"console":      "",
+		"api key":      `{"primaryApiKey":"test-key-added-not-a-real-key-000000000000"}`,
 	}
-	wantAuth := map[string]string{"subscription": "Bearer test-access-added", "console": "Bearer test-console-added"}
+	wantAuth := map[string]string{"subscription": "Bearer test-access-added", "console": "Bearer test-console-added", "api key": "test-key-added-not-a-real-key-000000000000"}
 	for defaultKind, writeDefault := range defaultLogins {
 		for addedKind, file := range added {
 			name := fmt.Sprintf("%s over %s", addedKind, defaultKind)
@@ -311,6 +312,20 @@ func TestIntegrationRealClaudeCodeUsesTheAddedLogin(t *testing.T) {
 				for _, auth := range seen {
 					if auth != wantAuth[addedKind] {
 						t.Fatalf("a request carried %q; want every one to carry %q", auth, wantAuth[addedKind])
+					}
+				}
+				if addedKind == "api key" {
+					if err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
+						if err != nil || !d.Type().IsRegular() {
+							return err
+						}
+						body, err := os.ReadFile(name)
+						if strings.Contains(string(body), wantAuth[addedKind]) {
+							t.Errorf("Claude Code left the login's key in %s", strings.TrimPrefix(name, root))
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
 					}
 				}
 			})

@@ -112,8 +112,5 @@ func (r *Residents) sampleUsage(ctx context.Context, v workercheck.Resident, m v
 	if errors.Is(err, runtime.ErrNotFound) {
 		return workersample.Usage{}, workersample.ErrStale
 	}
-	if err != nil {
-		return workersample.Usage{}, err
-	}
-	return workersample.Usage(use), nil
+	return workersample.Usage(use), err
 }

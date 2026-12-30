@@ -475,6 +475,7 @@ func TestUnreadSourcesAreAbsentAndNamed(t *testing.T) {
 
 	vmErr := errors.New("open /var/lib/secret-path/cpu.stat: permission denied")
 	w.vms[2].err = vmErr
+	w.vms[2].usage.CPUUsec = nil
 	delete(w.slices, teamB)
 	w.diskErr = errors.New("walk /var/lib/secret-path: too deep")
 	w.machineErr = errors.New("read /proc/secret-path: input/output error")
@@ -485,7 +486,7 @@ func TestUnreadSourcesAreAbsentAndNamed(t *testing.T) {
 	const want = `{"version":1,"worker_id":"waaaaaaaaaaaa","sampled_at":"2026-01-01T00:01:05Z","cpu_window_ms":60000,` +
 		`"machine":{"memory_bytes":17179869184},"reserve":{},"free":{},"teams":[` +
 		`{"team_id":"taaaaaaaaaaaa","slice":{"cpu_millicores":1600,"memory_bytes":3221225472},"vms":[` +
-		`{"vm_id":"a1","state":"awake","use":{}},` +
+		`{"vm_id":"a1","state":"awake","helpers":2,"use":{"memory_bytes":2147483648,"disk_bytes":4294967296}},` +
 		`{"vm_id":"a2","state":"paused","use":{"cpu_millicores":0,"memory_bytes":1073741824,"disk_bytes":1073741824}}]},` +
 		`{"team_id":"tbbbbbbbbbbbb","slice":{},"vms":[{"vm_id":"b1","state":"stopped","use":{"disk_bytes":2147483648}}]}]}`
 	if got := encode(t, sample); got != want {

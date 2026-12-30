@@ -9,13 +9,17 @@ import { Toaster } from '@/components/ui/toast'
 import { UpdateChecks } from '@/components/update-checks'
 import { UpdateGate } from '@/components/update-gate'
 import { useKeyboardInset } from '@/lib/keyboard-inset'
-import { bindRouteToUrl, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
+import { browseInDashboard, listenToPopOuts, navigateDashboard, poppedView, showPopOut } from '@/lib/pop-out'
+import { bindRouteToUrl, hrefFor, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
 import { unsavedFiles } from '@/store/files'
 import { connect } from '@/store/sync'
 import { gatedBy } from '@/store/updates'
+import { openPublish } from '@/routes/diff/publish-dialog'
+import { notesSection } from '@/routes/run/note-thread'
+import { PopOutWindow } from '@/routes/run/pop-out-window'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 
 // The phone tab bar's height includes the bottom inset; a page's docked bar sets its own height.
@@ -27,6 +31,29 @@ const toastPhoneOffset = {
   bottom: 'calc(8px + var(--phone-tabs-height, env(safe-area-inset-bottom)) + var(--docked-bar-height, 0px))',
   left: 'calc(16px + env(safe-area-inset-left))',
   right: 'calc(16px + env(safe-area-inset-right))',
+}
+
+function dashboardHref(name: string, params: Record<string, string>): string {
+  const href = new URL(hrefFor(window.location.href, { name, params }))
+  href.searchParams.delete('window')
+  return href.toString()
+}
+
+if (poppedView) {
+  const own = poppedView
+  const { navigate, requestBrowser } = useStore.getState()
+  useStore.setState({
+    navigate: (name, params = {}, options) => {
+      if (name === 'run' && params.runId === own.runId && params.view === own.view) return navigate(name, params, options)
+      navigateDashboard(name, params, dashboardHref(name, params))
+    },
+    ...(own.view !== 'browser' && {
+      requestBrowser: (runID: string, address: string | null) => {
+        if (address === null) return requestBrowser(runID, address)
+        browseInDashboard(runID, address, dashboardHref('run', { runId: runID, view: 'browser' }))
+      },
+    }),
+  })
 }
 
 export function App() {
@@ -58,6 +85,25 @@ export function App() {
   // in-memory session token.
   const [attempt, setAttempt] = useState(0)
   useKeyboardInset()
+  useEffect(() => poppedView ? undefined : listenToPopOuts({
+    navigate: (name, params) => useStore.getState().navigate(name, params),
+    browser: (runID, address) => {
+      if (showPopOut(runID, 'browser', { address })) return
+      useStore.getState().navigate('run', { runId: runID, view: 'browser' })
+      useStore.getState().requestBrowser(runID, address)
+    },
+    publish: (runID, key) => {
+      useStore.getState().navigate('run', { runId: runID, view: 'session' })
+      openPublish(key)
+    },
+    answer: (runID, fact) => {
+      const s = useStore.getState()
+      s.setNoteDraft(runID, fact)
+      s.setDetailsFolded(notesSection, false)
+      s.setDetailsOpen(true)
+      s.navigate('run', { runId: runID })
+    },
+  }), [])
   // Browsers match :focus-visible after any key press followed by a scripted
   // focus move (Enter to send, a shortcut, a closing dialog); focus outlines
   // also need `data-tabbing`, which Tab sets and the next pointer press clears.
@@ -137,8 +183,8 @@ export function App() {
   return (
     <>
       <ThemeEffect />
-      <LaunchSplash />
-      <UpdateChecks />
+      {!poppedView && <LaunchSplash />}
+      {!poppedView && <UpdateChecks />}
       <div data-app className="flex min-w-0 h-full flex-col">
         <div className="min-h-0 min-w-0 flex-1">
           {gated ? (
@@ -163,7 +209,7 @@ export function App() {
             />
           ) : (
             <>
-              <AppShell />
+              {poppedView ? <PopOutWindow own={poppedView} /> : <AppShell />}
               {toaster}
             </>
           )}

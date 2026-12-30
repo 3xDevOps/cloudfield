@@ -7,6 +7,9 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // unstartedVM is the session of newReleasing as its create made it: never
@@ -89,6 +92,56 @@ func TestADiscardKeepsAnyOtherVM(t *testing.T) {
 			r.machine.vms[teamA+"-"+releaseRun] = held
 			if err := discard(b); !errors.Is(err, ErrStageHeld) || !r.has(teamA) {
 				t.Errorf("the discard = %v, and the VM is here: %v; want it held", err, r.has(teamA))
+			}
+		})
+	}
+}
+
+func TestDiscardAcrossTeamOrders(t *testing.T) {
+	for _, name := range []string{"withdraw", "withdraw and reassign"} {
+		t.Run(name, func(t *testing.T) {
+			r, b, discard := unstartedVM(t)
+			r.service.DiscardUnstarted()
+			r.machine.stop = errors.New("cut short")
+			if err := discard(b); err == nil || !r.has(teamA) || !r.records(teamA, 2) {
+				t.Fatalf("interrupted discard = %v, want the VM held", err)
+			}
+			r.machine.stop = nil
+			if err := r.order(r.s, teamA, workercheck.ActionWithdraw, 3, 2); err != nil {
+				t.Fatal(err)
+			}
+			if name == "withdraw" {
+				for range 2 {
+					if err := discard(b); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if r.has(teamA) || r.records(teamA, 2) {
+					t.Error("the VM or its record remains after discard")
+				}
+			} else {
+				if err := r.assign(r.s, teamA, 4, 3); err != nil {
+					t.Fatal(err)
+				}
+				link, _, err := r.connect(r.s, teamA, 4, testKey(14))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := discard(b); status.Code(err) != codes.PermissionDenied {
+					t.Fatalf("discard at the earlier epoch = %v", err)
+				}
+				r.link = link
+				for range 2 {
+					if err := discard(b); !errors.Is(err, ErrStageHeld) {
+						t.Fatalf("discard on the new link = %v", err)
+					}
+				}
+				if !r.has(teamA) || !r.records(teamA, 2) {
+					t.Error("the VM and its record must remain after reassignment")
+				}
+			}
+			if !r.has(teamB) || !r.records(teamB, 2) {
+				t.Error("the other team's VM and record must remain")
 			}
 		})
 	}

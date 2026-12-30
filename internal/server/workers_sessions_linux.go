@@ -28,6 +28,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	"github.com/cloudfield-ai/cloudfield/internal/workerlifecycle"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
+	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
 )
 
 // sessionStreams is what the sessions on workers ask of the controller's
@@ -205,9 +206,6 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 	if err != nil {
 		return nil, err
 	}
-	if err = h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
-		return nil, err
-	}
 	hosts := h.Hosts
 	if reserved {
 		if r.Worker != "" {
@@ -215,8 +213,23 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 				return nil, err
 			}
 		}
+		sum, sumErr := workerplacement.SpecSum(req.GetSpec())
+		if sumErr != nil {
+			return nil, sumErr
+		}
+		if r.Request.Version != placementv1.Version {
+			return nil, workerplacement.ErrReserved
+		}
 		endBy := r.Request.EndBy.Time
 		hosts.EndBy = func(time.Time) time.Time { return endBy }
+		if r.Spec != sum {
+			// The lifecycle settles the original create or gives it up.
+			// Keep its checkout for any discard.
+			return hosts.Call(ctx, host, req)
+		}
+	}
+	if err = h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
+		return nil, err
 	}
 	return hosts.Call(ctx, host, req)
 }
@@ -251,13 +264,23 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 		}
 		return checkout.Origin, nil
 	}
-	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
+	reservation, reserved, err := h.s.placer.Reservation(run, generation)
+	if errors.Is(err, workerplacement.ErrSuperseded) {
 		// A new pack would look like proof that no earlier create named it.
 		write = nil
 	} else if err != nil {
 		return nil, err
+	} else if reserved {
+		if reservation.Request.Version != placementv1.Version {
+			return nil, workerplacement.ErrReserved
+		}
+		write = nil
 	}
-	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, write)
+	checkout, err := h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, write)
+	if reserved && errors.Is(err, workerplacement.ErrSuperseded) {
+		return nil, fmt.Errorf("server: no checkout kept for generation %d of session %s: %w", generation, run, workerplacement.ErrReserved)
+	}
+	return checkout, err
 }
 
 // StateTarget is where a worker mounts a sandbox's state disk, from this

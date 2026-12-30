@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
@@ -368,4 +369,38 @@ func TestStartsAtOnceTakeNoMoreThanTheFloors(t *testing.T) {
 		t.Fatalf("%d starts were admitted to two floors", admitted)
 	}
 	wantUse(t, a, 0, 2, 0, 0)
+}
+
+func TestPlacementCensusRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newAccountBench(t, 2, 0)
+		b.shares[accountTeamA] = Share{PartMilli: 2000, Revision: "r1"}
+		a := b.open()
+		first := accountAsk(accountTeamA, "run-a", "create-1", wakepool.Start)
+		held, err := a.Begin(first)
+		if err != nil || !held.Admitted {
+			t.Fatalf("first start = %+v, %v", held, err)
+		}
+		next := accountAsk(accountTeamA, "run-b", "create-2", wakepool.Start)
+		read := a.parts.Census
+		a.parts.Census = func(ctx context.Context) (Census, error) {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Fatal("missing census deadline")
+			}
+			<-ctx.Done()
+			return Census{}, nil
+		}
+		if got, err := a.Begin(next); !errors.Is(err, context.DeadlineExceeded) || got.Admitted {
+			t.Fatalf("second start = %+v, %v", got, err)
+		}
+		wantUse(t, a, 0, 1, 0, 0)
+		if got, err := a.Begin(first); err != nil || !got.Again || got.Hold != held.Hold {
+			t.Fatalf("repeat = %+v, %v", got, err)
+		}
+		a.parts.Census = read
+		if got, err := a.Begin(next); err != nil || !got.Admitted || got.Again {
+			t.Fatalf("retry = %+v, %v", got, err)
+		}
+		wantUse(t, a, 0, 2, 0, 0)
+	})
 }
