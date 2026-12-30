@@ -322,3 +322,16 @@ func TestACleanupDiagnosticIsDurableAndLeavesTheOutcomeAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicBootFailureLeadsWithGuestError(t *testing.T) {
+	guest := "mount the checkout: " + strings.Repeat("x", 190) + ": permission denied"
+	for _, prefix := range []string{"provisioning: start container: " + runtime.ErrStartLater.Error() + ": ", "start container: "} {
+		boot := prefix + "vm runtime: VM run-test failed to boot: "
+		if got := publicRunStatusReason(boot + guest); got != guest {
+			t.Errorf("public boot error = %q, want %q", got, guest)
+		}
+		if got := publicRunStatusReason(boot + "setup script exited 17: private"); got != "setup script exited 17" {
+			t.Errorf("public setup error = %q", got)
+		}
+	}
+}
