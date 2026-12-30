@@ -613,7 +613,7 @@ func (p *PRs) refreshRun(ctx context.Context, t prTarget, snap github.Snapshot) 
 		return fmt.Errorf("record session %s pull request: %w", t.run, err)
 	}
 	if err := p.store.ObserveRunPullRequest(ctx, &store.RunPullRequest{
-		RunID: t.run, Repository: t.repo, Number: t.number, URL: snap.URL, State: snap.State, Title: snap.Title, HeadBranch: snap.HeadRef, BaseBranch: snap.BaseRef,
+		RunID: t.run, Repository: t.repo, Number: t.number, URL: snap.URL, State: snap.State, Title: snap.Title, HeadSHA: snap.HeadSHA, HeadBranch: snap.HeadRef, BaseBranch: snap.BaseRef,
 		Draft: &snap.Draft, MergedAt: snap.MergedAt, ObservedAt: p.now().UTC(),
 	}); err != nil {
 		return fmt.Errorf("record session %s pull request: %w", t.run, err)

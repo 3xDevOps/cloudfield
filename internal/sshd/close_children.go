@@ -132,10 +132,9 @@ func (s *Server) workKept(ctx context.Context, actor permissions.Actor, root *do
 			if ask.proven {
 				return true, ""
 			}
-			// A merge that only its time shows may lack what parent holds of
-			// child, and leaves parent with no warning to cover it.
+			// A parent whose pull request covers it has no warning of its own.
 			prs, err := s.cfg.Store.RunPullRequests(ctx, parent.ID)
-			return err == nil && !mergedAfterCommit(parent, prs), ""
+			return err == nil && !mergedAtHead(parent, prs), ""
 		}
 		child = parent
 	}

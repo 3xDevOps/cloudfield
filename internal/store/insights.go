@@ -48,6 +48,7 @@ type RunPullRequest struct {
 	State         string
 	Title         string
 	HeadBranch    string
+	HeadSHA       string
 	BaseBranch    string
 	Draft         *bool
 	MergedAt      *time.Time
@@ -233,6 +234,13 @@ func (q InsightsQuery) prScope() string {
 	return "(p.repo_workspace_id = '' OR p.repo_workspace_id IN " + insightsReachable + ")"
 }
 
+func (pr *RunPullRequest) mergedHead() string {
+	if pr.State == "merged" {
+		return pr.HeadSHA
+	}
+	return ""
+}
+
 func (d *DB) RecordRunPullRequest(ctx context.Context, pr *RunPullRequest) error {
 	at, merged, err := encodePullRequestTimes(pr)
 	created := at
@@ -243,14 +251,15 @@ func (d *DB) RecordRunPullRequest(ctx context.Context, pr *RunPullRequest) error
 		return fmt.Errorf("store: record session pull request: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx,
-		`INSERT INTO run_pull_requests (run_id, workspace_id, repo_workspace_id, repo, number, url, state, title, head_branch, base_branch, draft, created_at, merged_at, checked_at)
-		 SELECT id, workspace_id, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0), ?, ?, ? FROM visible_runs WHERE id = ?
+		`INSERT INTO run_pull_requests (run_id, workspace_id, repo_workspace_id, repo, number, url, state, title, head_branch, base_branch, draft, created_at, merged_at, checked_at, merged_head)
+		 SELECT id, workspace_id, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0), ?, ?, ?, ? FROM visible_runs WHERE id = ?
 		 ON CONFLICT (run_id, repo, number) DO UPDATE SET
+		     merged_head = COALESCE(NULLIF(excluded.merged_head, ''), merged_head),
 		     url = excluded.url, state = CASE WHEN state = 'merged' THEN state ELSE excluded.state END,
 		     title = COALESCE(NULLIF(excluded.title, ''), title), head_branch = COALESCE(NULLIF(excluded.head_branch, ''), head_branch),
 		     base_branch = COALESCE(NULLIF(excluded.base_branch, ''), base_branch), draft = COALESCE(?, draft),
 		     merged_at = COALESCE(excluded.merged_at, merged_at), checked_at = excluded.checked_at`,
-		pr.RepoWorkspace, pr.Repository, pr.Number, pr.URL, pr.State, pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft, created, merged, at, pr.RunID, pr.Draft)
+		pr.RepoWorkspace, pr.Repository, pr.Number, pr.URL, pr.State, pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft, created, merged, at, pr.mergedHead(), pr.RunID, pr.Draft)
 	if err = notFoundOnZeroRows(res, err); err != nil {
 		return fmt.Errorf("store: record session pull request: %w", err)
 	}
@@ -265,9 +274,10 @@ func (d *DB) ObserveRunPullRequest(ctx context.Context, pr *RunPullRequest) erro
 	if _, err := d.db.ExecContext(ctx,
 		`UPDATE run_pull_requests SET url = ?, state = CASE WHEN state = 'merged' THEN state ELSE ? END,
 		     title = COALESCE(NULLIF(?, ''), title), head_branch = COALESCE(NULLIF(?, ''), head_branch), base_branch = COALESCE(NULLIF(?, ''), base_branch),
-		     draft = COALESCE(?, draft), merged_at = COALESCE(?, merged_at), checked_at = ?
+		     draft = COALESCE(?, draft), merged_at = COALESCE(?, merged_at), checked_at = ?,
+		     merged_head = COALESCE(NULLIF(?, ''), merged_head)
 		 WHERE run_id = ? AND repo = ? AND number = ?`,
-		pr.URL, pr.State, pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft, merged, at, pr.RunID, pr.Repository, pr.Number); err != nil {
+		pr.URL, pr.State, pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft, merged, at, pr.mergedHead(), pr.RunID, pr.Repository, pr.Number); err != nil {
 		return fmt.Errorf("store: observe session pull request: %w", err)
 	}
 	return nil
@@ -281,7 +291,7 @@ func pullRequestLinkSQL(table string) string {
 
 func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullRequest, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT repo_workspace_id, repo, number, `+pullRequestLinkSQL("run_pull_requests")+`, state, title, head_branch, base_branch, draft, merged_at, checked_at FROM run_pull_requests
+		`SELECT repo_workspace_id, repo, number, `+pullRequestLinkSQL("run_pull_requests")+`, state, title, head_branch, base_branch, draft, merged_at, checked_at, merged_head FROM run_pull_requests
 		 WHERE run_id = ? ORDER BY created_at DESC, rowid DESC`, run)
 	if err != nil {
 		return nil, fmt.Errorf("store: session pull requests: %w", err)
@@ -293,7 +303,7 @@ func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullR
 			merged  *int64
 			checked int64
 		)
-		if scanErr := row.Scan(&pr.RepoWorkspace, &pr.Repository, &pr.Number, &pr.URL, &pr.State, &pr.Title, &pr.HeadBranch, &pr.BaseBranch, &draft, &merged, &checked); scanErr != nil {
+		if scanErr := row.Scan(&pr.RepoWorkspace, &pr.Repository, &pr.Number, &pr.URL, &pr.State, &pr.Title, &pr.HeadBranch, &pr.BaseBranch, &draft, &merged, &checked, &pr.HeadSHA); scanErr != nil {
 			return nil, scanErr
 		}
 		pr.Draft = &draft

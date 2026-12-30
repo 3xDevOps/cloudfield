@@ -185,6 +185,7 @@ type PullRequest struct {
 	URL, State, Title string
 	Draft             bool
 	HeadRef, BaseRef  string
+	HeadSHA           string
 	MergedAt          *time.Time
 }
 
@@ -218,6 +219,7 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 		Draft    bool       `json:"draft"`
 		MergedAt *time.Time `json:"merged_at"`
 		Head     struct {
+			SHA string `json:"sha"`
 			Ref string `json:"ref"`
 		} `json:"head"`
 		Base struct {
@@ -230,7 +232,7 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	if record.Number != number || record.State != "open" && record.State != "closed" {
 		return Account{}, PullRequest{}, errors.New("github: API returned invalid pull request metadata")
 	}
-	pr := PullRequest{URL: PullRequestLink(fullName, number), State: record.State, Title: record.Title, Draft: record.Draft, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
+	pr := PullRequest{URL: PullRequestLink(fullName, number), State: record.State, Title: record.Title, Draft: record.Draft, HeadSHA: record.Head.SHA, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
 	if pr.MergedAt != nil {
 		pr.State = "merged"
 	}

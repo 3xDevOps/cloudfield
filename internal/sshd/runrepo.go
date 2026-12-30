@@ -505,7 +505,7 @@ func (s *Server) runPRCreate(ctx context.Context, member domain.MemberID, raw js
 func (s *Server) recordPR(ctx context.Context, call runRepoCall, pr *runrepo.PullRequest, opened bool) {
 	s.recordRunPR(ctx, call.run, &store.RunPullRequest{
 		RunID: call.run.ID, RepoWorkspace: call.repoOwner(), Repository: strings.ToLower(pr.Target.Repository), Number: pr.Number,
-		URL: pr.URL, State: pr.State, Title: pr.Title, HeadBranch: pr.Target.HeadBranch, BaseBranch: pr.Target.BaseBranch, Draft: &pr.Draft,
+		URL: pr.URL, State: pr.State, Title: pr.Title, HeadSHA: pr.Head, HeadBranch: pr.Target.HeadBranch, BaseBranch: pr.Target.BaseBranch, Draft: &pr.Draft,
 		MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(),
 	}, opened)
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // finishedLead is an ended session of the caller's in Finished: review whose
@@ -164,13 +165,16 @@ func TestReviewFinishedWarnsOfACommitItsMergedPullRequestLacks(t *testing.T) {
 	}
 }
 
-// A session above whose own work reads as merged only by when its pull
+// A session above whose own work reads as merged only by its pull
 // request merged has no warning to cover its subsession's.
-func TestCloseCheckCoversNothingWithAMergeByTime(t *testing.T) {
+func TestCloseCheckCoversNothingWithAMergedHead(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	lead := finishedLead(t, e, "lead", "p1")
 	recordPR(t, e, lead, 1, "merged", lead.Branch, "main", time.Now())
+	if err := e.db.ObserveRunPullRequest(t.Context(), &store.RunPullRequest{RunID: lead.ID, Repository: "acme/api", Number: 1, State: "merged", HeadSHA: lead.LastCommit, ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 	kid := endedSubsession(t, e, lead, "kid", "c1", nil)
 	e.git.hold("p1", "c1")
 	if got, want := warningsOf(closeCheckOf(t, e, lead), kid), []string{"subsessions", "kid unmerged_work"}; !reflect.DeepEqual(got, want) {

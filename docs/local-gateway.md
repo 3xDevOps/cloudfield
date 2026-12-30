@@ -1453,7 +1453,8 @@ stopped. A read cut short or failed leaves `"unconfirmed":true` on the
 under holds its work, by the same rule, and that session's own work is
 merged or warned of, or `outcome` is `completed`. Finding that takes at most 2 more seconds, within the
 call's 8. The server checks 8 sessions at a time. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
-repository after its last commit counts too. `idle_since` is when a person
+repository also counts when its head at merge matches the session's last
+commit. Without a recorded head the server checks the repository. `idle_since` is when a person
 last used the session ([Idle release](failure-handling.md#idle-release)),
 or, for a session no server has recorded that for, when its status, reason
 or activity last changed. `outcome`
