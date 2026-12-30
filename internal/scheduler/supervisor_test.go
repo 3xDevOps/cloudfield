@@ -462,6 +462,10 @@ func TestSupervisorRecordsThatItsAgentExited(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	next, state := filepath.Join(dir, "next-command"), filepath.Join(dir, "state")
+	// A stale ending marker may be unwritable by this user.
+	if err := os.Mkdir(state+".ending", 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(state, []byte("exited 0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
