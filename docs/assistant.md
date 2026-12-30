@@ -131,6 +131,13 @@ option removes its tools and can fail an outstanding call with
 | Earlier call no longer waiting | Cloudfield rebuilds it before execution. Changed terms fail it. The result goes into the conversation without waking the Assistant. Pause and resume recheck ownership and sandbox even while waiting. A new session title alone is harmless. |
 | **Asked because** | Look for outside text, a teammate's words, an external error, or words crossing sessions. Check these sources yourself. Also check [your rules and private reads](assistant-memory.md#rules-on-approval-cards). |
 
+When the Assistant offers an Environment install, check the package, version,
+draft and revision on the card. **Approve once** allows that change. If
+validation passes, Cloudfield automatically publishes the draft for future
+sessions. Existing sessions stay unchanged. Wait for **Published for future
+sessions** on the card. If the change fails, review the draft in Environment.
+Choose **Decline** to skip the install.
+
 ## See what it did
 
 **Actions** lists newest first. Expand reads to inspect sources. Open

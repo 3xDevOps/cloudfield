@@ -1,3 +1,4 @@
+import { environmentInstall, environmentInstallMethod } from '@/lib/assistant-install'
 import type { AssistantConfirmation, AssistantStatus, ViewContext } from '@/lib/assistant-types'
 import { mobileScreen } from '@/lib/breakpoints'
 import { randomID } from '@/lib/utils'
@@ -17,6 +18,7 @@ export function onPhone(): boolean {
 }
 
 export function cardPending(c: AssistantConfirmation): boolean {
+  if (c.method === environmentInstallMethod) return environmentInstall(c)?.state === 'pending'
   return (c.state ?? 'pending') === 'pending'
 }
 
@@ -210,8 +212,15 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
     return { driveStopsInView: inView ? [...s.driveStopsInView, card] : s.driveStopsInView.filter((id) => id !== card) }
   }),
   setAssistantWidth: (width) => set({ assistantWidth: clampAssistantWidth(width) }),
-  setAssistantStatus: (assistantStatus) =>
-    set({ assistantStatus, assistantStatusError: null, assistantConfirmations: assistantStatus.confirmations ?? [] }),
+  setAssistantStatus: (assistantStatus) => {
+    const member = get().info?.member.id
+    const confirmations = (assistantStatus.confirmations ?? []).flatMap((card) => {
+      if (card.method !== environmentInstallMethod) return card
+      const install = environmentInstall(card)
+      return install && install.member === member ? { ...card, summary: install.label } : []
+    })
+    set({ assistantStatus: { ...assistantStatus, confirmations }, assistantStatusError: null, assistantConfirmations: confirmations })
+  },
   setAssistantStatusError: (assistantStatusError) => set({ assistantStatusError }),
   setAssistantDraft: (assistantDraft) =>
     set((s) => {

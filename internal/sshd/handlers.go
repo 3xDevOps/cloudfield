@@ -55,6 +55,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if !s.cfg.ScopedSessions {
 		features = append(features, protocol.FeatureHarnessSwitch)
 	}
+	if s.offersCleanup(ctx) {
+		features = append(features, protocol.FeatureSessionCleanupPreview)
+	}
 	if s.parkControls() != nil {
 		features = append(features, protocol.FeatureParkedCheckouts)
 	}

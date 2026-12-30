@@ -3931,6 +3931,30 @@ export const resumeBackgroundFeature = 'resume-background'
 /** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
 export const discardFeature = 'discard'
 
+export const sessionCleanupFeature = 'session-cleanup'
+export const sessionCleanupPreviewFeature = 'session-cleanup-preview'
+
+export interface RunCleanupSession {
+  id: string
+  title: string
+  last_used: string
+  held_reason?: string
+}
+
+export interface RunCleanupList {
+  revision: string
+  /** Oldest first, including the server's tie-break for equal timestamps. */
+  sessions: RunCleanupSession[]
+}
+
+export type RunCleanupSelection = { ids: string[] } | { target_bytes: number }
+
+export interface RunCleanupEstimate {
+  ids: string[]
+  reclaimable_bytes: number
+  review?: string
+}
+
 /** The `server.info` feature of a server that parks a checkout it could not verify and serves run.parks to the session's own member. */
 export const parkedCheckoutsFeature = 'parked-checkouts'
 

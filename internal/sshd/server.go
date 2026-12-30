@@ -273,8 +273,9 @@ type Config struct {
 }
 
 type Server struct {
-	connectionTabs map[string]connectionTab
-	cfg            Config
+	cleanupPreviews cleanupPreviews // under mu
+	connectionTabs  map[string]connectionTab
+	cfg             Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
 	carryAsks       carryAskLocks

@@ -192,10 +192,8 @@ box to the pixel.
 - A line height and the box around it share their evenness, and so do a mark or icon and its box, so each starts on a
   whole pixel: a 20px line or a 14px mark in a 30px row; a 16px line and a 12px mark in an 18px badge. The numbers
   behind this rule are in [status-marks.md](status-marks.md#vertical-alignment).
-- The desktop app runs Chromium 130, which has no `text-box-trim`; fix a label that sits high or low with line height
-  and padding.
-- Chromium 130 also gives `<button>` `align-items: flex-start`. A flex `<button>` always names its `items-*` class, or
-  its children misalign and fail to truncate in the desktop app only.
+- Fix a label that sits high or low with line height and padding.
+- A flex `<button>` always names its `items-*` class so alignment is independent of browser defaults.
 - Text of two sizes on one line, such as a 13px title and its 12px time, shares one baseline rather than one centre.
 - Check on a 2x crop, at every width the screen supports.
 
