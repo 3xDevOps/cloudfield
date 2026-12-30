@@ -685,6 +685,11 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	if err = os.WriteFile(filepath.Join(store, "history-gap"), []byte("1\n"), 0o600); err != nil {
 		return "", err
 	}
+	if err = os.Remove(filepath.Join(store, "packed-refs.new")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("gitengine: clear interrupted packed refs: %w", err)
+	}
+	const clearInflight = "start\ndelete " + snapshotInflightHeadRef + "\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +
+		"\ndelete " + snapshotInflightUpstreamRef + "\ndelete " + snapshotInflightFreshRef + "\n"
 	var tree, previous, upstream, freshTree, observed string
 	if _, err = os.Stat(filepath.Join(store, "HEAD")); err == nil {
 		refs, _, refsErr := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname) %(objectname)", "refs/cloudfield/inflight/")
@@ -709,8 +714,13 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 				freshTree = fields[1]
 			}
 		}
-		if (tree == "") != (previous == "") {
-			return "", fmt.Errorf("gitengine: incomplete inflight snapshot interval")
+		// Git commits loose refs one at a time. Without both endpoints
+		// replay is impossible. Keep the gap and restage from published.
+		if (tree == "" || previous == "") && (tree != "" || previous != "" || observed != "" || upstream != "" || freshTree != "") {
+			if _, err = e.gitInput(next(), store, e.gitEnv(), []byte(clearInflight+"prepare\ncommit\n"), "update-ref", "--stdin"); err != nil {
+				return "", err
+			}
+			tree, previous, observed, upstream, freshTree = "", "", "", "", ""
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
@@ -767,8 +777,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 				// cannot succeed: the next change stages a tree afresh. The
 				// history ref this staging gave it goes too; one an earlier,
 				// accepted interval gave it stays.
-				unpin := "start\ndelete " + snapshotInflightHeadRef + "\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +
-					"\ndelete " + snapshotInflightUpstreamRef + "\ndelete " + snapshotInflightFreshRef + "\n"
+				unpin := clearInflight
 				if fresh {
 					unpin += "delete " + snapshotHistoryRoot + tree + "\n"
 				}
