@@ -214,6 +214,7 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 	live := r != nil && r.session != nil
 	if !skip {
 		r.ended = true
+		d.ends.Add(1)
 	}
 	d.mu.Unlock()
 	if skip {
@@ -223,6 +224,7 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 	cid := entry.containerID
 	d.s.mu.Unlock()
 	go func() {
+		defer d.ends.Done()
 		// A frozen guest cannot take the completion signal.
 		defer d.s.needGuest(cid)()
 		defer d.lockOp(entry.runID)()

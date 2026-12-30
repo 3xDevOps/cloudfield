@@ -836,3 +836,27 @@ func TestEnhancedClaudeRunParksAQuestionAskedBetweenTurnsWithTasksLive(t *testin
 		t.Fatal("the held task is not live")
 	}
 }
+
+func TestShutdownWaitsForBackgroundEnd(t *testing.T) {
+	d := newACPDriver(&Scheduler{})
+	entry := &supervised{runID: "background"}
+	unlock := d.lockOp(entry.runID)
+	d.endOneShot(entry, &acpRun{}, true, turnEndReport("end_turn"))
+	done := make(chan struct{})
+	go func() {
+		d.shutdown()
+		close(done)
+	}()
+	waitFor(t, "shutdown", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.closed
+	})
+	select {
+	case <-done:
+		t.Error("shutdown returned while the background end still waited for the run lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	<-done
+}
