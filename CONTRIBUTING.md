@@ -372,8 +372,9 @@ backup. The development binary can migrate a restored database again.
 2. For a snapshot archive, [restore into a new directory](docs/server-recovery.md#restore-into-a-new-directory).
    For a stopped-server copy, [restore the whole set at its original path](docs/server-recovery.md#back-up-a-stopped-server).
    Only the snapshot archive works with `cfd-server restore`.
-3. Start only one controller. Check the server ID and a known conversation
-   before reopening access.
+3. Start only one controller. Check the server ID and a known conversation.
+   Reapply member removals, device revocations and other access changes
+   made since the backup before reopening access.
 
 Building in `dist/` leaves a separate installed CLI in place. If you ran
 `./dist/cloudfield gui build --source`, run `cfd gui build` to tie the desktop app to
