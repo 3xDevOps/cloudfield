@@ -393,6 +393,7 @@ type serveOptions struct {
 	assistantCarry       *bool
 	assistantActions     *bool
 	awakeSettings        *bool
+	resourceMap          *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
@@ -402,6 +403,7 @@ type serveOptions struct {
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
+	sessionSizes         sessionSizesValue
 	sharedHelpers        *bool
 	helpersPerVM         *int
 	sleepWaiting         *bool
@@ -480,6 +482,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
 	o.awakeSettings = fs.Bool("awake-settings", false,
 		"let a super admin bound the sessions awake at once, in Settings → Server → Awake sessions (docs/environments.md#awake-sessions)")
+	o.resourceMap = fs.Bool("resource-map", false,
+		"show each session VM's CPU, memory and disk use in Insights → System (default off)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and cloudfield_present's rule kind (default off until release M1's proof)")
@@ -496,6 +500,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.limitNotices = fs.Bool("limit-notices", false,
 		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
+	fs.Var(&o.sessionSizes, "session-sizes",
+		"additional VM memory sizes available with restart consent, such as mem-16,mem-32 (default off)")
 	o.sharedHelpers = fs.Bool("shared-helpers", false,
 		"run a subsession beside its session, in the session's VM, where the two may share one; a server restart interrupts a subsession that runs this way; off gives every subsession a VM of its own")
 	o.helpersPerVM = fs.Int("helpers-per-vm", 4, "with shared-helpers, how many subsessions one session's VM holds beside the session, from 1 to 64")
@@ -597,6 +603,10 @@ func serve(args []string) error {
 	if configErr != nil {
 		return configErr
 	}
+	sizes, sizesErr := scheduler.ParseSizes(string(o.sessionSizes))
+	if sizesErr != nil {
+		return sizesErr
+	}
 	if *o.assistantWake && !*o.assistantSandbox {
 		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
 	}
@@ -687,6 +697,7 @@ func serve(args []string) error {
 		AssistantCarryAnswers: *o.assistantCarry,
 		AssistantActions:      *o.assistantActions,
 		AwakeSettings:         *o.awakeSettings,
+		ResourceMap:           *o.resourceMap,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 
@@ -703,6 +714,7 @@ func serve(args []string) error {
 		Sleep:           func() { stopServe(errors.New("stopping because nothing used the server")) },
 
 		LimitNotices: *o.limitNotices,
+		SessionSizes: sizes,
 
 		SharedHelpers: *o.sharedHelpers,
 		HelpersPerVM:  *o.helpersPerVM,

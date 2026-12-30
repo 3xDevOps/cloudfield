@@ -34,7 +34,7 @@ function Shell({ shelf, stop, tray, children }: { shelf?: React.ReactNode; stop?
     <div className="@container/composer">
       <div
         data-slot="composer-shelf"
-        className="ml-auto grid w-fit max-w-full min-w-[calc(100%_-_--spacing(5))] grid-cols-[minmax(0,auto)_minmax(0,auto)_max-content_minmax(0,1fr)_minmax(0,max-content)] items-center rounded-t-composer bg-soft px-1 pt-0.75 pb-4.25 -mb-3.5 ring-1 ring-seam empty:hidden"
+        className="ml-auto grid w-fit max-w-full min-w-[calc(100%_-_--spacing(5))] grid-cols-[minmax(0,auto)_minmax(0,auto)_max-content_minmax(0,1fr)_max-content_minmax(0,max-content)] items-center rounded-t-composer bg-soft px-1 pt-0.75 pb-4.25 -mb-3.5 ring-1 ring-seam empty:hidden"
       >
         {shelf}
         {stop}
@@ -104,7 +104,7 @@ export function StopButton({ pill, label, disabled, shelf, onClick }: { pill: 'i
       aria-label={interrupt ? 'Interrupt the agent' : 'Stop waiting for background work'}
       hint={pillHint[pill]}
       disabled={disabled}
-      className={cn('hover:not-aria-disabled:bg-state-failed-soft', shelf ? cn(shelfItem, 'col-start-5 font-medium text-text') : 'h-7.5 gap-1.75 pr-2.5 pl-2.75')}
+      className={cn('hover:not-aria-disabled:bg-state-failed-soft', shelf ? cn(shelfItem, 'col-start-6 font-medium text-text') : 'h-7.5 gap-1.75 pr-2.5 pl-2.75')}
       onClick={onClick}
     >
       <Square aria-hidden className="size-2.5 fill-current text-state-failed" />

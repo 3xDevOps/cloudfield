@@ -1504,9 +1504,6 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		Logger:      slog.Default().With("run", runID),
 		AutoAllow:   oneShot && run.PromptPolicy != domain.PermissionPromptsAsk,
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
-			if oneShot {
-				return acphost.AutoAnswer{}, false
-			}
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
 		Lost:            func() bool { return !d.stopping(r) && d.s.lostWorker(runID, r) },

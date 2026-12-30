@@ -14,11 +14,14 @@ function resetIn(at: string, now: number): string {
   return `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`
 }
 
-export function LimitLine({ name, limit }: { name?: string; limit: LoginLimit }) {
+export function LimitLine({ name, limit, paused }: { name?: string; limit: LoginLimit; paused?: boolean }) {
   return (
-    <span className="flex items-center gap-1.5 text-ui-sm wrap-anywhere text-text">
-      <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />
-      {name ? `${name}: ${limit.words}` : limit.words}
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm wrap-anywhere text-text">
+      <span className="flex items-center gap-1.5">
+        <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />
+        {name ? `${name}: ${limit.words}` : limit.words}
+      </span>
+      {paused && <span className="font-medium text-state-warning">Automatic starts paused</span>}
     </span>
   )
 }

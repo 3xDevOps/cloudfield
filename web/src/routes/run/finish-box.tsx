@@ -1,4 +1,4 @@
-import { NoticeActions, noticeFold } from '@/components/ui/notice-actions'
+import { NoticeActions, noticeFold, noticeShort, noticeShortIcon } from '@/components/ui/notice-actions'
 import { Archive, ArchiveRestore, Download, Check, TriangleAlert } from '@/components/icons'
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -289,7 +289,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           {shown && !shown.error && shown.warnings.length > 0 && (
             <CloseWarningLines check={shown} run={run} onLeave={() => {}} />
           )}
-          <p className="pl-5.5" id={does} hidden={!shown}>{description}</p>
+          <p id={does} hidden={!shown}>{description}</p>
           {asleep && <p id={sleeps}>{asleep}</p>}
           {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
         </div>
@@ -302,7 +302,8 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           <NoticeActions>
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
             <Button fold={noticeFold} size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
-              <Check aria-hidden />{!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
+              <Check aria-hidden className={noticeShortIcon} />{!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
+              {shown && !busy && <span aria-hidden data-short className={noticeShort}>{label === 'Mark complete' ? 'Complete' : 'Close'}{confirms && '…'}</span>}
             </Button>
             {canResume && <ResumeButton fold={noticeFold} run={run} disabled={busy} />}
             {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" fold={noticeFold} disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}><Undo2 aria-hidden />Not yet</Button>}
@@ -321,7 +322,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
   )
 }
 
-const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-5.5 text-ui-sm text-muted'
+const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-6 text-ui-sm text-muted'
 
 /**
  * The bar is a container: under 34rem its line and its actions stack, every bar alike, rather than wrap by length.
@@ -330,7 +331,7 @@ const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-au
  * the bar always stacks and its actions keep their words, flowing onto a second line where they must.
  */
 const finishBar = '@container/finish flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1'
-const finishRow = 'flex min-w-0 items-center gap-x-3 gap-y-1 '
+const finishRow = 'flex min-w-0 items-center gap-x-2 gap-y-1'
 
 /** What the check says of the session's own work, as the row states it. */
 function fact(check: RunCloseCheck | undefined, settled: boolean, run: RunRecord, into: string | undefined, pr?: { number: number; text: string }) {

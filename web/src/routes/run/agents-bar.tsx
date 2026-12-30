@@ -48,7 +48,8 @@ function BarRow({ runID, id }: { runID: string; id: string }) {
   )
 }
 
-export function AgentsBar({ runID }: { runID: string }) {
+/** `brief`: something else needs the row, so it shows its count alone. */
+export function AgentsBar({ runID, brief }: { runID: string; brief?: boolean }) {
   const agents = useStore((s) => topAgents(s.acpSessions[runID]?.agents ?? noAgents))
   const open = useStore((s) => s.expandedRows[runID]?.[rowID] === true)
   const finished = useRunFinished(runID)
@@ -68,8 +69,8 @@ export function AgentsBar({ runID }: { runID: string }) {
       </ul>
       <Button variant="ghost" size="card" aria-label={said} aria-expanded={open} aria-controls={listID} className={cn(shelfItem, 'col-start-2 max-w-72')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
         <StatusMark tone={tone} />
-        <span className={cn('min-w-0 truncate', shelfFold.words)}>{said}</span>
-        <span className={cn('hidden font-medium text-text tabular-nums', shelfFold.count)}>{kinds.length}</span>
+        <span className={cn('min-w-0 truncate', shelfFold.words, brief && 'hidden')}>{said}</span>
+        <span className={cn('hidden font-medium text-text tabular-nums', shelfFold.count, brief && 'inline')}>{kinds.length}</span>
         <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', shelfFold.detail, chevronTurn, open && '-rotate-90')} />
       </Button>
     </section>

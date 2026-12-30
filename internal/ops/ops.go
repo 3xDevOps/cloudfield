@@ -549,7 +549,8 @@ var Ops = slices.Concat(
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {
 	register(srv, Connector, Ops, call, long, false, false, false, func(o Op) bool {
 		return o.Scope != "" && granted(o.Scope) &&
-			(!slices.ContainsFunc(o.Methods, protocol.NeedsControlV2) || granted(protocol.ConnectorControlV2))
+			(!slices.ContainsFunc(o.Methods, protocol.NeedsControlV2) || granted(protocol.ConnectorControlV2)) &&
+			(!slices.ContainsFunc(o.Methods, protocol.NeedsControlV3) || granted(protocol.ConnectorControlV3))
 	})
 }
 

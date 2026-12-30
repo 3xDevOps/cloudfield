@@ -43,6 +43,7 @@ interface AnswerProps {
 function badgeOf(item: AttentionItem, stalled: boolean, reply: boolean): { tone: Tone; mark?: Mark; word: string } {
   switch (item.kind) {
     case 'permission':
+      if (item.request?.carry_kind === 'size') return { tone: 'needs-you', word: 'Size change' }
       return { tone: 'needs-you', word: item.request?.carry_kind === 'unconfined_start' ? 'Start request' : 'Permission' }
     case 'question':
     case 'room-question':
@@ -102,7 +103,9 @@ const decisionOptions = (item: AttentionItem) => {
     const option = options.find((o) => o.kind === kind)
     return option && options.filter((o) => o.id === option.id).length === 1 ? option : undefined
   }
-  const allow = only('allow_once')
+  const resize = item.request?.carry_kind === 'size'
+  if (resize && (!item.request?.title?.trim() || !item.request.body?.trim())) return undefined
+  const allow = only(resize ? 'restart_once' : 'allow_once')
   const deny = only('reject_once')
   return allow && deny ? { allow, deny } : undefined
 }
@@ -264,7 +267,7 @@ function Decision({ item, onError, held, later }: AnswerProps) {
   }
   if (answered) return <Outcome>Answered</Outcome>
   const rows = { label: `Answers to ${item.title}`, keys: held }
-  // A carried session's request names in its title all its answer acts on: the server's own labels answer it here.
+  // Requests for a specific member use the server's own answer labels.
   if (request.carry) {
     const start = request.carry_kind === 'unconfined_start'
     const blocked = start && noDevice
@@ -565,7 +568,12 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
         lineage={leadLine(run)}
         source={item.since && (start ? <span>Waiting <RelativeTime at={item.since} compact /></span> : <RelativeTime at={item.since} />)}
         badge={<StateBadge tone={badge.tone} mark={badge.mark}>{badge.word}</StateBadge>}
-        description={start ? (
+        description={item.request?.carry_kind === 'size' ? (
+          <>
+            <p className="text-ui font-medium text-text">{item.request.title}</p>
+            <p className="mt-1.5 text-text">{item.request.body}</p>
+          </>
+        ) : start ? (
           item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="break-words text-text">{detail}</p>
         ) : (
           <>

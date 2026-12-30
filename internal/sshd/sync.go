@@ -235,7 +235,9 @@ func (s *Server) serveSync(ctx context.Context, member domain.MemberID, ch ssh.C
 			sendExitStatus(ch, 1)
 			return
 		}
+		detach := s.attach(run.ID, member, 0)
 		served = vmSync.ServeVMSync(authCtx, run.ID, stream)
+		detach()
 		release()
 	} else {
 		served = remote.ServeEndpoint(logging.NewLogger(logging.LevelError, io.Discard), stream)

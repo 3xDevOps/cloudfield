@@ -194,6 +194,8 @@ type Config struct {
 	// beyond the rule chip. It takes effect only while AssistantMemory is
 	// on.
 	AssistantScreens bool
+	// ResourceMap enables the team resource map in Insights.
+	ResourceMap bool
 	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
 	// commit cannot hold goes to the session's private archive and comes
 	// back in its next sandbox. Off, its checkout is kept for that work.
@@ -262,6 +264,8 @@ type Config struct {
 	// LimitNotices is limit-notices: a session's agent is told of the
 	// limits the session runs into, and run.size answers.
 	LimitNotices bool
+	// SessionSizes lists opt-in memory sizes that require restart consent.
+	SessionSizes []scheduler.Size
 	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
 	// beside the session where the scheduler places them there, at most
 	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
@@ -622,7 +626,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if err != nil {
 				return nil, err
 			}
-			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git, RunDiskBytes: cfg.RunDiskBytes}
 			if s.issuer != nil {
 				if s.environments, err = s.openEnvironments(cfg.DataDir, images, func(ctx context.Context, member domain.MemberID) (string, error) {
 					return s.sched.EnvironmentInUse(ctx, member)
@@ -694,6 +698,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		},
 		OnInput: func(key ptyhost.SessionKey, member domain.MemberID) {
 			forwardRunSteer(s.sched, key, member)
+			if len(cfg.SessionSizes) != 0 && s.sched != nil {
+				if run, tab, ok := key.RunShell(); ok {
+					s.sched.NoteShellInput(run, tab, member)
+				}
+			}
 		},
 	}); err != nil {
 		return nil, err
@@ -855,6 +864,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
 		LimitNotices:         cfg.LimitNotices,
+		Sizes:                cfg.SessionSizes,
 		Helpers:              sharedHelpers(s.rt),
 		PlaceHelpers:         cfg.SharedHelpers,
 		HelperRoom:           cfg.HelpersPerVM,
@@ -1080,6 +1090,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	sshCfg.AssistantActions = cfg.AssistantActions
 	sshCfg.AwakeSettings = cfg.AwakeSettings
+	if len(cfg.SessionSizes) > 0 {
+		sshCfg.Sizes = s.sched
+	}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

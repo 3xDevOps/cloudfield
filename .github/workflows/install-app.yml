@@ -1,0 +1,54 @@
+name: Install the desktop app
+on:
+  pull_request:
+    paths:
+      - scripts/install-app.sh
+      - .github/workflows/install-app.yml
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - shell: bash
+        env:
+          # Electron Builder skips even ad-hoc signing in pull request jobs.
+          CSC_FOR_PULL_REQUEST: 'true'
+        run: |
+          sed "s|https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh|file://$PWD/scripts/install.sh|" scripts/install-app.sh > "$RUNNER_TEMP/install"
+          sh "$RUNNER_TEMP/install"
+          "$HOME/.local/bin/cloudfield" version
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            app=/Applications/Cloudfield.app
+            test -x "$app/Contents/MacOS/Cloudfield"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
+            xattr -r "$app" > "$RUNNER_TEMP/attributes"
+            ! grep com.apple.quarantine "$RUNNER_TEMP/attributes" || exit 1
+            echo "$app has no quarantine attribute"
+            open "$app"
+            sleep 10
+            pgrep -fl "^$app/Contents/MacOS/Cloudfield"
+          else
+            entry="$HOME/.local/share/applications/cloudfield-desktop.desktop"
+            test -f "$entry"
+            xvfb-run -a bash -es -- "$entry" <<'EOF'
+          gio launch "$1"
+          sleep 10
+          pgrep -f "^$HOME/.local/share/.*/desktop/cloudfield-desktop"
+          EOF
+          fi
+          sh "$RUNNER_TEMP/install"
+          if CLOUDFIELD_VERSION=v0.0.0-missing sh "$RUNNER_TEMP/install"; then exit 1; fi
+          "$HOME/.local/bin/cloudfield" version

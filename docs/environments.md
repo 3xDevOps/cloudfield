@@ -389,12 +389,18 @@ sessions. Docker mode leaves their units running unmanaged.
 | Memory | Guest gets the limit plus 1/32 plus 432 MiB. Unit `MemoryMax` adds 512 MiB. `MemorySwapMax=0` prevents host swap. Guest swap adds a quarter of the limit to the data disk. |
 | Processes | Guest enforces the process ceiling. Open-file limits start at 1024 soft and 524288 hard. Any user can ping and listen below port 1024. |
 | Data disk | Sparse 16 GiB for sessions, 32 GiB for environments, plus swap. Nested Docker, `/tmp` and Isolated home changes share space. Reserved space reduces usable capacity. Check all disks against the [session disk limit](failure-handling.md#disk-limit-per-session) for `No space left on device`. |
-| Checkout | Each repository gets a disk from its workspace and base commit. Git runs inside the VM. XFS supports `cp --reflink=always` and [working copies](coordination.md#working-copies) at `/workspace-copies/<name>`. Existing disks keep their filesystem. |
+| Checkout | Each repository gets its own disk. Git runs inside the VM. XFS supports `cp --reflink=always` and [working copies](coordination.md#working-copies) at `/workspace-copies/<name>`. Existing disks keep their filesystem. |
 | Home | The file service presents files as owned by the session user and enforces read-only mounts. Reopen to see other sessions’ writes. Listings and stat can lag a second. |
 | Agents | A read-only program disk per installed version stays until superseded and unused, or seven unused days for the newest. [Agent databases](harnesses.md#agents-in-session-vms) are per session. omp uses a login broker. Copilot and Antigravity copy logins on cold starts. |
 | Environment | `cloudfield-vm-terminal-<member id>.service` retains its root disk after stop or host startup failure. An unmountable root is replaced. Switching back can recover the old Docker terminal until reset, member removal or [disk reclaim](failure-handling.md#recover-from-disk-pressure). |
 | Assistant and updater | Fresh roots replace their old Docker containers. A second Assistant sandbox can stay ready for five minutes. See [where it runs](assistant.md#where-it-runs). |
 | Browser | A read-only disk supplies the browser on cold start. It shares VM memory under its own cap. Pages survive memory save and restore. If the disk was still building or the browser changed, cold-start again. |
+
+For a small mirror update, a VM can start from the previous checkout
+disk while the new one builds. The missing Git objects and changed files
+count toward the session’s disk limit. Setup runs at the new commit.
+Other remote-tracking branches can be older. Fetch before relying on them.
+Large updates and changes to `.gitattributes` wait for the new disk.
 
 ### VM caches and startup errors
 
@@ -514,7 +520,7 @@ cloudfield workspace env set --workspace web NODE_ENV=test
 | --- | --- |
 | `a variable name must not be empty or contain "=" or NUL` | Pick a nonempty name without those characters. Values cannot contain NUL either. |
 | `CLOUDFIELD_ENHANCED: Cloudfield sets this name itself; it is not passed into sessions` | Avoid reserved variables. Entries from `workspace.add` or `workspace.import` can stay listed with a note but never reach sessions. |
-| Value has no effect | Cloudfield sets `HOME`, `TERM`, the signing agent’s `SSH_AUTH_SOCK` and `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity fields. It prefixes `PATH` with `~/.local/bin`. |
+| Value has no effect | Cloudfield sets `HOME`, `TERM`, the signing agent’s `SSH_AUTH_SOCK` and `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity fields. It prefixes `PATH` with `~/.local/bin`. [Scoped sessions](scoped-sessions.md#install-tools-for-one-sandbox) append a private `bin` directory for default npm or Cargo installs. |
 | Remove a value | `cloudfield workspace env unset --workspace web NODE_ENV` returns the updated list without that name. |
 
 ### Secrets

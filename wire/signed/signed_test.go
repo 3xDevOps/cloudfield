@@ -199,7 +199,7 @@ func TestDecodeTakesOnlyTheSignersEncoding(t *testing.T) {
 func TestWorkerKinds(t *testing.T) {
 	key := testKey(1)
 	kinds := []Kind{
-		WorkerJoin, WorkerReport, WorkerResourceSubscribe, WorkerResourceSample, UsageRecord,
+		WorkerJoin, WorkerReport, WorkerResourceSubscribe, WorkerResourceSample, UsageRecord, DeliveryRecord,
 		WorkerInventory, WorkerInventoryRequest,
 	}
 	for i, kind := range kinds {

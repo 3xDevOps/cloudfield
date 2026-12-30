@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { AtSign, CircleCheck, Users } from '@/components/icons'
+import { AllowForNowRow } from '@/components/shell/allow-for-now'
 import { statusCounts, waitingRows, workingTree } from '@/components/shell/status-counts'
 import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
 import { Button } from '@/components/ui/button'
@@ -165,6 +166,7 @@ export function StatusPanel() {
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-4 p-3">
+        <AllowForNowRow />
         {error ? (
           <Callout tone="failed" role="alert" title="Could not load sessions">{error}</Callout>
         ) : !hydrated && empty ? (

@@ -25,10 +25,8 @@ type sizeBudget struct {
 const maxZipEntries = 20000
 
 // extractZip unpacks the zip at archive into root, writing at most limit
-// bytes and maxZipEntries entries. Only files and directories are
-// accepted: the zips extracted here, Node's Windows release and the
-// prebuilt Windows desktop app, carry nothing else.
-func extractZip(archive string, root *os.Root, limit int64) error {
+// bytes and maxZipEntries entries.
+func extractZip(archive string, root *os.Root, limit int64, allowLinks bool) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
 		return err
@@ -38,6 +36,7 @@ func extractZip(archive string, root *os.Root, limit int64) error {
 		return fmt.Errorf("the archive has %d entries, more than %d", len(zr.File), maxZipEntries)
 	}
 	budget := &sizeBudget{left: limit, limit: limit}
+	links := make(map[string]string)
 	for _, entry := range zr.File {
 		name, err := archiveEntry(entry.Name)
 		if err != nil {
@@ -47,6 +46,21 @@ func extractZip(archive string, root *os.Root, limit int64) error {
 			if err = root.MkdirAll(name, 0o755); err != nil {
 				return fmt.Errorf("%s: %w", entry.Name, err)
 			}
+			continue
+		}
+		if allowLinks && entry.Mode()&fs.ModeSymlink != 0 {
+			src, openErr := entry.Open()
+			if openErr != nil {
+				return openErr
+			}
+			data, readErr := io.ReadAll(io.LimitReader(src, 4097))
+			_ = src.Close()
+			target := string(data)
+			budget.left -= int64(len(data))
+			if readErr != nil || len(data) > 4096 || budget.left < 0 || path.IsAbs(target) || !filepath.IsLocal(path.Join(path.Dir(name), target)) {
+				return fmt.Errorf("invalid link %q to %q", name, target)
+			}
+			links[name] = target
 			continue
 		}
 		if !entry.Mode().IsRegular() {
@@ -60,6 +74,20 @@ func extractZip(archive string, root *os.Root, limit int64) error {
 		_ = src.Close()
 		if err != nil {
 			return fmt.Errorf("%s: %w", entry.Name, err)
+		}
+	}
+	for name, target := range links {
+		if err := parentDir(root, name); err != nil {
+			return err
+		}
+		if err := root.Symlink(target, name); err != nil {
+			return err
+		}
+	}
+	// Resolve complete chains under confinement, including targets with "..".
+	for name := range links {
+		if _, err := root.Stat(name); err != nil {
+			return fmt.Errorf("invalid link %s: %w", name, err)
 		}
 	}
 	return nil

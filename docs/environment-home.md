@@ -9,7 +9,7 @@ sessions immediately.
 | Where | What changes reach your home |
 | --- | --- |
 | [Isolated session](security.md#permission-tiers) | Reads your home. Writes go to a temporary copy except that a single-file login can refresh in place. |
-| [Scoped session](scoped-sessions.md) | Only selected agent files are shared. |
+| [Scoped session](scoped-sessions.md) | Shares selected agent files. Default npm and Cargo installs use a [private directory](scoped-sessions.md#install-tools-for-one-sandbox) that disappears with the sandbox. |
 | [Carried session](security.md#carried-sessions) | Uses a limited home and separate workspace caches. |
 | [Assistant](assistant.md#first-use) | Uses a separate home and sign-in. |
 
@@ -19,7 +19,7 @@ Home files survive stops, environment saves, resets and server restarts.
 
 | In your home | What to check |
 | --- | --- |
-| Executables | Look in `~/.local/bin`. Unless overridden, `NPM_CONFIG_PREFIX` and `CARGO_INSTALL_ROOT` point to `~/.local` for `npm install -g` and `cargo install`. If nvm refuses to switch, put `unset NPM_CONFIG_PREFIX` before its lines in `~/.bashrc`. |
+| Executables | Look in `~/.local/bin`. In a shared home, unless overridden, `NPM_CONFIG_PREFIX` and `CARGO_INSTALL_ROOT` point to `~/.local` for `npm install -g` and `cargo install`. If nvm refuses to switch, put `unset NPM_CONFIG_PREFIX` before its lines in `~/.bashrc`. |
 | Agent files | Logins, settings, history and [configuration uploads](#upload-and-edit-configuration) persist. |
 | [Environment recipe](environments.md#recipe) | `~/.cloudfield/environment.sh` rebuilds system tools when you run it. |
 | GitHub | `~/.config/gh/hosts.yml` holds the login, `~/.ssh/cloudfield_signing.pub` the public key and `~/.gitconfig` your identity, signing settings and credential helper. The private key stays outside the home. |
@@ -39,7 +39,7 @@ Check for the agent in **New session**. No environment save is needed.
 | If you need to | What to check |
 | --- | --- |
 | Find a missing agent | Check execute permission under `~/.local/bin`. Relative links and absolute links under `/root` or `/home/cloudfield` must resolve inside the home. With none available, look for **Set up an agent**. |
-| Check updates | A launch can trigger a background [update](harnesses.md#updates-before-launch) of a shipped agent at most once per six hours. |
+| Check updates | A launch can trigger a background [update](harnesses.md#updates-before-launch). The next check is due after six hours, or 15 minutes after failure. |
 | Remove an agent | Packages, credentials and settings remain. On your computer, `cloudfield agent remove <name>` removes the launcher links. Check that the agent leaves the launch list. |
 | Set up from your computer | Run `cloudfield agent add <name>`, then `cloudfield agent login <name>`. |
 
@@ -88,7 +88,7 @@ Check the scopes (`repo`, `read:org`, `gist`, `admin:ssh_signing_key`),
 enter the code and approve. Check both output lines for your account and key.
 
 ```text
-logged in to github.com as octocat
+logged in to github.com as example-dev
 signing key SHA256:... registered on GitHub
 ```
 
@@ -194,8 +194,11 @@ deletions and replacements only after checking the path.
 | Handle a lock icon | You cannot open, download, move, rename or edit [known credentials](security.md#agent-configuration-and-files). Files cannot delete or replace agent logins used by sessions. You can delete or upload over other locked files. [Encrypted export](privacy.md#sign-ins) carries only selected fields. Other names can expose secrets. |
 | Switch location | A base-branch **Commit…** needs push permission and creates one unpushed commit. A session edit needs steering permission and changes its uncommitted checkout. See [file access](local-gateway.md#files-and-member-configuration). |
 
-To delegate a push, use **Agents → Agent config files → Copy prompt** with
-a local agent.
+To delegate a push, use **Agents → Agent config files → Copy prompt**.
+During setup, open **Agent config files** on the **Agent** step and
+select **Copy prompt** or **Copy settings prompt**. Paste the prompt into
+an agent on your computer. Review the [transfer plan](onboarding/agent-settings.md)
+before approving uploads.
 
 ## Who holds a lock on a home file
 

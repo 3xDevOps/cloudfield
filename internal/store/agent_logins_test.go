@@ -114,6 +114,97 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	}
 }
 
+func checkUseAtLimit(t *testing.T, db *DB, member domain.MemberID, agent string, id domain.LoginID, want bool) {
+	t.Helper()
+	if got, err := db.AgentLoginUseAtLimit(t.Context(), member, agent, id); err != nil || got != want {
+		t.Fatalf("use %s login %s at limit = %t, %v, want %t", agent, id, got, err, want)
+	}
+}
+
+func TestAgentLoginUseAtLimit(t *testing.T) {
+	ctx := t.Context()
+	path := templateDBPath(t)
+	db := openDBAt(t, path)
+	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
+	checkUseAtLimit(t, db, ada.ID, "claude", domain.DefaultLogin, true)
+	if err := db.SetAgentLoginUseAtLimit(ctx, ada.ID, "claude", domain.DefaultLogin, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = openDBAt(t, path)
+	checkUseAtLimit(t, db, ada.ID, "claude", domain.DefaultLogin, false)
+	checkUseAtLimit(t, db, ada.ID, "codex", domain.DefaultLogin, true)
+	checkUseAtLimit(t, db, bo.ID, "claude", domain.DefaultLogin, true)
+	if n := countRows(t, db, "agent_logins"); n != 0 {
+		t.Fatalf("changing the implicit default created %d login rows", n)
+	}
+
+	work := addLogin(t, db, ada.ID, "work")
+	checkUseAtLimit(t, db, ada.ID, "claude", domain.DefaultLogin, false)
+	checkUseAtLimit(t, db, ada.ID, "claude", work.ID, true)
+	if err := db.SetAgentLoginUseAtLimit(ctx, ada.ID, "claude", work.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	checkUseAtLimit(t, db, ada.ID, "claude", work.ID, false)
+	if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, db, "agent_logins"); n != 0 {
+		t.Fatalf("removing the last added login left %d login rows", n)
+	}
+	checkUseAtLimit(t, db, ada.ID, "claude", domain.DefaultLogin, false)
+	if err := db.SetAgentLoginUseAtLimit(ctx, ada.ID, "claude", domain.DefaultLogin, true); err != nil {
+		t.Fatal(err)
+	}
+	checkUseAtLimit(t, db, ada.ID, "claude", domain.DefaultLogin, true)
+	if n := countRows(t, db, "agent_login_limit_opt_outs"); n != 0 {
+		t.Fatalf("deleting work and resetting default left %d opt-outs", n)
+	}
+	if _, err := db.AddAgentLogin(ctx, work, ""); err != nil {
+		t.Fatal(err)
+	}
+	checkUseAtLimit(t, db, ada.ID, "claude", work.ID, true)
+}
+
+func TestAgentLoginUseAtLimitRequiresOwnedLogin(t *testing.T) {
+	ctx := t.Context()
+	db := openTestDB(t)
+	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
+	work := addLogin(t, db, ada.ID, "work")
+	for _, tc := range []struct {
+		member domain.MemberID
+		agent  string
+		id     domain.LoginID
+	}{
+		{bo.ID, "claude", work.ID},
+		{ada.ID, "codex", work.ID},
+		{ada.ID, "claude", ""},
+		{ada.ID, "claude", "work"},
+		{ada.ID, "", domain.DefaultLogin},
+	} {
+		if _, err := db.AgentLoginUseAtLimit(ctx, tc.member, tc.agent, tc.id); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("read %+v = %v, want ErrNotFound", tc, err)
+		}
+		if err := db.SetAgentLoginUseAtLimit(ctx, tc.member, tc.agent, tc.id, false); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("set %+v = %v, want ErrNotFound", tc, err)
+		}
+	}
+	if err := db.SetAgentLoginUseAtLimit(ctx, ada.ID, "claude", domain.DefaultLogin, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteMember(ctx, ada.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, db, "agent_login_limit_opt_outs"); n != 0 {
+		t.Fatalf("deleting member left %d opt-outs", n)
+	}
+	if err := db.SetAgentLoginUseAtLimit(ctx, ada.ID, "claude", domain.DefaultLogin, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("set deleted member's default = %v, want ErrNotFound", err)
+	}
+}
+
 // Every query is keyed by the member: another member's login id is not
 // found, and its owner is told only to a caller that asks by id.
 func TestAgentLoginsAreKeyedByTheMember(t *testing.T) {
@@ -158,6 +249,11 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	aWork := addLogin(t, db, a.ID, "work")
 	bWork := addLogin(t, db, b.ID, "work")
 	bSpare := addLogin(t, db, b.ID, "spare")
+	for _, id := range []domain.LoginID{domain.DefaultLogin, bWork.ID} {
+		if err := db.SetAgentLoginUseAtLimit(ctx, b.ID, "claude", id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +285,15 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	}
 	if rest, err := db.ListAgentLogins(ctx, merge.AbsorbedID, "claude"); err != nil || len(rest) != 0 {
 		t.Fatalf("absorbed member's logins = %v, %v; want none", rest, err)
+	}
+	checkUseAtLimit(t, db, survivor, "claude", domain.DefaultLogin, true)
+	checkUseAtLimit(t, db, survivor, "claude", aWork.ID, true)
+	checkUseAtLimit(t, db, survivor, "claude", bWork.ID, false)
+	if err := db.SetAgentLoginUseAtLimit(ctx, merge.AbsorbedID, "claude", domain.DefaultLogin, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("set merged member's default = %v, want ErrNotFound", err)
+	}
+	if n := countRows(t, db, "agent_login_limit_opt_outs"); n != 1 {
+		t.Fatalf("merge left %d opt-outs, want only the moved login", n)
 	}
 }
 

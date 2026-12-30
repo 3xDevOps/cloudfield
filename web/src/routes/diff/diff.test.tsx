@@ -939,7 +939,7 @@ test('send posts every comment as one message under the lease this tab holds and
   expect(screen.queryByRole('article')).toBeNull()
 
   fireEvent.click(bar.getByRole('button', { name: 'Open the chat' }))
-  expect(useStore.getState().route.params).toEqual({ runId: active.id, view: 'session' })
+  expect(useStore.getState().route.params).toEqual({ runId: active.id, view: 'session', focus: 'composer' })
 })
 
 test('send takes the text in an open editor with it', async () => {

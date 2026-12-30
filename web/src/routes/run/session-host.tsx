@@ -3,10 +3,12 @@ import type * as React from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
+import { isPoppedOut, poppedView, usePopOuts } from '@/lib/pop-out'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useAgentTerminal } from '@/routes/run/agent-terminal'
 import { useSendLaunchImages } from '@/routes/run/launch-images'
+import { controlMoving } from '@/routes/run/control-moving'
 import { askedInline, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useRunRoom } from '@/routes/run/room'
 import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
@@ -32,7 +34,20 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
   // Latched: a session that has shown its default view keeps asking for write control from any other view.
   const surfaceShown = useRef(false)
   surfaceShown.current ||= views.includes(defaultView(run))
-  const agent = useAgentTerminal(run, surfaceShown.current)
+  // A terminal in a window of its own is typed in there, so this one asks for control no more.
+  const away = usePopOuts((windows) => isPoppedOut(windows, run.id, defaultView(run)))
+  const agent = useAgentTerminal(run, surfaceShown.current && !away)
+  // Control moves with the terminal, also when it was taken by hand, and comes back only if the window still held it.
+  const { localControl, session } = agent
+  useEffect(() => {
+    if (poppedView) {
+      if (localControl) controlMoving.add(run.id)
+      else controlMoving.delete(run.id)
+    } else if (away && localControl) {
+      controlMoving.add(run.id)
+      session.releaseControl()
+    } else if (!away && controlMoving.delete(run.id)) session.takeControl()
+  }, [away, localControl])
   const { agents } = useAgentList()
   const agentName = agentDisplayNames(agents)[run.harness] ?? run.harness
   const agentEntry = agents?.find((entry) => entry.name === run.harness)

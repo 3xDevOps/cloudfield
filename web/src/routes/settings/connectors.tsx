@@ -38,7 +38,7 @@ const scopes: [string, ReactNode][] = [
     <>
       Decide permission requests, stop and close sessions.
       <strong className="my-1.5 block border-l-2 border-state-needs-you pl-3 font-medium text-text">
-        This includes pushing session branches and creating and merging pull requests.
+        This includes pushing session branches, creating and merging pull requests, and turning on automatic tool approvals for <span className="text-state-needs-you">up to 8 hours</span> in your open and new sessions.
       </strong>
       Text an agent wrote could talk the assistant into approving or ending work without asking you.
     </>

@@ -49,6 +49,33 @@ func TestKernelArgsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSessionMemoryCeiling(t *testing.T) {
+	cfg := Config{MemoryLimit: 16 << 30, Swap: 4 << 30}
+	line, err := cfg.KernelArgs("")
+	if err != nil || line != "cloudfield.memory=17179869184,4294967296 -- guest" {
+		t.Fatalf("ordinary boot: %q, %v", line, err)
+	}
+	cfg.MemoryCeiling = 24 << 30
+	line, err = cfg.KernelArgs("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, parseErr := ParseCmdline(line); parseErr != nil || !reflect.DeepEqual(got, cfg) {
+		t.Fatalf("memory ceiling round trip: %+v, %v", got, parseErr)
+	}
+	for _, invalid := range []string{
+		"cloudfield.memory_ceiling=25769803776",
+		"cloudfield.memory=17179869184,0 cloudfield.memory_ceiling=17179869184",
+		"cloudfield.memory=17179869184,0 cloudfield.memory_ceiling=25769803777",
+		"cloudfield.memory=17179869184,0 cloudfield.memory_ceiling=25769803776 cloudfield.bare=1",
+		"cloudfield.memory_ceiling=34359738368 " + line,
+	} {
+		if _, err = ParseCmdline(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}
+
 func TestConfigRejects(t *testing.T) {
 	for name, cfg := range map[string]Config{
 		"relative target":   {Mounts: []Mount{{Volume: VolumeShare, Source: "a", Target: "root"}}},
