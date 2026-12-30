@@ -191,7 +191,7 @@ func (l *claudeLog) attachment(data []byte) bool {
 			return false
 		}
 		for i, name := range a.Names {
-			if name != a.Lines[i] && !(name == "McpTaskCheck" && strings.HasPrefix(a.Lines[i], "McpTaskCheck: ")) {
+			if name != a.Lines[i] && (name != "McpTaskCheck" || !strings.HasPrefix(a.Lines[i], "McpTaskCheck: ")) {
 				return false
 			}
 			switch name {
