@@ -160,7 +160,7 @@ func (c *Client) Err() error {
 
 type writer struct{ c *Client }
 
-func (w writer) Write(p []byte) (int, error) { return w.c.write(p, "", 0) }
+func (w writer) Write(p []byte) (int, error) { return w.c.write(p, "", 0, 0) }
 
 func (w writer) Close() error {
 	w.c.mu.Lock()
@@ -174,8 +174,8 @@ func (w writer) Close() error {
 
 // WriteTagged writes p, whose requests deliver what tag names; a
 // session/prompt starts the item log's turn.
-func (w writer) WriteTagged(p []byte, tag string, turn int64) (int, error) {
-	return w.c.write(p, tag, turn)
+func (w writer) WriteTagged(p []byte, tag string, turn, delivery int64) (int, error) {
+	return w.c.write(p, tag, turn, delivery)
 }
 
 // Handled reports that acphost handled the frames up to the handled marker
@@ -190,7 +190,7 @@ func (w writer) Handled(seq uint64) {
 	}
 }
 
-func (c *Client) write(p []byte, tag string, turn int64) (int, error) {
+func (c *Client) write(p []byte, tag string, turn, delivery int64) (int, error) {
 	c.mu.Lock()
 	if c.detaching {
 		c.mu.Unlock()
@@ -211,7 +211,7 @@ func (c *Client) write(p []byte, tag string, turn int64) (int, error) {
 	c.partial = append([]byte(nil), buf...)
 	c.mu.Unlock()
 	for _, line := range lines {
-		if err := c.send(frame{T: frameRPC, M: line, Tag: tag, Turn: turn}); err != nil {
+		if err := c.send(frame{T: frameRPC, M: line, Tag: tag, Turn: turn, Delivery: delivery}); err != nil {
 			return 0, err
 		}
 	}

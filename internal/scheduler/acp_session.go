@@ -672,7 +672,7 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 		blocks = append(blocks, instructionsBlock(brief))
 	}
 	if instructions.text != "" {
-		blocks = append(blocks, instructionsBlock(instructions.text))
+		blocks = append(blocks, instructions.block())
 	}
 	if !strings.HasPrefix(prompt, coordhooks.ReportReminderLead) {
 		ctx = acphost.WithMailWake(ctx)

@@ -156,6 +156,18 @@ func RecordAs(b acp.ContentBlock, text string) acp.ContentBlock {
 	return b
 }
 
+const deliveryMeta = "cloudfield.delivery"
+
+// WithDelivery marks an instruction block for recovery by the keeper.
+// The marker stays off the agent wire like RecordAs.
+func WithDelivery(b acp.ContentBlock, id int64) acp.ContentBlock {
+	if b.Text.Meta == nil {
+		b.Text.Meta = map[string]any{}
+	}
+	b.Text.Meta[deliveryMeta] = id
+	return b
+}
+
 func recordedText(b *acp.ContentBlockText) string {
 	if text, ok := b.Meta[recordedMeta].(string); ok {
 		return text
@@ -796,6 +808,21 @@ func forAgentOnly(b acp.ContentBlock) bool {
 // runTurn runs the turn blocks start, or with no blocks the adopted turn
 // whose prompt an earlier server process sent.
 func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) {
+	// Queued instructions can be rebuilt just before this write.
+	var delivery int64
+	for _, block := range blocks {
+		if block.Text == nil {
+			continue
+		}
+		if id, ok := block.Text.Meta[deliveryMeta].(int64); ok {
+			delivery = id
+			break
+		}
+	}
+	in := s.conn.w
+	in.mu.Lock()
+	in.promptDelivery = delivery
+	in.mu.Unlock()
 	stop, spent, err := s.conn.prompt(s.ctx, blocks)
 	sent()
 	if err != nil && s.cfg.ClaudeCode && claudeProfileError(err) {
