@@ -784,6 +784,7 @@ func TestKVMHelperVMKilled(t *testing.T) {
 	}
 	kvmPublished(t, e, child, slot.Head)
 	waitTimelineNote(t, sub, child.ID, slot.Head)
+	waitEnded(t, e.sched, parent.ID)
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
 	}
@@ -826,6 +827,7 @@ func TestKVMHelperRestartVMKilled(t *testing.T) {
 		t.Fatalf("slot after the restart = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
 	kvmPublished(t, e, child, slot.Head)
+	waitEnded(t, next, parent.ID)
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
 	}
