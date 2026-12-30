@@ -181,7 +181,8 @@ passwordless. Session sudo follows the [permission tier](security.md#permission-
 ### Git in session environments
 
 Use `git commit` in the session terminal if you need hooks. Cloudfield’s
-own selected-file commits skip them. Keep Git with prepared reference
+own commits skip pre-commit checks, including **Commit selected** and
+commits on close or idle release. Keep Git with prepared reference
 transactions (`git update-ref --stdin` with `prepare`). If Git rejects
 that command, install a compatible Git and save again or reset. Ubuntu 24.04 Git
 works. Keep `gh` 2.81.0 or newer, `ssh-keygen`, `/bin/sh`, glibc, Bash,
