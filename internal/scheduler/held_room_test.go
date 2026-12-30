@@ -127,3 +127,21 @@ func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
 		t.Fatalf("take back once the start failed: %v", err)
 	}
 }
+
+func TestAMessageDuringAgentStopReachesTheNextSandbox(t *testing.T) {
+	t.Parallel()
+	e, run := awaySession(t)
+	_, post := heldRoom(t, e, run.ID)
+	var id string
+	e.sched.keepingHeld(run.ID, func() {
+		id = post("carry on")
+		e.sched.acp.ended(run.ID)
+	})
+	if got := e.sched.Awaiting(run.ID, id); got != store.CauseSandbox {
+		t.Fatalf("after stop, message waits for %q, want sandbox", got)
+	}
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitCause(t, e, id, "", store.AgentDelivered)
+}

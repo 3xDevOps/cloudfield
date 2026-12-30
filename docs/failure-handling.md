@@ -2728,7 +2728,8 @@ An open Standard or Enhanced session that nobody uses for
 `--run-release-after` (default `48h`) gives up its sandbox. Cloudfield saves
 its work as an end does and removes the container or VM, and the session
 stays open where it was: same status, place under **Needs you**, transcript,
-mail and queued messages. The next message, mail or **Resume** starts a new
+mail and queued messages. Messages sent while the agent stops wait for
+the next sandbox. The next message, mail or **Resume** starts a new
 sandbox on its branch ([A new sandbox](#a-new-sandbox)). `--run-release-after
 0` turns the clock off; disk pressure can still release a sleeping sandbox
 ([Recover from disk pressure](#recover-from-disk-pressure)).
