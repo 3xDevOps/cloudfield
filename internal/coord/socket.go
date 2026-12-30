@@ -329,6 +329,18 @@ func (s *Service) recoverListeners(ctx context.Context) error {
 		dir := filepath.Join(s.cfg.Dir, e.Name())
 		switch {
 		case active[run] || retained[run] || waits(run):
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				return fmt.Errorf("coord: read %s: %w", dir, err)
+			}
+			for _, file := range files {
+				if file.Type().IsRegular() && TempFile(file.Name()) {
+					path := filepath.Join(dir, file.Name())
+					if err := removeFile(path); err != nil {
+						return fmt.Errorf("coord: remove %s: %w", path, err)
+					}
+				}
+			}
 			// A retired version's socket goes first: leaving it bound
 			// would answer an old bridge in a shape it cannot read.
 			for _, name := range retiredSocketNames {

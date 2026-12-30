@@ -260,7 +260,14 @@ func TestRestartRecovery(t *testing.T) {
 			t.Fatalf("chmod socket: %v", err)
 		}
 
+		leftover := filepath.Join(filepath.Dir(socket), ".co-authors-123")
+		if err := os.WriteFile(leftover, []byte("partial"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		h.restart(t, false)
+		if _, err := os.Lstat(leftover); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("temporary file survived recovery: %v", err)
+		}
 		if got := mode(t, socket); got != socketMode {
 			t.Errorf("socket mode after recovery = %o, want %o (a reused socket would keep the scuffed mode)", got, socketMode)
 		}
