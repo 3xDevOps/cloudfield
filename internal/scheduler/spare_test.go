@@ -275,6 +275,11 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 		!slices.Equal(renames[0].argv, []string{"git", "branch", "-m", made, named}) {
 		t.Fatalf("claimed session's branch = %q, renamed in its VM by %+v; want %q", claimed.Branch, renames, named)
 	}
+	if !slices.ContainsFunc(rt.execRuns(), func(c fakeExecCall) bool {
+		return c.id == e.cid(t, spare) && c.workDir == e.sched.cfg.WorktreeMount && slices.Equal(c.argv, []string{"git", "config", "cloudfield.branch", named})
+	}) {
+		t.Fatalf("claim did not record cloudfield.branch %q", named)
+	}
 	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
 	e.opened(t, spare)
 	wire := &rt.all()[agents-1].wire
