@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // carryOn sends run's agent a message and returns the texts of the prompt
@@ -96,5 +98,37 @@ func TestABuiltIsolatedSandboxStartsANewConversationWithABrief(t *testing.T) {
 	sent := carryOn(t, e, rt, run)
 	if len(sent) != 2 || !strings.Contains(sent[1], "new sandbox") || strings.Contains(sent[1], "was restored") || !strings.Contains(sent[1], "already worked on:\n    say pong") {
 		t.Fatalf("the first prompt in the built sandbox is %q, want the message, then the new sandbox and the brief", sent)
+	}
+}
+
+func TestRedeliveredMessagesCarryTheNewSandboxLineOnce(t *testing.T) {
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	run, _ := e.launchTalked(t)
+	var messages []*store.RoomMessage
+	for _, body := range []string{"check the branch", "then check the tests"} {
+		msg := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: body, IdempotencyKey: body}
+		if _, err := e.db.CreateClaimedRoomMessage(t.Context(), msg); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := e.db.MarkRoomMessageWaiting(t.Context(), msg.ID, time.Now(), store.CauseSandbox); err != nil || !ok {
+			t.Fatalf("mark waiting = %t, %v", ok, err)
+		}
+		messages = append(messages, msg)
+	}
+	row, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := e.sched.newSandboxLine(row, gitengine.Reopened{{Key: run, How: gitengine.ReopenAtTip, At: "0123456789abcdef", Published: "0123456789abcdef"}}, true)
+	if err := e.sched.acp.session(run).Notice("info", "New sandbox", strings.TrimPrefix(line, fromCloudfield)); err != nil {
+		t.Fatal(err)
+	}
+	s := e.restartACP(t)
+	startRoom(t, e, s, run)
+	for _, msg := range messages {
+		roomDelivered(t, e, rt, msg.ID, msg.Body)
+	}
+	if got := agentsGot(rt, "at 0123456789ab."); got != 1 {
+		t.Fatalf("sandbox line sent %d times, want once", got)
 	}
 }

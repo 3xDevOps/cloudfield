@@ -4077,7 +4077,8 @@ conversation`. The start has 5 minutes, excluding time spent running a
 - **A line** says the session runs in a new sandbox, where each checkout
   stands (as it was left, at the tip, moved since the session last
   published, or made again) and what did not carry over. An Enhanced agent
-  gets it in front of your next message. A Standard session prints it in
+  gets it with your next message, even after a server restart if the notice
+  is still in the transcript. A Standard session prints it in
   the terminal and on the timeline.
 - **The conversation.** An Enhanced agent restores it through its ACP
   server ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
