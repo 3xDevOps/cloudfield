@@ -49,6 +49,17 @@ function View({ run, view }: { run: RunRecord } & Pick<PoppedView, 'view'>) {
   )
 }
 
+/** Names the window. The framework writes the page's own title too, at times after this one, so the name is put back. */
+export function useWindowTitle(name: string) {
+  useEffect(() => {
+    const write = () => { if (document.title !== name) document.title = name }
+    write()
+    const watch = new MutationObserver(write)
+    watch.observe(document.head, { childList: true, subtree: true, characterData: true })
+    return () => watch.disconnect()
+  }, [name])
+}
+
 /** One view of one session, filling a window of its own. Everything that leads elsewhere leads to the dashboard. */
 export function PopOutWindow({ own }: { own: PoppedView }) {
   const run = useStore((s) => s.runs[own.runId])
@@ -74,9 +85,7 @@ export function PopOutWindow({ own }: { own: PoppedView }) {
       useStore.getState().requestBrowser(own.runId, '')
     } : undefined,
   })
-  useEffect(() => {
-    document.title = title ? `${label}: ${title}` : label
-  }, [label, title])
+  useWindowTitle(title ? `${label}: ${title}` : label)
   return (
     <div className="flex h-full min-h-0 flex-col bg-chrome text-ui text-text">
       <TopBar
