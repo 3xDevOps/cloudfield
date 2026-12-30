@@ -501,7 +501,10 @@ leaves it unbound. If `edge status` then shows no owner, run `sudo
 cfd-server edge claim-code --admin <member id>` with the id of the
 existing admin member: the one the claiming account became, or the one the
 `--admin` code named. Without `--admin` the command refuses and lists the
-admins.
+admins. A pending admin cannot claim the server. Complete the claim with an
+already admitted admin first. Then run
+`sudo cfd-server member link <member id> --github <login>` for the pending
+member and have them sign in through the printed link.
 
 When the claim's connection ends before the server answers (EOF, a reset, an
 edge that stops and closes it with `server is not connected to the edge`, or
