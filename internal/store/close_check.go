@@ -104,7 +104,7 @@ const closingChildren = `WITH RECURSIVE tree(run_id, created_at) AS (
 		UNION
 		SELECT rc.run_id, rc.created_at FROM run_children rc JOIN tree t ON rc.parent_run_id = t.run_id LEFT JOIN visible_runs r ON r.id = rc.run_id
 		WHERE rc.detached = 0 AND (rc.state IN ('queued', 'launching')
-			OR (rc.state = 'started' AND r.status NOT IN ('merged', 'abandoned', 'failed', 'interrupted') AND NOT (r.status = 'completed' AND r.review = 'accepted'))))
+			OR (rc.state = 'started' AND r.status != 'merged' AND NOT (r.status = 'completed' AND r.review = 'accepted'))))
 	`
 
 func (d *DB) RunWaiters(ctx context.Context, run domain.RunID) ([]domain.RunID, error) {
