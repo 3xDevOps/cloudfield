@@ -275,9 +275,12 @@ func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*ho
 		reply.Error = "a first boot names its call, and is a boot"
 		return reply, nil
 	}
-	// A removal of a sign-in may come while it starts: the boot asks for
-	// no floor once the VM is removed.
-	if vmkind.IsSignIn(req.GetRunId()) {
+	// Keep a retry from checking a new policy between the first call's
+	// reservation and its journal entry. A sign-in also shares its turn
+	// with removal.
+	accounts := r.accounted()
+	shared := accounts != nil && accounts.holdSettings != nil
+	if shared || vmkind.IsSignIn(req.GetRunId()) {
 		leave, turnErr := r.turn(ctx, l.Team.String()+"/"+req.GetRunId())
 		if turnErr != nil {
 			return nil, status.FromContextError(turnErr).Err()
@@ -297,6 +300,19 @@ func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*ho
 		return nil, err
 	}
 	defer done()
+	id := callID(record.Controller, req)
+	if shared {
+		// Ask about this boot only, without advancing the sequence of a
+		// call the runner has not taken yet.
+		prior, lookupErr := r.teams.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: record.Session, Generation: record.Generation})
+		if lookupErr != nil || prior.GetStatus() == hostcall.StatusRunning {
+			return nil, errUntaken
+		}
+		if prior.GetRepeat() {
+			relay(reply, prior, record.Generation)
+			return reply, nil
+		}
+	}
 	// The floor its create was given: the same attempt, asked again.
 	settle, err := r.floor(l.Team, record.Session, record.Generation, wakepool.Start, record.Grant, 0)
 	var noFloor *errNoFloor
@@ -308,7 +324,7 @@ func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*ho
 	}
 	ctx = hostvm.FirstBoot(ctx, record.Generation, record.EndsAt, func() error { return r.stands(l, record) })
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
-		OpId: callID(record.Controller, req), RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: "boot",
+		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: "boot",
 	})
 	// A first boot that did not start the VM leaves it as it was made,
 	// with its floor.

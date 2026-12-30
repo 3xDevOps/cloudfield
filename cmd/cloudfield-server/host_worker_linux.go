@@ -47,6 +47,8 @@ import (
 // on it supplies yet. Every one is required: a machine that lacks one
 // serves no session.
 type workerParts struct {
+	// Admission supplies Basis, Share and Project together on a shared worker.
+	Admission *localAdmission
 	// Slices is the operator's values for this machine's team slices.
 	Slices *teamslice.Settings
 	// Basis is the machine's figures and their revision, Share the part of
@@ -91,7 +93,7 @@ type workerParts struct {
 
 func (p workerParts) check() error {
 	var missing []string
-	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
+	if p.Slices == nil || (p.Admission == nil && (p.Basis == nil || p.Share == nil || p.Project == nil)) {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
 	if p.Addresses == nil {
@@ -276,6 +278,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
+	if parts.Admission != nil {
+		if err = parts.bindAdmission(ctx, joined); err != nil {
+			return err
+		}
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("host serve: find this binary for session VMs: %w", err)
@@ -345,9 +352,10 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// Neither a CPU quota nor a memory cap is set: nothing here guards a
 	// cap. No entry of a removed team's folder has a receipt here, so all
 	// of it is kept in the folder's quarantine.
+	base := *parts.Slices
 	enforcer := &allotted{teams: map[teamkey.Key]teamslice.Team{}}
 	enforcer.Enforcer = &workercheck.SliceEnforcer{
-		Manager: manager, DataDir: dir, Base: *parts.Slices, Team: enforcer.team,
+		Manager: manager, DataDir: dir, Base: base, Team: enforcer.team,
 		Receipt:   func(teamkey.Key, string) bool { return false },
 		Lifecycle: workerLifecycle,
 	}
@@ -445,12 +453,14 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		return err
 	}
 	residents.BindRemovals(kept)
-	residents.BindAccounts(accounts)
 	residents.BindClaims(staged)
 	if parts.Own {
+		residents.BindAccounts(accounts)
 		residents.DiscardUnstarted()
 		teams.BindStateDirs()
 		teams.BindEnvironments()
+	} else {
+		residents.BindSharedAccounts(accounts, base)
 	}
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
