@@ -191,7 +191,12 @@ func (e helperEnder) thaw(ctx context.Context, slot *store.HelperSlot, ref guest
 // parkRefused reports the guest's answer that it does not park a tree as
 // it is.
 func parkRefused(err error) bool {
-	return status.Code(err) == codes.FailedPrecondition
+	return status.Code(err) == codes.FailedPrecondition || checkoutNotTaken(err)
+}
+
+func checkoutNotTaken(err error) bool {
+	var failure *guest.GitError
+	return errors.As(err, &failure) && failure.Reason == guest.ReasonCheckoutNotTaken
 }
 
 // park parks one tree, first without discard so that the checkout takes
@@ -206,11 +211,12 @@ func (e helperEnder) park(ctx context.Context, ref guest.HelperRef, key string, 
 	if !discard || !parkRefused(err) || ctx.Err() != nil {
 		return parked, false, err
 	}
+	leftBehind := !checkoutNotTaken(err)
 	err = e.call(ctx, e.limits.Park, func(ctx context.Context) (err error) {
 		parked, err = e.git.Park(ctx, ref, key, true)
 		return err
 	})
-	return parked, err == nil, err
+	return parked, leftBehind && err == nil, err
 }
 
 // copyHome copies the helper's conversations into the home. A copy that

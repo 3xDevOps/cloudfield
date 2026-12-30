@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -238,6 +239,9 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 		if ctx.Err() == nil && errors.Is(err, errNotTaken) && discard {
 			mark, err = parkedMark{Dropped: true}, nil
 		}
+		if errors.Is(err, errNotTaken) {
+			return nil, guest.GitStatus(&guest.GitError{Reason: guest.ReasonCheckoutNotTaken, Message: fmt.Sprintf("park tree %s: %v", tree.Key, err)})
+		}
 		if err != nil {
 			return nil, status.Errorf(codes.FailedPrecondition, "park tree %s: %v", tree.Key, err)
 		}
@@ -327,7 +331,7 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 		if discard {
 			return keep()
 		}
-		return parkedMark{}, err
+		return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, err)
 	}
 	if len(meant) > 0 && current == string(meant) {
 		// A park stopped after it moved the branch. Recorded before the
