@@ -232,7 +232,8 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		s.publishSleep(entry)
 		return nil
 	}
-	scoped := s.cfg.ScopedSessions
+	above := s.aboveSaved(ctx, cid)
+	scoped := s.cfg.ScopedSessions || above
 	// A compute pause paused it mid-turn: a stop would end the turn.
 	if scoped && s.turnPending(entry) {
 		return errStayAwake
@@ -264,6 +265,9 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	if scoped {
 		s.mu.Unlock()
 		defer s.publishSleep(entry)
+		if above {
+			return s.stopAboveSaved(ctx, entry, cid)
+		}
 		return s.stopVMKeepingDisks(ctx, entry, "which reached its stop mark", stoppedAtMarkNote)
 	}
 	if held {

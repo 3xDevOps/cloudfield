@@ -1,5 +1,5 @@
 import { noticeFold } from '@/components/ui/notice-actions'
-import { X, RotateCw, MessageSquarePlus, Play, TriangleAlert } from '@/components/icons'
+import { ChevronRight, X, RotateCw, MessageSquarePlus, Play, TriangleAlert } from '@/components/icons'
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -25,10 +25,12 @@ import { clockTime, errorSentence, formatDuration } from '@/lib/format'
 import { agentNotRunning, isPaused, keptCheckout } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RunParks } from '@/lib/types'
-import { focusRingShown } from '@/lib/utils'
+import { chevronTurn, cn, focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
+import { sleepFold } from '@/routes/run/composer-fold'
 import { noSandboxHint } from '@/routes/run/composer-state'
 import { useResumeAction } from '@/routes/run/resume-action'
+import { shelfItem, shelfList, toggleSessionBar } from '@/routes/run/session-bars'
 import { typingWakes } from '@/routes/run/typing'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
@@ -215,30 +217,143 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
   )
 }
 
-/**
- * An idle session whose container Cloudfield stopped or whose VM it paused in memory or saved, and Resume, which wakes it;
- * or one whose sandbox is starting, did not start, or is being removed by its end or a release; or an awake one whose
- * agent did not restore its conversation, and the two ways to open one; or a Standard one whose terminal runs a shell,
- * awake, asleep or paused, and the ways to start its agent again. `noComposer`: no message box is on screen, so a
- * session with no sandbox gets its own row with Resume.
- */
-export function SleepCallout({ run, opensUp = false, noComposer = false }: { run: RunRecord; opensUp?: boolean; noComposer?: boolean }) {
-  const now = useClock()
+export interface Wake {
+  busy: boolean
+  error?: string
+  act: () => Promise<void>
+}
+
+/** The wake this page asked for. Chat's shelf starts it and its notice shows how it failed, so both read one. */
+export function useWake(run: RunRecord): Wake {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  // A failure belongs to one sleep; the next one starts clean.
+  useEffect(() => setError(undefined), [run.asleep_since])
+  const act = async () => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      // run.resume would also start an agent that is not running; run.wake leaves it stopped in the shell.
+      await (agentNotRunning(run) ? api.runWake(run.id) : api.runResume(run.id))
+    } catch (err) {
+      setError(errorSentence(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, error, act }
+}
+
+function useMaySteer(run: RunRecord) {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  return allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+}
+
+export function sleepShape(run: RunRecord, wake: Wake) {
+  const waking = run.waking === true || wake.busy
+  const failure = wake.error ?? run.wake_error
+  const settled = !isTerminal(run.status) && !['releasing', 'ending', 'starting', 'none'].includes(run.sandbox?.state ?? '')
+  return {
+    waking,
+    failure,
+    // A sleep with nothing wrong. A stopped agent has its own row, unless its wake is under way.
+    quiet: settled && run.asleep_since !== undefined && (waking || (failure === undefined && !agentNotRunning(run))),
+  }
+}
+
+/** What the sleep kept and what wakes it. */
+function sleepAbout(run: RunRecord, maySteer: boolean) {
+  const inMemory = run.asleep_in_memory === true
+  const saved = run.asleep_saved === true
+  const kept = ' Its processes, terminals, files and conversation come back where they were; connections to outside the session may not.'
+  return (inMemory
+    ? 'Cloudfield kept the idle session in memory, so it wakes at once. If it sleeps much longer or the server needs the memory, Cloudfield saves it to disk.' + kept
+    : saved
+      ? 'Cloudfield saved the idle session to disk.' + kept
+      : 'Cloudfield stopped the idle container. The conversation, files and checkout are kept; running processes are not.')
+    // A message to an agent that is not running waits without a wake.
+    + (maySteer ? `${agentNotRunning(run) ? ' Open the shell' : ' Send a message or press Resume'} to ${inMemory ? 'wake' : saved ? 'restore' : 'start'} it.` : '')
+}
+
+function wakeHint(run: RunRecord) {
+  if (agentNotRunning(run)) return 'Wakes the session to its shell'
+  if (run.asleep_in_memory) return 'Wakes the session from memory'
+  return run.asleep_saved ? 'Restores the saved session' : 'Starts the container and restores the conversation'
+}
+
+function wakingDetail(run: RunRecord) {
+  if (run.asleep_in_memory) return 'Bringing the session back from memory.'
+  if (run.asleep_saved) return 'Restoring the saved session.'
+  return agentNotRunning(run) && !run.conversation_resumable ? 'Starting the container.' : 'Starting the container and restoring the agent’s conversation.'
+}
+
+const sleepBar = 'sleep-bar'
+
+/** In the shelf over Chat's box, at its trailing end: since when the session sleeps, which opens what the sleep kept, and Resume; or the wake under way. */
+export function SleepBar({ run, wake }: { run: RunRecord; wake: Wake }) {
+  const now = useClock()
+  const maySteer = useMaySteer(run)
+  const open = useStore((s) => s.expandedRows[run.id]?.[sleepBar] === true)
+  const aboutID = useId()
+  const { waking, quiet } = sleepShape(run, wake)
+  const asleep = quiet && !waking
+  useEffect(() => {
+    if (asleep) return () => useStore.getState().setSessionRow(run.id, sleepBar, false)
+  }, [asleep, run.id])
+  if (!quiet) return null
+  if (waking) {
+    return (
+      <p data-slot="sleep-bar" className="col-start-4 col-end-6 row-start-2 flex h-6.5 min-w-0 items-center gap-1.5 justify-self-end px-2 text-ui-sm text-muted coarse:h-11">
+        <Spinner label="Waking" />
+        <span className="min-w-0 truncate">Waking…<span className={sleepFold.detail}> {wakingDetail(run)}</span></span>
+      </p>
+    )
+  }
+  const at = clockTime(run.asleep_since!, now)
+  const stopped = run.asleep_saved ? '' : ', processes stopped'
+  return (
+    <section aria-label="Sleep" data-slot="sleep-bar" className="contents">
+      <p id={aboutID} hidden={!open} className={cn(shelfList, 'pt-1.5 pr-2 pb-2 pl-8 text-ui-sm text-muted coarse:pl-9')}>{sleepAbout(run, maySteer)}</p>
+      <Button
+        variant="ghost"
+        size="card"
+        aria-label={`Asleep since ${at}${stopped}`}
+        aria-expanded={open}
+        aria-controls={aboutID}
+        className={cn(shelfItem, 'col-start-4 max-w-full justify-self-end')}
+        onClick={() => toggleSessionBar(run.id, sleepBar, !open)}
+      >
+        <Moon aria-hidden className="text-icon-faint" />
+        <span className={cn('min-w-0 truncate', sleepFold.word)}>
+          Asleep<span className={sleepFold.time}> since <time dateTime={run.asleep_since}>{at}</time></span><span className={sleepFold.detail}>{stopped}</span>
+        </span>
+        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', sleepFold.word, chevronTurn, open && '-rotate-90')} />
+      </Button>
+      {maySteer && (
+        <Button variant="ghost" size="card" hint={wakeHint(run)} className={cn(shelfItem, 'col-start-5 font-medium text-text')} onClick={() => void wake.act()}>
+          <Play aria-hidden />Resume
+        </Button>
+      )}
+    </section>
+  )
+}
+
+/**
+ * What the session's sandbox needs said: one that is starting, did not start, or is being removed by its end or a
+ * release; a wake that failed; an awake session whose agent did not restore its conversation, and the two ways to open
+ * one; or a Standard one whose terminal runs a shell, awake, asleep or paused, and the ways to start its agent again.
+ * `noComposer`: no message box is on screen, so a session with no sandbox gets its own row with Resume.
+ */
+export function SleepNotice({ run, wake, opensUp = false, noComposer = false }: { run: RunRecord; wake: Wake; opensUp?: boolean; noComposer?: boolean }) {
+  const now = useClock()
   const paused = useStore((s) => isPaused(run, s))
-  const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const maySteer = useMaySteer(run)
   const cap = useCapability()
   // canResumeEnded reads the server's features outside React.
   useSandboxServer()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string>()
-  const [open, setOpen] = useState(false)
-  const aboutID = useId()
   const parks = useParks(run)
   const since = run.asleep_since
-  // A failure belongs to one sleep; the next one starts clean.
-  useEffect(() => setError(undefined), [since])
   // The parked checkout banner says where an unfinished park stands, and this line would call it under way.
   if (run.sandbox?.state === 'releasing') return parks?.incomplete ? null : <EndingLine run={run} resumesAfter={false} resume={noComposer} />
   if (run.sandbox?.state === 'ending') {
@@ -252,84 +367,71 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
     // Beside a message box the box offers Resume and says why.
     return noComposer && !keptCheckout(run) ? <NoSandbox run={run} parks={parks} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
   }
-  const waking = run.waking === true || busy
-  const failure = error ?? run.wake_error
-  const shellOnly = agentNotRunning(run)
-  const wake = async () => {
-    setBusy(true)
-    setError(undefined)
-    try {
-      // run.resume would also start an agent that is not running; run.wake leaves it stopped in the shell.
-      await (shellOnly ? api.runWake(run.id) : api.runResume(run.id))
-    } catch (err) {
-      setError(errorSentence(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const { waking, failure, quiet } = sleepShape(run, wake)
+  if (quiet) return null
   // A wake under way or failed keeps its own row.
-  if (shellOnly && !(since && (waking || failure !== undefined))) {
-    return <AgentCallout run={run} maySteer={maySteer} paused={paused} opensUp={opensUp} terminal={noComposer} onWake={() => void wake()} />
+  const shellOnly = agentNotRunning(run)
+  if (shellOnly && !(since && failure !== undefined && !waking)) {
+    return <AgentCallout run={run} maySteer={maySteer} paused={paused} opensUp={opensUp} terminal={noComposer} onWake={() => void wake.act()} />
   }
   // A paused session's Resume restores the conversation itself.
   if (!since) return run.conversation_error && !paused ? <ConversationCallout run={run} error={run.conversation_error} maySteer={maySteer} opensUp={opensUp} /> : null
-  const failed = failure !== undefined && !waking
-  const saved = run.asleep_saved === true
-  const inMemory = run.asleep_in_memory === true
-  const at = <time dateTime={since}>{clockTime(since, now)}</time>
-  const kept = ' Its processes, terminals, files and conversation come back where they were; connections to outside the session may not.'
-  const about = (inMemory
-    ? 'Cloudfield kept the idle session in memory, so it wakes at once. If it sleeps much longer or the server needs the memory, Cloudfield saves it to disk.' + kept
-    : saved
-      ? 'Cloudfield saved the idle session to disk.' + kept
-      : 'Cloudfield stopped the idle container. The conversation, files and checkout are kept; running processes are not.')
-    // A message to an agent that is not running waits without a wake.
-    + (maySteer ? `${shellOnly ? ' Open the shell' : ' Send a message or press Resume'} to ${inMemory ? 'wake' : saved ? 'restore' : 'start'} it.` : '')
-  const wakeButton = maySteer && (
-    <Button fold={noticeFold}
-      size="sm"
-      variant="secondary"
-      hint={shellOnly ? 'Wakes the session to its shell' : inMemory ? 'Wakes the session from memory' : saved ? 'Restores the saved session' : 'Starts the container and restores the conversation'}
-      onClick={() => void wake()}
+  return (
+    <CalloutRow
+      mark={<TriangleAlert />}
+      tone="failed"
+      title="Wake failed"
+      inline={failure!.replace(/^wake the session: /, '')}
+      actions={maySteer && (
+        <>
+          <Button fold={noticeFold} size="sm" variant="secondary" hint={wakeHint(run)} onClick={() => void wake.act()}>
+            <Play aria-hidden />{shellOnly ? 'Open the shell' : 'Resume'}
+          </Button>
+          <CloseAsBefore run={run} />
+        </>
+      )}
+      opensUp={opensUp}
     >
-      <Play aria-hidden />{shellOnly ? 'Open the shell' : 'Resume'}
-    </Button>
+      <p>{failure}</p>
+      <p className="mt-1 text-muted">
+        Asleep since <time dateTime={since}>{clockTime(since, now)}</time>. {sleepAbout(run, maySteer)}
+        {maySteer && run.sandbox?.ended_before && ` Close session ends it again as ${run.sandbox.ended_before}, as it was before it was resumed.`}
+      </p>
+    </CalloutRow>
   )
-  if (failed) {
-    return (
-      <CalloutRow mark={<TriangleAlert />} tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
-        <p>{failure}</p>
-        <p className="mt-1 text-muted">
-          Asleep since {at}. {about}
-          {maySteer && run.sandbox?.ended_before && ` Close session ends it again as ${run.sandbox.ended_before}, as it was before it was resumed.`}
-        </p>
-      </CalloutRow>
-    )
-  }
+}
+
+/** Above a terminal, which has no shelf: the notice, or the sleep as a line of its own with Resume. */
+export function SleepCallout({ run, noComposer = false }: { run: RunRecord; noComposer?: boolean }) {
+  const now = useClock()
+  const maySteer = useMaySteer(run)
+  const wake = useWake(run)
+  const [open, setOpen] = useState(false)
+  const aboutID = useId()
+  const { waking, quiet } = sleepShape(run, wake)
+  if (!quiet) return <SleepNotice run={run} wake={wake} noComposer={noComposer} />
   return (
     <Callout tone="paused" icon={false} className="min-h-0 rounded-control px-2 py-0">
       {waking ? (
         <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
           <Spinner label="Waking" />
-          <span className="min-w-0 flex-1 break-words">Waking… {inMemory ? 'Bringing the session back from memory.' : saved ? 'Restoring the saved session.' : shellOnly && !run.conversation_resumable ? 'Starting the container.' : 'Starting the container and restoring the agent’s conversation.'}</span>
+          <span className="min-w-0 flex-1 break-words">Waking… {wakingDetail(run)}</span>
         </p>
       ) : (
         <>
-          {opensUp && <p id={aboutID} hidden={!open} className="pt-1 pl-5.5 text-ui-sm text-muted">{about}</p>}
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <WorkGroup
-                summary={<><Moon aria-hidden className="mr-2 inline size-4" />Asleep since {at}{!saved && ', processes stopped'}</>}
+                summary={<><Moon aria-hidden className="mr-2 inline size-4" />Asleep since <time dateTime={run.asleep_since}>{clockTime(run.asleep_since!, now)}</time>{!run.asleep_saved && ', processes stopped'}</>}
                 expanded={open}
                 controls={aboutID}
                 wrap
-                opensUp={opensUp}
                 onToggle={() => setOpen(!open)}
               />
             </div>
-            {wakeButton}
+            {maySteer && <Button size="sm" variant="secondary" hint={wakeHint(run)} onClick={() => void wake.act()}><Play aria-hidden />Resume</Button>}
           </div>
-          {!opensUp && <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{about}</p>}
+          <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{sleepAbout(run, maySteer)}</p>
         </>
       )}
     </Callout>

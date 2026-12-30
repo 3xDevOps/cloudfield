@@ -110,7 +110,7 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 			switch r := it.Request; {
 			case r == nil:
 			case r.Carry:
-				r.Title = reads.Name(ctx, id)
+				r.Title, r.Body = reads.Name(ctx, id), ""
 			case s.sudoRequest(id, r.ID):
 				r.Title = line
 			default:

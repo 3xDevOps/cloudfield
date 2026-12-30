@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, type Api } from '@/lib/api'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
+import { poppedView, publishInDashboard } from '@/lib/pop-out'
 import { cn } from '@/lib/utils'
 import { CommitStep } from '@/routes/diff/publish-commit'
 import { Diagnostics, InlineError, Warning } from '@/routes/diff/publish-parts'
@@ -34,7 +35,7 @@ function requestKeyOf(run: ScopedRun): string {
 export function PublishHosts({ repos, children }: { repos: { run: ScopedRun; name?: string }[]; children: ReactNode }) {
   return (
     <Hosted.Provider value>
-      {repos.map(({ run, name }) => (
+      {!poppedView && repos.map(({ run, name }) => (
         <PublishPanel key={requestKeyOf(run)} run={run} repoName={name} />
       ))}
       {children}
@@ -47,6 +48,8 @@ export function PublishHosts({ repos, children }: { repos: { run: ScopedRun; nam
  * the view's one filled button to another action. */
 export function PublishDialog({ run, client = api, quiet = false, repoName }: { run: ScopedRun; client?: Api; quiet?: boolean; repoName?: string }) {
   const hosted = useContext(Hosted)
+  // What is typed in a Publish dialog lives in the dashboard, which keeps Changes mounted while it is away.
+  if (poppedView) return <Button size="sm" variant={quiet ? 'secondary' : 'primary'} onClick={() => publishInDashboard(run.id, requestKeyOf(run))}>Publish…</Button>
   if (!hosted) return <PublishPanel run={run} client={client} quiet={quiet} repoName={repoName} />
   return <Button size="sm" variant={quiet ? 'secondary' : 'primary'} onClick={() => openPublish(requestKeyOf(run))}>Publish…</Button>
 }

@@ -75,7 +75,7 @@ func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
 	}
 	head, err := json.Marshal(linkwire.ExportHeader{
 		Kind: int(e.Kind), Inventory: e.Inventory, Instance: e.Instance, Clean: e.Clean, StateName: e.StateName, StateTarget: e.StateTarget,
-		Size: e.Size, CheckoutSize: e.CheckoutSize, CheckoutDigest: e.CheckoutDigest, Blocks: blocks,
+		Size: e.Size, CheckoutSize: e.CheckoutSize, CheckoutDigest: e.CheckoutDigest, Blocks: blocks, Batches: x.Blocks && e.CheckoutSize > 0,
 	})
 	if err != nil {
 		return err
@@ -89,7 +89,7 @@ func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
 	if err != nil {
 		return fmt.Errorf("send the export's header: %w", err)
 	}
-	lines := bufio.NewReader(io.LimitReader(ch, 2*linkwire.ExportMaxLine+linkwire.ExportMaxBlocks*int64(len(artifact.Digest{}))))
+	lines := bufio.NewReader(io.LimitReader(ch, 2*linkwire.ExportMaxLine+linkwire.ExportMaxNext+linkwire.ExportMaxBlocks*int64(len(artifact.Digest{}))))
 	line, err := linkwire.ReadExportLine(lines)
 	if err == nil && line.Blocks {
 		if blocks == 0 || line.Have < 0 || line.Have > linkwire.ExportMaxBlocks {
@@ -105,7 +105,11 @@ func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
 			return fmt.Errorf("send the export's blocks: %w", err)
 		}
 		if e.CheckoutSize > 0 {
-			if err = linkwire.SendBlocks(ch, e.Checkout, e.CheckoutSize, nil); err != nil {
+			var next io.ByteReader
+			if line.Batches {
+				next = lines
+			}
+			if err = linkwire.SendCheckoutBlocks(ch, e.Checkout, e.CheckoutSize, next); err != nil {
 				return fmt.Errorf("send the checkout's blocks: %w", err)
 			}
 		}

@@ -295,9 +295,12 @@ On **your computer**, run `cloudfield sessions --needs-you`. Look for
 the decision and command on stderr. `cloudfield sessions "$session"`
 includes optional questions on stdout. Check who may answer.
 `cloudfield answer` normally answers one request. In a running Enhanced
-session, adding `--always` to an approval also allows later eligible tool
+session, adding `--always` to a one-time approval also allows later eligible tool
 requests in the session and its subsessions. To ask again, use
-`cloudfield session set "$session" --permission-prompts ask`.
+`cloudfield session set "$session" --permission-prompts ask`. If
+[Always allow for now](enhanced-sessions.md#allow-tools-for-a-limited-time)
+covers the session, **Status → Turn off now** ends the timer for all
+your sessions.
 
 | Dashboard | What changes |
 | --- | --- |
@@ -306,6 +309,12 @@ requests in the session and its subsessions. To ask again, use
 | **Mentions**, **Optional** | Read a mention to clear its count. Optional questions can have [automatic defaults](coordination.md#where-a-person-sees-a-question). Neither requires `wait` to exit. |
 | `Subsession of <parent>` | Answer human requests here. A child reports success or failure to its parent. A blocked start that requires a carried session can stay visible for up to seven days. |
 | `No longer needs you` | Check the current owner and state. A handoff or resolution can replace the notification. |
+
+On a **Size change** card, check both sizes and what would stop.
+**Restart** approves this change once. Cloudfield checks that the owner
+and everyone still attached have agreed before stopping the VM.
+Running commands stop. Files on disk and the conversation stay.
+Choose **Not now** to defer the change.
 
 ### Review
 
@@ -879,7 +888,8 @@ sudo journalctl -u cloudfield-server | grep -E 'scheduler: launch (claimed|misse
 | Log field | Check |
 | --- | --- |
 | `admission_ms`, `base_ms`, `checkout_ms`, `cache_lock_ms` | Capacity, mirror, checkout or shared cache. |
-| `image_ms`, `disks_ms`, `checkout_disk_ms`, `helper_disk_ms`, `prepare_ms` | Image preparation and disk space. |
+| `image_ms`, `disks_ms`, `helper_disk_ms`, `prepare_ms` | Image preparation and disk space. |
+| `checkout_disk_ms`, `setup_git_ms` | A VM can use the previous checkout disk during a small mirror update. Check `setup_git_ms` for the time to bring it up to date. Without a usable disk, the launch builds one. |
 | `network_ms`, `unit_ms`, `hypervisor_ms`, `guest_boot_ms`, `guest_setup_ms`, `helper_boot_ms` | Host networking, VM unit, boot and setup. |
 | `wait_for_save_ms`, `restore_ms`, `resume_ms`, `reattach_ms`, `terminal_ms`, `diff_watch_ms` | Wake from disk or memory. For a failure check `attempt` and `error=`. |
 | `agent_start_ms`, `initialize_ms`, `session_new_ms`, `session_resume_ms`, `session_load_ms`, `prompt_accepted` | Enhanced starts can finish after launch returns. Check `scheduler: enhanced session failed` and the agent timing lines. |
@@ -926,10 +936,11 @@ reopened.
 
 ## Idle sleep
 
-Check **Asleep since** and expand it to see what stopped. Choose
-**Resume**. Check that **Waking…** clears, then verify your processes
-and connections. A sleeping sandbox still exists. **No sandbox since**
-means [release](#idle-release).
+Above the Chat message box, expand **Asleep since** to see what stopped.
+When space is tight, look for **Asleep** or the moon icon. Choose
+**Resume** if you can steer the session. Wait for **Waking…** to clear,
+then verify your processes and connections. A sleeping sandbox still
+exists. **No sandbox since** means [release](#idle-release).
 
 **Never run `docker container prune` or `docker system prune` on the
 server.** These can delete sleeping containers. A replacement loses
@@ -1043,7 +1054,7 @@ before idle release. Preserve files as for [idle release](#idle-release).
 | `--helper-release-after` | For an attached subsession in its own sandbox, counts from the parent reading the result, including failure, or later use or work. Before delivery the finished timer applies. A new message resets eligibility. |
 | Work | Forwarded traffic counts as work instead of idle use with either timer. More than half a CPU or a missing reading can count as busy. |
 | Session | Must sleep with no pending work, operation or human request. Paused, isolated, spare and Background sessions don’t qualify. Check the agent can reopen the conversation. |
-| Recovery | A local VM server needs `carry-git-work` and `durable-commits`, proof of saved work or verified [parked images](#a-parked-checkout), and a way to queue starts refused for capacity. A failed wake or disk pause can hold release. |
+| Recovery | A local VM server needs `carry-git-work` and `durable-commits`, proof of saved work or verified [parked images](#a-parked-checkout), and a way to queue starts refused for capacity. A failed wake or disk pause can hold release. These timers skip sandboxes on joined machines. |
 
 On **the server**, compare `run`, `rule` or `cause` and `duration_ms`.
 
@@ -1170,7 +1181,7 @@ coord.report: capture evidence: ... gitengine: evidence storage limit exceeded: 
 | `the session's VM sent <n> objects that <id> does not reach` | Preserve the checkout and check Git history before retrying. |
 | `Diff not current: <error>`, `Diff not current: Reported by the session: <error>` or `Diff not current: open the session's Changes tab to see what to do.` | Open **Changes** for the full refusal. `checkout-refused` can trigger `wait` exit 3. Verify the next diff clears the warning. |
 | `the server refused an object of the checkout: <git's error>`, `file .git/objects/<xx>/<rest> is cut short and git will not replace it: delete it in the session, resumed if it ended` | Back up the checkout and locate a good copy before replacing corrupted data. `git add` alone won’t repair an existing truncated object. Never delete server objects to force cleanup. |
-| `the session's objects are being checked; try again when the check ends` or `the check of the <n>-byte pack passed its <limit> limit; it is checked again from <time> with a <twice the limit> limit` | Wait for the check. A queue can show `next in line` or `behind <k> other checks`. |
+| `the session's objects are being checked; try again when the check ends` or `the check of the <n>-byte pack passed its <limit> limit; it is checked again from <time> with a <twice the limit> limit` | VM setup and the agent can start during the check. The first diff can appear later and includes edits made during the check. A queue can show `next in line` or `behind <k> other checks`. |
 | `the <n>-byte pack's check passed its 2h0m0s maximum: split it in the session with git repack -a -d --max-pack-size=64m, or close it and Discard its checkout` | Back up first. Split the pack in the session. Discard destroys unpublished work. |
 | `snapshot input exceeds storage limit: the disk of <folder> has <n> bytes free` | Free the copy or pack size plus 128 MiB beyond current bookings. For `the server has too little free disk` allow over 256 MiB and the write plus 128 MiB. |
 | `gitengine: the session holds a file lease on <path in .git/objects>; it was left out of the server's copy for this pass` | Release the lease, then check the next snapshot. |

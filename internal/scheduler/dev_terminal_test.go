@@ -419,6 +419,23 @@ func TestStopDevelopmentTerminalsStopsEveryTerminalAtOnce(t *testing.T) {
 	}
 }
 
+func TestSizeTracksMemberTerminalInput(t *testing.T) {
+	e := newTerminalTestEnv(t, func(c *Config) { c.Sizes = []Size{{Name: "mem-4", MemoryBytes: 4 << 30}} })
+	run, _ := e.launchFake(t, "input")
+	terminal := startTestTerminal(t, e, run.ID, "input")
+	member := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	fence := terminalTestFence(t, e, run.ID, terminal, member, "member", false)
+	_, err := terminalTestCall(t, e.sched, run.ID, member, protocol.MethodDevTerminalInput, protocol.DevTerminalInputParams{
+		DevTerminalTarget: terminalTestTarget(terminal), DevControlFence: fence, Kind: "text", Text: "make"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachments, _, _, err := e.sched.sizeAttachments(run.ID)
+	if err != nil || len(attachments) != 1 || attachments[0].member != member.MemberID || attachments[0].lastInput.IsZero() {
+		t.Fatalf("attachments after shell input = %+v, %v", attachments, err)
+	}
+}
+
 func TestDevelopmentTerminalPhysicalInputTakeoverAndResize(t *testing.T) {
 	e := newTerminalTestEnv(t, nil)
 	run, primary := e.launchFake(t, "input")

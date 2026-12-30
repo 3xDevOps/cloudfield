@@ -198,6 +198,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if readErr := s.attentionReads(ctx, member, built, items, optional, defaulted); readErr != nil {
 		return nil, rpcError(readErr)
 	}
+	items = slices.DeleteFunc(items, func(it protocol.AttentionItem) bool {
+		return it.Request != nil && it.Request.CarryKind == "size" && it.Request.Body == ""
+	})
 	result := protocol.AttentionListResult{Items: items, Optional: optional, Defaulted: defaulted}
 	if asked {
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
@@ -281,6 +284,12 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		for _, in := range r.inputs {
+			if in.SessionID == domain.SizeSessionID {
+				if s.cfg.Sizes != nil && in.For != "" {
+					r.carry = append(r.carry, carryRequest{input: in, since: r.opened[in]})
+				}
+				continue
+			}
 			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
 				continue
 			}
@@ -410,6 +419,16 @@ func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionIte
 			continue
 		}
 		request := &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.req.Kind), Carry: true, CarryKind: string(c.req.Kind)}
+		if c.input.SessionID == domain.SizeSessionID {
+			if !viewer.person || c.input.Title == "" || c.input.Body == "" {
+				continue
+			}
+			request.Body, request.CarryKind = c.input.Body, "size"
+			request.Options = []protocol.AttentionOption{
+				{ID: domain.SudoAllow, Label: "Restart", Kind: "restart_once"},
+				{ID: domain.SudoDeny, Label: "Not now", Kind: "reject_once"},
+			}
+		}
 		if viewer.person && c.req.Kind == carry.RequestStart {
 			request.CarryQuestion, request.CarryReason, request.CarryFailed = carry.StartParts(c.req, r.run)
 		}
@@ -442,7 +461,7 @@ func (r *attentionRun) appendRequests(items []protocol.AttentionItem, viewer att
 		in := &r.inputs[i]
 		var it protocol.AttentionItem
 		switch {
-		case in.SessionID == domain.CarrySessionID:
+		case in.SessionID == domain.CarrySessionID || in.SessionID == domain.SizeSessionID:
 			continue
 		case in.SessionID == domain.SudoSessionID:
 			if run.MemberID != viewer.id && !viewer.admin {

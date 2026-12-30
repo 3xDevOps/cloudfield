@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -80,6 +81,8 @@ var auditedMethods = map[string]bool{
 	protocol.MethodRunAutoAllowSet:       true,
 	protocol.MethodRunAdopt:              true,
 	protocol.MethodPermissionPromptsSet:  true,
+	protocol.MethodMemberAllowForNow:     true,
+	protocol.MethodServerAllowForNow:     true,
 	protocol.MethodMemberExport:          true,
 	protocol.MethodMemberImport:          true,
 	protocol.MethodMemberSignInsExport:   true,
@@ -422,6 +425,30 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 		target = res.Link.UserID
 	case protocol.MethodPermissionPromptsSet:
 		target = ids.State
+	case protocol.MethodMemberAllowForNow:
+		var p protocol.MemberAllowForNowParams
+		_ = json.Unmarshal(params, &p)
+		switch p.State {
+		case protocol.AutoAllowOn:
+			if p.Hours == nil {
+				p.Hours = new(8)
+			}
+			target = fmt.Sprintf("on %dh", *p.Hours)
+		case protocol.AutoAllowOff:
+			target = "off"
+		case "":
+			if perr == nil {
+				return nil
+			}
+		}
+	case protocol.MethodServerAllowForNow:
+		var p protocol.ServerAllowForNowParams
+		if json.Unmarshal(params, &p) == nil && p.Denied != nil {
+			target = "permit"
+			if *p.Denied {
+				target = "deny"
+			}
+		}
 	case protocol.MethodMemberExport, protocol.MethodMemberSignInsExport:
 		target = res.SHA256
 	case protocol.MethodMemberImport, protocol.MethodMemberSignInsImport:

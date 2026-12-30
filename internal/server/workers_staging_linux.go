@@ -98,7 +98,7 @@ func (p *checkoutPacks) read(d string) (packRecord, bool, error) {
 // and every later one is that answer again: a generation whose record
 // names another commit or branch is refused. What earlier generations of
 // run left is removed, since each of them was settled before this one was
-// reserved. With no writer it only reads an earlier epoch's answer.
+// reserved. With no writer it only reads a reserved generation's answer.
 func (p *checkoutPacks) stage(run string, generation int64, commit, branch, baseBranch string, write func(io.Writer) (string, error)) (*hostpb.CheckoutStage, error) {
 	d, err := p.at(run, generation)
 	if err != nil {
@@ -329,6 +329,12 @@ func (s *workerSessions) stage(ctx context.Context, run domain.RunID, r workerpl
 // unstage is workerlifecycle.Config.Unstage. The pack goes only once the
 // worker answered that it holds nothing staged for the create.
 func (s *workerSessions) unstage(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
+	if r.Closed && r.Create.State == "" && r.Request.Session == string(run) {
+		// A checkout is named before staging. A missing record proves nothing.
+		if unnamed, err := s.unnamedCheckout(string(run), r.Request.Generation); err != nil || unnamed {
+			return err
+		}
+	}
 	f, err := s.first(ctx, run, r, true)
 	if err != nil {
 		return err
