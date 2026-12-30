@@ -324,7 +324,14 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 		return false, fmt.Errorf("scheduler: destroy-pending sidecar session ID mismatch")
 	}
 	if !sc.DestroyPending {
-		s.mu.Unlock()
+		defer s.mu.Unlock()
+		if sc.AsleepSince != nil || sc.WakeError != "" {
+			select {
+			case <-s.recoveryReady:
+			default:
+				return false, fmt.Errorf("scheduler: still recovering sleeping session %s, try again in a moment", id)
+			}
+		}
 		return false, nil
 	}
 	s.mu.Unlock()

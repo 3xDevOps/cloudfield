@@ -2546,6 +2546,8 @@ What applies to both steps:
 - Closing or killing a sleeping session does not wake its agent: the end
   boots the VM without it to commit its work, then removes the VM
   ([How a session ends](#how-a-session-ends)).
+  If a kill or deletion says `still recovering sleeping session`, retry
+  after the server finishes startup.
 
 A sleeping VM keeps everything: its processes, including dev servers,
 nested Docker containers such as a `docker compose` stack and the Browser
