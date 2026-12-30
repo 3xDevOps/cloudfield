@@ -485,10 +485,8 @@ func (e *Engine) DropReopenedCheckout(ctx context.Context, reopened Reopened) er
 	return errors.Join(errs...)
 }
 
-// InstallVMCheckoutHead gives the checkout of key, on a disk cut for a
-// reopen, the objects of the commit its first boot puts the branch at that
-// the disk was cut without, before that boot sets the checkout up. It does
-// nothing for any other checkout.
+// InstallVMCheckoutHead brings the objects missing from a prepared disk
+// before the first boot puts the session's branch at its requested commit.
 func (e *Engine) InstallVMCheckoutHead(ctx context.Context, key domain.RunID, g *guest.Git) error {
 	meta, err := e.readRunMeta(key)
 	if errors.Is(err, ErrRunMetadataNotFound) {
@@ -532,6 +530,6 @@ func (e *Engine) forgetReopen(key domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	meta.Head, meta.Cut = "", ""
+	meta.Head, meta.Cut, meta.Advance = "", "", false
 	return e.writeRunMeta(key, meta)
 }

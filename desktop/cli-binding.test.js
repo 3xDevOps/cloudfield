@@ -20,7 +20,12 @@ const cli = path.resolve('/opt/cloudfield/bin/cloudfield')
 test('macOS uses the path stamped into the bundle', (t) => {
   const dir = resources(t)
   assert.equal(boundCli(dir, { cloudfieldCliPath: cli }, 'darwin'), cli)
+  t.mock.method(os, 'homedir', () => dir)
   assert.equal(boundCli(dir, {}, 'darwin'), '')
+  const external = path.join(dir, 'Library', 'Application Support', 'Cloudfield')
+  fs.mkdirSync(external, { recursive: true })
+  fs.writeFileSync(path.join(external, 'cloudfield-cli.json'), JSON.stringify({ path: cli }))
+  assert.equal(boundCli(dir, {}, 'darwin'), cli)
 })
 
 test('Linux and Windows use only the installing CLI binding', (t) => {

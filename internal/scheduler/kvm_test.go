@@ -122,6 +122,12 @@ func kvmEnhancedEnv(t *testing.T, vmMutate func(*vm.Config), mutate ...func(*Con
 func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run, runtime.ID) {
 	t.Helper()
 	e, vms := kvmEnhancedEnv(t, func(*vm.Config) {}, mutate...)
+	run, cid := kvmLaunchEnhanced(t, e, vms)
+	return e, run, cid
+}
+
+func kvmLaunchEnhanced(t *testing.T, e *testEnv, vms *vm.Runtime) (*domain.Run, runtime.ID) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	launch := time.Now()
@@ -146,7 +152,7 @@ func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domai
 		t.Fatal(err)
 	}
 	t.Logf("launch to the end of the task's turn: %s; the session then holds %s bytes", launched.Round(time.Millisecond), strings.TrimSpace(memory))
-	return e, run, cid
+	return run, cid
 }
 
 // TestKVMTerminalTmpWorksForEveryUser opens the member's environment

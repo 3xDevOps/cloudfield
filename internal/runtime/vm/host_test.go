@@ -98,6 +98,35 @@ func TestHostListsAHalfMadeVMThatTheServerNeverSees(t *testing.T) {
 	}
 }
 
+func TestHostCensusMonitorTiming(t *testing.T) {
+	h := newTeamHarness(t)
+	host := &Host{e: h.engine}
+	keys := []string{teamA + "-a", teamA + "-b", teamB + "-c"}
+	for _, key := range keys {
+		h.createStarted(key, sessionSpec(key))
+	}
+	if err := newCHAPI(h.engine.path(keys[2], apiSocket)).pause(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The first two monitors accept connections but cannot answer vm.info.
+	for _, key := range keys[:2] {
+		vmm := h.units.vmm(key)
+		vmm.mu.Lock()
+		defer vmm.mu.Unlock()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	vms, err := host.ListForCensus(ctx)
+	if err != nil || ctx.Err() != nil || len(vms) != len(keys) {
+		t.Fatalf("census returned %d VMs, error %v, context %v", len(vms), err, ctx.Err())
+	}
+	for i, v := range vms {
+		if v.Key != keys[i] || !v.UnitActive || v.Exited || v.Paused != (i == 2) {
+			t.Errorf("VM %d = %s, active %t, exited %t, paused %t", i, v.Key, v.UnitActive, v.Exited, v.Paused)
+		}
+	}
+}
+
 func TestHostListGivesUpWaitingToRecordALostVM(t *testing.T) {
 	h := newHarness(t)
 	const key = "run-a"

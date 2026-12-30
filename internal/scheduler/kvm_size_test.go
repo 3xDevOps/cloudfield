@@ -3,6 +3,8 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/sysstats"
 )
@@ -22,18 +25,44 @@ import (
 // after is too soon. It logs how long the restart and the next answer took
 // from the ask.
 func TestKVMASizeChangeRestartsTheVMOnItsDisks(t *testing.T) {
+	kvmResizeCheckout(t, false)
+}
+
+func TestKVMResizeRollback(t *testing.T) {
+	kvmResizeCheckout(t, true)
+}
+
+type failLargerBoot struct{ *vm.Runtime }
+
+func (r failLargerBoot) Start(ctx context.Context, id runtime.ID) error {
+	limit, err := r.MemoryLimit(ctx, id)
+	if err != nil {
+		return err
+	}
+	if limit == 2<<30 {
+		return errors.New("injected failure at mem-2")
+	}
+	return r.Runtime.Start(ctx, id)
+}
+
+func kvmResizeCheckout(t *testing.T, rollback bool) {
+	t.Helper()
 	sizes, err := ParseSizes("mem-2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, run, cid := kvmEnhancedSession(t, func(cfg *Config) {
+	e, vms := kvmGitEnv(t, func(*vm.Config) {}, func(cfg *Config) {
 		cfg.Sizes = sizes
+		if rollback {
+			cfg.Runtime = failLargerBoot{cfg.Runtime.(*vm.Runtime)}
+		}
 		// The mock agent restores its conversation in a new process.
 		cfg.sleepAnyAgent = true
 		// The tests' /proc stand-in has no meminfo; the restart is
 		// admitted against this host's memory.
 		cfg.hostMemory = func() (total, available uint64, err error) { return sysstats.HostMemory("/proc") }
 	})
+	run, cid := kvmLaunchEnhanced(t, e, vms)
 	ctx := t.Context()
 	limits, ok := e.cfg.Runtime.(runtime.MemoryLimitRuntime)
 	if !ok {
@@ -79,7 +108,7 @@ func TestKVMASizeChangeRestartsTheVMOnItsDisks(t *testing.T) {
 	}
 	conversation := e.sched.acp.session(run.ID).SessionID()
 	mark := fmt.Sprintf("kept-%d", time.Now().UnixNano())
-	const read = `cat /workspace/ignored.bin "$HOME/size-proof"`
+	const read = `git -C /workspace check-ignore -q ignored.bin && cat /workspace/ignored.bin "$HOME/size-proof"`
 	ask(`printf 'ignored.bin\n' > /workspace/.gitignore && echo ` + mark + `-checkout > /workspace/ignored.bin && echo ` + mark + `-home > "$HOME/size-proof" && sync`)
 	if said := ask(read); !strings.Contains(said, mark+"-checkout") || !strings.Contains(said, mark+"-home") {
 		t.Fatalf("the files before the restart read %q", said)
@@ -107,27 +136,35 @@ func TestKVMASizeChangeRestartsTheVMOnItsDisks(t *testing.T) {
 		}
 	}
 	restarted := time.Since(asked)
-	if op.State != store.SizeOpDone {
+	wantLimit := int64(2 << 30)
+	if rollback {
+		wantLimit = limitBefore
+		if op.State != store.SizeOpUndone || !strings.Contains(op.Detail, "injected failure at mem-2") {
+			t.Fatalf("the operation ended as %+v, want rollback after the failed start", op)
+		}
+	} else if op.State != store.SizeOpDone {
 		t.Fatalf("the operation ended as %+v, want done", op)
 	}
 	if said := ask(read); !strings.Contains(said, mark+"-checkout") || !strings.Contains(said, mark+"-home") {
 		t.Fatalf("the files after the restart read %q, want both as written", said)
 	}
 	answered := time.Since(asked)
-	if limit, limitErr := limits.MemoryLimit(ctx, cid); limitErr != nil || limit != 2<<30 {
-		t.Fatalf("the VM's memory limit = %d, %v; want 2 GiB", limit, limitErr)
+	if limit, limitErr := limits.MemoryLimit(ctx, cid); limitErr != nil || limit != wantLimit {
+		t.Fatalf("the VM's memory limit = %d, %v, want %d", limit, limitErr, wantLimit)
 	}
 	bootAfter, limitAfter, totalAfter := boot()
-	if bootAfter == bootBefore || limitAfter != 2*limitBefore || totalAfter <= totalBefore {
-		t.Fatalf("boot %s then %s, session limit %d then %d, guest memory %d then %d; want a new boot with twice the limit and more memory",
-			bootBefore, bootAfter, limitBefore, limitAfter, totalBefore, totalAfter)
+	if bootAfter == bootBefore || limitBefore != 1<<30 || limitAfter != wantLimit || (!rollback && totalAfter <= totalBefore) {
+		t.Fatalf("boot %s then %s, session limit %d then %d, guest memory %d then %d, want a new boot at %d",
+			bootBefore, bootAfter, limitBefore, limitAfter, totalBefore, totalAfter, wantLimit)
 	}
-	if again, againErr := e.sched.SetRunSize(ctx, run.ID, "", launchSize, "done with it"); againErr != nil || again.Outcome != SizeTooSoon || again.Until == "" {
-		t.Fatalf("an ask right after the change = %+v, %v; want too_soon with when to ask again", again, againErr)
+	if !rollback {
+		if again, againErr := e.sched.SetRunSize(ctx, run.ID, "", launchSize, "done with it"); againErr != nil || again.Outcome != SizeTooSoon || again.Until == "" {
+			t.Fatalf("an ask right after the change = %+v, %v; want too_soon with when to ask again", again, againErr)
+		}
 	}
 	if now := e.sched.acp.session(run.ID).SessionID(); now != conversation {
 		t.Fatalf("the agent runs conversation %s after the restart, not %s", now, conversation)
 	}
-	t.Logf("size change base to mem-2: asked to done %s, asked to the next prompt answered %s; guest memory %d to %d bytes, session limit %d to %d",
-		restarted.Round(time.Millisecond), answered.Round(time.Millisecond), totalBefore, totalAfter, limitBefore, limitAfter)
+	t.Logf("size change base to mem-2: asked to %s %s, asked to the next prompt answered %s; guest memory %d to %d bytes, session limit %d to %d",
+		op.State, restarted.Round(time.Millisecond), answered.Round(time.Millisecond), totalBefore, totalAfter, limitBefore, limitAfter)
 }

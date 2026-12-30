@@ -172,6 +172,7 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 func (s *Scheduler) stopVMKeepingDisks(ctx context.Context, entry *supervised, why, note string) error {
 	s.mu.Lock()
 	cid := entry.containerID
+	resizing := entry.resizing != nil
 	// As for a save, exec and terminal recovery leave the VM alone from here.
 	entry.paused, entry.asleepHeld = true, false
 	s.mu.Unlock()
@@ -193,7 +194,11 @@ func (s *Scheduler) stopVMKeepingDisks(ctx context.Context, entry *supervised, w
 			slog.Warn("scheduler: remove a stopped session's repository token", "run", entry.runID, "error", err)
 		}
 	}
-	if err := s.recordSaved(entry, false, nil); err != nil {
+	state := vmStopped
+	if s.cfg.StateObjects != nil && (resizing || s.aboveSaved(stopCtx, cid)) {
+		state = vmStoppedForSize
+	}
+	if err := s.recordSaved(entry, state, nil); err != nil {
 		return err
 	}
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
@@ -270,7 +275,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 		}
 	}
 	if saveErr == nil {
-		recordErr := s.recordSaved(entry, true, staged)
+		recordErr := s.recordSaved(entry, vmSaved, staged)
 		s.endSleep(entry, true)
 		return errors.Join(detachErr, recordErr)
 	}
@@ -664,12 +669,20 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 	s.mu.Unlock()
 }
 
+type sleepingVMState int
+
+const (
+	vmSaved sleepingVMState = iota
+	vmStopped
+	vmStoppedForSize
+)
+
 // recordSaved records whether entry's sleeping VM holds its saved memory,
 // and keeps staged, the work read before the save, only as of the wake
 // the save kept.
-func (s *Scheduler) recordSaved(entry *supervised, saved bool, staged *stagedWork) error {
+func (s *Scheduler) recordSaved(entry *supervised, state sleepingVMState, staged *stagedWork) error {
 	s.mu.Lock()
-	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = saved, false, false
+	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = state == vmSaved, false, false
 	entry.loadErr = ""
 	cid := entry.containerID
 	err := s.writeSidecar(entry.sidecar())
@@ -685,6 +698,15 @@ func (s *Scheduler) recordSaved(entry *supervised, saved bool, staged *stagedWor
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.superCtx), wakeTimeout)
 	defer cancel()
+	if state == vmStoppedForSize {
+		limits, ok := s.resizable(cid)
+		if !ok {
+			return fmt.Errorf("scheduler: the sandbox of %s takes no memory limit", entry.runID)
+		}
+		if err := limits.FinishSizeStop(ctx, cid); err != nil {
+			return fmt.Errorf("finish the stop before capturing the session's state: %w", err)
+		}
+	}
 	return s.captureStoppedState(ctx, entry.runID, cid, staged)
 }
 
@@ -704,7 +726,7 @@ func (s *Scheduler) resaveAsleep(ctx context.Context, entry *supervised, saver r
 		s.mu.Unlock()
 		return errors.Join(fmt.Errorf("save the session again: %w", err), detachErr)
 	}
-	return errors.Join(detachErr, s.recordSaved(entry, true, nil))
+	return errors.Join(detachErr, s.recordSaved(entry, vmSaved, nil))
 }
 
 // saveRecoveredAsleep finishes the save of the VM of a run recorded asleep
@@ -722,7 +744,7 @@ func (s *Scheduler) saveRecoveredAsleep(ctx context.Context, entry *supervised, 
 		s.mu.Unlock()
 		return fmt.Errorf("save the sleeping session: %w", err)
 	}
-	return s.recordSaved(entry, true, nil)
+	return s.recordSaved(entry, vmSaved, nil)
 }
 
 // saveAsleepRunning is saveRecoveredAsleep for the memory guard: the VM is

@@ -180,6 +180,8 @@ var sweepParams = map[string]any{
 	protocol.MethodPRCheckLog:              protocol.PRCheckLogParams{CheckRunID: 1},
 	protocol.MethodPRDetails:               protocol.PRDetailsParams{},
 	protocol.MethodPRQueue:                 protocol.PRTarget{},
+	protocol.MethodMemberAllowForNow:       protocol.MemberAllowForNowParams{},
+	protocol.MethodServerAllowForNow:       protocol.ServerAllowForNowParams{},
 	protocol.MethodPermissionPromptsSet:    protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAsk, Was: protocol.PermissionPromptsAsk},
 	protocol.MethodPreferenceAdd:           protocol.PreferenceAddParams{Text: "prefer zebu names in tests"},
 	protocol.MethodPreferenceDelete:        protocol.PreferenceDeleteParams{ID: "zebu-preference"},
@@ -285,6 +287,7 @@ var sweepParams = map[string]any{
 	protocol.MethodSlackStatus:             sweepIDs{},
 	protocol.MethodSlackUnlink:             sweepIDs{},
 	protocol.MethodSyncConflict:            protocol.SyncConflictParams{Files: []string{"README.md"}},
+	protocol.MethodSystemResourceMap:       struct{}{},
 	protocol.MethodSystemStats:             protocol.SystemStatsParams{},
 	protocol.MethodTemplateDelete:          protocol.TemplateDeleteParams{},
 	protocol.MethodTemplateLaunch:          protocol.TemplateLaunchParams{Name: "zebu"},
@@ -366,7 +369,7 @@ func init() {
 			"and answers with logins, models or an agent definition": {
 			protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginCancel,
 			protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginRemove,
-			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentModels,
+			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginUseAtLimit, protocol.MethodAgentModels,
 			protocol.MethodAgentRegister, protocol.MethodAgentRemove,
 		},
 		"exports or imports the caller's own sign-ins, preferences, memory and agent files as one file; it names no session": {
@@ -482,6 +485,7 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodAgentLoginRemove:              struct{}{},
 	protocol.MethodAgentLoginRename:              struct{}{},
 	protocol.MethodAgentLoginResult:              protocol.AgentLogin{},
+	protocol.MethodAgentLoginUseAtLimit:          struct{}{},
 	protocol.MethodAgentModels:                   protocol.AgentModelsResult{},
 	protocol.MethodAgentRegister:                 protocol.AgentRegisterResult{},
 	protocol.MethodAgentRemove:                   protocol.AgentRemoveResult{},
@@ -540,6 +544,7 @@ var sweepPersonReads = map[string]bool{
 	protocol.MethodCoordMessagesList: true, protocol.MethodRunEvidenceList: true, protocol.MethodRunEvidenceGet: true,
 	protocol.MethodRunEvidenceTranscript: true, protocol.MethodTerminalHistory: true, protocol.MethodRunACPHistory: true,
 	protocol.MethodRunACPItem: true, protocol.MethodWorkspaceTimeline: true, protocol.MethodChangesList: true,
+	protocol.MethodSystemResourceMap: true,
 }
 
 // sweepWrites are the methods whose call can change the planted sessions'
@@ -738,6 +743,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	t.Setenv("CLOUDFIELD_FAKE_AGENT", "fake-agent {task}")
 	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) {
 		c.AssistantCarryAnswers, c.AssistantMemory, c.AssistantScreens, c.AwakeSettings = true, true, true, true
+		c.ResourceMap = true
 	}}
 	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})

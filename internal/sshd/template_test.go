@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -184,6 +185,10 @@ func TestTemplateLaunchedByHandAndByScheduleWithCapturedProvenance(t *testing.T)
 		return len(calls) == 2 && calls[1] == wantFired
 	})
 
+	if opts := e.runs.LaunchOptions(); len(opts) != 2 || !opts[0].LoginOwner || opts[1].LoginOwner {
+		t.Fatal("only the manual launch should show the owner the login details")
+	}
+
 	entry := awaitTimeline(t, timeline, "scheduled session")
 	wantEntry := "scheduled session run_new from local main at 0123456789abcdef0123456789abcdef01234567 (nightly-deps)"
 	if !strings.Contains(entry, wantEntry) {
@@ -321,6 +326,29 @@ func awaitTimeline(t *testing.T, sub events.Subscription, want string) string {
 		case <-deadline:
 			t.Fatalf("timed out waiting for a timeline entry containing %q", want)
 		}
+	}
+}
+
+func TestTemplateLaunchLoginOwner(t *testing.T) {
+	t.Parallel()
+	e := templateEnv(t, &testClock{now: time.Now()})
+	save := protocol.TemplateSaveParams{WorkspaceID: string(e.ws.ID), Name: "triage", Task: "triage", Harness: "claude", Mode: "headless"}
+	if err := controlAs(t, e, e.signer).Call(protocol.MethodTemplateSave, save, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(protocol.TemplateLaunchParams{WorkspaceID: save.WorkspaceID, Name: save.Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID})
+	for _, caller := range []context.Context{ctx, domain.WithVia(ctx, "app")} {
+		if _, perr := e.srv.dispatch(caller, e.member.ID, protocol.MethodTemplateLaunch, raw); perr != nil {
+			t.Fatal(perr)
+		}
+	}
+	got := e.runs.LaunchOptions()
+	if len(got) != 2 || !got[0].LoginOwner || got[1].LoginOwner || got[0].NamedLogin || got[1].NamedLogin {
+		t.Fatal("only a direct template launch should show the owner the limit, and neither launch names a login")
 	}
 }
 

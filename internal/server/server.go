@@ -194,6 +194,8 @@ type Config struct {
 	// beyond the rule chip. It takes effect only while AssistantMemory is
 	// on.
 	AssistantScreens bool
+	// ResourceMap enables the team resource map in Insights.
+	ResourceMap bool
 	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
 	// commit cannot hold goes to the session's private archive and comes
 	// back in its next sandbox. Off, its checkout is kept for that work.
@@ -624,7 +626,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if err != nil {
 				return nil, err
 			}
-			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git, RunDiskBytes: cfg.RunDiskBytes}
 			if s.issuer != nil {
 				if s.environments, err = s.openEnvironments(cfg.DataDir, images, func(ctx context.Context, member domain.MemberID) (string, error) {
 					return s.sched.EnvironmentInUse(ctx, member)

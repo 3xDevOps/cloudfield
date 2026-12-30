@@ -51,16 +51,27 @@ type Head struct {
 	End    time.Time
 }
 
-func (r Record) validate() error {
+// ValidatePlacement checks the placement fields shared by usage and delivery records.
+func (s Scope) ValidatePlacement() error {
 	switch {
-	case r.Version < MinVersion || r.Version > Version:
-		return fmt.Errorf("usage: unsupported version %d", r.Version)
-	case r.Worker == "" || r.Team == "" || r.Session == "" || r.Attempt < 1 || r.Class == "":
+	case s.Worker == "" || s.Team == "" || s.Session == "" || s.Attempt < 1 || s.Class == "":
 		return errors.New("usage: incomplete placement")
-	case (r.GrantID == "") == (r.LeaseID == ""):
+	case (s.GrantID == "") == (s.LeaseID == ""):
 		return errors.New("usage: expected exactly one grant or lease id")
-	case r.LimitsSeq < 0:
+	case s.LimitsSeq < 0:
 		return errors.New("usage: negative limits sequence")
+	}
+	return nil
+}
+
+func (r Record) validate() error {
+	if r.Version < MinVersion || r.Version > Version {
+		return fmt.Errorf("usage: unsupported version %d", r.Version)
+	}
+	if err := r.ValidatePlacement(); err != nil {
+		return err
+	}
+	switch {
 	case r.State != "awake" && r.State != "paused" && r.State != "stopped":
 		return errors.New("usage: unknown state")
 	case r.Start.IsZero() || !r.Start.Before(r.End.Time) || r.Start.Nanosecond() != 0 || r.End.Nanosecond() != 0 ||

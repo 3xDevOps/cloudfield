@@ -6,7 +6,10 @@ const path = require('node:path')
 // macOS seals the CLI path into the bundle at build time. Linux and Windows
 // record the installing CLI beside the app, including for prebuilt zips.
 function boundCli(resourcesPath, manifest, platform = process.platform) {
-  if (platform === 'darwin') return manifest.cloudfieldCliPath || ''
+  if (platform === 'darwin') {
+    if (manifest.cloudfieldCliPath) return manifest.cloudfieldCliPath
+    resourcesPath = path.join(require('node:os').homedir(), 'Library', 'Application Support', 'Cloudfield')
+  }
   const file = path.join(resourcesPath, 'cloudfield-cli.json')
   let raw
   try {

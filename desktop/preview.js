@@ -100,7 +100,10 @@ class Partition {
     ses.webRequest.onBeforeRequest((details, reply) => {
       const page = this.pages.get(details.webContentsId)
       if (details.url === 'about:blank') return reply({ cancel: false })
-      if (!page?.id || !/^(?:wss?|https?):\/\/(?:127\.0\.0\.1|localhost)(?::|\/)/.test(details.url)) return reply({ cancel: true })
+      if (!page?.id || !/^(?:wss?|https?):\/\/(?:127\.0\.0\.1|localhost)(?::|\/)/.test(details.url)) {
+        page?.block(details.url)
+        return reply({ cancel: true })
+      }
       this.refresh().then(() => {
         const target = this.site(details.url)
         if (!target || !this.pages.has(details.webContentsId)) return reply({ cancel: true })

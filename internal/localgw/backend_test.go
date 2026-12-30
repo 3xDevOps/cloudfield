@@ -231,6 +231,7 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "sign_ins_export_no_replay", method: protocol.MethodMemberSignInsExport, wantCalls: 1, wantError: true},
 		{name: "home_remove_no_replay", method: protocol.MethodHomeRemove, wantCalls: 1, wantError: true},
 		{name: "agent_remove_no_replay", method: protocol.MethodAgentRemove, wantCalls: 1, wantError: true},
+		{name: "agent_login_use_at_limit_no_replay", method: protocol.MethodAgentLoginUseAtLimit, wantCalls: 1, wantError: true},
 		{name: "github_oauth_start_no_replay", method: protocol.MethodGitHubOAuthStart, wantCalls: 1, wantError: true},
 		{name: "github_oauth_cancel_no_replay", method: protocol.MethodGitHubOAuthCancel, wantCalls: 1, wantError: true},
 		{name: "mirror_configure_no_replay", method: protocol.MethodWorkspaceMirrorConfigure, wantCalls: 1, wantError: true},

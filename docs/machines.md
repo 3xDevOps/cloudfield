@@ -217,7 +217,7 @@ These sessions need the main machine.
 | No connection | Run `sudo cloudfield-server host status` on the joined machine for link state and last error. |
 | Connected but taking nothing | Check `cloudfield machine list` or **Settings > Machines** for the reason. Automatic placement skips machines awaiting your [saved environment](environments.md#save-the-environment). Retry a pinned launch or resume once it arrives. |
 | Same address as your computer | Omit `--address` if the new machine can use that address. |
-| Dashboard | Use **Settings > Machines → Add machine… → Make a join code**. Compare fingerprints before setting **New sessions** to **On**. **Off** drains. **Remove…** revokes trust. |
+| Dashboard | [Add a machine from Settings](add-machine.md). **Off** drains. **Remove…** revokes trust. |
 | Console | Root on the main machine can issue a code with `sudo cloudfield-server host join-code --address server.example:2222`. |
 
 See [joined machine permissions](security.md#who-may-change-a-joined-machine).

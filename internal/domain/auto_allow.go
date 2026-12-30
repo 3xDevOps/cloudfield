@@ -11,6 +11,7 @@ const (
 // Handoff and SteerLost are the server's own off rows: a handoff, and a
 // choice whose chooser may no longer steer the session.
 const (
+	AutoAllowSourceForNow    = "for-now"
 	AutoAllowSourceDefault   = "default"
 	AutoAllowSourceCard      = "card"
 	AutoAllowSourceLaunch    = "launch"

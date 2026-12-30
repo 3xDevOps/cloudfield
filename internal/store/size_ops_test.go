@@ -184,6 +184,41 @@ func doneSizeOp(t *testing.T, db *DB, op *SizeOp, owner domain.MemberID, at time
 	}
 }
 
+func TestSizeOpRemovalDuringAChange(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	workspace, member := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	states := []SizeOpState{SizeOpPending, SizeOpStopping, SizeOpStarting, SizeOpReverting}
+	for i, state := range states {
+		run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+		op := sizeOpFor(run, at)
+		if err := db.CreateSizeOp(ctx, op); err != nil {
+			t.Fatal(err)
+		}
+		approveSizeOp(t, db, op, member.ID)
+		for j := range i {
+			if _, err := db.AdvanceSizeOp(ctx, op.ID, states[j], states[j+1], "", at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.ReturnRunSize(ctx, run.ID, "", true, false, at); err != nil {
+			t.Fatalf("remove while %s: %v", state, err)
+		}
+		want := SizeOpUndone
+		if state == SizeOpPending {
+			want = SizeOpDropped
+		}
+		ops, err := db.SizeOpsSince(ctx, run.ID, at)
+		if err != nil || len(ops) != 1 || ops[0].State != want || ops[0].EndedAt == nil {
+			t.Fatalf("remove while %s = %+v, %v, want %s", state, ops, err, want)
+		}
+		if err := db.CreateSizeOp(ctx, sizeOpFor(run, at)); err != nil {
+			t.Fatalf("request after removal while %s: %v", state, err)
+		}
+	}
+}
+
 func TestSizeOpReturnAfterStopAndRemoval(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()
@@ -236,6 +271,17 @@ func TestSizeOpReturnAfterStopAndRemoval(t *testing.T) {
 	}
 	if _, err = db.OwedSizeReturn(ctx, second.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("owed return once settled = %v", err)
+	}
+	taken = sizeOpFor(second, at)
+	doneSizeOp(t, db, taken, member.ID, at.Add(90*time.Minute))
+	if _, err = db.ReturnRunSize(ctx, second.ID, taken.ID, false, false, at.Add(100*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ReturnRunSize(ctx, second.ID, "", true, false, at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.OwedSizeReturn(ctx, second.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("owed return after removal = %v, want none", err)
 	}
 }
 

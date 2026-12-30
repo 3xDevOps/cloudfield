@@ -580,3 +580,21 @@ func TestAssistantCarryAnswersOptionDefaultsOff(t *testing.T) {
 		t.Fatal("assistant-carry-answers from the config file is off")
 	}
 }
+
+func TestResourceMapOptionDefaultsOff(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if *o.resourceMap {
+		t.Fatal("resource-map defaults on")
+	}
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"resource-map": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := applyConfigFile(fs, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if !*o.resourceMap {
+		t.Fatal("resource-map from the config file is off")
+	}
+}
