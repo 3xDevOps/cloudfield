@@ -118,3 +118,25 @@ func TestSessionsListsOnePageOfFinishedSessionsUnlessAll(t *testing.T) {
 		t.Errorf("sessions --all asked %+v, want each next page of the workspace", asked)
 	}
 }
+
+func TestSessionsJSONUsesListedReports(t *testing.T) {
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunList: {byParams: func(raw json.RawMessage) any {
+			var p protocol.RunListParams
+			if err := json.Unmarshal(raw, &p); err != nil || !p.IncludeReports {
+				t.Errorf("list: %s", raw)
+			}
+			return protocol.RunListResult{Runs: []protocol.Run{{ID: "a", LatestReport: &protocol.RunReportSummary{Outcome: "success", Summary: "done"}}, {ID: "b", LatestReport: &protocol.RunReportSummary{}}}}
+		}},
+		protocol.MethodAttentionList: {result: protocol.AttentionListResult{}},
+		protocol.MethodWorkspaceList: {result: protocol.WorkspaceListResult{}},
+	})
+	var out bytes.Buffer
+	if err := listRuns(c, &out, io.Discard, false, false, false, true); err != nil {
+		t.Fatal(err)
+	}
+	var rows []runView
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 || rows[0].Report == nil || rows[0].Report.Summary != "done" || rows[1].Report != nil {
+		t.Fatal(out.String())
+	}
+}

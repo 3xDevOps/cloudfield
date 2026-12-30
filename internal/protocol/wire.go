@@ -24,13 +24,20 @@ type RunConsoleResult struct {
 	Text string `json:"text"`
 }
 
+type RunReportSummary struct {
+	Outcome         string `json:"outcome,omitempty"`
+	Summary         string `json:"summary,omitempty"`
+	SummaryRedacted bool   `json:"summary_redacted,omitempty"`
+}
+
 // Run is the wire form of a run. Times are RFC3339; server-side host paths
 // never appear on the wire. Paused comes from the scheduler, never from the
 // stored run.
 type Run struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
-	MemberID    string `json:"member_id"`
+	LatestReport *RunReportSummary `json:"latest_report,omitempty"`
+	ID           string            `json:"id"`
+	WorkspaceID  string            `json:"workspace_id"`
+	MemberID     string            `json:"member_id"`
 	// AccountMemberID's vendor login backs the run; MemberID remains the
 	// owner and actor.
 	AccountMemberID string `json:"account_member_id"`
@@ -908,8 +915,9 @@ const RunListTaskBytes = 512
 // that changed status last. No answer grows with the sessions a server has
 // ever run or the workspaces it holds.
 type RunListParams struct {
-	WorkspaceID string `json:"workspace_id,omitempty"`
-	MemberID    string `json:"member_id,omitempty"`
+	IncludeReports bool   `json:"include_reports,omitempty"`
+	WorkspaceID    string `json:"workspace_id,omitempty"`
+	MemberID       string `json:"member_id,omitempty"`
 	// ActiveOnly answers the open sessions alone.
 	ActiveOnly bool `json:"active_only,omitempty"`
 	// Archived answers a page of the archived sessions, which are all

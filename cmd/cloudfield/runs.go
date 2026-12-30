@@ -266,6 +266,12 @@ func runViewOf(c *protocol.Client, r protocol.Run, items []protocol.AttentionIte
 func reportsOf(c *protocol.Client, runs []protocol.Run) (map[string]runReport, error) {
 	reports := map[string]runReport{}
 	for _, r := range runs {
+		if rep := r.LatestReport; rep != nil {
+			if rep.Outcome != "" {
+				reports[r.ID] = runReport{Outcome: rep.Outcome, Summary: rep.Summary}
+			}
+			continue
+		}
 		rep, ok, err := latestReport(c, r.WorkspaceID, r.ID)
 		if err != nil {
 			return nil, err
@@ -956,7 +962,7 @@ func readRuns(c *protocol.Client, p protocol.RunListParams, all bool) ([]protoco
 		}
 		for all && h.NextBefore != "" {
 			var page protocol.RunListResult
-			if err := c.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: h.WorkspaceID, Archived: p.Archived, Before: h.NextBefore}, &page); err != nil {
+			if err := c.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: h.WorkspaceID, Archived: p.Archived, IncludeReports: p.IncludeReports, Before: h.NextBefore}, &page); err != nil {
 				return nil, 0, err
 			}
 			for _, r := range page.Runs {
@@ -984,7 +990,7 @@ func readRuns(c *protocol.Client, p protocol.RunListParams, all bool) ([]protoco
 // An ended subsession's question may still reach its live parent, and a
 // failed launch can need a decision. Fetch those sessions by id instead
 // of walking every page of history.
-func addMissingRuns(c *protocol.Client, runs []protocol.Run, items runAttention) ([]protocol.Run, error) {
+func addMissingRuns(c *protocol.Client, runs []protocol.Run, items runAttention, reports bool) ([]protocol.Run, error) {
 	missing := make(map[string]bool, len(items))
 	for id := range items {
 		missing[id] = true
@@ -998,7 +1004,7 @@ func addMissingRuns(c *protocol.Client, runs []protocol.Run, items runAttention)
 	}
 	for batch := range slices.Chunk(ids, protocol.RunListPage) {
 		var extra protocol.RunListResult
-		if err := c.Call(protocol.MethodRunList, protocol.RunListParams{IDs: batch}, &extra); err != nil {
+		if err := c.Call(protocol.MethodRunList, protocol.RunListParams{IDs: batch, IncludeReports: reports}, &extra); err != nil {
 			return nil, err
 		}
 		runs = append(runs, extra.Runs...)
@@ -1007,7 +1013,7 @@ func addMissingRuns(c *protocol.Client, runs []protocol.Run, items runAttention)
 }
 
 func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archived, all, asJSON bool) error {
-	runs, older, err := readRuns(c, protocol.RunListParams{ActiveOnly: onlyNeedsYou, Archived: archived}, all)
+	runs, older, err := readRuns(c, protocol.RunListParams{ActiveOnly: onlyNeedsYou, Archived: archived, IncludeReports: asJSON}, all)
 	if err != nil {
 		return err
 	}
@@ -1022,7 +1028,7 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 			normalizeActivity(&runs[i], listed)
 		}
 		if onlyNeedsYou && len(items) != 0 {
-			runs, err = addMissingRuns(c, runs, items)
+			runs, err = addMissingRuns(c, runs, items, asJSON)
 			if err != nil {
 				return err
 			}
