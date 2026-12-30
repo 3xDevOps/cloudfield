@@ -138,12 +138,12 @@ func TestPublicationLaunch(t *testing.T) {
 	}
 	rollback := func(walk func(*os.File) (draft.Inventory, error), image string) {
 		t.Helper()
-		if _, d, err := p.pin(ctx, first, image, walk); err == nil || d.Path != "" {
-			t.Fatal(d, err)
+		if _, d, pinErr := p.pin(ctx, first, image, walk); pinErr == nil || d.Path != "" {
+			t.Fatal(d, pinErr)
 		}
 		var published, receipts int64
-		if err := db.QueryRow("SELECT published,(SELECT COUNT(*) FROM receipts) FROM drafts").Scan(&published, &receipts); err != nil || published != 0 || receipts != 0 {
-			t.Fatal(published, receipts, err)
+		if queryErr := db.QueryRow("SELECT published,(SELECT COUNT(*) FROM receipts) FROM drafts").Scan(&published, &receipts); queryErr != nil || published != 0 || receipts != 0 {
+			t.Fatal(published, receipts, queryErr)
 		}
 	}
 	first.Finish.AuthorizationRevision++
@@ -172,38 +172,38 @@ func TestPublicationLaunch(t *testing.T) {
 	if err != nil || out.Failure != "oversize" || out.Total != limit+1 || d.Path != "" {
 		t.Fatal(out, d, err)
 	}
-	if retry, _, err := p.Pin(ctx, second, over.Digest); err != nil || !retry.Replayed || retry.Failure != "oversize" || retry.Total != out.Total {
-		t.Fatal(retry, err)
+	if retry, _, retryErr := p.Pin(ctx, second, over.Digest); retryErr != nil || !retry.Replayed || retry.Failure != "oversize" || retry.Total != out.Total {
+		t.Fatal(retry, retryErr)
 	}
-	if point, err := j.Latest(ctx, second.Edit); err != nil || point != f.point {
-		t.Fatal(err)
+	if point, latestErr := j.Latest(ctx, second.Edit); latestErr != nil || point != f.point {
+		t.Fatal(latestErr)
 	}
 	third := edit(3, 100)
 	// Let a second call complete while this one is measuring.
 	overlap := func(root *os.File) (draft.Inventory, error) {
-		if winner, _, err := p.pin(ctx, third, f.images[3].Digest, collect); err != nil || winner.Status != "pinned" || winner.Replayed {
-			t.Fatal(winner, err)
+		if winner, _, winnerErr := p.pin(ctx, third, f.images[3].Digest, collect); winnerErr != nil || winner.Status != "pinned" || winner.Replayed {
+			t.Fatal(winner, winnerErr)
 		}
 		return collect(root)
 	}
-	if replayed, _, err := p.pin(ctx, third, f.images[3].Digest, overlap); err != nil || replayed.Status != "pinned" || !replayed.Replayed {
-		t.Fatal(replayed, err)
+	if replayed, _, replayErr := p.pin(ctx, third, f.images[3].Digest, overlap); replayErr != nil || replayed.Status != "pinned" || !replayed.Replayed {
+		t.Fatal(replayed, replayErr)
 	}
 	opened := f.open
 	f.pin = first.Pin
 	first.Finish = draft.Request{}
-	if err := os.Remove(filepath.Join(root, good.Disk.Digest)); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(filepath.Join(root, good.Disk.Digest)); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 	out, d, err = p.Pin(ctx, first, good.Digest)
 	if err != nil || !out.Replayed || out.Generation != 1 || f.open != opened {
 		t.Fatal(out, err)
 	}
-	if data, err := os.ReadFile(d.Path); err != nil || string(data) != "1" {
-		t.Fatal(err)
+	if data, readErr := os.ReadFile(d.Path); readErr != nil || string(data) != "1" {
+		t.Fatal(readErr)
 	}
 	f.pin.MembershipRevision++
-	if _, _, err := p.Pin(ctx, first, good.Digest); !errors.Is(err, errMismatch) {
-		t.Fatal(err)
+	if _, _, accessErr := p.Pin(ctx, first, good.Digest); !errors.Is(accessErr, errMismatch) {
+		t.Fatal(accessErr)
 	}
 }
