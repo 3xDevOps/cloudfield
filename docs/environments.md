@@ -173,8 +173,8 @@ apt source hashes and paths. Saves carry `cloudfield.standard-image` and
 ## The standard image
 
 [Ubuntu 24.04](../images/standard/Dockerfile) includes Bash, build-essential,
-curl, Docker, Git, `gh`, `ssh-keygen`, jq, Python 3, ripgrep, sudo, Go, Node
-and npm via fnm, uv and Rust via rustup. Install rsync separately.
+curl, Docker, Git, `gh`, `ssh-keygen`, jq, Python 3 with pip and venv, ripgrep,
+sudo, Go, Node and npm via fnm, uv and Rust via rustup. Install rsync separately.
 The standard user is UID 1000 with home `/root`. Environment sudo is
 passwordless. Session sudo follows the [permission tier](security.md#permission-tiers).
 
