@@ -431,3 +431,19 @@ func TestRunReviewFinishedAuditsEachSession(t *testing.T) {
 		t.Fatalf("audit = %v (%d entries), want %v", got, len(entries), want)
 	}
 }
+
+func TestProtectedReviewDenial(t *testing.T) {
+	e := newTestEnv(t, nil)
+	_, teammate := addMember(t, e, "teammate", domain.RoleCollaborator, false)
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	params, err := json.Marshal(protocol.RunReviewParams{RunID: string(e.run.ID), Action: "complete"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, perr := e.srv.Local(teammate.ID).Call(t.Context(), protocol.MethodRunReview, params)
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "may mark it reviewed") {
+		t.Fatalf("review refusal = %v", perr)
+	}
+}

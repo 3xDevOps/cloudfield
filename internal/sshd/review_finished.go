@@ -254,7 +254,7 @@ func (s *Server) closeFinishedLocked(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	if cerr := permissions.Check(permissions.Kill, actor, target); cerr != nil {
+	if cerr := permissions.Check(permissions.Review, actor, target); cerr != nil {
 		return nil, checkError(protocol.MethodRunReviewFinished, cerr)
 	}
 	awaiting := []domain.RunReview{domain.ReviewReady, domain.ReviewLater}

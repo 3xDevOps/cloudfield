@@ -222,7 +222,8 @@ and connectors active. [Remove access on the server](#remove-access).
 Steering includes terminal input, messages, answering permission prompts
 and pausing or resuming work. Only the session owner or a workspace admin
 can change protection, hand off or approve root commands. Protection
-restricts other members' control and stops idle mail wakes. Check the
+restricts other members' control and stops idle mail wakes. Only the owner
+or a workspace admin can mark a protected session reviewed. Check the
 lock on the session after `cloudfield protect <session>`. `cloudfield unprotect <session>`
 restores workspace policy. Cancelled messages stay cancelled.
 

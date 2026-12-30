@@ -51,7 +51,8 @@ const (
 	// pause, resume, relaunch.
 	Steer Capability = "steer"
 	// Kill terminates a run: kill and close.
-	Kill Capability = "kill"
+	Kill   Capability = "kill"
+	Review Capability = "mark it reviewed"
 	// Message opens a coordination conversation from a run the actor owns
 	// to the target run. It grants no other access to the target.
 	Message Capability = "message"
@@ -130,7 +131,7 @@ type Target struct {
 	// Owner is the targeted run's owning member; empty when no run is
 	// targeted.
 	Owner domain.MemberID
-	// Protected restricts Steer, Kill and Message to owner and admins
+	// Protected restricts Steer, Kill, Review and Message to owner and admins
 	// regardless of the workspace setting.
 	Protected bool
 	// SteerOthers is the workspace's steer-others policy: "" (permissive
@@ -230,7 +231,7 @@ func Check(cap Capability, actor Actor, target Target) error {
 			return nil
 		}
 		return deny("allowing a command to run as root requires the session's owner or an admin")
-	case Steer, Kill:
+	case Steer, Kill, Review:
 		if actor.Role != domain.RoleCollaborator {
 			return deny(string(cap) + " requires the collaborator role")
 		}
