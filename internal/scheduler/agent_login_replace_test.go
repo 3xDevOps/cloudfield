@@ -648,3 +648,39 @@ func TestSignInAgainOnContainersKeepsARenewedLoginsDirectory(t *testing.T) {
 		t.Fatalf("the directory a VM may still serve holds %s, %v after a sign-in again on containers; want it as it was", data, readErr)
 	}
 }
+
+func TestFirstRenewalAfterSwitchingToContainers(t *testing.T) {
+	e := newSignInEnv(t)
+	e.sched.cfg.DataDir = t.TempDir()
+	if err := os.Mkdir(filepath.Join(e.sched.cfg.DataDir, "vm"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := e.addWork(t, false)
+	served, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign, _, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	temporary, err := e.logins.Path(e.member.ID, "claude", sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	removed := slices.Contains(e.rt.removedVolumes, temporary)
+	e.rt.mu.Unlock()
+	if !removed {
+		t.Fatal("temporary sign-in volume survived renewal")
+	}
+	if data, err := os.ReadFile(filepath.Join(served, memberhome.LoginCredentials)); err != nil || string(data) != addedLoginFile {
+		t.Fatalf("credentials served to the old VM changed after renewal: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(served, memberhome.LoginCredentials), []byte("old VM refresh"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := e.logins.ReadCredential(e.member.ID, "claude", work.ID, 4096); err != nil || string(data) != againLoginFile {
+		t.Fatalf("old VM refresh changed the new sign-in: %v", err)
+	}
+}

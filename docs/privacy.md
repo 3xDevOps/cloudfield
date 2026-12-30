@@ -1418,7 +1418,8 @@ The server checks that digest before launch.
 
 Signing in again keeps the previous `anthropic/` in
 `<login-id>.replaced/` until no session uses that login. With
-`session-runtime vm`, the new files go instead to a sibling
+`session-runtime vm`, or on Docker while `<data-dir>/vm` remains after a
+switch from VMs, the new files go instead to a sibling
 `<login-id>.gen-<sign-in-id>/`. The file `<login-id>.current` holds
 the sign-in ID. The old directory stays until sessions release the login.
 

@@ -721,7 +721,8 @@ uses. They do not isolate one session from another:
   sign-in adds a login. A session started or resumed afterwards mounts the
   new files.
   A session VM's file service resolves the login's files by path, so on a
-  server that runs sessions as VMs the sign-in is moved whole to
+  server running session VMs, or one that still has its `<data-dir>/vm`
+  directory after switching to containers, the sign-in is moved whole to
   `<login-id>.gen-<sign-in-id>/` beside the login, and
   `<login-id>.current` names it; running and sleeping VMs keep
   serving the directory they booted with, which is removed at the same
@@ -733,7 +734,7 @@ uses. They do not isolate one session from another:
   `agent.login.replaced` with the login's id.
 - A member merge moves the absorbed member's logins to the surviving member,
   at the merge or at the next start, except a login signed in again on a
-  server that runs sessions as VMs: that one stays whole with the absorbed
+  server using the generation directories above. That login stays with the absorbed
   member, the server logs the refused move (`memberhome: move login <id>: it
   was signed in again on a server that runs sessions as VMs, and a member
   merge does not move such a login yet (#1945); it stays whole with its old
