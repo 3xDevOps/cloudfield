@@ -1,5 +1,5 @@
 import { Fragment, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
-import { ChevronDown, CircleCheck, CircleX, Info, TriangleAlert } from '@/components/icons'
+import { ChevronRight, CircleCheck, CircleX, Info, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { chevronTurn, cn } from '@/lib/utils'
@@ -99,7 +99,7 @@ function Drawer({ notes, openOn, ref }: DrawerProps) {
         )}
         {!open && top.quick && <span className="relative flex shrink-0">{top.quick}</span>}
         {!open && notes.length > 1 && <span aria-hidden className="pointer-events-none relative shrink-0 text-muted tabular-nums">+{notes.length - 1}</span>}
-        <ChevronDown aria-hidden className={cn('pointer-events-none relative size-3.5 shrink-0 text-muted', chevronTurn, open && 'rotate-180')} />
+        <ChevronRight aria-hidden className={cn('pointer-events-none relative size-3.5 shrink-0 text-muted', chevronTurn, open && 'rotate-90')} />
       </div>
       {/* Closed, the notes are not in the page, so a failure still announces itself here. */}
       {!open && failed.length > 0 && <div className="sr-only">{failed.map((item) => <p key={item.key} role="alert">{item.title}</p>)}</div>}

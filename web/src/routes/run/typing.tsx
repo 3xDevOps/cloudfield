@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronUp, Eye, EyeOff } from '@/components/icons'
+import { ChevronRight, ChevronUp, Eye, EyeOff } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -138,7 +138,7 @@ function DraftPreview({ draft, hidden, onToggle }: { draft: Draft; hidden?: bool
               {active ? <Shimmer text={text} className="shrink-0 text-recede" /> : <span className="shrink-0">{text}</span>}
             </span>
           </span>
-          {(lines > 3 || expanded) && <ChevronUp aria-hidden className={cn('size-3.5 text-muted', chevronTurn, expanded && 'rotate-180')} />}
+          {(lines > 3 || expanded) && <ChevronRight aria-hidden className={cn('size-3.5 text-muted', chevronTurn, expanded && '-rotate-90')} />}
         </Button>
         <Button variant="ghost" size="icon-sm" className="mr-1.5 rounded-full coarse:mr-0" label={hidden ? `Show ${name}’s draft in chat` : `Hide ${name}’s draft`} onClick={onToggle}>
           {hidden ? <Eye /> : <EyeOff />}
