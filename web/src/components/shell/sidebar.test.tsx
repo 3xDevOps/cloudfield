@@ -155,7 +155,7 @@ describe('run rows', () => {
 
     runList().getByRole('heading', { name: /^Finished: review/ })
     expect(runList().getAllByRole('button', { name: /^Finished: review · finished/ })).toHaveLength(3)
-    await userEvent.click(runList().getByRole('button', { name: '2 more' }))
+    await userEvent.click(runList().getByRole('button', { name: '2 more, Finished: review' }))
     expect(runList().getAllByRole('button', { name: /^Finished: review · finished/ })).toHaveLength(5)
   })
 
@@ -172,7 +172,7 @@ describe('run rows', () => {
 
     expect(runList().getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Needs you1', 'Turn ended5', 'Finished: review1', 'Working1', 'Finished1'])
     expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(3)
-    await userEvent.click(runList().getByRole('button', { name: '2 more' }))
+    await userEvent.click(runList().getByRole('button', { name: '2 more, Turn ended' }))
     expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(5)
   })
 
@@ -180,9 +180,9 @@ describe('run rows', () => {
     const ended = Array.from({ length: 5 }, (_, i) => run({ id: `run_ended_${i}`, task: `quiet ${i}`, status: 'needs-attention', state: 'waiting' }))
     useStore.setState({ runs: Object.fromEntries(ended.map((r) => [r.id, toRecord(r)])) })
     render(<AppShell />)
-    fireEvent.click(runList().getByRole('button', { name: '2 more' }))
+    fireEvent.click(runList().getByRole('button', { name: '2 more, Turn ended' }))
     act(() => runList().getByText('quiet 4').closest<HTMLElement>('[data-run-row]')!.focus())
-    fireEvent.click(runList().getByRole('button', { name: 'Show less' }))
+    fireEvent.click(runList().getByRole('button', { name: 'Show less, Turn ended' }))
     expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ }).map((row) => row.tabIndex)).toEqual([0, -1, -1])
   })
 
@@ -195,14 +195,14 @@ describe('run rows', () => {
     act(() => useStore.getState().navigate('run', { runId: 'run_ended_4' }))
     expect(runList().getByText('quiet 4').closest('[data-run-row]')?.getAttribute('aria-current')).toBe('page')
     expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(4)
-    fireEvent.click(runList().getByRole('button', { name: '1 more' }))
-    expect(runList().getByRole('button', { name: 'Show less' })).toBeDefined()
+    fireEvent.click(runList().getByRole('button', { name: '1 more, Turn ended' }))
+    expect(runList().getByRole('button', { name: 'Show less, Turn ended' })).toBeDefined()
     // With every row past the cap on screen, Show less would hide none.
     act(() => useStore.setState((s) => {
       const { run_ended_3: _, ...runs } = s.runs
       return { runs }
     }))
-    expect(runList().queryByRole('button', { name: 'Show less' })).toBeNull()
+    expect(runList().queryByRole('button', { name: 'Show less, Turn ended' })).toBeNull()
   })
 
   it('offers Resume in the hover slot of a row that can resume, in place of a plain Open', async () => {

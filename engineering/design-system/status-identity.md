@@ -129,8 +129,8 @@ A new state goes through every step here in one pull request; a missing step lea
 3. **The colour**, from [Whose move](#whose-move), in `stateTone`.
 4. **The mark.** A state that shares a meaning shares its mark (every wait takes the Hourglass). A new meaning needs a
    new mark: [status-marks.md](status-marks.md#adding-a-mark).
-5. **The group**: Working while work is pending, Finished when the session or its turn ends (`groupOf`); Needs you only through the
-   [Needs you rule](#needs-you-rule).
+5. **The group**: Working while work is pending, Finished when the session or its turn ends (`groupOf`), though the
+   sidebar lists an ended turn under Turn ended; Needs you only through the [Needs you rule](#needs-you-rule).
 6. **Live or still.** Only a state in which the agent works now moves ([Live states](#live-states)).
 7. **Unread or receding** ([Unread](#unread)), and its **action** ([Actions by state](#actions-by-state)).
 8. **The sentence**: what `stateTitle` says for it ([State sentence](#state-sentence)).

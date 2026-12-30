@@ -259,7 +259,7 @@ export const connectors = cn(
 // Turn ended and Finished: review sit above Working, so each shows a few rows and offers the rest.
 const cappedRows = 3
 
-const quietRow = 'h-6.5 w-full justify-start rounded-control-sm pr-1.5 pl-6.5 text-ui-sm text-icon-faint hover:not-aria-disabled:text-text hover:not-aria-disabled:no-underline'
+const quietRow = 'h-6.5 w-full justify-start rounded-control-sm pr-1.5 pl-6.5 coarse:h-11 coarse:pr-1.5 coarse:pl-6.5 text-ui-sm text-icon-faint hover:not-aria-disabled:text-text hover:not-aria-disabled:no-underline'
 
 function Group({ group, first, folds }: { group: ListGroup; first: boolean; folds: Folds }) {
   const listID = `sidebar-group-${group.key}`
@@ -278,6 +278,7 @@ function Group({ group, first, folds }: { group: ListGroup; first: boolean; fold
   const few = capped ? group.runs.filter((tree, index) => index < cappedRows || openIDs.includes(tree.run.id)) : group.runs
   const extra = group.runs.length - few.length
   const runs = all ? group.runs : few
+  const more = all ? 'Show less' : `${extra} more`
   return (
     <div className={cn(!first && 'mt-1.5')}>
       <h2>
@@ -303,8 +304,8 @@ function Group({ group, first, folds }: { group: ListGroup; first: boolean; fold
         {expanded && group.key === 'needs-you' && <Mentions />}
         {expanded && extra > 0 && (
           <li>
-            <Button variant="quiet" className={quietRow} aria-expanded={all} onClick={() => folds.toggle(allKey, false)}>
-              {all ? 'Show less' : `${extra} more`}
+            <Button variant="quiet" className={quietRow} aria-label={`${more}, ${group.label}`} aria-controls={listID} aria-expanded={all} onClick={() => folds.toggle(allKey, false)}>
+              {more}
             </Button>
           </li>
         )}
