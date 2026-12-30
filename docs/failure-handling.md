@@ -2344,17 +2344,18 @@ until you choose **Retry** or **Start a new conversation**; and a session
 started in Standard and switched to Enhanced, whose container would rerun its
 launch command.
 
-While it sleeps, the Chat view shows a one-row notice, **Asleep since
-&lt;time&gt;, processes stopped**, with **Resume** at its end. Selecting the
-row unfolds what the sleep kept and what it stopped. A session VM saved to
+While it sleeps, the line over the Chat view's message box shows **Asleep
+since &lt;time&gt;, processes stopped**, with **Resume** at its end. A narrow
+window shortens it to **Asleep**. Selecting it unfolds what the sleep kept
+and what it stopped. A session VM saved to
 disk reads **Asleep since &lt;time&gt;** alone, because its processes are
-saved. While the session wakes, the row reads **Waking…**.
+saved. While the session wakes, it reads **Waking…**.
 
 The session wakes when you start typing a message in the Chat view's
 composer or send one, change its model, mail reaches it, you type in its
 terminal, open a shell tab, use its Browser view,
 start `cfd ssh` or a port forward to it, run `cfd resume <session-id>`,
-or choose **Resume** on that row. Opening the session or its Browser view
+or choose **Resume** there. Opening the session or its Browser view
 without acting does not wake it. Neither does a message or mail to a Standard
 session whose agent is not running: it waits until **Resume** or **Start a
 new conversation** starts the agent
@@ -2597,7 +2598,7 @@ sleeping session, Standard or Enhanced: mail, `cloudfield-internal report
 
 A Standard session's Chat and Terminal views, and an Enhanced session's
 Chat view, show **Asleep since** with **Resume** while it sleeps.
-Selecting the row says whether the session is kept in memory or saved to
+Selecting it says whether the session is kept in memory or saved to
 disk; the session's details read **Kept in memory while asleep** or **Saved to
 disk while asleep**, and `cfd sessions <session-id>` says the same on
 its `asleep` line.

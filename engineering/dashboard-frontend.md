@@ -2991,7 +2991,7 @@ change it, so the session stays in Finished: review.
 
 **The finish box** (`FinishBox`, `src/routes/run/finish-box.tsx`) is where a
 finished session is ended from its own page. It sits directly above the Chat
-composer, under the Asleep and files-changed rows, and at the foot of every
+composer's shelf, under any other notice, and at the foot of every
 other session view. A live session shows it only once its agent has reported
 success; an ended session shows its strip to a member who may resume or
 archive it.
@@ -3383,8 +3383,8 @@ the server's events with an RPC response.
   Resume button shows, on every surface: the viewer may steer, and
   `canResumeEnded` holds for an ended session, or, on a server that lists
   the `sandbox` feature, `canResumeOpen` for an open one. A session that is only asleep
-  or paused gets no Resume on its rows; an asleep one has it on its sandbox
-  line. Rows draw `ResumeButton`
+  or paused gets no Resume on its rows; an asleep one has it in the
+  composer's shelf (`SleepBar`), or on its line above a terminal. Rows draw `ResumeButton`
   (`routes/board/card-action.tsx`), whose tooltip on an open session with
   `released_at` reads `No sandbox since <time>`. Every button calls
   `useResumeRun`, which runs the command above with no confirm; for a subsession whose parent has
@@ -4859,6 +4859,14 @@ item (one without `plan_parent_id`): an emptied list arrives without
 entries and clears it, a `truncated` item that lost its entries leaves it,
 and a `reset` item clears it.
 
+`SleepBar` (`sleep-callout.tsx`, a `region "Sleep"`) is the shelf's trailing
+item in Chat while the session sleeps with nothing wrong: since when, what
+the sleep kept behind it (`expandedRows[runID]['sleep-bar']`, closed when the
+session wakes), and **Resume**, then **Waking…**. `SleepNotice` takes over
+above the composer once a wake fails; `useWake`, held by `SessionView`, is the
+one request both read. Above a terminal, which has no shelf, `SleepCallout`
+draws the same as a line.
+
 The changes bar (`changes-bar.tsx`) is the tray's trailing item, "14 files
 +612 −140" (named "14 files changed +612 −140"), and **Review**. The tray
 (`session-tray.tsx`, `data-slot="composer-tray"`) sits in the composer's
@@ -5558,7 +5566,7 @@ message waits until a conversation opens`, and a message the server marks
 (`receipt` in `routes/diff/agent-send.ts`, `deliveryLabel` in
 `components/palette/inject-dialog.tsx`). A paused session shows no
 row, since its Resume restores the conversation, and an asleep one its sleep
-row. A sign-in failure row stays above it without **Retry Enhanced** and
+in the shelf. A sign-in failure row stays above it without **Retry Enhanced** and
 says to choose **Retry**. The Activity feed words the `run.sleep` event that
 carries the error as **Conversation not restored**, and one with no sleep
 state and no error as **Awake**. An event whose `agent` field is `stopped`

@@ -289,7 +289,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           {shown && !shown.error && shown.warnings.length > 0 && (
             <CloseWarningLines check={shown} run={run} onLeave={() => {}} />
           )}
-          <p className="pl-5.5" id={does} hidden={!shown}>{description}</p>
+          <p id={does} hidden={!shown}>{description}</p>
           {asleep && <p id={sleeps}>{asleep}</p>}
           {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
         </div>
@@ -321,7 +321,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
   )
 }
 
-const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-5.5 text-ui-sm text-muted'
+const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-6 text-ui-sm text-muted'
 
 /**
  * The bar is a container: under 34rem its line and its actions stack, every bar alike, rather than wrap by length.
@@ -330,7 +330,7 @@ const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-au
  * the bar always stacks and its actions keep their words, flowing onto a second line where they must.
  */
 const finishBar = '@container/finish flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1'
-const finishRow = 'flex min-w-0 items-center gap-x-3 gap-y-1 '
+const finishRow = 'flex min-w-0 items-center gap-x-2 gap-y-1'
 
 /** What the check says of the session's own work, as the row states it. */
 function fact(check: RunCloseCheck | undefined, settled: boolean, run: RunRecord, into: string | undefined, pr?: { number: number; text: string }) {

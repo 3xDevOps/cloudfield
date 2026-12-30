@@ -6,9 +6,11 @@
 // end the server reports, not a status of its own. agent-outcome.spec.ts
 // closes a real session through it.
 
-import type { Page, Route, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page, Route, WebSocketRoute } from '@playwright/test'
 import { type Cloudfield, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
+
+test.use({ colorScheme: 'dark' })
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
 
@@ -21,6 +23,8 @@ interface State {
   check?: { merged_pull_request?: boolean; warnings?: unknown[] }
   /** The session is another member's, Bob's. */
   teammate?: boolean
+  /** The session has changed files, which the composer's shelf counts. */
+  changed?: boolean
 }
 
 interface Planted {
@@ -96,6 +100,14 @@ async function open(page: Page, cloudfield: Cloudfield, state: State): Promise<P
     const { run_ids } = route.request().postDataJSON() as { run_ids: string[] }
     return route.fulfill(json({ runs: run_ids.map((id) => ({ run_id: id, warnings: [], merged_pull_request: false, ...(id === 'run-finish-1' && state.check) })) }))
   })
+  if (state.changed) {
+    await page.route('**/api/v1/workspace.timeline', (route) => {
+      const query = route.request().postDataJSON() as { run_id?: string; types?: string[] }
+      if (query.run_id !== 'run-finish-1' || !query.types?.includes('run.diff')) return route.continue()
+      const files = Array.from({ length: 18 }, (_, i) => ({ path: `src/export/step-${i + 1}.ts`, status: 'M', additions: i === 0 ? 36 : 28, deletions: i === 0 ? 6 : 3 }))
+      return route.fulfill(json({ events: [{ id: 'diff-1', seq: 1, time: iso(30), workspace_id: workspace, run_id: 'run-finish-1', actor_id: '', type: 'run.diff', payload: { files } }], next_seq: 2, more: false }))
+    })
+  }
   await page.route('**/api/v1/run.seen', (route) => route.fulfill(json({})))
   if (state.teammate) {
     await page.route('**/api/v1/member.list', async (route) => {
@@ -146,7 +158,53 @@ test('a session can finish successfully without merging its commits', async ({ p
   expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])
 })
 
-test('a sleeping session says the close starts its sandbox without the agent, under its Asleep row', async ({ page, cloudfield }) => {
+/** Where each element starts and ends, to the pixel. */
+const edges = async (locator: Locator) => (await locator.evaluateAll((els) => els.map((el) => {
+  const box = el.getBoundingClientRect()
+  return { left: Math.round(box.left), right: Math.round(box.right), top: Math.round(box.top), bottom: Math.round(box.bottom) }
+})))[0]
+
+test('a finished session that sleeps shows its close and its Resume at once, on one grid', async ({ page, cloudfield }, testInfo) => {
+  const planted = await open(page, cloudfield, { changed: true, run: { mode: 'acp', acp: true, asleep_since: iso(25) }, check: { merged_pull_request: true, warnings: [unmerged] } })
+  const shelf = page.locator('[data-slot="composer-shelf"]')
+  const asleep = shelf.getByRole('button', { name: /^Asleep since .*, processes stopped$/ })
+  const resume = shelf.getByRole('button', { name: 'Resume', exact: true })
+  const files = shelf.getByRole('button', { name: /^18 files changed/ })
+  for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const control of [box(page).getByRole('button', { name: 'Close as merged' }), asleep, resume, files]) await expect(control).toBeInViewport()
+    const [mark, icon, bar, row] = [await edges(box(page).locator('svg').first()), await edges(files.locator('svg').first()), await edges(shelf), await edges(box(page))]
+    expect(Math.abs(mark.left - icon.left)).toBeLessThanOrEqual(1)
+    expect([row.left, row.right]).toEqual([bar.left, bar.right])
+    expect(row.bottom).toBeLessThanOrEqual(bar.top)
+    const items = [await edges(files), await edges(asleep), await edges(resume)]
+    expect(new Set(items.map((item) => item.top)).size).toBe(1)
+    expect(items[0].right).toBeLessThanOrEqual(items[1].left)
+    expect(items[1].right).toBeLessThanOrEqual(items[2].left)
+    await page.screenshot({ path: testInfo.outputPath(`finished-asleep-${name}.png`), animations: 'disabled' })
+  }
+  // Its explanation opens above the shelf's items, and one list is open at a time.
+  await asleep.click()
+  await expect(shelf.getByText(/^Cloudfield stopped the idle container\./)).toBeVisible()
+  await files.click()
+  await expect(shelf.getByText(/^Cloudfield stopped the idle container\./)).toBeHidden()
+  await resume.click()
+  await expect.poll(() => planted.sent).toEqual(['run.resume {"run_id":"run-finish-1"}'])
+})
+
+test('a failed wake and a finished session each keep a row of their own', async ({ page, cloudfield }, testInfo) => {
+  await open(page, cloudfield, { changed: true, run: { mode: 'acp', acp: true, asleep_since: iso(25), wake_error: 'scheduler: insufficient host memory headroom: 1.2 GiB available' }, check: { merged_pull_request: true, warnings: [unmerged] } })
+  const failed = page.locator('[data-slot="session-notices"] [data-slot="callout"]').filter({ hasText: 'Wake failed' })
+  for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(failed).toBeInViewport()
+    await expect(box(page).getByRole('button', { name: 'Close as merged' })).toBeInViewport()
+    expect((await edges(failed)).bottom).toBeLessThanOrEqual((await edges(box(page))).top)
+    await page.screenshot({ path: testInfo.outputPath(`finished-wake-failed-${name}.png`), animations: 'disabled' })
+  }
+})
+
+test('a sleeping session says the close starts its sandbox without the agent, beside its sleep', async ({ page, cloudfield }) => {
   const planted = await open(page, cloudfield, { run: { asleep_since: iso(25), asleep_saved: true } })
   await expect(page.getByText(/^Asleep since /)).toBeVisible()
   await expect(box(page).getByRole('button', { name: 'Mark complete' })).toHaveAccessibleDescription(/Asleep: closing starts its sandbox again, without the agent, to commit its files\./)

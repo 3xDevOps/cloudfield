@@ -21,7 +21,9 @@ export function NoticeActions({ children, label = 'More actions' }: { children: 
       for (const button of buttons) button.removeAttribute('data-compact')
       const heading = summary.querySelector('[data-notice-title]')
       const title = heading ?? summary.querySelector('button > span') ?? summary
-      const fits = () => group.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1 && title.getBoundingClientRect().right + (heading ? 16 : 0) <= summary.getBoundingClientRect().right && title.scrollWidth <= title.clientWidth
+      // Past the title: the first of the detail, then the row's trailing arrow and its gap.
+      const past = heading ? (heading.closest('button') ? 38 : 16) : 0
+      const fits = () => group.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1 && title.getBoundingClientRect().right + past <= summary.getBoundingClientRect().right && title.scrollWidth <= title.clientWidth
       for (const button of buttons.reverse()) {
         if (fits()) break
         if (button.querySelector('svg')) button.setAttribute('data-compact', '')

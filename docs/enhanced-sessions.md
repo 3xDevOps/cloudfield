@@ -90,7 +90,8 @@ Antigravity has no Enhanced mode. Compare [supported agents](harnesses.md#suppor
 | Side-by-side views | On desktop, choose **Open to the side** in the sidebar. Use **Split right**, **Split down** or **Maximize** on a tile. Closing a tab leaves its session running. |
 | Usage | The meters open Details for CPU, memory and disk. Check [cost coverage](insights.md#cost) before relying on totals. |
 | Older work | Scroll up, then use **Jump to latest**. On your computer `cloudfield logs ID --follow` follows the conversation. |
-| Other notices | **Show other notices** reveals additional errors and recovery steps. |
+| Notices | Errors, recovery steps and the finished session's decision each have a row above the message box. Select a row for its detail. |
+| Sleep | While the session sleeps, the line over the message box shows **Asleep** with **Resume**. Select **Asleep** for what the sleep kept. |
 | Shell | **Terminal** opens a [session shell](terminal.md#session-shells) when available. Use Chat to direct the agent. |
 
 ### The composer
