@@ -52,7 +52,7 @@ const (
 	Steer Capability = "steer"
 	// Kill terminates a run: kill and close.
 	Kill   Capability = "kill"
-	Review Capability = "mark it reviewed"
+	Review Capability = "review"
 	// Message opens a coordination conversation from a run the actor owns
 	// to the target run. It grants no other access to the target.
 	Message Capability = "message"
@@ -239,6 +239,9 @@ func Check(cap Capability, actor Actor, target Target) error {
 			return nil
 		}
 		if target.Protected {
+			if cap == Review {
+				return deny("session is protected: only its owner or an admin may change its review status")
+			}
 			return deny("session is protected: only its owner or an admin may " + string(cap))
 		}
 		if target.SteerOthers == domain.SteerOthersAdminsOnly {
