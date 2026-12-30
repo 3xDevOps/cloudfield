@@ -62,7 +62,8 @@ func TestReservationStoresImageDigestOnlyForCheckedDispatch(t *testing.T) {
 			if _, stored := fields["image_digest"]; stored != (tc.check != nil) {
 				t.Fatalf("image_digest present = %v", stored)
 			}
-			if saved, ok, err := dir.Load(r.key()); err != nil || !ok || (tc.check != nil && saved.ImageDigest != spec.ImageDigest) {
+			saved, ok, err := dir.Load(r.key())
+			if err != nil || !ok || (tc.check != nil && saved.ImageDigest != spec.ImageDigest) {
 				t.Fatalf("reservation lost its image binding, err %v", err)
 			}
 			spec.ImageDigest = refY
