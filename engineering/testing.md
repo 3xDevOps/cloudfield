@@ -1853,7 +1853,7 @@ nothing else. `make test-kvm` fails, naming what is missing,
 rather than skip. It runs only the tests named `TestKVM...`: the
 unit tests already run in `make test`, and the helper's reap every child of
 the test binary, the VM monitor's too. The `internal/runtime/vm` tests apply the
-[server's huge page settings](../docs/install.md#hosts-for-vm-sessions)
+[server's huge page settings](../docs/server-admin.md#hosts-for-vm-sessions)
 until reboot. They set `khugepaged/max_ptes_none` to 0 and change
 `shmem_enabled` only from `never` to `advise`. If `shmem_enabled` is
 `deny`, they leave both settings alone and the tests
