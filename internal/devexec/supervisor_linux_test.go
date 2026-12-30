@@ -82,9 +82,12 @@ func TestSupervisorSubprocess(t *testing.T) {
 		}
 		_, _ = fmt.Fprintf(os.Stdout, "received:%s", line)
 		os.Exit(19)
-	case "tree", "tree-exit", "zombie":
+	case "tree", "tree-exit", "tree-live", "zombie":
 		signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
 		role := "escape"
+		if args[0] == "tree-live" {
+			role = "escape-live"
+		}
 		if args[0] == "zombie" {
 			role = "escape-exit"
 		}
@@ -101,7 +104,7 @@ func TestSupervisorSubprocess(t *testing.T) {
 		for {
 			time.Sleep(time.Hour)
 		}
-	case "escape", "escape-exit":
+	case "escape", "escape-exit", "escape-live":
 		role := "hold"
 		if args[0] == "escape-exit" {
 			role = "exit"
@@ -110,6 +113,9 @@ func TestSupervisorSubprocess(t *testing.T) {
 		child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := child.Start(); err != nil {
 			os.Exit(124)
+		}
+		if args[0] == "escape-live" {
+			_ = child.Wait()
 		}
 		os.Exit(0)
 	case "hold", "exit":
@@ -432,7 +438,7 @@ func TestLateKillTickReapsEscapedDescendants(t *testing.T) {
 
 func checkEscapedDescendants(t *testing.T) {
 	t.Helper()
-	for _, mode := range []string{"tree", "tree-exit", "zombie"} {
+	for _, mode := range []string{"tree", "tree-exit", "tree-live", "zombie"} {
 		t.Run(mode, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "descendant.pid")
 			p := startSupervisor(t, os.Args[0], "-test.run=^TestSupervisorSubprocess$", "--", mode, pidFile)
@@ -452,7 +458,7 @@ func checkEscapedDescendants(t *testing.T) {
 			request.Action, request.GraceMillis = "stop", 20
 			want := 137
 			switch mode {
-			case "tree":
+			case "tree", "tree-live":
 				if killErr := unix.Kill(pid, 0); killErr != nil {
 					t.Fatalf("descendant was not live before stop: %v", killErr)
 				}
