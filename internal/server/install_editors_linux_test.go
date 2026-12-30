@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -24,7 +25,7 @@ type editorSite struct {
 	route                        EditorRoute
 	point                        artifact.Point
 	target                       workerrecovery.Target
-	stale, lose                  bool
+	stale, lose, checkpoint      bool
 	holds, runs, removes, stages int
 }
 
@@ -68,6 +69,20 @@ func (w *editorSite) RunEditor(ctx context.Context, job assistant.InstallJob, r 
 	defer func() { _ = tx.Rollback() }()
 	if err = w.s.installs.checkEditorRoute(ctx, tx, job, r); err != nil {
 		return artifact.Point{}, nil, err
+	}
+	if w.checkpoint {
+		w.route.Wake++
+		w.point.Wake = w.route.Wake
+		raw, err := json.Marshal(w.route)
+		if err != nil {
+			return artifact.Point{}, nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE install_editors SET route=? WHERE operation=?", raw, job.Edit.Operation); err != nil {
+			return artifact.Point{}, nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return artifact.Point{}, nil, err
+		}
 	}
 	w.runs++
 	return w.point, io.NopCloser(strings.NewReader("disk")), nil
@@ -113,6 +128,7 @@ func TestEditorReconcile(t *testing.T) {
 		t.Fatal("dispatched stale edit")
 	}
 	w.stale = false
+	w.checkpoint = true
 	w.lose = true
 	if err := s.RunInstallEditors(ctx); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal("expected lost reply", err)
@@ -204,5 +220,24 @@ func TestEditorRecovery(t *testing.T) {
 	}
 	if s.StageInstall(ctx, e, target) == nil || w.stages != 1 {
 		t.Fatal("repeated destination")
+	}
+	var full []byte
+	if err = s.installs.db.QueryRowContext(ctx, "SELECT transfer FROM draft_claims WHERE run=?", w.job.Edit.Session).Scan(&full); err != nil {
+		t.Fatal(err)
+	}
+	var transfer draftterminal.Transfer
+	if err = json.Unmarshal(full, &transfer); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RevokeInstallGrant(ctx, "edit", e.Member, w.job.Edit.AuthorizationRevision); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.installs.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, _, err = s.installs.current(ctx, tx, w.job.Edit, transfer); err == nil {
+		t.Fatal("reopened retired edit")
 	}
 }

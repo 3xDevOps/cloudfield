@@ -104,6 +104,16 @@ func (s *workerSessions) releaseCapture(ctx context.Context, op workerrelease.Op
 	if pause.Op != "pause" || state != store.HostOpDone || pause.ID == "" || pause.Seq < 1 {
 		return none, store.ErrConflict
 	}
+	ref, nativeErr := s.db.WorkerNative(ctx, i, digest)
+	if nativeErr != nil && (!errors.Is(nativeErr, store.ErrNotFound) || s.native != nil) {
+		return none, nativeErr
+	}
+	c.Native = ref.Pin
+	if s.native != nil {
+		if err = s.native.CheckWorkerNative(ctx, i, point, digest); err != nil {
+			return none, err
+		}
+	}
 	c.PauseID, c.PauseSeq = pause.ID, pause.Seq
 	return c, nil
 }

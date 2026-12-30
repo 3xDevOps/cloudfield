@@ -128,6 +128,10 @@ type Config struct {
 	Bus          events.Bus
 	StatePoints  StatePointStore
 	StateObjects *artifact.Folder
+	// NativeDir enables native profiles for timed worker releases. NativeVM
+	// opens the Codex SQLite directory from the exact stopped point.
+	NativeDir string
+	NativeVM  func(context.Context, store.WorkerCaptureIntent, artifact.Point, func(*os.Root) error) error
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions
@@ -1485,6 +1489,19 @@ func New(cfg Config) (*Scheduler, error) {
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
+	}
+	if cfg.NativeDir != "" {
+		workers, ok := cfg.WorkerSessions.(interface{ NativeScheduler(*Scheduler) })
+		db, _ := any(cfg.StatePoints).(*store.DB)
+		if !ok || db == nil || cfg.StateObjects == nil {
+			cancel()
+			return nil, errors.New("scheduler: native profiles require worker session storage")
+		}
+		if err := os.MkdirAll(cfg.NativeDir, 0700); err != nil {
+			cancel()
+			return nil, err
+		}
+		workers.NativeScheduler(s)
 	}
 	if len(cfg.AwakeAtStart) > 0 {
 		s.awake.known = make(map[domain.RunID]domain.AwakeSession, len(cfg.AwakeAtStart))

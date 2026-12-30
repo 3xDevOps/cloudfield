@@ -318,6 +318,20 @@ func (i *EnvironmentInstalls) Pickup(ctx context.Context, tx *sql.Tx, edit draft
 	return InstallJob{Edit: op.edit(), Package: op.Package, Version: op.Version, Digest: op.Digest}, nil
 }
 
+// CheckEdit also accepts an interrupted edit for recovery of its partial disk.
+func (i *EnvironmentInstalls) CheckEdit(ctx context.Context, tx *sql.Tx, job InstallJob) error {
+	r := job.Edit
+	e := draftterminal.Edit{Owner: r.Owner, Draft: r.Draft, Operation: r.Operation, Generation: r.Expected + 1}
+	op, err := (environmentSource{i.records}).committedEdit(ctx, tx, e)
+	if err != nil {
+		return err
+	}
+	if op.edit() != r || op.Package != job.Package || op.Version != job.Version || op.Digest != job.Digest {
+		return ErrInstallDenied
+	}
+	return nil
+}
+
 // CheckPublication verifies the approval for the pinned generation, which
 // may predate the current draft. The caller separately authorizes the launch.
 func (i *EnvironmentInstalls) CheckPublication(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit, out draft.Result) error {

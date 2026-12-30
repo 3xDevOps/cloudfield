@@ -95,8 +95,9 @@ type workerHandover struct {
 // workerRoute is what one session's VM is served, as its file under
 // workerStreams.dir holds it.
 type workerRoute struct {
-	Worker     string `json:"worker"`
-	Generation int64  `json:"generation"`
+	Native     *workerNativeHome `json:"native,omitempty"`
+	Worker     string            `json:"worker"`
+	Generation int64             `json:"generation"`
 	// Spec is the sum of the spec the create of Generation sent, as its
 	// reservation keeps it. The spec itself is never stored.
 	Spec string `json:"spec,omitempty"`
@@ -114,6 +115,11 @@ type workerRoute struct {
 	// route stays the VM it replaces: what a retry or a kept handover
 	// goes on.
 	Held *workerHeld `json:"held,omitempty"`
+}
+
+// Only the locations of the selected conversation survive the launch.
+type workerNativeHome struct {
+	Harness, Guest, Source, CWD string
 }
 
 // workerHeld is the VM of a later generation, on another worker, that a
@@ -291,6 +297,10 @@ func (o guestOpener[C]) OpenHostGuest(ctx context.Context, host domain.HostID, e
 // served only once it has: a controller that stops in between finds the
 // unit to stop and a route that the same Serve, or Routed, serves.
 func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int64, spec string, files *home.Config, ports map[uint32]string) error {
+	return s.serve(ctx, run, generation, spec, files, ports, nil)
+}
+
+func (s *workerStreams[C]) serve(ctx context.Context, run string, generation int64, spec string, files *home.Config, ports map[uint32]string, native *workerNativeHome) error {
 	path, err := s.file(run)
 	if err != nil {
 		return err
@@ -299,7 +309,7 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
-	r := workerRoute{Worker: worker, Generation: generation, Spec: spec, Files: files, Sockets: ports}
+	r := workerRoute{Worker: worker, Generation: generation, Spec: spec, Files: files, Sockets: ports, Native: native}
 	if err = r.check(); err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
@@ -350,7 +360,8 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 // is not asked.
 func (r workerRoute) serves(next workerRoute) bool {
 	return r.Worker == next.Worker && r.Generation == next.Generation && r.Spec != "" && r.Spec == next.Spec &&
-		sameHome(r.Files, next.Files) && maps.Equal(r.Sockets, next.Sockets)
+		sameHome(r.Files, next.Files) && maps.Equal(r.Sockets, next.Sockets) &&
+		(r.Native == nil && next.Native == nil || r.Native != nil && next.Native != nil && *r.Native == *next.Native)
 }
 
 // sameHome reports whether a and b are one home: both none, or both the

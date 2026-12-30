@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness/native/binding"
 )
 
 type workerCapture struct {
@@ -18,6 +19,8 @@ type workerCapture struct {
 	Candidates []artifact.Receipt
 	State      artifact.Receipt
 	Digest     artifact.Digest
+	Native     *binding.Ref `json:",omitempty"`
+	Prior      *binding.Ref `json:",omitempty"`
 }
 
 func (w workerCapture) verify() error {
@@ -25,6 +28,26 @@ func (w workerCapture) verify() error {
 	if i.ID == "" || i.Team == "" || i.Controller == "" || i.Worker == "" || i.Worker == WorkersNone ||
 		i.CreateID == "" || i.Generation < 1 || i.Epoch < 1 || i.Run != c.Run || i.Generation != c.Generation ||
 		i.Wake != c.Wake || c.Live || len(w.Candidates) != 2 {
+		return ErrConflict
+	}
+	if w.Native != nil {
+		n := w.Native.Scope
+		if n.Run != i.Run || n.Team != i.Team || n.Worker != i.Worker || n.Generation != i.Generation || n.Wake != i.Wake ||
+			n.ControllerRevision != i.Epoch || n.Attempt < 1 || n.Profile == (artifact.Digest{}) || n.Image == (artifact.Digest{}) ||
+			!domain.ValidAgentSessionID(n.NativeID) || (w.Digest != (artifact.Digest{}) || !n.CodexVM) && w.Native.Pin == (artifact.Digest{}) {
+			return ErrConflict
+		}
+		var previous artifact.Digest
+		if p := w.Prior; p != nil {
+			if p.Scope.Run != i.Run || p.Scope.Team != i.Team || p.Scope.Generation >= i.Generation || p.Pin == (artifact.Digest{}) {
+				return ErrConflict
+			}
+			previous = p.Pin
+		}
+		if w.Native.Previous != previous {
+			return ErrConflict
+		}
+	} else if w.Prior != nil {
 		return ErrConflict
 	}
 	for _, r := range w.Candidates {
@@ -77,12 +100,13 @@ func (w workerCapture) write(ctx context.Context, tx *sql.Tx) error {
 // StageWorkerCapture keeps the guest's frozen checkout before stopping
 // the VM. Only a decision can turn these candidates into captured work.
 func (d *DB) StageWorkerCapture(ctx context.Context, i WorkerCaptureIntent, c artifact.Capture, keys []domain.RunID, candidates []artifact.Receipt) error {
-	w := workerCapture{Intent: i, Capture: c, Candidates: candidates}
+	return d.StageWorkerProfile(ctx, i, c, keys, candidates, nil)
+}
+
+func (d *DB) StageWorkerProfile(ctx context.Context, i WorkerCaptureIntent, c artifact.Capture, keys []domain.RunID, candidates []artifact.Receipt, ref *binding.Ref) error {
+	w := workerCapture{Intent: i, Capture: c, Candidates: candidates, Native: ref}
 	if len(keys) != 1 || keys[0] != i.Run {
 		return ErrConflict
-	}
-	if err := w.verify(); err != nil {
-		return fmt.Errorf("store: stage worker capture: %w", err)
 	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		if err := requireDurableWriter(ctx, tx); err != nil {
@@ -95,12 +119,28 @@ func (d *DB) StageWorkerCapture(ctx context.Context, i WorkerCaptureIntent, c ar
 		if p.State != WorkerPlaced || i.Worker != p.Worker || i.Generation != p.Generation {
 			return ErrConflict
 		}
+		if ref != nil {
+			saved, err := readNativeCapture(ctx, tx, i.Run)
+			if err != nil {
+				return err
+			}
+			w.Prior = saved.latestNative()
+			if err = checkNativeRun(ctx, tx, i, *ref); err != nil {
+				return err
+			}
+		} else if prev.Native != nil {
+			return ErrConflict
+		}
+		if err := w.verify(); err != nil {
+			return fmt.Errorf("store: stage worker capture: %w", err)
+		}
 		// A later state save can require a fresh capture of this same
 		// wake. Once release begins the guest may already be gone.
 		if prev.supersededBy(i) || (prev.Intent == i && prev.Digest == (artifact.Digest{}) && c.At.After(prev.Capture.At)) {
 			return w.write(ctx, tx)
 		}
-		if prev.Intent != i || !slices.EqualFunc(prev.Candidates, candidates, sameWorkerReceipt) {
+		if prev.Intent != i || (prev.Native == nil) != (ref == nil) || ref != nil && *prev.Native != *ref ||
+			!slices.EqualFunc(prev.Candidates, candidates, sameWorkerReceipt) {
 			return ErrConflict
 		}
 		return nil
@@ -110,6 +150,10 @@ func (d *DB) StageWorkerCapture(ctx context.Context, i WorkerCaptureIntent, c ar
 // DecideWorkerCapture records the stopped state and the exact frozen work
 // checked by the caller in the same commit as the operation digest.
 func (d *DB) DecideWorkerCapture(ctx context.Context, i WorkerCaptureIntent, state artifact.Receipt, candidates []artifact.Receipt, digest artifact.Digest) error {
+	return d.DecideWorkerProfile(ctx, i, state, candidates, digest, nil)
+}
+
+func (d *DB) DecideWorkerProfile(ctx context.Context, i WorkerCaptureIntent, state artifact.Receipt, candidates []artifact.Receipt, digest artifact.Digest, ref *binding.Ref) error {
 	if digest == (artifact.Digest{}) {
 		return ErrConflict
 	}
@@ -122,6 +166,17 @@ func (d *DB) DecideWorkerCapture(ctx context.Context, i WorkerCaptureIntent, sta
 			return err
 		}
 		if p.State != WorkerReleasing || w.Intent != i || !slices.EqualFunc(w.Candidates, candidates, sameWorkerReceipt) {
+			return ErrConflict
+		}
+		if ref != nil {
+			if w.Native == nil || w.Native.Scope != ref.Scope || w.Native.Previous != ref.Previous || w.Native.Pin != (artifact.Digest{}) && w.Native.Pin != ref.Pin {
+				return ErrConflict
+			}
+			if err = checkNativeRun(ctx, tx, i, *ref); err != nil {
+				return err
+			}
+			w.Native = ref
+		} else if w.Native != nil {
 			return ErrConflict
 		}
 		if w.Digest != (artifact.Digest{}) {

@@ -108,6 +108,11 @@ func (i *installations) currentEditor(ctx context.Context, tx *sql.Tx, r draft.R
 		return 0, workerrecovery.Target{}, errInstallScope
 	}
 	if t.Target.Worker != "" {
+		// A worker can reopen the claim after the journal transaction.
+		// Recheck current authority on the stream as well.
+		if err = i.installs.CheckEdit(ctx, tx, job); err != nil {
+			return 0, workerrecovery.Target{}, err
+		}
 		var editor string
 		if err = tx.QueryRowContext(ctx, `SELECT editor FROM drafts WHERE cluster=? AND team=? AND member=? AND draft=? AND generation=?`, r.Cluster, r.Team, r.Member, r.Draft, t.Generation).Scan(&editor); err != nil {
 			return 0, workerrecovery.Target{}, err
@@ -208,7 +213,15 @@ func (i *installations) removeEditor(ctx context.Context, job assistant.InstallJ
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err = i.checkEditorRoute(ctx, tx, job, route); err != nil {
+	// A committed checkpoint may have advanced the wake on this create.
+	live, err := reservedEditor(ctx, tx, job.Edit)
+	if err != nil {
+		return err
+	}
+	if live.WorkerCreate != route.WorkerCreate || live.Wake < route.Wake {
+		return errInstallScope
+	}
+	if err = i.checkEditorRoute(ctx, tx, job, live); err != nil {
 		return err
 	}
 	stopped, err := RetainedEditor(ctx, tx, job.Edit)

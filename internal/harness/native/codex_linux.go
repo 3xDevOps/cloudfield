@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -25,6 +26,7 @@ import (
 var errCodex = errors.New("unsupported or incomplete codex history")
 
 const (
+	codexState      = "state_5.sqlite"
 	maxCodexThreads = 1024
 	codexTimeout    = 30 * time.Second
 )
@@ -54,12 +56,13 @@ const threadFields = "created_at,updated_at,source,model_provider,title,sandbox_
 
 type codexDB struct {
 	*sql.Conn
-	pool *sql.DB
-	dir  string
+	pool   *sql.DB
+	dir    string
+	parent *os.File
 }
 
 func (db *codexDB) Close() error {
-	return errors.Join(db.Conn.Close(), db.pool.Close())
+	return errors.Join(db.Conn.Close(), db.pool.Close(), db.parent.Close())
 }
 
 // A paginated thread can be marked read, unread from the start, or unread
@@ -83,13 +86,16 @@ func (t *codexThread) readReceipt(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func (c Codex) database(ctx context.Context, home *os.Root, restore bool) (*codexDB, error) {
+func (c Codex) database(ctx context.Context, profile Profile, restore bool) (*codexDB, error) {
+	home := profile.Home
 	p, _ := harness.Lookup("codex")
 	if !p.ConversationID.MatchString(c.ID) || !path.IsAbs(c.Home) || path.Clean(c.Home) != c.Home || !path.IsAbs(c.Cwd) || path.Clean(c.Cwd) != c.Cwd {
 		return nil, errCodex
 	}
 	dir := ".codex"
-	if c.VM {
+	if profile.VM != nil {
+		home, dir = profile.VM, "."
+	} else if c.VM {
 		dir = p.VMState[0].Dir
 	}
 	if err := checkDir(home, dir, nil); err != nil {
@@ -99,7 +105,6 @@ func (c Codex) database(ctx context.Context, home *os.Root, restore bool) (*code
 	if err != nil {
 		return nil, err
 	}
-	const name = "state_5.sqlite"
 	var main, wal, shm bool
 	var walSize int64
 	for _, e := range entries {
@@ -114,12 +119,12 @@ func (c Codex) database(ctx context.Context, home *os.Root, restore bool) (*code
 			return nil, errCodex
 		}
 		switch e.Name() {
-		case name:
+		case codexState:
 			main = info.Size() > 0
-		case name + "-wal":
+		case codexState + "-wal":
 			wal = true
 			walSize = info.Size()
-		case name + "-shm":
+		case codexState + "-shm":
 			shm = true
 		default:
 			return nil, errCodex
@@ -132,17 +137,24 @@ func (c Codex) database(ctx context.Context, home *os.Root, restore bool) (*code
 	if restore {
 		mode = "rw"
 	}
-	u := url.URL{Scheme: "file", Path: path.Join(home.Name(), dir, name), RawQuery: "mode=" + mode + "&_pragma=trusted_schema(OFF)"}
+	// A root may outlive the path through which it was opened.
+	parent, err := home.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	u := url.URL{Scheme: "file", Path: fmt.Sprintf("/proc/self/fd/%d/%s", parent.Fd(), codexState), RawQuery: "mode=" + mode + "&_pragma=trusted_schema(OFF)"}
 	pool, err := sql.Open("sqlite", u.String())
 	if err != nil {
+		_ = parent.Close()
 		return nil, err
 	}
 	conn, err := pool.Conn(ctx)
 	if err != nil {
+		_ = parent.Close()
 		_ = pool.Close()
 		return nil, err
 	}
-	db := &codexDB{conn, pool, dir}
+	db := &codexDB{conn, pool, dir, parent}
 	// SQLite applies this limit per connection, before Scan copies a value.
 	if _, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_LENGTH, maxHistory); err != nil {
 		_ = db.Close()
@@ -472,9 +484,14 @@ func (t codexThread) valid(c Codex) bool {
 // Capture reads one tree in a single SQLite snapshot. The caller must stop
 // writers to both the rollouts and database before opening the home.
 func (c Codex) Capture(home *os.Root) ([]byte, error) {
+	return c.capture(Profile{Home: home})
+}
+
+func (c Codex) capture(src Profile) ([]byte, error) {
+	home := src.Home
 	ctx, cancel := context.WithTimeout(context.Background(), codexTimeout)
 	defer cancel()
-	db, err := c.database(ctx, home, false)
+	db, err := c.database(ctx, src, false)
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +600,12 @@ func (c Codex) Capture(home *os.Root) ([]byte, error) {
 
 // Restore requires a fresh, stopped Codex installation initialized with the
 // same migrations. Discard the private staging home on any error.
-func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) (err error) {
+func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) error {
+	return c.restore(Profile{Home: home}, data, digest)
+}
+
+func (c Codex) restore(dst Profile, data []byte, digest [32]byte) (err error) {
+	home := dst.Home
 	if sha256.Sum256(data) != digest {
 		return errCodex
 	}
@@ -607,13 +629,19 @@ func (c Codex) Restore(home *os.Root, data []byte, digest [32]byte) (err error) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), codexTimeout)
 	defer cancel()
-	db, err := c.database(ctx, home, true)
+	db, err := c.database(ctx, dst, true)
 	if err != nil {
 		return err
 	}
-	dirs := restoreDirs{db.dir: true}
+	dirs := restoreDirs{}
+	if dst.VM == nil {
+		dirs[db.dir] = true
+	}
 	defer func() {
 		err = errors.Join(err, db.Close())
+		if err == nil && dst.VM != nil {
+			err = restoreDirs{".": true}.sync(dst.VM)
+		}
 		if err == nil {
 			err = dirs.sync(home)
 		}

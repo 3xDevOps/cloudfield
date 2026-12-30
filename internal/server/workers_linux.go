@@ -31,6 +31,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -502,6 +503,7 @@ type workerSessions struct {
 	lifetime     time.Duration
 	joined       bool
 	timedRelease bool
+	native       *scheduler.Scheduler
 	// confirmRelease runs for both ordinary and timed releases.
 	confirmRelease releasev1.Confirm
 	// environment is Config.Workers.Environment.
