@@ -148,11 +148,12 @@ only [inside Assistant turns](#ask-your-assistant).
 | --- | --- |
 | `read`, always | All connector reads, including other members' visible work. |
 | `write`, **Launch and message** | Launch, message, answer questions, pause, resume, protect, archive, review success, write team notes, change watches and ask your Assistant. |
-| `control`, **Stop and approve** | Decide permissions, stop, close, switch modes, hand off, push session branches (`run.git.push`), open or merge pull requests. Both boxes default unchecked. |
+| `control`, **Stop and approve** | Decide permissions, start or stop timed approvals across sessions, stop, close, switch modes, hand off, push session branches (`run.git.push`), open or merge pull requests. Both boxes default unchecked. |
 | Combined checks | Launch with `permission_prompts: allow` needs control as well as write. Input permissions need control, ordinary input answers write, unmatched requests can require both. Closing a live session outside pending success review requires control. |
 | Never delegated | Member roles, revoking connectors, changing launch defaults and unlisted methods. Use Cloudfield yourself. |
 
-To publish a session branch with a connector added before the consent page named that action,
+To publish a session branch or manage timed approvals with a connector
+added before the consent page named that action,
 select **Reconnect** in **Settings → Connections → MCP connectors** and check
 **Stop and approve** again. Renewing the existing sign-in keeps its original permissions.
 
@@ -175,7 +176,7 @@ can appear outside it. Dashboard links require a reachable dashboard
 | `cloudfield_activity_summary` | `today`, `yesterday` or `week` in `time_zone` (IANA, default UTC). |
 | `cloudfield_overlaps` | Active pairs with shared file counts and the first three shared files. |
 | `cloudfield_memory_search` | Search [team memory](memory.md). Supply `id` to inspect a note and its replacement chain. |
-| `search`, `fetch` | Search and retrieve sessions. Pass `run:` IDs as `run_id`. These results lack `untrusted`. Fetch can expose whole titles, tasks, reasons and warnings. |
+| `search`, `fetch` | Pass a `search` result’s full `run:` ID to `fetch` as `id`. Other session tools accept it as `run_id`. These results lack `untrusted`. Fetch can expose whole titles, tasks, reasons and warnings. |
 | `cloudfield_session_changes` | Primary repository or select an extra from `repos` with `repo`. Check conflicts and page 20 commits by passing `next_commits_offset` as `commits_offset`. Set `include_diff: true` and pass `next_diff_file` as `diff_file` for the next diff page. Ten files per page, 6,000 bytes each, 12,000 total. Check `diff_clipped_files` and `diff_truncated` for missing work. |
 | Diff scope | Tracked committed, staged and unstaged changes against the merge base. Untracked files are absent. Check `diff_note` for an empty list and `diff_error` for an unresolved base. |
 
@@ -194,7 +195,7 @@ characters or past 100 timeline events.
 | `view: "messages"` | Session agent's own messages joined from segments, newest page in chronological order. Tools, thoughts and subsession output split messages. Use default view for attachments. Standard needs earlier recorded conversation. |
 | `partial` | Scans stop after 2,000 items. Follow older pages for the beginning. `unfinished` can mean writing, cancellation or interruption. `lost` means missing stored text cannot be recovered here. |
 | `notice`, `notice_older` | For `notices_after`, pass `notice` as `more` with the same `run_id`. For `notices_older`, pass `notice_older` instead. A switch to terminal can leave later speech unrecorded. |
-| `cut` | Stored items can stop at 2,000 characters. Pass `more` with the same `run_id` for up to 24,000 more characters until no cut remains. `whole: true` restarts at the beginning. Exclude the added ellipsis. `of` can be unknown. No continuation for 600-character terminal lines in `cut_lines`. |
+| `cut` | Stored items can stop at 2,000 characters. Pass `more` with the same `run_id` for up to 24,000 more characters until no cut remains. A cut marked `whole: true` returns the text from the beginning. Exclude the added ellipsis. `of` can be unknown. No continuation for 600-character terminal lines in `cut_lines`. |
 
 ### Launch options
 
@@ -210,7 +211,7 @@ repositories first. Use `cloudfield_launch_options` before
 | `task`, `harness` | Explicit fields override [saved choices](teams.md#saved-launch-choices), then server defaults. Check `saved.invalid`, `unknown` or `saved_error`. For `harness is required: you have no saved agent` name an available agent. `saved_defaults: "ignore"` bypasses saved launch choices. Prompt settings still apply. |
 | `mode`, `model` | `tui` Standard, `headless` Background, `acp` Enhanced. Query `models` with an agent name for IDs. Omit model for defaults. Check refused models after startup. |
 | `permission`, `children` | Check [root, default or isolated](security.md#permission-tiers) and whether the agent can launch [subsessions](teams.md#subsessions). Use `on` or `off` for children or omit for your setting. |
-| `permission_prompts` | Pass `ask` to review eligible tool requests or `allow` with `control` to approve them. Either choice applies to one launch. Omit the field to use your saved **New session** choice, then your [member setting](local-gateway.md#always-allow). Without `control`, a saved **Always allow** falls back to the member setting. A saved **Ask me** still applies. On v0.14.0, omission uses the member setting. The default allows eligible requests only for built-in agents in bypass mode without a server command override. Native launch settings stay the same. Standard and non-ACP Background lack this approval layer. |
+| `permission_prompts` | Pass `ask` to review eligible tool requests or `allow` with `control` to approve them. [Timed approvals](#questions-and-approvals) can override `ask`. Either choice applies to one launch. Omit the field to use your saved **New session** choice, then your [member setting](local-gateway.md#always-allow). Without `control`, a saved **Always allow** falls back to the member setting. A saved **Ask me** still applies. On v0.14.0, omission uses the member setting. The default allows eligible requests only for built-in agents in bypass mode without a server command override. Native launch settings stay the same. Standard and non-ACP Background lack this approval layer. |
 | `extra_workspace_ids`, `linear_issue_url`, `branch` | Include only needed repositories. Omit the issue to use the first Linear link in the task. An explicit branch gets no prefix. Otherwise the agent names it. |
 | `template` | Supply only `workspace_id`, template name, `params`, `template_version` and `idempotency_key` as needed. Inspect required placeholders and `untrusted` tasks/defaults. Pass the listed version to reject changes. The template sets its own choices. A saved prompt choice still applies under the same `control` rules as above. |
 | `launch` receipt | Check ID, workspace, agent, mode, model, account, repositories, child setting, tier, origin and link. New receipts report `defaults_applied`, `defaults_skipped` and `defaults_unchecked`. Replays can omit them. For `unknown param` check server compatibility before retrying. |
@@ -303,13 +304,24 @@ previously merged account's, does not identify it.
 | `cloudfield_read_request` | For longer requests, read 4,000 characters at a time. Pass the previous `digest` as `after`. Send only the final digest instead of `action`. On digest failure restart from the beginning. |
 | `always` | With `allow` this changes [Always allow](local-gateway.md#always-allow) for the session and subsessions, replacing their choices where permitted. Sudo, plans and questions still ask. This never changes your member default or picks the agent's own permanent option. Verify or reverse in session **Details**. |
 
+With `control`, call `cloudfield_allow_for_now` with `{}` to check the
+[timer](enhanced-sessions.md#allow-tools-for-a-limited-time), session and
+pending request counts, and `revision`. New eligible tools can run even in
+sessions set to **Ask me**. Pending requests still need a person.
+
+Show the counts and duration first. Only after explicit confirmation,
+send `state: "on"`, `confirm: true`, `hours: 1` or `8` and the current
+`revision` as `was`. To stop early, send `state: "off"` with a fresh
+`was`. Check `active` and `expires_at`. If `denied` is true, a super
+admin has disabled timers on the server.
+
 ### Session and repository changes
 
 | Tool | Consequence and check |
 | --- | --- |
 | `cloudfield_pause_session` | Freezes an awake live session. Standard and Enhanced can still [lose the sandbox](failure-handling.md#idle-release) after 48 idle hours by default. Background keeps memory but can finish after reporting. |
 | `cloudfield_resume_session` | Continues work or creates a new sandbox on the branch. Ended Background reopens as Standard. Verify the session state. `cloudfield_session_lifecycle` also accepts `relaunch`, protect/unprotect and archive/restore. |
-| `cloudfield_stop_session` | Ends the session, settles subsessions, commits work and removes the sandbox, ignored files and processes. Check [what stays](failure-handling.md#what-stays-after-a-session-ends). `outcome` closes as `merged` or `abandoned`. Omitting it kills, usually as abandoned, and requires `acknowledge: true`. Poll until ended. |
+| `cloudfield_stop_session` | Ends the session and settles subsessions. Cloudfield tries to save work to the branch before removing the sandbox, ignored files and processes. Check `publish_refusals` and [what stays](failure-handling.md#what-stays-after-a-session-ends). `outcome` closes as `merged` or `abandoned`. Omitting it kills, usually as abandoned, and requires `acknowledge: true`. Poll until ended. |
 | `cloudfield_mark_reviewed` | `complete` closes a reported success awaiting review. Use `later` or `not-yet` otherwise. Review `untrusted.warnings` before closing or killing. **A first call with `acknowledge: true` can run immediately** without prior warning review. If warnings cannot be read, check the dashboard. |
 | `all: true` with `complete` | Closes eligible unwarned sessions of yours. Check `untrusted.warned`. Only after review, pass its exact nonempty identifiers in `run_ids` with `all` and `acknowledge` true. Changed entries return for review. Check closed, `unconfirmed` and `not_attempted` on partial failure. |
 | `cloudfield_switch_session_mode` | Discards the live turn. Check the target (`standard` or `enhanced`). A dashboard controller blocks the switch. Repeating the current mode changes nothing. |
@@ -350,8 +362,8 @@ current scopes. Check the source before approving.
 
 Use Cloudfield for interactive terminal input, logins, browser and port
 controls, file attachments, push subscriptions, interrupting a live turn,
-changing its options, deciding queued messages and member-wide approval
-settings. A connector holds no control lease. Share a link or pasted text
+changing its options, deciding queued messages and changing saved
+member-wide approval settings. A connector holds no control lease. Share a link or pasted text
 only after checking who can read it.
 
 ## Attribution
@@ -382,7 +394,7 @@ Filter with `cfd audit --connector ID` or continue with
 | Record | Coverage |
 | --- | --- |
 | Calls | Server logs write method, connector, member, target and result. Durable audit includes connector writes past the rate check, even refused ones, and Assistant writes. `not recorded` can mean interruption after recording intent. Check the target. |
-| Security | Connector creation, revocation, refresh token reuse (`connector.reused`) and related account or device removal (`connector.removed`). [Expiry](#sign-in-again) appears in **MCP connectors** for 30 days and leaves no audit entry. Also check member access, identity, roles, removals, merges, devices, Slack links, workspace permissions, joined machines and Always allow changes. The server records launches that set `permission_prompts` or use `remember_permission_prompts`, including resets. Direct server operations `cfd-server device review` and `cfd-server host remove` bypass this history. |
+| Security | Connector creation, revocation, refresh token reuse (`connector.reused`) and related account or device removal (`connector.removed`). [Expiry](#sign-in-again) appears in **MCP connectors** for 30 days and leaves no audit entry. Also check member access, identity, roles, removals, merges, devices, Slack links, workspace permissions, joined machines and Always allow changes, including `member.allow_for_now` and `server.allow_for_now`. The server records launches that set `permission_prompts` or use `remember_permission_prompts`, including resets. Direct server operations `cfd-server device review` and `cfd-server host remove` bypass this history. |
 | Sensitive data | Audit entries keep member, source, method, workspace, target IDs and outcome or error code. No tokens, messages, join codes, answers or other parameters. Login changes identify the login. Terminal additions and replacements record at completion. Question actions name the question. Sign-in export records after sealing, import before adding logins. |
 | Source | `connector` includes client and ID. `assistant` marks Assistant calls. `dashboard` means the hosted dashboard. `cli` includes SSH clients, desktop and `cfd gui`. |
 | Visibility | Only you see your personal memory, rule, rule request and setup entries. Otherwise you see yours, super admins see all and workspace admins can see entries for workspaces they own subject to access across all involved repositories. Deleted or inaccessible sessions and notes can hide other members' entries. Absorbed members’ entries keep their IDs. Only super admins see their nonpersonal entries. |

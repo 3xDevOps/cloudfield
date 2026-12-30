@@ -13,7 +13,7 @@ import (
 // Census counts what every team has on this machine now, for the
 // machine's own accounts: each VM the checks record, at its recorded
 // generation, as the engine's list reads it. list is the engine's list of
-// every VM (vm.Host.List), whose key of a team's session is the team's
+// every VM (vm.Host.ListForCensus), whose key of a team's session is the team's
 // key, "-" and the session's ID.
 //
 // It takes no session's turn and no link, so it is a snapshot: a VM that

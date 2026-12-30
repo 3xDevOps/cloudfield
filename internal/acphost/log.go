@@ -3,6 +3,7 @@ package acphost
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,6 +88,36 @@ type logRecord struct {
 	Unwind     *Unwind        `json:"unwind,omitempty"`
 	Checkpoint *logCheckpoint `json:"_acphost_checkpoint,omitempty"`
 	Continues  *logContinues  `json:"_acphost_continues,omitempty"`
+}
+
+// SealedHistoryDigest hashes a complete, immutable item log from sequence one.
+// Unlike live replay, a sealed copy cannot omit a prefix or a torn last line.
+func SealedHistoryDigest(history io.Reader) ([sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	h := sha256.New()
+	r := bufio.NewReaderSize(io.TeeReader(history, h), MaxItemBytes+1)
+	var seq int64
+	for {
+		line, err := r.ReadSlice('\n')
+		if err == io.EOF {
+			if len(line) != 0 || seq == 0 {
+				return digest, errItemPayload
+			}
+			copy(digest[:], h.Sum(nil))
+			return digest, nil
+		}
+		if err != nil {
+			return digest, fmt.Errorf("acphost: read sealed history: %w", err)
+		}
+		// Both the index and a subsequent item read must see a public item.
+		var record logRecord
+		var item Item
+		if json.Unmarshal(line, &record) != nil || record.Checkpoint != nil || record.Continues != nil ||
+			json.Unmarshal(line, &item) != nil || item.Seq != seq+1 || item.Kind == "" {
+			return digest, errItemPayload
+		}
+		seq = item.Seq
+	}
 }
 
 // OpenLog opens or creates the item log. A torn final line is cut off; any

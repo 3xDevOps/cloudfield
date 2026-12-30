@@ -330,7 +330,7 @@ func (e *Engine) RefreshWorkspaceMirror(ctx context.Context, ws domain.Workspace
 		}
 		result.AcceptedCommit, result.BaseCommit, result.CandidateCommit = nextAccepted, nextBase, observed
 		if nextBase != base {
-			e.prepareCheckouts(ws, repo, nextBase)
+			e.prepareCheckouts(ws, repo, checkoutPreparation{base: nextBase, branch: req.Branch, from: base})
 		}
 		if status == domain.MirrorStatusRewritten {
 			return result, mirrorErr(MirrorErrorRewritten, ws, req, base, observed, nil)
@@ -405,7 +405,7 @@ func (e *Engine) AdoptWorkspaceMirror(ctx context.Context, ws domain.WorkspaceID
 		result.AcceptedCommit, result.BaseCommit, result.CandidateCommit = candidate, candidate, candidate
 		result.Changed = base != candidate || accepted != candidate
 		if base != candidate {
-			e.prepareCheckouts(ws, repo, candidate)
+			e.prepareCheckouts(ws, repo, checkoutPreparation{base: candidate})
 		}
 		return result, nil
 	}

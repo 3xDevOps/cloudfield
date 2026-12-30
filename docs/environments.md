@@ -764,8 +764,13 @@ What changes:
   writes fail the same way.
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
-  git work on them runs inside the VM. A prepared disk the server builds is
-  XFS, on which a session clones files (`cp --reflink=always`) in constant
+  git work on them runs inside the VM. For a small mirror update, a launch
+  can use the previous disk while the new one builds. The missing Git
+  objects and changed files count toward the session's disk limit. Large
+  updates and changes to `.gitattributes` wait for the shared disk instead.
+  Setup still runs at the new commit. Other remote-tracking branches can
+  be older; fetch before relying on them. A prepared disk the server builds
+  is XFS, on which a session clones files (`cp --reflink=always`) in constant
   time and makes [working copies](coordination.md#working-copies) of its
   checkout beside it, at `/workspace-copies/<name>` for `/workspace`. A
   server without `mkfs.xfs`, without its feature set for Linux 6.6 or 6.1
@@ -1088,7 +1093,8 @@ The server also sets some variables after the workspace's, including `HOME`,
 [security.md](security.md#github-credentials-and-signing-keys)) and the
 `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity, so a workspace variable with one
 of those names has no effect. A `PATH` variable is kept, with `~/.local/bin`
-put in front.
+put in front. [Scoped sessions](scoped-sessions.md#install-tools-for-one-sandbox)
+append a private `bin` directory for default npm or Cargo installs.
 
 ### Secrets
 

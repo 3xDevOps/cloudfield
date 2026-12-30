@@ -40,9 +40,7 @@ var phaseNotes = map[string]string{
 }
 
 // guiBuild installs the desktop app where the desktop lists applications,
-// so the dashboard opens as a native window without a source checkout. On
-// Windows it downloads the release's prebuilt app; elsewhere it packages
-// the embedded Electron shell on this machine.
+// so the dashboard opens as a native window without a source checkout.
 func guiBuild(args []string) error {
 	return guiBuildTo(args, os.Stdout)
 }
@@ -53,7 +51,7 @@ func guiBuildTo(args []string, events io.Writer) error {
 	fs := newFlagSet("gui build")
 	buildDir := fs.String("build-dir", "", "where to download the app, or unpack the shell sources and run npm (default: the user cache directory)")
 	jsonOut := fs.Bool("json", false, "print one JSON line per build phase on stdout; the build's own output goes to stderr")
-	source := fs.Bool("source", false, "build the app on this machine instead of downloading the release's prebuilt Windows app")
+	source := fs.Bool("source", false, "build the app on this machine instead of downloading the release's prebuilt app")
 	zipPath := fs.String("zip", "", "install the Windows desktop app from this local zip instead of downloading it; no signed manifest vouches for a local zip, so only its layout is checked")
 	stage := fs.Bool("stage", false, "download or build the app into the build directory without installing it; update.apply uses this while the app still runs (Windows)")
 	staged := fs.Bool("staged", false, "install the app --stage left in the build directory once the --after-exit processes have exited, then start the app; update.apply starts this detached (Windows)")
@@ -255,9 +253,9 @@ func buildAndInstall(buildDir, zipPath string, source bool, mode buildMode, note
 var desktopReleases = "https://github.com/" + selfupdate.Repo
 
 // prebuiltDesktop picks the app `gui build` installs as it is: the local
-// zip at zipPath, or on a Windows release build the prebuilt app the
+// zip at zipPath, or on a release build the prebuilt app the
 // release's signed manifest lists. A nil source means build from source,
-// which is what every other platform, a development build, --source and a
+// which is what a development build, --source and a
 // release without the prebuilt app get. A prebuilt app holds the build
 // directory's lock from download to install, as BuildDesktop does for its
 // own build, so two runs cannot swap the app at once; release deletes the
@@ -265,7 +263,7 @@ var desktopReleases = "https://github.com/" + selfupdate.Repo
 func prebuiltDesktop(ctx context.Context, goos, tag, zipPath string, source bool, buildDir string, notes io.Writer, phase func(string)) (src localops.DesktopSource, release func(), err error) {
 	release = func() {}
 	switch {
-	case zipPath == "" && (source || goos != "windows"):
+	case zipPath == "" && source:
 		return nil, release, nil
 	case zipPath == "" && !selfupdate.ValidTag(tag):
 		_, _ = fmt.Fprintf(notes, "this cloudfield is a development build (%s) with no release to download the desktop app from; building it from source\n", tag)
@@ -276,20 +274,20 @@ func prebuiltDesktop(ctx context.Context, goos, tag, zipPath string, source bool
 		return nil, release, err
 	}
 	if zipPath != "" {
-		return localops.DesktopFromZip(zipPath), unlock, nil
+		return localops.DesktopFromZip(goos, zipPath), unlock, nil
 	}
 	phase(localops.PhaseDownloading)
-	archive, err := localops.DownloadDesktop(ctx, desktopReleases, tag, runtime.GOARCH, buildDir, notes)
+	archive, err := localops.DownloadDesktop(ctx, desktopReleases, tag, goos, runtime.GOARCH, buildDir, notes)
 	switch {
 	case errors.Is(err, localops.ErrNoPrebuiltDesktop):
 		unlock()
-		_, _ = fmt.Fprintf(notes, "release %s does not publish %s; building the desktop app from source\n", tag, selfupdate.DesktopAssetName(runtime.GOARCH))
+		_, _ = fmt.Fprintf(notes, "release %s does not publish %s; building the desktop app from source\n", tag, selfupdate.DesktopAssetName(goos, runtime.GOARCH))
 		return nil, release, nil
 	case err != nil:
 		unlock()
 		return nil, release, fmt.Errorf(named("%w; cloudfield gui build --source builds the app on this machine instead"), err)
 	}
-	return localops.DesktopFromZip(archive), func() { _ = os.Remove(archive); unlock() }, nil
+	return localops.DesktopFromZip(goos, archive), func() { _ = os.Remove(archive); unlock() }, nil
 }
 
 // stagedDesktop is the app `--stage` left in buildDir. The build directory's

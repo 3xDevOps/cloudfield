@@ -598,6 +598,71 @@ func TestADiffWatchShowsNoDiffOlderThanTheLastCheck(t *testing.T) {
 	}
 }
 
+// A VM starts setup before the diff reader can check its first pack. A
+// reconnect must not put the same wait back on the server's watch stream.
+func TestVMWatchStartsBeforeTheFirstPackCheckFinishes(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	relay := &snapshotRelay{diffs: make(chan events.RunDiffPayload, 8)}
+	e.cfg.Relay = relay
+	e.cfg.QuietPeriod, e.cfg.MinInterval = 50*time.Millisecond, 100*time.Millisecond
+	newPack(t, checkout, 1<<10)
+	release := holdCheckTurns(t, e)
+	defer e.stopDiffWatch(readerRun, false)
+	defer release()
+	start := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		began := time.Now()
+		if err := e.WatchCheckout(ctx, readerWS, readerRun); err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(began)
+		t.Logf("guest watch ready with pack check held: %s", took)
+		if took >= time.Second {
+			t.Fatal("guest setup waited for the pack check")
+		}
+	}
+	start()
+	check := e.objectCheckOf(readerRun)
+	waitFor(t, func() bool {
+		e.checkTurns.mu.Lock()
+		defer e.checkTurns.mu.Unlock()
+		return check.place != nil
+	})
+	start()
+	written := time.Now()
+	putFile(t, filepath.Join(checkout, "dir", "inner.txt"), "written during setup\n")
+	want := runCheckoutGit(t, checkout, "hash-object", "dir/inner.txt")
+	select {
+	case p := <-relay.diffs:
+		t.Fatalf("published before checking the pack: %+v", p)
+	default:
+	}
+	release()
+	checkDiff := func(want string) {
+		t.Helper()
+		select {
+		case p := <-relay.diffs:
+			if p.NotCurrent != nil || p.Tree == "" || p.Head != runCheckoutGit(t, checkout, "rev-parse", "HEAD") {
+				t.Fatalf("snapshot = %+v", p)
+			}
+			if got := runCheckoutGit(t, checkout+snapshotStoreSuffix, "rev-parse", p.Tree+":dir/inner.txt"); got != want {
+				t.Fatalf("snapshot missed an edit: blob %s, want %s", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no diff for the edit")
+		}
+	}
+	checkDiff(want)
+	waitFor(t, func() bool {
+		changed, ok := e.LastFileChange(readerRun)
+		return ok && !changed.Before(written)
+	})
+	putFile(t, filepath.Join(checkout, "dir", "inner.txt"), "edited after setup\n")
+	checkDiff(runCheckoutGit(t, checkout, "hash-object", "dir/inner.txt"))
+}
+
 // TestADiffWatchWaitsOutAShortCheck has a pack's check outlast the 5 seconds
 // a read waits for it, on the server's disk and in a VM: the watch says
 // nothing until the check ends, then sends the diff.

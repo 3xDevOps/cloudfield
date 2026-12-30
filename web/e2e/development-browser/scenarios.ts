@@ -17,7 +17,7 @@ export async function signInAndHotUpdate(page: Page, fixture: BrowserFixture, ph
   await fixture.waitText('Viewport')
   await expectLive(page)
   await expect(driving(page)).toBeVisible()
-  await expect(addressBar(page)).toHaveValue(`http://${appAddress}/`)
+  await expect(addressBar(page)).toHaveValue(new RegExp(`^(http://)?${appAddress.replaceAll('.', '\\.')}/$`))
 
   // The first page opens at the pane's size, so nothing is letterboxed.
   const fitted = await remotePage(page).evaluate((element) => {

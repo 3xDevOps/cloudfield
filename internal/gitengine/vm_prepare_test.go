@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -23,13 +24,27 @@ type keptDisks struct {
 	kept   map[string]string
 	need   map[string]uint64
 	forgot []string
+	pause  func()
 }
 
-func (d *keptDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) (string, error) {
+func (d *keptDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), fill func(context.Context, string) error, path string) (string, error) {
+	d.mu.Lock()
+	_, ready := d.need[key]
+	d.mu.Unlock()
+	if !ready && fill == nil {
+		return "", nil
+	}
 	return "prepared:" + key, os.WriteFile(path, nil, 0o600)
 }
 
 func (d *keptDisks) KeepCheckoutDisk(ctx context.Context, group, slot, key string, _ int64, need func(context.Context) (uint64, error), fill func(context.Context, string) error) error {
+	d.mu.Lock()
+	pause := d.pause
+	d.pause = nil
+	d.mu.Unlock()
+	if pause != nil {
+		pause()
+	}
 	stage := filepath.Join(d.dir, key)
 	if _, err := os.Stat(stage); err != nil {
 		bytes, err := need(ctx)
@@ -75,11 +90,17 @@ type heldDisks struct {
 	keptDisks
 	asked   chan string
 	release chan struct{}
+	blocked atomic.Bool
 }
 
 func (d *heldDisks) KeepCheckoutDisk(_ context.Context, _, _, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error) error {
+	// Only the background build waits. A foreground build is a test
+	// failure, not a reason to wait for the launch to release itself.
+	first := d.blocked.CompareAndSwap(false, true)
 	d.asked <- key
-	<-d.release
+	if first {
+		<-d.release
+	}
 	return nil
 }
 
@@ -87,10 +108,10 @@ func TestABaseLeftWhileAnotherBuildsIsNotPrepared(t *testing.T) {
 	e := newTestEngine(t, nil)
 	disks := &heldDisks{keptDisks: keptDisks{kept: map[string]string{"ws/1-1": ""}}, asked: make(chan string, 3), release: make(chan struct{})}
 	e.cfg.VM = &VM{Disks: disks}
-	e.prepareCheckouts("ws", "", "a")
+	e.prepareCheckouts("ws", "", checkoutPreparation{base: "a"})
 	first := <-disks.asked
-	e.prepareCheckouts("ws", "", "b")
-	e.prepareCheckouts("ws", "", "c")
+	e.prepareCheckouts("ws", "", checkoutPreparation{base: "b"})
+	e.prepareCheckouts("ws", "", checkoutPreparation{base: "c"})
 	close(disks.release)
 	e.preparing.Wait()
 	close(disks.asked)
@@ -100,6 +121,71 @@ func TestABaseLeftWhileAnotherBuildsIsNotPrepared(t *testing.T) {
 	}
 	if first != "checkout-ws-a-1-1" || !slices.Equal(later, []string{"checkout-ws-c-1-1"}) {
 		t.Fatalf("built %s then %v, want a then only c", first, later)
+	}
+}
+
+func TestMirrorAdvanceLeavesLargeWritesOnTheSharedDisk(t *testing.T) {
+	e := newTestEngine(t, nil)
+	e.cfg.VM = &VM{}
+	dir := t.TempDir()
+	gitc(t, dir, "init", "-b", "main")
+	commit := func(file string, data []byte) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitc(t, dir, "add", "-A")
+		gitc(t, dir, "commit", "-qm", file)
+		return gitc(t, dir, "rev-parse", "HEAD")
+	}
+	first := commit("file", []byte("before"))
+	second := commit("file", []byte("after"))
+	e.cfg.VM.RunDiskBytes = 32 << 20
+	if e.smallCheckoutAdvance(t.Context(), dir, first, second) {
+		t.Fatal("a tight session disk would take the update")
+	}
+	e.cfg.VM.RunDiskBytes = 0
+	attrs := commit(".gitattributes", []byte("file text eol=crlf\n"))
+	if e.smallCheckoutAdvance(t.Context(), dir, second, attrs) {
+		t.Fatal("a conversion of unchanged files would run in each session")
+	}
+	big := commit("big", make([]byte, 9<<20))
+	if e.smallCheckoutAdvance(t.Context(), dir, attrs, big) {
+		t.Fatal("the combined pack and checkout exceed the private write bound")
+	}
+}
+
+func TestMirrorLaunchUsesTheNewestAvailablePredecessor(t *testing.T) {
+	e := newTestEngine(t, nil)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws")
+	a := runCheckoutGit(t, repo, "rev-parse", "main")
+	b := commitOn(t, repo, a, "main", "b")
+	c := commitOn(t, repo, b, "main", "c")
+	disks := &heldDisks{keptDisks: keptDisks{kept: map[string]string{"ws/1-1": "", "ws/2-2": ""}, need: map[string]uint64{
+		preparedKey("ws", b, 1, 1): 1, preparedKey("ws", a, 2, 2): 1,
+	}}, asked: make(chan string, 4), release: make(chan struct{})}
+	e.cfg.VM = &VM{Disks: disks}
+	defer close(disks.release)
+	e.prepareCheckouts("ws", repo, checkoutPreparation{base: b, branch: "main", from: a})
+	<-disks.asked
+	e.prepareCheckouts("ws", repo, checkoutPreparation{base: c, branch: "main", from: b})
+	for owner, want := range map[int]string{1: b, 2: a} {
+		run := domain.RunID("run-owner-" + strconv.Itoa(owner))
+		dir, _, createErr := e.CreateRunCheckoutAt(ctx, "ws", run, c, "main", domain.DefaultBranchPrefix, "work", "", false)
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		if _, id, ok, diskErr := e.VMCheckoutDisk(ctx, dir, "/workspace", owner, owner); diskErr != nil || !ok || !id.Advance || id.Head != c {
+			t.Fatalf("owner %d: %+v, %v", owner, id, diskErr)
+		}
+		if meta, readErr := e.readRunMeta(run); readErr != nil || meta.Cut != want || meta.DiskBase != "prepared:"+preparedKey("ws", want, owner, owner) {
+			t.Fatalf("owner %d: got %+v, %v, want disk of %s", owner, meta, readErr, want)
+		}
 	}
 }
 
@@ -173,13 +259,64 @@ func TestMirrorAdvancePreparesTheCheckoutDiskOfTheNewBase(t *testing.T) {
 	}
 
 	push("two.txt")
+	building, resume := make(chan struct{}), make(chan struct{})
+	disks.pause = func() { close(building); <-resume }
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
 	advanced, err := e.RefreshWorkspaceMirror(ctx, ws, req)
 	if err != nil || advanced.BaseCommit == first {
 		t.Fatalf("refresh = %+v, %v", advanced, err)
 	}
+	<-building
+	// The new disk cannot finish yet. Each launch gets the new commit on
+	// its own overlay of the first disk, even after re-reading its record.
+	for _, run := range []domain.RunID{"run-next", "run-beside"} {
+		branch := launch(run, advanced.BaseCommit, "main")
+		id, ok, readErr := e.VMCheckout(run, uid, gid)
+		if readErr != nil || !ok || id.Branch != branch || !id.Advance || id.Head != advanced.BaseCommit || id.Base != advanced.BaseCommit {
+			t.Fatalf("checkout during preparation = %+v, %v, %v", id, ok, readErr)
+		}
+		meta, readErr := e.readRunMeta(run)
+		if readErr != nil || meta.Cut != first || meta.DiskBase != "prepared:"+key(first) {
+			t.Fatalf("checkout cut from %s over %s, %v; want the previous disk", meta.Cut, meta.DiskBase, readErr)
+		}
+	}
+	// Disk pressure can remove the old disk while the new one builds.
+	disks.mu.Lock()
+	delete(disks.need, key(first))
+	disks.mu.Unlock()
+	launch("run-miss", advanced.BaseCommit, "main")
+	if meta, readErr := e.readRunMeta("run-miss"); readErr != nil || meta.Advance || meta.Head != "" || meta.Cut != "" || meta.DiskBase != "prepared:"+key(advanced.BaseCommit) {
+		t.Fatalf("checkout without a previous disk = %+v, %v", meta, readErr)
+	}
+	release()
 	e.preparing.Wait()
 	if kept() != key(advanced.BaseCommit) {
 		t.Fatalf("after the mirror advanced, kept = %q, want %q", kept(), key(advanced.BaseCommit))
+	}
+	// An overlay creation interrupted after recording its destination
+	// must select the exact disk now, not rebuild the predecessor.
+	interrupted, err := e.readRunMeta("run-next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := e.checkoutPath("run-next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(dir, vmCheckoutDisk)); err != nil {
+		t.Fatal(err)
+	}
+	interrupted.DiskBase = ""
+	if err = e.writeRunMeta("run-next", interrupted); err != nil {
+		t.Fatal(err)
+	}
+	if _, id, ok, diskErr := e.VMCheckoutDisk(ctx, dir, "/workspace", uid, gid); diskErr != nil || !ok || id.Advance || id.Head != "" || id.Base != advanced.BaseCommit {
+		t.Fatalf("retry without an overlay = %+v, %v", id, diskErr)
+	}
+	launch("run-ready", advanced.BaseCommit, "main")
+	if id, ok, readErr := e.VMCheckout("run-ready", uid, gid); readErr != nil || !ok || id.Advance || id.Head != "" || id.Base != advanced.BaseCommit {
+		t.Fatalf("checkout after preparation = %+v, %v, %v", id, ok, readErr)
 	}
 	prepared := filepath.Join(disks.dir, key(advanced.BaseCommit), PreparedDir)
 	if head := gitc(t, prepared, "rev-parse", "HEAD"); head != advanced.BaseCommit {

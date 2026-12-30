@@ -87,7 +87,7 @@ const helperAskLimit = 5 * time.Second
 // way out, so a helper can start or go on beside it. The caller holds
 // Scheduler.mu.
 func (e *supervised) runsHelpersLocked() bool {
-	return e.containerID != "" && !e.gone && !e.paused && !e.asleep() && !e.endingLocked() &&
+	return e.containerID != "" && !e.gone && !e.paused && !e.asleep() && e.resizing == nil && !e.endingLocked() &&
 		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention)
 }
 
