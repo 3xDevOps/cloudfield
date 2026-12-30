@@ -69,7 +69,7 @@ type queuedPrompt struct {
 	shown int
 	// rebuild is WithRebuild's for the prompt's sender, nil for none.
 	rebuild           Rebuild
-	instructionReturn <-chan struct{}
+	instructionResult <-chan bool
 	// steer has the prompt join the turn once the agent's open requests are
 	// answered.
 	steer bool
@@ -90,17 +90,17 @@ func WithRebuild(ctx context.Context, r Rebuild) context.Context {
 	return context.WithValue(ctx, rebuildKey{}, r)
 }
 
-type instructionReturnKey struct{}
+type instructionResultKey struct{}
 
 // WithInstructions marks a prompt carrying first-message instructions.
-// returned closes if the prompt gives them back without delivering them.
-func WithInstructions(ctx context.Context, returned <-chan struct{}) context.Context {
-	return context.WithValue(ctx, instructionReturnKey{}, returned)
+// result reports whether the prompt delivered them.
+func WithInstructions(ctx context.Context, result <-chan bool) context.Context {
+	return context.WithValue(ctx, instructionResultKey{}, result)
 }
 
-// InstructionReturn is the signal from WithInstructions, nil for a prompt
+// InstructionResult is the signal from WithInstructions, nil for a prompt
 // without the instructions.
-func (q Queued) InstructionReturn() <-chan struct{} { return q.prompt.instructionReturn }
+func (q Queued) InstructionResult() <-chan bool { return q.prompt.instructionResult }
 
 // Queued is a prompt that waited for a turn to end when its session was
 // detached.
@@ -290,8 +290,8 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return awaitAccept(ctx, ack)
 	}
 	rebuild, _ := ctx.Value(rebuildKey{}).(Rebuild)
-	returned, _ := ctx.Value(instructionReturnKey{}).(<-chan struct{})
-	q := queuedPrompt{instructionReturn: returned, blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
+	result, _ := ctx.Value(instructionResultKey{}).(<-chan bool)
+	q := queuedPrompt{instructionResult: result, blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
 	if !steer || !s.conn.Info().Steering {
 		s.queue = append(s.queue, q)
 		s.mu.Unlock()

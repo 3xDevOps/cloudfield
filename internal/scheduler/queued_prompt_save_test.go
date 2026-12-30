@@ -552,8 +552,10 @@ func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAfterARestartWhileSaved
 }
 
 func TestQueuedFirstMessageCarriesInstructionsOnceAcrossSave(t *testing.T) {
-	e, mr := newMemoryEnvWith(t, func(m *memoryRuntime) runtime.Runtime { return m }, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
+	h := &hookedMemory{}
+	e, mr := newMemoryEnvWith(t, func(m *memoryRuntime) runtime.Runtime { return m }, withHookedMemory(t, h), withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho cloudfield\n")))
 	withCoordination(t, e)
+	seedKnowledge(t, e, h.Service, true)
 	run := e.launchACP(t, "").ID
 	cid := e.cid(t, run)
 	mr.memMu.Lock()
@@ -582,6 +584,20 @@ func TestQueuedFirstMessageCarriesInstructionsOnceAcrossSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "first", func() bool { return agentsGot(mr.acpRuntime, "hello first") == 1 })
+	waitFor(t, "the first turn finished", func() bool { return !woken.State().TurnInFlight })
+	waitFor(t, "the first message's pack given", func() bool { return firstMessageIs(t, e, run, store.KnowledgeFirstMessageGiven, "") })
+	if n := agentsGot(mr.acpRuntime, "You are Cloudfield session"); n != 1 {
+		t.Fatalf("first message got instructions %d times", n)
+	}
+	if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if latest := latestDelivery(t, e, run); latest.FirstMessage == store.KnowledgeFirstMessageWaiting {
+		t.Fatalf("pack %d still waiting after resume", latest.ID)
+	}
 	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello second"}, false, nil); err != nil {
 		t.Fatal(err)
 	}
