@@ -202,7 +202,8 @@ cfd grant show --workspace app
 
 The server option `assistant-carry-answers` is off by default. The commands
 below with `ceiling --level`, `pause --workspace` or `pause --server`
-require it. Your personal Pause and `ceiling --set` work with the option off.
+require it and a server with `assistant-memory` on or previously used.
+Your personal Pause and `ceiling --set` work with the option off.
 
 | Command on your computer | Consequence and check |
 | --- | --- |
@@ -237,7 +238,7 @@ and history.
 | Pause | Check your Pause, all affected workspaces (including extra repositories) and the server. Clear each Pause separately. Follow each resume command shown. Answers return to you. |
 | `Not known until this session is read again` | Choose **Read again** before retrying. Another device or controller can invalidate the change. Mark changes and allowing merges need a signed-in device. You can still stop merging. |
 | `set up your Assistant first` | Complete setup. Raising your level or an admin limit and lifting a scoped Pause need a signed-in device. The tailnet dashboard only offers your level and lower ones. |
-| `carrying is not switched on on this server (assistant-carry-answers)` | Use capability grants and ceilings. You can still lift existing scoped Pauses. |
+| `carrying is not switched on on this server (assistant-carry-answers)` | Check whether the server has ever used Assistant memory. Without it, use capability grants and ceilings. You can still lift existing scoped Pauses. |
 
 ## While you are away
 
