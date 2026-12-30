@@ -706,10 +706,10 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 			restore, _, _ := strings.Cut(how.restoreErr.Error(), "\n")
 			err = fmt.Errorf("%w; the session had started again from its disk without its processes, as its restore failed: %s", err, restore)
 		}
-		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
+		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry, how.restored))
 	}
 	if err = s.recordAwake(entry); err != nil {
-		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
+		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry, how.restored))
 	}
 	s.syncWoken(ctx, entry)
 	return how, nil
@@ -835,17 +835,23 @@ func (s *Scheduler) startAsleep(ctx context.Context, entry *supervised, inMemory
 }
 
 // stopAsleep puts entry back to sleep after a failed wake: it stops the
-// container, or saves the VM again. A server shutting down leaves it as it
+// container or cold-started VM, or saves a restored VM again. A server
+// shutting down leaves it as it
 // is, recorded asleep, for the next server's recovery to take up. Caller
 // holds entry.lifecycleMu.
-func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
+func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised, restored bool) error {
 	if s.superCtx.Err() != nil {
 		return nil
 	}
 	s.mu.Lock()
 	cid, standard := entry.containerID, entry.launchMode == domain.LaunchTUI
+	// endFailedRevive treats an exited VM without a save as a second death.
+	reviving := !entry.asleepSince.IsZero() && entry.asleepSince.Equal(entry.revivedAt)
 	s.mu.Unlock()
 	if saver, saving := s.saver(cid); saving {
+		if !restored && !reviving && !s.cfg.ScopedSessions {
+			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
+		}
 		if s.cfg.ScopedSessions {
 			s.mu.Lock()
 			card := holdsCardLocked(entry)

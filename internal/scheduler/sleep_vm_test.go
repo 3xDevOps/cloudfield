@@ -678,7 +678,7 @@ func TestAVMWhoseStateCannotBeRestoredStartsFromItsDisk(t *testing.T) {
 }
 
 // A wake that started a session from its disk and then could not reattach
-// to it saves it again with no processes: the timeline and the wake's error
+// to it keeps its disks without a new save. The timeline and wake error
 // still say what was lost.
 func TestAColdStartWhoseReattachFailsNotesTheLostProcesses(t *testing.T) {
 	t.Parallel()
@@ -698,8 +698,8 @@ func TestAColdStartWhoseReattachFailsNotesTheLostProcesses(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the agent did not start") || !strings.Contains(err.Error(), "without its processes, as its restore failed: restore: the saved state was written by another kernel") || strings.Contains(err.Error(), "Kernel panic") {
 		t.Fatalf("WakeRun = %v; want the reattach's error and the first line of the restore's", err)
 	}
-	if !sr.isSaved(e.cid(t, run.ID)) {
-		t.Fatal("the cold-started VM was not saved again")
+	if sr.isSaved(e.cid(t, run.ID)) {
+		t.Fatal("the failed cold start created a new save")
 	}
 	note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
 	if !strings.Contains(note, "Processes and terminals that were running were stopped") || !strings.HasSuffix(note, "another kernel") {
