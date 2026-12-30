@@ -1,0 +1,54 @@
+name: Verify published desktop nightly
+on:
+  push:
+    branches: [cloudfield/verify-desktop-nightly-16]
+permissions: {}
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, cpu: arm64}
+          - {runner: macos-15-intel, cpu: amd64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Install and open the published app
+        shell: bash
+        env:
+          CLOUDFIELD_VERSION: v0.15.0-nightly.16
+          platform: darwin
+          arch: ${{ matrix.cpu }}
+        run: |
+          export PATH="/opt/homebrew/opt/openssl@3/bin:/usr/local/opt/openssl@3/bin:$PATH"
+          openssl version
+          test ! -e /Applications/Cloudfield.app
+          set -euo pipefail
+          test ! -e "$HOME/.local/bin/cloudfield"
+          proof=$(mktemp -d)
+          export proof
+          cat >"$proof/tail" <<'SH'
+          #!/bin/sh
+          case "${3:-}" in */log) cp "$3" "$proof/installer.log" ;; esac
+          exec /usr/bin/tail "$@"
+          SH
+          chmod +x "$proof/tail"
+          export PATH="$proof:$PATH"
+          curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
+          "$HOME/.local/bin/cloudfield" version | grep -F "$CLOUDFIELD_VERSION"
+          grep -F "cloudfield-desktop-$platform-$arch.zip" "$proof/installer.log"
+          grep -F 'verified against the signed cloudfield-release.json' "$proof/installer.log"
+          if grep -E 'building the desktop app in |installing dependencies|packaging the app with electron-builder' "$proof/installer.log"; then exit 1; fi
+          app=/Applications/Cloudfield.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep 'Signature=adhoc'
+          xattr -r "$app" > "$proof/attrs"
+          if grep com.apple.quarantine "$proof/attrs"; then exit 1; fi
+          echo "No quarantine attribute"
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Contents/Frameworks/Electron Framework.framework/Resources/Info.plist"
+          cat "$HOME/Library/Application Support/Cloudfield/cloudfield-cli.json"
+          open "$app"
+          sleep 10
+          pgrep -fl "^$app/Contents/MacOS/Cloudfield"
+          pgrep -fl "^$HOME/.local/bin/cloudfield gui" | cut -d ' ' -f1
