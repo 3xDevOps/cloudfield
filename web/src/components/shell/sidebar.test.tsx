@@ -176,6 +176,16 @@ describe('run rows', () => {
     expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(5)
   })
 
+  it('keeps a tab stop in the list when Show less removes the focused row', () => {
+    const ended = Array.from({ length: 5 }, (_, i) => run({ id: `run_ended_${i}`, task: `quiet ${i}`, status: 'needs-attention', state: 'waiting' }))
+    useStore.setState({ runs: Object.fromEntries(ended.map((r) => [r.id, toRecord(r)])) })
+    render(<AppShell />)
+    fireEvent.click(runList().getByRole('button', { name: '2 more' }))
+    act(() => runList().getByText('quiet 4').closest<HTMLElement>('[data-run-row]')!.focus())
+    fireEvent.click(runList().getByRole('button', { name: 'Show less' }))
+    expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ }).map((row) => row.tabIndex)).toEqual([0, -1, -1])
+  })
+
   it('keeps the open session listed past the first three quiet turns', () => {
     const ended = Array.from({ length: 5 }, (_, i) => run({ id: `run_ended_${i}`, task: `quiet ${i}`, status: 'needs-attention', state: 'waiting' }))
     useStore.setState({ runs: Object.fromEntries(ended.map((r) => [r.id, toRecord(r)])) })
@@ -185,7 +195,14 @@ describe('run rows', () => {
     act(() => useStore.getState().navigate('run', { runId: 'run_ended_4' }))
     expect(runList().getByText('quiet 4').closest('[data-run-row]')?.getAttribute('aria-current')).toBe('page')
     expect(runList().getAllByRole('button', { name: /^Turn ended · quiet/ })).toHaveLength(4)
-    expect(runList().getByRole('button', { name: '1 more' })).toBeDefined()
+    fireEvent.click(runList().getByRole('button', { name: '1 more' }))
+    expect(runList().getByRole('button', { name: 'Show less' })).toBeDefined()
+    // With every row past the cap on screen, Show less would hide none.
+    act(() => useStore.setState((s) => {
+      const { run_ended_3: _, ...runs } = s.runs
+      return { runs }
+    }))
+    expect(runList().queryByRole('button', { name: 'Show less' })).toBeNull()
   })
 
   it('offers Resume in the hover slot of a row that can resume, in place of a plain Open', async () => {

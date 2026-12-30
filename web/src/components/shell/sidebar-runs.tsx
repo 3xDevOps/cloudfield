@@ -265,7 +265,8 @@ function Group({ group, first, folds }: { group: ListGroup; first: boolean; fold
   const listID = `sidebar-group-${group.key}`
   const expanded = folds.open[group.key] ?? true
   const toggled = group.key in folds.open
-  const [all, setAll] = useState(false)
+  const allKey = `all:${group.key}`
+  const all = folds.open[allKey] ?? false
   // Finished counts the rows the server has not been asked for too.
   const older = useOlderRuns(useStore((s) => s.activeWorkspace), false)
   const count = group.key === 'finished' ? group.count + older.left : group.count
@@ -274,8 +275,9 @@ function Group({ group, first, folds }: { group: ListGroup; first: boolean; fold
   const openIDs = useStore(useShallow((s) => group.runs
     .filter((tree) => [tree, ...tree.children, ...(tree.settled ?? [])].some((row) => onScreen(s, row.run.id)))
     .map((tree) => tree.run.id)))
-  const runs = capped && !all ? group.runs.filter((tree, index) => index < cappedRows || openIDs.includes(tree.run.id)) : group.runs
-  const hidden = group.runs.length - runs.length
+  const few = capped ? group.runs.filter((tree, index) => index < cappedRows || openIDs.includes(tree.run.id)) : group.runs
+  const extra = group.runs.length - few.length
+  const runs = all ? group.runs : few
   return (
     <div className={cn(!first && 'mt-1.5')}>
       <h2>
@@ -299,10 +301,10 @@ function Group({ group, first, folds }: { group: ListGroup; first: boolean; fold
         {expanded && group.key === 'needs-you' && <MergesRow />}
         {expanded && runs.map((tree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} folds={folds} /></li>)}
         {expanded && group.key === 'needs-you' && <Mentions />}
-        {expanded && (hidden > 0 || (capped && all && group.runs.length > cappedRows)) && (
+        {expanded && extra > 0 && (
           <li>
-            <Button variant="quiet" className={quietRow} aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? 'Show less' : `${hidden} more`}
+            <Button variant="quiet" className={quietRow} aria-expanded={all} onClick={() => folds.toggle(allKey, false)}>
+              {all ? 'Show less' : `${extra} more`}
             </Button>
           </li>
         )}
