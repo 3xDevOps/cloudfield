@@ -50,14 +50,17 @@ func TestJournalKeepsTheClassOfARefusalBesideItsAnswer(t *testing.T) {
 	classes := 0
 	dec := json.NewDecoder(bytes.NewReader(append(data, extra...)))
 	for dec.More() {
-		var l line
+		var l struct {
+			Class json.RawMessage `json:"class"`
+			Reply json.RawMessage `json:"reply"`
+		}
 		if err := dec.Decode(&l); err != nil {
 			t.Fatal(err)
 		}
-		if l.Class != "" {
+		if l.Class != nil {
 			classes++
-			if l.Class != "memory" {
-				t.Errorf("unexpected journal class %q", l.Class)
+			if string(l.Class) != `"memory"` {
+				t.Errorf("unexpected journal class %s", l.Class)
 			}
 		}
 		if bytes.Contains(l.Reply, []byte("refused_class")) || bytes.Contains(l.Reply, []byte("refusedClass")) || bytes.Contains(l.Reply, []byte("4096")) {
