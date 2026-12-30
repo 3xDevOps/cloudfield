@@ -627,7 +627,7 @@ func TestConfigImportRefusalDoesNotMarkBackendFailuresUnstarted(t *testing.T) {
 	}
 }
 
-// Only the limit under test can answer before the client's two-second
+// Only the limit under test can answer before the client's five-second
 // read deadline: the other one is set far past it. member.import shares
 // config.import's slots, so its stalled bodies must expire the same way.
 func TestConfigImportBodyDeadlines(t *testing.T) {
