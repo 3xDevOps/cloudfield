@@ -484,7 +484,7 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		s.superviseWoken(entry)
 		return woke{restored: true}, nil
 	}
-	if errors.Is(restoreErr, runtime.ErrNotFound) {
+	if errors.Is(restoreErr, runtime.ErrNotFound) || errors.Is(restoreErr, runtime.ErrNotLoaded) {
 		return woke{}, restoreErr
 	}
 	// A save that failed, or a restore that failed once the guest was
