@@ -443,8 +443,7 @@ func (p *Pool) Release(h Hold) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if w := p.waiters[h.ID]; w != nil && w.hold == h {
-		delete(p.waiters, h.ID)
-		p.ended[h.ID] = h
+		p.endWait(w)
 		return nil
 	}
 	s := p.holding(h)
@@ -480,20 +479,52 @@ func (p *Pool) Sleep(h Hold, resumable bool) {
 	p.ended[h.ID] = h
 }
 
+func (p *Pool) endWait(w *waiter) {
+	delete(p.waiters, w.hold.ID)
+	p.ended[w.hold.ID] = w.hold
+}
+
+// Abandoned is a queue observation. It never contributes to Week.
+type Abandoned struct {
+	Hold
+	Wait time.Duration
+}
+
+// Abandoned measures from the team's first request, which can precede
+// the worker's first ask. Use only for holds returned by CancelWake or Drop.
+func (h Hold) Abandoned(queued, now time.Time) Abandoned {
+	return Abandoned{h, max(now.Sub(queued), 0)}
+}
+
+// CancelWake returns the waiting wake it ended. A late cancellation
+// cannot release an admitted floor.
+func (p *Pool) CancelWake(h Hold) (Hold, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.waiters[h.ID]
+	if w == nil || w.hold != h || w.kind != Wake {
+		return Hold{}, false
+	}
+	p.endWait(w)
+	return h, true
+}
+
 // Drop forgets a session that sleeps at that generation and can no longer
 // wake here, and ends the wake that waits for it. For any other
 // generation, and for a session that holds a floor, it changes nothing.
-func (p *Pool) Drop(id ID, generation uint64) {
+// It returns the waiting attempt it ended, if any.
+func (p *Pool) Drop(id ID, generation uint64) (Hold, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if s := p.sessions[id]; s == nil || s.state != Sleeping || s.gen != generation {
-		return
+		return Hold{}, false
 	}
 	delete(p.sessions, id)
 	if w := p.waiters[id]; w != nil {
-		delete(p.waiters, id)
-		p.ended[id] = w.hold
+		p.endWait(w)
+		return w.hold, true
 	}
+	return Hold{}, false
 }
 
 // Retire forgets which attempts of a session have ended, and reports

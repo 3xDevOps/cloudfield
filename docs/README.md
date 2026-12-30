@@ -8,7 +8,8 @@ Start a session, review its changes and open a pull request.
 - [Install Cloudfield and start your first session](quickstart.md).
 - [Join your team](../user-docs/join.md) with an invitation.
 - [Connect another device](../user-docs/install.md).
-- [Ask your coding agent to install Cloudfield](onboarding/install.md).
+- Ask your coding agent to [install Cloudfield](onboarding/install.md),
+  [finish setup](onboarding/onboard.md) or [copy selected settings](onboarding/agent-settings.md).
 - [Install Cloudfield](install.md).
 
 ## Run and review a task
@@ -41,6 +42,7 @@ A **session** gives one agent a task, a sandbox and a Git branch.
 - [Give the assistant a memory and your own rules](assistant-memory.md).
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect a supported MCP client](connectors.md#client-compatibility).
+- [See what a connector can do and give helper agents access](connector-coverage.md).
 - [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)
   or [manage a workspace budget](teams.md#budgets).
 
@@ -57,7 +59,8 @@ A **session** gives one agent a task, a sandbox and a Git branch.
 - [Check import previews and limits](import-reference.md).
 - [Review isolation and permissions](security.md), [see what is stored and sent](privacy.md)
   and [check open source notices](notices.md).
-- [Run sessions on more machines](machines.md).
+- Add a machine from the [dashboard](add-machine.md) or the
+  [command line](machines.md), or [work with a coding agent](onboarding/add-machine.md).
 - [Stop an idle server and start it again on a connection](server-sleep.md).
 
 ## Extend Cloudfield

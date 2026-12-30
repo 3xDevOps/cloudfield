@@ -136,11 +136,18 @@ and for each image its `size` and SHA-256 `digest`.
 | `fresh` | The pack alone |
 | `discard` | None |
 
-The worker answers the line `ok` or `refused` once it holds the bytes,
-checked, in a place no create looks. The controller then writes the line
-`commit`, and the worker answers once more when the disks are where a
-create of exactly that session, generation and create finds them. A stream
-that ends before `commit` leaves nothing behind.
+A shared worker can answer `refused` before reading any image bytes if
+the header, session or disk reservation check fails. Before answering
+`ok`, it checks the state disk and parked checkout, if present, and
+holds them in temporary files. It stores packs by commit for the team.
+If it already has a pack for that commit, it skips the incoming copy.
+It checks the stored pack against the checkout's digest at unpack time.
+
+The controller sends the line `commit` only after `ok`. If the stream
+ends before `commit`, the worker removes the temporary files and keeps
+the pack. It applies no step. After `commit` the worker answers `ok`
+once it has applied the step for that exact session, generation and
+create, or `refused` if it rejects the step.
 
 From a server to a machine joined to it the header also has `blocks`, and
 the state disk and the parked checkout come in blocks of that size, as
@@ -247,9 +254,11 @@ issues signed machine orders. There is no local command that grants that
 authority. Without that service, leave the team held.
 
 1. Count the records in the worker's fresh held snapshot. List the worker,
-   team, session, generation, create ID and time held for each record.
-   Treat a missing snapshot as unknown. Keep controller keys out of the
-   operator view.
+   team, session, generation, create ID and `held_since` when known.
+   `held_since` records when the team's epoch first exceeded this
+   generation's admission epoch. It can predate the current hold.
+   A null value means the time is unknown. Treat a missing snapshot as
+   unknown. Keep controller keys out of the operator view.
 2. Match one record to the intended session. Confirm the worker has
    acknowledged the exact withdrawal at the current epoch. Check that
    the team is frozen and disconnected, the VM is stopped and its

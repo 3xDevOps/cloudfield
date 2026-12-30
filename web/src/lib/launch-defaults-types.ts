@@ -31,6 +31,8 @@ export interface LaunchDefaultsResult {
   unknown?: LaunchDefaultIssue[]
   /** Absent from servers without the auto-allow feature. */
   permission_prompts?: PermissionPrompts
+  /** A New session choice applies to future launches only. */
+  launch_permission_prompts?: PermissionPrompts['state']
 }
 
 export interface LaunchDefaultsSetParams {

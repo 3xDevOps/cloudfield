@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { AppWindow, Bot, Gauge, GitBranch, Layers2, MessagesSquare, Network, Pencil, Shield } from '@/components/icons'
 import { AgentPicker, agentRows, customAgent, type PickedLogin } from '@/components/launch/agent-picker'
@@ -20,7 +20,7 @@ import type { Workspace } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 /** One line of a station: its icon, its control and a control held at its end. A line with neither shows empty. */
-type Line = { icon?: ReactNode; content?: ReactNode; end?: ReactNode }
+type Line = { icon?: ReactNode; content?: ReactNode; end?: ReactNode; note?: ReactNode }
 
 type AgentStation = {
   choice: ReturnType<typeof useAgentChoice>
@@ -41,7 +41,7 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
   where: { workspace?: ReactNode; machine?: ReactNode; branch?: ReactNode; name?: ReactNode; repos?: ReactNode }
   agent: AgentStation
   /** The tones say how much the chosen sandbox access and permission prompts let the agent do. */
-  guardrails: { sandbox?: ReactNode; sandboxTone: LevelTone; prompts?: ReactNode; promptsTone: LevelTone; subsessions?: ReactNode; agents?: ReactNode; limits?: ReactNode }
+  guardrails: { sandbox?: ReactNode; sandboxTone: LevelTone; prompts?: ReactNode; promptsTone: LevelTone; promptsNote?: ReactNode; subsessions?: ReactNode; agents?: ReactNode; limits?: ReactNode }
   /** One key per station that changes with its choices; typed names and limits stay out, so typing pops no stop. */
   choices: string[]
   onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => void
@@ -69,7 +69,7 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
     ['Agent', agentLines(agent)],
     ['Guardrails', [
       { icon: guardrails.sandbox && <Shield className={levelTones[guardrails.sandboxTone].mark} />, content: guardrails.sandbox },
-      { icon: guardrails.prompts && <MessagesSquare className={levelTones[guardrails.promptsTone].mark} />, content: guardrails.prompts },
+      { icon: guardrails.prompts && <MessagesSquare className={levelTones[guardrails.promptsTone].mark} />, content: guardrails.prompts, note: guardrails.promptsNote },
       { icon: guardrails.subsessions && <Network />, content: <>{guardrails.subsessions}{guardrails.agents}</>, end: guardrails.limits },
     ]],
   ]
@@ -94,14 +94,17 @@ function Station({ name, lines, delay }: { name: string; lines: Line[]; delay: (
     <div role="group" aria-labelledby={id} className="grid min-w-0 grid-cols-[--spacing(4)_minmax(0,1fr)] content-start gap-x-2 gap-y-1">
       <SectionLabel id={id} className={cn('col-span-2 whitespace-nowrap', rise)} style={{ animationDelay: delay(0) }}>{name}</SectionLabel>
       {lines.map((line, row) => (
-        <div key={row} className={cn('col-span-2 grid h-7.5 grid-cols-subgrid items-center coarse:h-11', rise)} style={{ animationDelay: delay(row + 1) }}>
-          <span aria-hidden className="flex justify-center text-icon-faint [&_svg]:size-3.5">{line.icon}</span>
-          {/* Its width is what station-fold.ts reads; stacked, it stays a column's width, so what ends a line stays near. */}
-          <div className="@container/line flex min-w-0 items-center gap-1.5 launch-stacked:max-w-96">
-            {line.content}
-            {line.end && <div className="ml-auto flex min-w-0 items-center">{line.end}</div>}
+        <Fragment key={row}>
+          <div className={cn('col-span-2 grid h-7.5 grid-cols-subgrid items-center coarse:h-11', rise)} style={{ animationDelay: delay(row + 1) }}>
+            <span aria-hidden className="flex justify-center text-icon-faint [&_svg]:size-3.5">{line.icon}</span>
+            {/* Its width is what station-fold.ts reads; stacked, it stays a column's width, so what ends a line stays near. */}
+            <div className="@container/line flex min-w-0 items-center gap-1.5 launch-stacked:max-w-96">
+              {line.content}
+              {line.end && <div className="ml-auto flex min-w-0 items-center">{line.end}</div>}
+            </div>
           </div>
-        </div>
+          {line.note && <p role="status" className="col-start-2 text-ui-sm text-muted launch-stacked:max-w-96">{line.note}</p>}
+        </Fragment>
       ))}
     </div>
   )

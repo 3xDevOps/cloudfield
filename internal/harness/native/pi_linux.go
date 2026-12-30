@@ -4,6 +4,7 @@ package native
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -157,8 +158,8 @@ func (h PiHistory) RestorePi(home *os.Root, id, cwd string, digest [32]byte) err
 }
 
 // encoding/json accepts duplicate fields and folds case. Native readers use exact names.
-func exactFields(d *json.Decoder, depth int, allowed func(string) bool) bool {
-	if depth > 8 {
+func exactFields(d *json.Decoder, remaining int, allowed func(string) bool) bool {
+	if remaining < 0 {
 		return false
 	}
 	token, err := d.Token()
@@ -181,7 +182,7 @@ func exactFields(d *json.Decoder, depth int, allowed func(string) bool) bool {
 			}
 			seen[field] = true
 		}
-		if !exactFields(d, depth+1, allowed) {
+		if !exactFields(d, remaining-1, allowed) {
 			return false
 		}
 	}
@@ -191,7 +192,14 @@ func exactFields(d *json.Decoder, depth int, allowed func(string) bool) bool {
 
 func piField(field string) bool {
 	switch field {
-	case "durationMs", "responseId", "providerThinkingLevel", "reasoning", "modelId", "thinkingLevel", "type", "id", "cwd", "timestamp", "version", "parentId", "message", "role", "content", "api", "provider", "model", "stopReason", "usage", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost", "total", "text":
+	case "type", "id", "cwd", "timestamp", "version", "parentId", "message", "role", "content", "text",
+		"sections", "preamble", "tools", "rules", "docs", "addendum",
+		"api", "provider", "model", "modelId", "thinkingLevel", "providerThinkingLevel",
+		"durationMs", "responseId", "responseModel", "stopReason", "rawStopReason",
+		"usage", "input", "output", "cacheRead", "cacheWrite", "reasoning", "totalTokens", "cost", "total", "totalFromProvider":
+		return true
+	case "toolsAdded", "name", "description", "parameters", "required", "properties", "path", "offset", "limit",
+		"constrainedSampling", "strict", "command", "timeout", "edits", "items", "oldText", "newText":
 		return true
 	}
 	return false
@@ -213,10 +221,11 @@ func (h PiHistory) valid(id, cwd string) bool {
 		Version                  int
 	}
 	var parent string
+	var system bool
 	messages := 0
 	seen := map[string]bool{}
 	for line := range lines {
-		if !exactFields(json.NewDecoder(bytes.NewReader(line)), 0, piField) {
+		if !exactFields(json.NewDecoder(bytes.NewReader(line)), 10, piField) {
 			return false
 		}
 		if header.Type == "" {
@@ -231,21 +240,8 @@ func (h PiHistory) valid(id, cwd string) bool {
 		var e struct {
 			Type, ID                         string
 			Provider, ModelID, ThinkingLevel string
-			ParentID                         json.RawMessage
+			ParentID, Message                json.RawMessage
 			Timestamp                        time.Time
-			Message                          *struct {
-				Role                                             string
-				Content                                          json.RawMessage
-				Timestamp                                        int64
-				API, Provider, Model, StopReason                 string
-				DurationMS                                       *int64
-				ResponseID, ThinkingLevel, ProviderThinkingLevel string
-				Usage                                            *struct {
-					Input, Output                                 *int64
-					CacheRead, CacheWrite, TotalTokens, Reasoning int64
-					Cost                                          *struct{ Input, Output, CacheRead, CacheWrite, Total float64 }
-				}
-			}
 		}
 		if !decode(line, &e) || e.ID == "" || seen[e.ID] || e.Timestamp.IsZero() {
 			return false
@@ -272,28 +268,103 @@ func (h PiHistory) valid(id, cwd string) bool {
 			}
 			continue
 		case "message":
-			if e.Message == nil || e.Message.Timestamp <= 0 || e.ThinkingLevel != "" || e.Provider != "" || e.ModelID != "" {
+			if e.Message == nil || e.ThinkingLevel != "" || e.Provider != "" || e.ModelID != "" {
 				return false
 			}
 		default:
 			return false
 		}
-		m := e.Message
-		if messages%2 == 0 && m.Role != "user" || messages%2 == 1 && m.Role != "assistant" {
-			return false
-		}
-		if m.Role == "assistant" && (m.API == "" || m.Model == "" || m.Provider == "" || m.StopReason != "stop" || m.Usage == nil || m.Usage.Input == nil || m.Usage.Output == nil) {
-			return false
+		var body json.RawMessage
+		if messages%2 == 0 {
+			var m struct {
+				Role                          string
+				Timestamp                     int64
+				Content, Sections, ToolsAdded json.RawMessage
+			}
+			if !decode(e.Message, &m) || m.Timestamp <= 0 {
+				return false
+			}
+			if m.Role == "system" {
+				var sections map[string]string
+				if system || messages != 0 || string(m.Content) != `""` || !decode(m.Sections, &sections) ||
+					sections["preamble"] == "" || sections["model"] == "" || sections["cwd"] != "<cwd>\n"+cwd+"\n</cwd>" {
+					return false
+				}
+				if m.ToolsAdded != nil {
+					// Pi 1.12.0 on Linux records read, bash, edit and write even in a text-only turn.
+					// Hash the decoded sections.tools text followed by the raw toolsAdded array from pi -p.
+					digest := sha256.Sum256(append([]byte(sections["tools"]), m.ToolsAdded...))
+					if hex.EncodeToString(digest[:]) != "7db577e61023e82b1ce7d116285352e6a7ba9fd664a52305ff8b6b620fac8722" {
+						return false
+					}
+				} else if text, ok := sections["tools"]; ok && text != "<tools>\n(none)\n\nAdditional tools may be available.\n</tools>" {
+					return false
+				}
+				for key, text := range sections {
+					switch key {
+					case "preamble", "cwd", "tools":
+					case "model", "docs", "rules", "addendum":
+						if !strings.HasPrefix(text, "<"+key+">\n") || !strings.HasSuffix(text, "\n</"+key+">") {
+							return false
+						}
+					default:
+						return false
+					}
+				}
+				system = true
+				continue
+			}
+			if m.Role != "user" || m.Sections != nil || m.ToolsAdded != nil {
+				return false
+			}
+			body = m.Content
+		} else {
+			var m struct {
+				Role, API, Provider, Model, StopReason           string
+				Timestamp                                        int64
+				Content, RawStopReason, ResponseModel            json.RawMessage
+				DurationMS                                       *int64
+				ResponseID, ThinkingLevel, ProviderThinkingLevel string
+				Usage                                            *struct {
+					Input, Output                                 *int64
+					CacheRead, CacheWrite, TotalTokens, Reasoning int64
+					Cost                                          *struct {
+						Input, Output, CacheRead, CacheWrite, Total float64
+						TotalFromProvider                           json.RawMessage
+					}
+				}
+			}
+			if !decode(e.Message, &m) || m.Role != "assistant" || m.Timestamp <= 0 || m.API == "" || m.Model == "" ||
+				m.Provider == "" || m.StopReason != "stop" || m.Usage == nil || m.Usage.Input == nil || m.Usage.Output == nil {
+				return false
+			}
+			switch string(m.RawStopReason) {
+			case "", `"stop"`, `"end"`, `"end_turn"`, `"stop_sequence"`, `"completed"`, `"STOP"`:
+			default:
+				return false
+			}
+			var model string
+			if m.ResponseModel != nil && (!decode(m.ResponseModel, &model) || model == "") {
+				return false
+			}
+			if cost := m.Usage.Cost; cost != nil {
+				switch string(cost.TotalFromProvider) {
+				case "", "true", "false":
+				default:
+					return false
+				}
+			}
+			body = m.Content
 		}
 		var blocks []struct{ Type, Text string }
 		var content string
-		if decode(m.Content, &blocks) && len(blocks) > 0 {
+		if decode(body, &blocks) && len(blocks) > 0 {
 			for _, b := range blocks {
 				if b.Type != "text" || b.Text == "" {
 					return false
 				}
 			}
-		} else if m.Role != "user" || !decode(m.Content, &content) || content == "" {
+		} else if messages%2 != 0 || !decode(body, &content) || content == "" {
 			return false
 		}
 		messages++

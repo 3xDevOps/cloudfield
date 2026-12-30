@@ -9,7 +9,7 @@ import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { message } from '@/lib/format'
 import type { RoomMessage, RunPRCheck, RunPRFeedbackResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
+import { openChat, receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
 import { Diagnostics, InlineError, Warning } from '@/routes/diff/publish-parts'
 import { checkState, countChecks, refreshPullRequest, stateLabel, type CheckState, type TrackedPR } from '@/routes/diff/publish-pr'
 import { implicitControlWindowMs, type AgentTerminal } from '@/routes/run/agent-terminal'
@@ -139,7 +139,7 @@ export function PRFeedback({
       onSend={() => send(key, text)}
       onSession={() => {
         onOpenChange(false)
-        useStore.getState().navigate('run', { runId: run.id, view: 'session' })
+        openChat(run.id)
       }}
     />
   )

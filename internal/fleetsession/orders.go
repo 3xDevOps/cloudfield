@@ -36,11 +36,10 @@ var orderRefusals = []error{
 	workercheck.ErrDisplaced,
 }
 
-// Create makes, and does not start, the session VM a controller asks for
-// under the serve order this machine holds for its team: req is a create
-// Call and statement the create statement the controller signed for it. It
-// is not a Host call, and nothing carries one to it yet. A machine whose
-// checks take no statements refuses every create.
+// Create makes a VM under the team's serve order without starting it.
+// The worker passes the Host.Call request and the controller's signed
+// create statement from the request metadata. A machine whose checks
+// take no statements refuses every create.
 //
 // Nothing in req says who asks. The team and the controller are the
 // link's, the statement is opened with the key of the link's certificate,
@@ -260,16 +259,12 @@ func (r *Residents) refusedUnmade(ctx context.Context, l *workercheck.Link, reco
 	}
 }
 
-// FirstBoot starts, for the first time and never again, the VM that a
-// create under a serve order made for the controller of ctx's link: req is
-// a boot Call of the generation the checks and the machine both record. It
-// is not a Host call, and nothing carries one to it yet. The VM is one the
-// checks admitted under a serve order, with an end, that its create was
-// answered as made, whole, to end then, and that has not started: the VM
-// of a create that was cut short is not started, whole or not. Just before
-// it starts, the boot asks whether its create still stands, as stands
-// does. A boot that was refused or cut short has not left a VM a later
-// first boot starts unless the VM is still as it was made.
+// FirstBoot handles a Host.Call marked for first boot. The VM must belong
+// to the controller of ctx's link at the generation the checks and the
+// machine both record. Its create under the team's serve order must have
+// completed with an end time and the VM must never have started. FirstBoot
+// rechecks the create just before starting the VM. After a refused or
+// interrupted boot, a retry can start the VM only if it is still as made.
 func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	l, err := r.sessions.link(ctx)
 	if err != nil {

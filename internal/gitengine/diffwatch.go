@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -22,8 +23,9 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 )
 
-// newWatcher is replaced by tests that need the kernel to refuse a watcher.
+// Tests can exhaust the instance or directory budget without changing the host.
 var newWatcher = fsnotify.NewWatcher
+var addDirectoryWatch = (*fsnotify.Watcher).Add
 
 // snapshotTimeout bounds the git work of a single diff snapshot.
 const snapshotTimeout = 30 * time.Second
@@ -155,39 +157,31 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	if meta.VM {
 		return e.startVMWatch(ctx, workspace, run, meta)
 	}
-	head, err := e.checkoutHead(ctx, run, checkout)
-	if err != nil {
-		slog.Warn("gitengine: diff snapshot failed", "run", string(run), "error", err)
-	}
-	// The first interval of a fresh run is measured from the fork-point
-	// tree; a run whose store already records a snapshot resumes its chain,
-	// so a watch or server restart does not lose an interval boundary.
-	lastTree := e.lastSnapshotTree(run)
-	if lastTree == "" {
-		lastTree, _ = e.gitCheckout(ctx, run, checkout, "rev-parse", meta.Base+"^{tree}")
+	if active, regErr := e.registerWatch(workspace, run, meta); regErr != nil || active {
+		return regErr
 	}
 
-	if active, err := e.registerWatch(workspace, run, meta); err != nil || active {
-		return err
-	}
-
-	// Left empty when the published stats were measured against another
-	// base, so a restarted watch republishes them over an unchanged tree.
-	lastBase := e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
-	if published := e.publishedBaseTree(ctx, run); published != "" {
-		if tree, _ := e.gitCheckout(ctx, run, checkout, "rev-parse", lastBase+"^{tree}"); tree != published {
-			lastBase = ""
-		}
-	}
-	// A branch that cannot be read leaves what was published unknown: the
-	// watch's first check reads it again before it publishes. Inside a VM
-	// the branch is out of reach, so the watch reports its HEAD once, the
-	// fork point included, which a reset may have gone back to; the server
-	// tells a HEAD it published from one to publish.
-	published := ""
+	// In a VM the server already owns the published interval. The guest
+	// reports its first checked HEAD and tree even at the fork point. Don't
+	// make boot wait for the same object checks to read them here too.
+	var head, lastTree, lastBase, published string
 	if e.cfg.Relay == nil {
-		var tipErr error
-		if published, tipErr = e.branchPublished(ctx, run, meta, head); tipErr != nil {
+		head, err = e.checkoutHead(ctx, run, checkout)
+		if err != nil {
+			slog.Warn("gitengine: diff snapshot failed", "run", string(run), "error", err)
+		}
+		lastTree = e.lastSnapshotTree(run)
+		if lastTree == "" {
+			lastTree, _ = e.gitCheckout(ctx, run, checkout, "rev-parse", meta.Base+"^{tree}")
+		}
+		// Republish even an unchanged tree when the base has moved.
+		lastBase = e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
+		if prior := e.publishedBaseTree(ctx, run); prior != "" {
+			if tree, _ := e.gitCheckout(ctx, run, checkout, "rev-parse", lastBase+"^{tree}"); tree != prior {
+				lastBase = ""
+			}
+		}
+		if published, err = e.branchPublished(ctx, run, meta, head); err != nil {
 			published = ""
 		}
 	}
@@ -210,7 +204,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		lastSnap:   time.Now().Add(-e.cfg.MinInterval),
 		lastHead:   published,
 		lastBranch: cmp.Or(meta.WorkingBranch, meta.Branch),
-		headDirty:  published != head,
+		headDirty:  e.cfg.Relay != nil || published != head,
 		headEvent:  time.Now(),
 		lastTree:   lastTree,
 		lastBase:   lastBase,
@@ -297,24 +291,24 @@ func (w *diffWatch) watchCheckout(ctx context.Context) error {
 	w.refresh = make(chan bool)
 	w.stopErrors = make(chan struct{})
 	go w.readWatchErrors()
-	if ignoreErr := w.loadIgnoreState(ctx); ignoreErr != nil {
-		// A failure to ask git about excludes must never turn a working
-		// checkout blind. Falling back to the full walk costs watches, but
-		// preserves change detection and makes the failure visible.
-		slog.Warn("gitengine: cannot load git ignore state; watching all directories",
-			"run", string(w.run), "error", ignoreErr)
+	// Watch each directory before setup can write into it. In a VM the
+	// loop prunes ignored subtrees once Git has checked the objects.
+	if w.e.cfg.Relay == nil {
+		if ignoreErr := w.loadIgnoreState(ctx); ignoreErr != nil {
+			slog.Warn("gitengine: cannot load git ignore state; watching all directories",
+				"run", string(w.run), "error", ignoreErr)
+		}
 	}
-	err = w.addRecursive(w.checkout)
-	for _, dir := range []string{
-		filepath.Join(w.checkout, ".git"),
-		filepath.Join(w.checkout, ".git", "info"),
-	} {
-		if err != nil {
+	// Reserve the indispensable watches first. Ignored directories can
+	// exhaust the remaining slots before the first pruning pass.
+	for _, dir := range []string{w.checkout, filepath.Join(w.checkout, ".git"), filepath.Join(w.checkout, ".git", "info")} {
+		if err = w.addWatch(dir, dir != w.checkout); err != nil {
+			err = fmt.Errorf("gitengine: watch %s: %w", dir, err)
 			break
 		}
-		if err = w.addWatch(dir, true); err != nil {
-			err = fmt.Errorf("gitengine: watch %s: %w", dir, err)
-		}
+	}
+	if err == nil {
+		err = w.addRecursive(w.checkout)
 	}
 	if err != nil {
 		w.closeWatcher()
@@ -512,6 +506,10 @@ func (w *diffWatch) reconcileIgnoreState(ctx context.Context) {
 		if w.ctx.Err() != nil {
 			return
 		}
+		if w.e.cfg.Relay != nil && w.polling && w.gitIgnoredDirs == nil && errors.Is(err, ErrObjectsChecking) {
+			w.requestIgnoreRefresh(time.Now())
+			return
+		}
 		w.gitIgnoredDirs = nil
 		w.visibleFiles = nil
 		w.visibleDirs = nil
@@ -520,7 +518,7 @@ func (w *diffWatch) reconcileIgnoreState(ctx context.Context) {
 	} else {
 		slog.Debug("gitengine: refreshed git ignore state", "run", string(w.run))
 	}
-	if err := w.reconcileWatches(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := w.reconcileWatches(); err != nil && !errors.Is(err, fs.ErrNotExist) && w.ctx.Err() == nil {
 		slog.Warn("gitengine: diff watch cannot reconcile subtree; its changes may not produce snapshots",
 			"run", string(w.run), "error", err)
 	}
@@ -599,7 +597,7 @@ func (w *diffWatch) addWatch(path string, metadata bool) error {
 		}
 		return nil
 	}
-	if err := w.watcher.Add(path); err != nil {
+	if err := addDirectoryWatch(w.watcher, path); err != nil {
 		return err
 	}
 	w.watchedDirs[path] = struct{}{}
@@ -659,6 +657,9 @@ func (w *diffWatch) reachableDirs() (map[string]struct{}, error) {
 		reachable[path] = struct{}{}
 	}
 	err := filepath.WalkDir(w.checkout, func(path string, d fs.DirEntry, err error) error {
+		if canceled := w.ctx.Err(); canceled != nil {
+			return canceled
+		}
 		if err != nil {
 			if path == w.checkout {
 				return err
@@ -686,12 +687,22 @@ func (w *diffWatch) reconcileWatches() error {
 		return err
 	}
 	for path := range w.watchedDirs {
+		if canceled := w.ctx.Err(); canceled != nil {
+			return canceled
+		}
 		if _, keep := reachable[path]; keep {
 			continue
 		}
 		w.removeWatch(path)
 	}
+	// Retry the directories that did not fit before the first pruning.
+	if w.e.cfg.Relay != nil {
+		w.polling = false
+	}
 	for path := range reachable {
+		if canceled := w.ctx.Err(); canceled != nil {
+			return canceled
+		}
 		if _, watched := w.watchedDirs[path]; watched {
 			continue
 		}
@@ -740,6 +751,10 @@ func (w *diffWatch) addRecursive(root string) error {
 			if path == root {
 				return fmt.Errorf("gitengine: watch %s: %w", path, err)
 			}
+			if w.e.cfg.Relay != nil && errors.Is(err, syscall.ENOSPC) {
+				w.polling = true
+				return filepath.SkipAll
+			}
 			if !errors.Is(err, fs.ErrNotExist) && !os.IsNotExist(err) {
 				w.polling = true
 				slog.Warn("gitengine: diff watch cannot observe subtree; polling for its changes",
@@ -764,6 +779,15 @@ func (w *diffWatch) loop() {
 	if w.watcher != nil {
 		defer w.closeWatcher()
 		fsEvents = w.watcher.Events
+		if w.e.cfg.Relay != nil {
+			select {
+			case <-w.done:
+			default:
+				ctx, cancel := context.WithTimeout(w.ctx, snapshotTimeout)
+				w.reconcileIgnoreState(ctx)
+				cancel()
+			}
+		}
 	}
 	w.arm(timer, time.Now())
 

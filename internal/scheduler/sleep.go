@@ -248,7 +248,7 @@ func (entry *supervised) notAwakeLocked() error {
 	switch {
 	case entry.endingLocked():
 		return entry.endingErrLocked()
-	case entry.sleeping:
+	case entry.sleeping || entry.resizing != nil:
 		return errFallingAsleep
 	case !entry.asleepSince.IsZero():
 		return errAsleep
@@ -298,7 +298,7 @@ func (s *Scheduler) holdSandbox(ctx context.Context, run domain.RunID, conn bool
 			s.mu.Unlock()
 			return nil, err
 		}
-		if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil && !entry.gone {
+		if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil && !entry.gone && entry.resizing == nil {
 			entry.awake++
 			if conn {
 				entry.conns++
@@ -334,6 +334,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 	if ctx.Value(unattendedWake{}) != nil {
 		timed = context.WithValue(timed, unattendedWake{}, true)
 	}
+	if ctx.Value(sizeWake{}) != nil {
+		timed = context.WithValue(timed, sizeWake{}, true)
+	}
 	waited := false
 	for {
 		if err := s.checkCompute(); err != nil {
@@ -354,6 +357,15 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			refused := s.heldForLocked(ctx, entry.runID)
 			s.mu.Unlock()
 			return refused
+		case entry.resizing != nil && ctx.Value(sizeWake{}) == nil:
+			done := entry.resizing
+			s.mu.Unlock()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return fmt.Errorf("wait for the session to change size: %w", ctx.Err())
+			}
+			continue
 		case entry.sleeping:
 			done := entry.sleepDone
 			// The wait for the save is the wake's first step.
@@ -522,6 +534,9 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 		if how.restoreErr != nil {
 			severity = "warning"
 		}
+		if how.resized {
+			title = "Restarted at another size"
+		}
 		if err := sess.Notice(severity, title, text); err != nil {
 			slog.Warn("scheduler: note the wake in the session", "run", run, "error", err)
 		}
@@ -569,6 +584,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		return woke{}, err
 	}
 	if err = s.checkWakeLogin(ctx, entry, run); err != nil {
+		return woke{}, err
+	}
+	if err = s.settleOwedSize(ctx, entry, cid); err != nil {
 		return woke{}, err
 	}
 	s.mu.Lock()
@@ -678,6 +696,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 				slog.Warn("scheduler: record the terminals of a sandbox removed while it slept", "run", entry.runID, "error", endErr)
 			}
 			s.removeSandboxFiles(entry.runID)
+			s.sizeLost(context.WithoutCancel(ctx), entry.runID, cid)
 			s.sandboxGone(entry, nil)
 			return woke{}, errSandboxMissing
 		}
@@ -1128,7 +1147,7 @@ func (s *Scheduler) sleepsLocked(e *supervised, now time.Time) (sleepCandidate, 
 		c.after = s.cfg.VMSleepAfter
 	}
 	sleeps := c.enhanced || saving && e.launchMode == domain.LaunchTUI
-	if e.endingLocked() || e.finalizing || c.after <= 0 || !sleeps || e.sleeping || !e.asleepSince.IsZero() || e.containerID == "" ||
+	if e.sizeAsk != nil || e.resizing != nil || e.endingLocked() || e.finalizing || c.after <= 0 || !sleeps || e.sleeping || !e.asleepSince.IsZero() || e.containerID == "" ||
 		now.Sub(e.saveFailedAt) < c.after || now.Sub(e.saveRefusedAt) < min(c.after, saveRefusedRetry) {
 		return c, false
 	}
@@ -1276,7 +1295,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	run := entry.runID
 	s.mu.Lock()
 	facts := s.liveFactsLocked(entry)
-	if s.runs[run] != entry || entry.sleeping || !entry.asleepSince.IsZero() || facts.busy != "" {
+	if s.runs[run] != entry || entry.sizeAsk != nil || entry.resizing != nil || entry.sleeping || !entry.asleepSince.IsZero() || facts.busy != "" {
 		// A sleep under way keeps its own mark.
 		entry.yielding = entry.yielding && entry.sleeping
 		s.mu.Unlock()

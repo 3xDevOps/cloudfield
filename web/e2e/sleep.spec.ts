@@ -41,10 +41,9 @@ test('an idle session falls asleep, shows since when, and Resume brings it back'
   await expect(answer).toBeVisible({ timeout: 60_000 })
 
   await expect.poll(async () => (await read()).asleep_since, { timeout: 60_000 }).toBeTruthy()
-  // The Terminal view stays mounted, hidden, with its own copy of the callout.
-  const callout = page.locator('[data-slot="callout"]').filter({ hasText: 'Asleep since', visible: true })
-  await expect(callout).toBeVisible()
-  await expect(callout.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()
+  const shelf = page.locator('[data-slot="composer-shelf"]')
+  await expect(shelf.getByRole('button', { name: /^Asleep since / })).toBeVisible()
+  await expect(shelf.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()
   for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {
     await page.setViewportSize({ width, height: 900 })
     await page.screenshot({ path: testInfo.outputPath(`asleep-${name}.png`), animations: 'disabled' })
@@ -61,8 +60,8 @@ test('an idle session falls asleep, shows since when, and Resume brings it back'
 
   // Idle again, it falls asleep again, and Resume brings it back.
   await expect.poll(async () => (await read()).asleep_since, { timeout: 60_000 }).toBeTruthy()
-  await callout.getByRole('button', { name: 'Resume', exact: true }).click()
-  await expect(page.locator('[data-slot="callout"]').filter({ hasText: 'Waking…', visible: true })).toBeVisible()
+  await shelf.getByRole('button', { name: 'Resume', exact: true }).click()
+  await expect(shelf.getByText('Waking…')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('waking-desktop.png'), animations: 'disabled' })
   await expect.poll(async () => (await read()).asleep_since === undefined || undefined, { timeout: 60_000 }).toBe(true)
 })
@@ -178,7 +177,7 @@ test.describe('a session nobody used for a while', () => {
       run: { status: string; finished_at: string | null; conversation_error?: string; sandbox?: { state: string; released_at?: string } }
     }>('run.get', { run_id: runID })).run
     const callout = (text: string) => page.locator('[data-slot="callout"]').filter({ hasText: text, visible: true })
-    await expect(callout('Asleep since')).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('[data-slot="composer-shelf"]').getByRole('button', { name: /^Asleep since / })).toBeVisible({ timeout: 60_000 })
 
     await expect(callout('Freeing the sandbox: saving work')).toBeVisible({ timeout: 120_000 })
     for (const [name, width] of [['desktop', 1440], ['430', 430], ['360', 360]] as const) {

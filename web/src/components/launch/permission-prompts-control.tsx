@@ -84,7 +84,7 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
           disabled={disabled}
         >
           {!memberChoice && (
-            <RadioPillsItem value="default"><span className={cn(!selected && levelTones[promptTone(selection)].name)}>{defaultLabel}</span></RadioPillsItem>
+            <RadioPillsItem value="default" onClick={() => onChange(null)}><span className={cn(!selected && levelTones[promptTone(selection)].name)}>{defaultLabel}</span></RadioPillsItem>
           )}
           {choices.map((choice) => (
             <RadioPillsItem

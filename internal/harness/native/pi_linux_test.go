@@ -19,6 +19,14 @@ const (
 {"type":"message","id":"11111111","parentId":null,"timestamp":"2026-12-10T09:52:24.000Z","message":{"role":"user","content":"hello","timestamp":1796896344000}}
 {"type":"message","id":"22222222","parentId":"11111111","timestamp":"2026-12-10T09:52:25.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}],"api":"test","provider":"test","model":"test","usage":{"input":1,"output":1},"stopReason":"stop","timestamp":1796896345000}}
 `
+	// Pi 1.12.0 writes the same text history in interactive and print modes.
+	piTextHistory = `{"type":"session","version":3,"id":"` + id + `","timestamp":"2026-12-10T09:52:23.701Z","cwd":"/workspace"}
+{"type":"model_change","id":"aaaaaaaa","parentId":null,"timestamp":"2026-12-10T09:52:23.800Z","provider":"local","modelId":"small"}
+{"type":"thinking_level_change","id":"bbbbbbbb","parentId":"aaaaaaaa","timestamp":"2026-12-10T09:52:23.900Z","thinkingLevel":"off"}
+{"type":"message","id":"cccccccc","parentId":"bbbbbbbb","timestamp":"2026-12-10T09:52:23.950Z","message":{"role":"system","content":"","sections":{"preamble":"Assistant","tools":"<tools>\n(none)\n\nAdditional tools may be available.\n</tools>","rules":"<rules>\nBe concise\n</rules>","docs":"<docs>\nDocumentation\n</docs>","model":"<model>\nsmall\n</model>","cwd":"<cwd>\n/workspace\n</cwd>"},"timestamp":1796896343950}}
+{"type":"message","id":"11111111","parentId":"cccccccc","timestamp":"2026-12-10T09:52:24.000Z","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":1796896344000}}
+{"type":"message","id":"22222222","parentId":"11111111","timestamp":"2026-12-10T09:52:25.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}],"api":"openai-completions","provider":"local","model":"small","usage":{"input":2,"output":1,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":3,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0,"totalFromProvider":false}},"stopReason":"stop","timestamp":1796896345000,"responseId":"reply","responseModel":"small-v1","rawStopReason":"stop","durationMs":78,"thinkingLevel":"off"}}
+`
 )
 
 func home(t *testing.T) *os.Root {
@@ -53,6 +61,11 @@ func TestRestoreDirectories(t *testing.T) {
 }
 
 func TestPiRoundTrip(t *testing.T) {
+	t.Run("minimal", func(t *testing.T) { testPiRoundTrip(t, history) })
+	t.Run("structured", func(t *testing.T) { testPiRoundTrip(t, piTextHistory) })
+}
+
+func testPiRoundTrip(t *testing.T, history string) {
 	src := home(t)
 	if err := src.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -94,6 +107,39 @@ func TestPiRoundTrip(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPiRejectsInvalidMetadata(t *testing.T) {
+	for label, edit := range map[string][2]string{
+		"wrong directory":    {`<cwd>\n/workspace`, `<cwd>\n/other`},
+		"missing preamble":   {`"preamble":"Assistant",`, ""},
+		"custom section":     {`"preamble"`, `"custom"`},
+		"duplicate section":  {`"preamble"`, `"preamble":"another","preamble"`},
+		"nontext section":    {`"Assistant"`, `{"text":"other"}`},
+		"tool declaration":   {`"sections":`, `"toolsAdded":[],"sections":`},
+		"custom tool":        {`"sections":`, `"toolsAdded":[{"name":"custom","parameters":{"type":"object"}}],"sections":`},
+		"altered defaults":   {`"sections":`, `"toolsAdded":[{"name":"read"},{"name":"bash"},{"name":"edit"},{"name":"write"}],"sections":`},
+		"tool removal":       {`"sections":`, `"toolsRemoved":[{"name":"read"}],"sections":`},
+		"user tools":         {`"role":"user"`, `"role":"user","toolsAdded":[]`},
+		"tool call":          {`"type":"text","text":"hi"`, `"type":"toolCall","name":"bash"`},
+		"tool list":          {`(none)`, `- write`},
+		"settings":           {`"sections":`, `"settings":{},"sections":`},
+		"unexpected auth":    {`"preamble":`, `"auth":{},"preamble":`},
+		"unexpected content": {`"content":""`, `"content":"extra"`},
+		"user metadata":      {`"role":"user"`, `"role":"user","rawStopReason":"stop"`},
+		"assistant sections": {`"role":"assistant"`, `"role":"assistant","sections":{}`},
+		"unknown stop":       {`"rawStopReason":"stop"`, `"rawStopReason":"tool_calls"`},
+		"incomplete":         {`"stopReason":"stop"`, `"stopReason":"error"`},
+		"reported model":     {`"small-v1"`, `{"id":"test"}`},
+		"provider flag":      {`"totalFromProvider":false`, `"totalFromProvider":"false"`},
+		"missing flag value": {`"totalFromProvider":false`, `"totalFromProvider":null`},
+		"case":               {`"totalFromProvider"`, `"TotalFromProvider"`},
+	} {
+		data := strings.Replace(piTextHistory, edit[0], edit[1], 1)
+		if (PiHistory{name, []byte(data)}).valid(id, "/workspace") {
+			t.Error("accepted invalid history", label)
+		}
 	}
 }
 

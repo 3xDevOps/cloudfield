@@ -227,6 +227,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	}
 	state := Status{State: fleet.StateTesting}
 	for ctx.Err() == nil {
+		started := time.Now()
 		drainStarted, err := w.report(ctx, &state)
 		if err != nil {
 			return err
@@ -235,16 +236,8 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		// A denied worker waits before it reports anything, a change of
 		// state included.
 		if w.denied || (!drainStarted && next.State == state.State && next.Reason == state.Reason && next.OrderID == state.OrderID) {
-			wait := reportInterval
-			// Over a host's link there is one server and one machine: no
-			// denied fleet to hold back.
-			if w.denied && w.opts.Dialer == nil {
-				wait = deniedInterval
-			}
-			select {
-			case <-ctx.Done():
+			if !w.waitForReport(ctx, started) {
 				return nil
-			case <-time.After(wait):
 			}
 			// A report says what is true when it is signed: a drain may
 			// have begun or ended, or a check failed, during the wait.
@@ -253,6 +246,39 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		state = next
 	}
 	return nil
+}
+
+func (w *worker) waitForReport(ctx context.Context, started time.Time) bool {
+	// Count the held snapshot and reply against this interval. A denial
+	// starts its own full wait, even on a single host's link.
+	wait := reportInterval - time.Since(started)
+	if w.denied {
+		wait = reportInterval
+		if w.opts.Dialer == nil {
+			wait = deniedInterval
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(wait):
+		return ctx.Err() == nil
+	}
+}
+
+// WithCensusTimeout limits a local VM count to one reporting interval.
+func WithCensusTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, reportInterval)
+}
+
+func (w *worker) countVMs(ctx context.Context) (int, error) {
+	ctx, cancel := WithCensusTimeout(ctx)
+	defer cancel()
+	n, err := w.opts.VMs(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return n, err
 }
 
 // draining is the state of a machine that is marked as draining, and nil
@@ -264,7 +290,7 @@ func (w *worker) draining(ctx context.Context) *Status {
 	}
 	// Counted after the mark is read: a VM let start before the drain
 	// began is counted, and none is let start after.
-	vms, countErr := w.opts.VMs(ctx)
+	vms, countErr := w.countVMs(ctx)
 	if err != nil {
 		// A mark that cannot be read may be a drain: take no new work.
 		return &Status{State: fleet.StateDraining, Reason: fleet.ReasonSessionsActive, VMs: vms,
@@ -292,7 +318,7 @@ func (w *worker) assess(ctx context.Context) Status {
 	if s := w.draining(ctx); s != nil {
 		return *s
 	}
-	vms, countErr := w.opts.VMs(ctx)
+	vms, countErr := w.countVMs(ctx)
 	_, failures := w.opts.Machine.Local(w.joined.Settings)
 	if countErr != nil {
 		failures = append(failures, Failure{Code: fleet.ReasonKVM, Detail: fmt.Sprintf("cannot count this machine's session VMs: %v", countErr)})
@@ -471,7 +497,9 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
 	w.unfinished = true
+	blocked := false
 	keep := func(err error) {
+		blocked = blocked || err != nil
 		if first == nil {
 			first = err
 		}
@@ -565,34 +593,96 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		owed = true
 		w.setReady(false)
 	}
-	for _, token := range reply.Orders {
-		payload, action, err := j.machineOrder(token, now)
+	// Check the whole batch before binding any team order. Drains still
+	// have to be handled even when another order cannot be applied.
+	type entry struct {
+		payload          []byte
+		action, id, team string
+		bindingErr       error
+	}
+	orders := make([]entry, len(reply.Orders))
+	seen := make(map[string]string)
+	for i, token := range reply.Orders {
+		e := &orders[i]
+		var err error
+		e.payload, e.action, err = j.machineOrder(token, now)
 		if err != nil {
 			keep(err)
 			continue
 		}
-		if action == fleet.ActionRemoveTeam {
-			// A removal follows the assignments and limits of its reply,
-			// so it waits for a reply in which all of them were applied.
-			if first != nil {
+		switch e.action {
+		case ActionRetireHeldVM:
+			var o RetireHeldVMOrder
+			if err = decode(signed.MachineOrder, e.payload, &o); err == nil {
+				err = o.check(&j.trust, j.WorkerID)
+			}
+			if err != nil || w.opts.RetireHeldVM == nil {
+				keep(w.retire(ctx, e.payload, token, false, nil, now))
+				e.action = ""
 				continue
 			}
-			var orderID string
-			if orderID, err = j.removeTeamOrder(payload, j.WorkerID); err == nil {
-				err = w.bind(orderID, token)
-			}
+			e.id, e.team = o.OrderID, o.TeamID
+		case fleet.ActionRemoveTeam:
+			e.id, err = j.removeTeamOrder(e.payload, j.WorkerID)
 			if err == nil {
-				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+				var o fleet.RemoveTeamOrder
+				err = decode(signed.MachineOrder, e.payload, &o)
+				e.team = o.TeamID
 			}
+		case fleet.ActionDrain:
+			var o fleet.MachineOrder
+			o, err = j.drainOrder(e.payload, j.WorkerID)
+			e.id = o.OrderID
+		default:
+			err = fmt.Errorf("the machine order asks for %q, which this machine does not do", e.action)
+		}
+		if err != nil {
 			keep(err)
+			e.action = ""
 			continue
 		}
-		if action == ActionRetireHeldVM {
-			keep(w.retire(ctx, payload, token, first == nil, now))
+		if len(orders) > 1 {
+			digest := orderDigest(token)
+			if have, ok := j.Orders[e.id]; ok {
+				e.bindingErr = checkBinding(e.id, have, digest)
+			} else if prior, known := seen[e.id]; known {
+				e.bindingErr = checkBinding(e.id, prior, digest)
+			} else {
+				seen[e.id] = digest
+			}
+			keep(e.bindingErr)
+		}
+	}
+	refused := make(map[string]bool)
+	for i, e := range orders {
+		token, payload, action := reply.Orders[i], e.payload, e.action
+		if e.team != "" {
+			keep(ctx.Err())
+			apply := !blocked && !refused[e.team]
+			var err error
+			if action == ActionRetireHeldVM {
+				err = w.retire(ctx, payload, token, apply, e.bindingErr, now)
+			} else if apply {
+				if err = w.bind(e.id, token); err != nil {
+					keep(err)
+					continue
+				}
+				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
+			}
+			if err == nil {
+				continue
+			}
+			if _, bound := j.Orders[e.id]; !bound || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				keep(err)
+				continue
+			}
+			refused[e.team] = true
+			if first == nil {
+				first = err
+			}
 			continue
 		}
 		if action != fleet.ActionDrain {
-			keep(fmt.Errorf("the machine order asks for %q, which this machine does not do", action))
 			continue
 		}
 		order, err := j.drainOrder(payload, j.WorkerID)
@@ -672,19 +762,27 @@ func (w *worker) applyDenyList(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+func orderDigest(envelope string) string {
+	sum := sha256.Sum256([]byte(envelope))
+	return hex.EncodeToString(sum[:])
+}
+
+func checkBinding(orderID, have, digest string) error {
+	if have != digest {
+		return fmt.Errorf("machine order %q came before as another signed order: that one has SHA-256 %s and this one %s", orderID, have, digest)
+	}
+	return nil
+}
+
 // bind ties orderID to the signed order that carries it, on disk, before
 // the order does anything: an id names one signed order for as long as
 // this machine is in the fleet, whatever the order asks for. The same
 // order again is not an error. Another one under the same id is.
 func (w *worker) bind(orderID, envelope string) error {
-	sum := sha256.Sum256([]byte(envelope))
-	digest := hex.EncodeToString(sum[:])
+	digest := orderDigest(envelope)
 	j := w.joined
 	if have, ok := j.Orders[orderID]; ok {
-		if have != digest {
-			return fmt.Errorf("machine order %q came before as another signed order: that one has SHA-256 %s and this one %s", orderID, have, digest)
-		}
-		return nil
+		return checkBinding(orderID, have, digest)
 	}
 	if j.Orders == nil {
 		j.Orders = map[string]string{}

@@ -13,6 +13,22 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
+func TestSessionSizesConfig(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if o.sessionSizes != "" {
+		t.Fatal("expected sizes to be off by default")
+	}
+	if err := fs.Set("session-sizes", "mem-16,mem-32"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"mem-0", "mem-8,mem-8", "large"} {
+		if err := fs.Set("session-sizes", invalid); err == nil || o.sessionSizes != "mem-16,mem-32" {
+			t.Fatalf("setting %q left sizes %q, error %v", invalid, o.sessionSizes, err)
+		}
+	}
+}
+
 func TestApplyConfigFilePrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
 	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "min-free-disk": "9090", "durable-commits": "true"}); err != nil {
@@ -562,5 +578,23 @@ func TestAssistantCarryAnswersOptionDefaultsOff(t *testing.T) {
 	}
 	if !*o.assistantCarry {
 		t.Fatal("assistant-carry-answers from the config file is off")
+	}
+}
+
+func TestResourceMapOptionDefaultsOff(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if *o.resourceMap {
+		t.Fatal("resource-map defaults on")
+	}
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := serversetup.WriteConfig(path, map[string]string{"resource-map": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := applyConfigFile(fs, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if !*o.resourceMap {
+		t.Fatal("resource-map from the config file is off")
 	}
 }

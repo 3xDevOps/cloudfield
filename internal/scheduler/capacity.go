@@ -135,6 +135,15 @@ type memoryClaim struct {
 	held     uint64
 	grew     time.Time
 	released bool
+	// resizes is the session VM whose standing size claim this claim takes
+	// the place of once it is admitted, for its restart at another size.
+	// limit is what that VM may hold at the new size: the claim counts what
+	// the VM does not hold of it now, all of it once the VM is stopped.
+	resizes runtime.ID
+	limit   uint64
+	// wakes is the VM a wake starts. A wake of a VM whose restart holds a
+	// claim starts on that claim.
+	wakes runtime.ID
 	// admitted marks the reservation of a start that already holds an
 	// admission (admitStart): closing starts does not refuse it.
 	admitted bool
@@ -221,7 +230,7 @@ func (s *Scheduler) reserveRestart(ctx context.Context, run domain.RunID) (func(
 // free that no write under way has booked, but not the reserve.
 func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID, admitted bool) (func(), error) {
 	claim := s.wakeClaim(ctx, cid)
-	claim.op, claim.run, claim.admitted = opWake, run, admitted
+	claim.op, claim.run, claim.admitted, claim.wakes = opWake, run, admitted, cid
 	if ctx.Value(autoWake{}) != nil {
 		claim.op = opWakeAuto
 	}
@@ -248,7 +257,7 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 		}
 	}
 	claim := s.wakeClaim(ctx, cid)
-	claim.op, claim.run = opBoot, run
+	claim.op, claim.run, claim.wakes = opBoot, run, cid
 	return s.reserveCaptureBoot(ctx, claim)
 }
 
@@ -389,12 +398,21 @@ func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, clai
 		floor *= 2
 	}
 	floor += s.rescueMemory()
-	claimed := s.claimedMemory(ctx)
+	standing, has := s.sizeClaims[claim.resizes]
+	delete(s.sizeClaims, claim.resizes)
+	claimed := s.claimedForWake(ctx, claim.wakes)
+	if has {
+		s.sizeClaims[claim.resizes] = standing
+	}
 	if saving := s.savingFor.Load(); saving != nil && saving != claim {
 		claimed += saving.bytes
 	}
-	if available < floor+claim.bytes+claimed {
-		return &memoryShortage{available: available, floor: floor, need: claim.bytes, claimed: claimed}
+	need := claim.bytes
+	if claim.wakes != "" && (s.sizeClaims[claim.wakes] > 0 || slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.resizes == claim.wakes })) {
+		need = 0
+	}
+	if available < floor+need+claimed {
+		return &memoryShortage{available: available, floor: floor, need: need, claimed: claimed}
 	}
 	return nil
 }
@@ -408,11 +426,17 @@ func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, clai
 // so growth is seen however rarely admission runs. Caller holds
 // capacityGate.
 func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
+	return s.claimedForWake(ctx, "")
+}
+
+// A saved VM gives up its standing claim until its next wake. Include
+// that claim in the wake's admission, even before the VM holds memory.
+func (s *Scheduler) claimedForWake(ctx context.Context, waking runtime.ID) uint64 {
 	var use map[runtime.ID]uint64
 	var frozen []runtime.ID
 	measured := false
 	source, ok := s.cfg.Runtime.(runtime.MemoryUseRuntime)
-	if ok && slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.vm != "" }) {
+	if ok && (len(s.sizeClaims) > 0 || slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.vm != "" || c.resizes != "" })) {
 		var err error
 		use, err = source.MemoryUse(ctx)
 		if err != nil {
@@ -423,9 +447,27 @@ func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
 			frozen = vms.Frozen()
 		}
 	}
+	resizing := map[runtime.ID]bool{}
+	starting := map[runtime.ID]bool{}
+	for _, c := range s.memoryClaims {
+		if c.resizes != "" {
+			resizing[c.resizes] = true
+		}
+		if c.wakes != "" && s.sizeClaims[c.wakes] != 0 {
+			starting[c.wakes] = true
+		}
+	}
 	now := time.Now()
 	var total uint64
 	s.memoryClaims = slices.DeleteFunc(s.memoryClaims, func(c *memoryClaim) bool {
+		if c.resizes != "" {
+			// A VM that could not be measured counts as holding nothing.
+			total += c.limit - min(c.limit, use[c.resizes])
+			return false
+		}
+		if c.wakes != "" && (resizing[c.wakes] || starting[c.wakes]) {
+			return c.released
+		}
 		held, running := use[c.vm]
 		if measured && held > c.held || slices.Contains(frozen, c.vm) {
 			c.held, c.grew = max(c.held, held), now
@@ -436,6 +478,15 @@ func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
 		total += c.bytes - min(c.bytes, c.held)
 		return false
 	})
+	// A size counts at its limit while its VM holds memory, used or not.
+	for vm, limit := range s.sizeClaims {
+		if resizing[vm] {
+			continue
+		}
+		if held, running := use[vm]; running || !measured || starting[vm] || vm == waking {
+			total += limit - min(limit, held)
+		}
+	}
 	return total
 }
 
@@ -561,6 +612,7 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 	// Transfer the claim under capacityGate so no probe counts it twice.
 	s.savingFor.CompareAndSwap(claim, nil)
 	s.memoryClaims = append(s.memoryClaims, claim)
+	delete(s.sizeClaims, claim.resizes)
 	var once sync.Once
 	return func() {
 		once.Do(func() {

@@ -35,7 +35,7 @@ function fixture() {
   }
   function tab(id) {
     const calls = []
-    const world = vm.createContext({ document: {} })
+    const world = vm.createContext({ document: {}, devicePixelRatio: 1 })
     const guest = Object.assign(new EventEmitter(), {
       id, hostWebContents: host, session: ses, url: 'about:blank', getURL() { return this.url }, getTitle: () => 'App',
       async loadURL(address) { this.url = address; this.emit('did-frame-navigate') },
@@ -256,6 +256,25 @@ test('typed input cannot inject code, CDP options or clipboard shortcuts; releas
   assert.deepEqual(events.map(({ type }) => type), ['rawKeyDown', 'mouseMoved', 'mousePressed', 'touchStart', 'keyUp', 'mouseReleased', 'touchCancel'])
   assert.equal(events[2].commands, undefined)
   assert.equal(events[2].modifiers, 2)
+})
+
+test('names the first outside host a document was refused, from a request or the added policy, until it navigates', async () => {
+  const { attach, tab, hooks } = fixture()
+  attach()
+  const { command, guest } = tab(10)
+  const { result: { page } } = await command(initial)
+  const host = async () => (await command({ ...page, operation: 'pages' })).result.page.blocked_host
+  guest.emit('console-message', {}, 3, 'an app error about https://noise.example')
+  // The site's own policy holds in the server browser too.
+  guest.emit('console-message', {}, 3, `Refused to connect to 'http://127.0.0.1:4200/api' because it violates the following Content Security Policy directive: "connect-src 'none'".`)
+  assert.equal(await host(), undefined)
+  guest.emit('console-message', {}, 3, `Refused to connect to 'https://api.example.com/items' because it violates the following Content Security Policy directive: "connect-src 'self' http://localhost:3000 ws://localhost:3000".`)
+  hooks.onBeforeRequest({ url: 'https://fonts.example.com/a.css', webContentsId: 10 }, () => {})
+  assert.equal(await host(), 'api.example.com')
+  guest.emit('did-navigate')
+  assert.equal(await host(), undefined)
+  hooks.onBeforeRequest({ url: 'https://fonts.example.com/a.css', webContentsId: 10 }, () => {})
+  assert.equal(await host(), 'fonts.example.com')
 })
 
 test('fill treats strings as data, holds actual snapshot nodes and rejects detached references', async () => {

@@ -164,7 +164,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodConnectorList:            keepPaths("sign_in"),
 	protocol.MethodSlackStatus:              keepPaths("configured connected"),
 	protocol.MethodAgentLoginList: keepPaths("sign_in.console sign_in.ends_at",
-		under("logins[].", "per_use automatic position")),
+		under("logins[].", "per_use automatic use_at_limit position")),
 	protocol.MethodHostList: keepPaths(under("hosts[].", `id sessions session_cap environments environments_copied
 		protocol round_trip_ms needs_update home_allowed
 		link_since session_link_down refusal_at second_connection_at report_at joined_at
@@ -387,7 +387,7 @@ const (
 		last_attempt_at last_success_at`
 	launchDefaultsKept = `revision source updated_at defaults.account_member_id defaults.fallback.policy
 		defaults.fallback.order[] defaults.permission permission_prompts.state permission_prompts.set_at
-		permission_prompts.sessions`
+		permission_prompts.sessions launch_permission_prompts`
 	templateKept   = "id workspace_id mode created_at version budget_usd"
 	memberKept     = "id role pending"
 	grantKept      = "id workspace_id version capabilities[] expires_at revoked written_via updated_at level level_version rule_id"

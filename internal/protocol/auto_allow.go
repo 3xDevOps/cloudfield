@@ -18,6 +18,10 @@ const FeatureAutoAllow = "auto-allow"
 // to ACP tool requests and defaults to allow on any account.
 const FeaturePermissionPromptDefaults = "permission-prompt-defaults"
 
+// FeatureRememberPermissionPrompts lets New session save the caller's
+// choice on a successful launch without changing any running session.
+const FeatureRememberPermissionPrompts = "remember-permission-prompts"
+
 const (
 	AutoAllowOn      = "on"
 	AutoAllowOff     = "off"
@@ -79,4 +83,44 @@ type PermissionPromptsResult struct {
 	State    string `json:"state"`
 	SetAt    string `json:"set_at,omitempty"`
 	Sessions int    `json:"sessions"`
+}
+
+const (
+	FeatureAllowForNow      = "allow-for-now"
+	MethodMemberAllowForNow = "member.allow_for_now"
+	MethodServerAllowForNow = "server.allow_for_now"
+)
+
+// Omit state to read. Was is the revision returned by that read.
+type MemberAllowForNowParams struct {
+	State   string `json:"state,omitempty"`
+	Was     string `json:"was,omitempty"`
+	Hours   *int   `json:"hours,omitempty"`
+	Confirm bool   `json:"confirm,omitempty"`
+	Client  string `json:"client,omitempty"`
+}
+
+type ServerAllowForNowParams struct {
+	Denied  *bool  `json:"denied"`
+	Was     string `json:"was"`
+	Confirm bool   `json:"confirm"`
+	Client  string `json:"client,omitempty"`
+}
+
+type AllowForNow struct {
+	SetBy     string `json:"set_by"`
+	SetAt     string `json:"set_at"`
+	ExpiresAt string `json:"expires_at"`
+	Client    string `json:"client"`
+}
+
+type AllowForNowResult struct {
+	*AllowForNow
+	Active   bool   `json:"active"`
+	Denied   bool   `json:"denied"`
+	Revision string `json:"revision"`
+	Now      string `json:"now"`
+	Hours    int    `json:"hours,omitempty"`
+	Sessions int    `json:"sessions"`
+	Pending  int    `json:"pending"`
 }
