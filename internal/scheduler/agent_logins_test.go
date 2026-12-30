@@ -374,8 +374,8 @@ func TestAConsoleAPIKeyLogin(t *testing.T) {
 			t.Fatalf("identity = %+v, %v; want an API key login of ada@work.example.test", identity, err)
 		}
 		dir, _ := e.logins.Path(e.member.ID, "claude", login.ID)
-		if _, err := os.Lstat(filepath.Join(dir, memberhome.LoginBackups)); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("the sign-in's backups: %v; want them removed", err)
+		if _, statErr := os.Lstat(filepath.Join(dir, memberhome.LoginBackups)); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("the sign-in's backups: %v; want them removed", statErr)
 		}
 		member, err := e.db.GetMember(t.Context(), e.member.ID)
 		if err != nil {
