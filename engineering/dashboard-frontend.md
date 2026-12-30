@@ -4473,6 +4473,44 @@ See
 [Changes view and Publish](#changes-view-and-publish) for the panel the button
 opens.
 
+### Popped-out windows
+
+Changes, Terminal and Browser can move into a window of their own
+(`src/lib/pop-out.ts`, `routes/run/pop-out-window.tsx`), from their panel's
+head and **Move** menu or, where one is a tile's main view, from the chat card's
+head. Files stays: its unsaved edits are shared with the Files page and guard a
+server switch, which another window cannot see. `window.open` loads the same
+bundle at `/?run=…&view=…&window=1`, which `App` draws as `PopOutWindow` instead
+of the shell: a title bar, that one view, no navigation and no update checks. It
+never writes `cloudfield.ui`, so its layout cannot replace the dashboard's.
+
+- The view is in one place. `usePopOuts` holds the open windows by session and
+  view; meanwhile the view's chip, marked with a window, brings it up,
+  `navigate` sends a link into the view there, and a main view leaves **… is in
+  its own window** with **Show the window** and **Move it back here**. A panel
+  keeps its place in the tab's `panels`, so it returns once the window closes;
+  the Layout menu offers **Move … back here**.
+- The two windows talk over `postMessage`, checked for the dashboard's origin.
+  The window says `here` every two seconds and counts the dashboard gone when
+  that goes unanswered: a link then opens a new one, and **Move back to session**
+  keeps the window and says why. A dashboard that reloads calls its windows over
+  a `BroadcastChannel`. In the window, `navigate` and `requestBrowser` go to the
+  dashboard, which comes to the front.
+- What a view holds in memory moves through its `registerCarrier`, once as the
+  window loads and back on `pagehide`: unsent annotations, the viewport and where
+  the page runs; review comments; the shell on show. The window draws its view
+  only after that arrived. Publish stays in the dashboard, which keeps Changes
+  mounted, so its button in the window opens the dialog there.
+- A Standard session's dashboard gives up control of a terminal that moved, the
+  window asks for it, and the dashboard asks again on return if the window still
+  held it.
+- **Move back to session** closes the window only once the dashboard says it
+  holds the work. Switching servers and **Clear local state** close every such
+  window first, and none saves the start-up snapshot.
+- In the desktop app `desktop/main.js` allows only that address as a new window,
+  and only from the dashboard's own; it gets the main window's options and guards
+  and closes with it.
+
 ### Panels
 
 Details, Browser, Changes, Files and, on an Enhanced session, Terminal open
@@ -4545,7 +4583,8 @@ makes through the workbench stores the layout of the panels open in that
 tile. A preset or a saved layout opens exactly its panels.
 
 A panel's head carries its name (a grip under the pointer, to drag it),
-**Expand**, **Move** and **Close**. **Move** lists Move up, Move down, Put
+**Expand**, **Move**, **Open … in its own window** (not Details; see
+[Popped-out windows](#popped-out-windows)) and **Close**. **Move** lists Move up, Move down, Put
 beside and Put below, then **Open in its own tile**, or **Open in a new
 tab** where the tile area has no room to split the tile, which moves the
 keyboard to the heading of the tile the view lands in and keeps the repo

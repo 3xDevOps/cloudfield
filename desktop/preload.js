@@ -86,6 +86,7 @@ contextBridge.exposeInMainWorld('cloudfieldDesktop', {
   saveIgnored: (identity, keys) => {
     if (Array.isArray(keys)) ipcRenderer.send('attention:save-ignored', identity, keys.length > 4096 ? keys.slice(-4096) : keys)
   },
+  raise: () => ipcRenderer.send('window:raise'),
   setNeedsYouCount: (count) => ipcRenderer.send('attention:count', count),
   ...(shellVersion ? { shellVersion } : {}),
   ...(controls ? { controls } : {}),
