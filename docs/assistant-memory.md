@@ -135,7 +135,7 @@ saved trust start at `outside`. Start a new conversation to reset.
 | `person` (your words), `server` (Cloudfield records) | Writes take effect. Your Assistant can change or retire kept entries and save preferences. |
 | `own` (your sessions), `team` (teammates), `outside` (external text, including pull requests) | No retirement, preference saves or overwrites of kept entries. Writes go to **Quarantined**. Cloudfield records `own` writes as `outside`. Outside text read through [Assistant access](assistant.md#what-it-reads) counts too. Rule requests can lower trust. |
 | **Quarantined** | No loading or sharing before **Review → Keep**. **Drop for good** permanently discards a suggestion. A conversation chip offers **Undo** for 24 hours if unchanged. |
-| Private note read | Actions require your approval regardless of grants, approval rules or auto-approval until **New conversation**. Memory tools and rule suggestions still use their own checks. |
+| Private note read | Launches, messages, stops and other actions that use cards need your approval regardless of grants, approval rules or auto-approval until **New conversation**. [Immediate actions](assistant.md#what-it-can-do) can still run. Memory tools and rule suggestions still use their own checks. |
 | New conversation or agent switch with `assistant-sandbox` | Stops a running turn first. A running Assistant with new activity can spend 50 seconds saving lessons with only memory tools and built-in guides. Skipped for temporary chats and memory off. Replacement proceeds even if saving fails. |
 
 ### Rules on approval cards

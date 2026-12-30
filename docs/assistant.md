@@ -20,7 +20,9 @@ against the account you use here. [Check what Cloudfield stores](privacy.md#the-
 3. To keep approval checks, choose **Ask before acting** if prompted.
    If you see **How I work**, choose **Ask me everything** and save with
    **Ask me about everything**. Check the saved choice in **Settings →
-   Assistant**. [Check what can still run without asking](#what-it-can-do).
+   Assistant**. When available, the Assistant’s own [shell and file
+   tools](#shell-and-file-tools-never-ask) run without asking.
+   [Check what else can run without asking](#what-it-can-do).
 4. Enter “Which sessions need my reply?” Choose **Inspect → Raw JSON**.
    Check the page and attachments. Remove anything you want to omit.
    Press Enter. Compare the reply with **Needs you**. The first start
@@ -238,7 +240,7 @@ and history.
 | Pause | Check your Pause, all affected workspaces (including extra repositories) and the server. Clear each Pause separately. Follow each resume command shown. Answers return to you. |
 | `Not known until this session is read again` | Choose **Read again** before retrying. Another device or controller can invalidate the change. Mark changes and allowing merges need a signed-in device. You can still stop merging. |
 | `set up your Assistant first` | Complete setup. Raising your level or an admin limit and lifting a scoped Pause need a signed-in device. The tailnet dashboard only offers your level and lower ones. |
-| `carrying is not switched on on this server (assistant-carry-answers)` | Check whether the server has ever used Assistant memory. Without it, use capability grants and ceilings. You can still lift existing scoped Pauses. |
+| `carrying is not switched on on this server (assistant-carry-answers)` | Ask the admin to check that `assistant-carry-answers` is on and `assistant-memory` is on or was used before. Otherwise use capability grants and ceilings. You can still lift existing scoped Pauses. |
 
 ## While you are away
 
