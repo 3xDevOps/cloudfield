@@ -1640,6 +1640,10 @@ What forgetting does not remove is listed in
 
 ## Troubleshooting
 
+If the stream closes with `member check failed`, the server could not verify
+your membership. Reload the conversation. If it repeats, ask the server
+admin to check the database.
+
 A failed start shows **The assistant stopped** with the error and **Retry**.
 
 | Message | Fix |

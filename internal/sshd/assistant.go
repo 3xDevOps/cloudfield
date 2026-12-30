@@ -668,6 +668,10 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 			}
 		}
 	}
+	if errors.Is(context.Cause(ctx), errAssistantMemberCheck) {
+		ch.exit(protocol.AttachExitMemberCheckFailed)
+		return
+	}
 	if errors.Is(context.Cause(ctx), errAttachMembershipRevoked) {
 		ch.exit(protocol.AttachExitMembershipRevoked)
 		return
@@ -678,6 +682,8 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 	}
 	ch.exit(0)
 }
+
+var errAssistantMemberCheck = errors.New("sshd: member check failed")
 
 func (s *Server) watchAssistantMembership(ctx context.Context, member domain.MemberID, revoke context.CancelCauseFunc) {
 	interval := s.cfg.revalidateInterval
@@ -691,8 +697,12 @@ func (s *Server) watchAssistantMembership(ctx context.Context, member domain.Mem
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if s.checkMember(ctx, member) != nil {
-				revoke(errAttachMembershipRevoked)
+			if err := s.checkMember(ctx, member); err != nil {
+				if errors.Is(err, errMemberRemoved) || errors.Is(err, errMemberPending) {
+					revoke(errAttachMembershipRevoked)
+				} else {
+					revoke(errAssistantMemberCheck)
+				}
 				return
 			}
 		}

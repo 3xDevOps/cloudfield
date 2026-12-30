@@ -18,6 +18,7 @@ func TestACPEndClose(t *testing.T) {
 		{io.EOF, websocket.StatusServiceRestart, "session stream ended; resubscribe with after_seq"},
 		{&protocol.RemoteExitError{Status: 1}, websocket.StatusServiceRestart, "session stream ended; resubscribe with after_seq"},
 		{&protocol.RemoteExitError{Status: protocol.AttachExitSteerRevoked}, websocket.StatusPolicyViolation, "steer permission withdrawn"},
+		{&protocol.RemoteExitError{Status: protocol.AttachExitMemberCheckFailed}, websocket.StatusInternalError, "member check failed"},
 		{&protocol.RemoteExitError{Status: protocol.AttachExitMembershipRevoked}, websocket.StatusPolicyViolation, "membership withdrawn"},
 	} {
 		if code, reason := acpEndClose(tc.err); code != tc.code || reason != tc.reason {
