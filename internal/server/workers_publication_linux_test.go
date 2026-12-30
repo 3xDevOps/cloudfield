@@ -21,9 +21,16 @@ import (
 
 type stagedPublication struct {
 	draftterminal.Publications
-	pin  draft.Request
-	pub  draft.Publication
-	path string
+	pin             draft.Request
+	pub             draft.Publication
+	path, imagePath string
+}
+
+func (s stagedPublication) OpenImage(_ context.Context, pin draft.Request, selected draft.Result) (*os.File, error) {
+	if pin != s.pin || selected.Digest != s.pub.Digest {
+		return nil, errors.New("unexpected image")
+	}
+	return os.Open(s.imagePath)
 }
 
 func (s stagedPublication) Authorize(_ context.Context, _ *sql.Tx, r draft.Request) error {
@@ -70,13 +77,12 @@ func TestWorkerPublication(t *testing.T) {
 	source := stagedPublication{pin: pin, pub: pub, path: path}
 	selected := draftterminal.Launch{Pin: pin, Dir: filepath.Join(root, "pin")}
 	p := WorkerPublication{Publisher: draftterminal.Publisher{Journal: j, Source: source}, Launch: selected, ImageDigest: raw}
-	staged := 0
-	p.Stage = func(_ context.Context, out draft.Result, disk vmimage.Disk) error {
-		data, err := os.ReadFile(disk.Path)
-		if err != nil || string(data) != program || out.Digest != raw {
-			t.Fatal(out, err)
+	checked := 0
+	p.Check = func(_ context.Context, out draft.Result) error {
+		if out.Digest != raw {
+			t.Fatal(out)
 		}
-		staged++
+		checked++
 		return nil
 	}
 	held := pub.Disk.Digest
@@ -97,12 +103,12 @@ func TestWorkerPublication(t *testing.T) {
 	source.pin = p.Launch.Pin
 	p.Publisher.Source = source
 	for _, run := range []string{"other", "run"} {
-		if digest, err := hosts.Environment(ctx, run, "image"); err == nil || digest != "" || staged != 0 {
-			t.Fatal(digest, err, staged)
+		if digest, err := hosts.Environment(ctx, run, "image"); err == nil || digest != "" || checked != 0 {
+			t.Fatal(digest, err, checked)
 		}
 	}
 	held = raw
-	if digest, err := hosts.Environment(ctx, "run", "image"); err != nil || digest != raw || staged != 1 {
-		t.Fatal(digest, err, staged)
+	if digest, err := hosts.Environment(ctx, "run", "image"); err != nil || digest != raw || checked != 1 {
+		t.Fatal(digest, err, checked)
 	}
 }

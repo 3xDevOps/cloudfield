@@ -145,6 +145,10 @@ func fileDigest(ctx context.Context, path string) (string, error) {
 		return "", fmt.Errorf("vmimage: read %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
+	return diskDigest(ctx, f)
+}
+
+func diskDigest(ctx context.Context, f *os.File) (string, error) {
 	h := sha256.New()
 	// Even a sparse checkout hashes its full virtual size.
 	buf := make([]byte, 128<<10)
@@ -158,7 +162,7 @@ func fileDigest(ctx context.Context, path string) (string, error) {
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("vmimage: read %s: %w", path, err)
+			return "", fmt.Errorf("vmimage: read %s: %w", f.Name(), err)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

@@ -124,9 +124,7 @@ func (s *Store) PinOnLaunch(ctx context.Context, r Request, dir string, finish f
 			return Result{}, vmimage.Disk{}, err
 		}
 	}
-	var selected vmimage.ProgramVersion
-	err = tx.QueryRowContext(ctx, `SELECT version,team,member,generation,size,digest FROM draft_programs
- WHERE session=? AND operation=? AND cluster=? AND draft=? AND publication=? AND total=?`, r.Session, r.Operation, r.Cluster, r.Draft, out.Digest, out.Total).Scan(&selected.Version, &selected.Team, &selected.Member, &selected.Generation, &selected.Size, &selected.Digest)
+	_, selected, err := SelectedProgram(ctx, tx, r)
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
 	}
@@ -144,4 +142,41 @@ func (s *Store) PinOnLaunch(ctx context.Context, r Request, dir string, finish f
 		return Result{}, vmimage.Disk{}, errors.New("draft request expired")
 	}
 	return out, local, nil
+}
+
+// SelectedProgram reads the exact receipt and program selection without
+// pinning a new version. The caller must separately authorize the launch.
+func SelectedProgram(ctx context.Context, tx *sql.Tx, pin Request) (Result, vmimage.ProgramVersion, error) {
+	request, err := json.Marshal(pin)
+	if err != nil {
+		return Result{}, vmimage.ProgramVersion{}, err
+	}
+	var raw []byte
+	var image string
+	var total int64
+	var disk vmimage.ProgramVersion
+	err = tx.QueryRowContext(ctx, `SELECT o.result, p.publication, p.total, p.version, p.team, p.member, p.generation, p.size, p.digest
+ FROM draft_programs p JOIN draft_operations o ON o.operation=p.operation
+ WHERE p.session=? AND p.operation=? AND p.cluster=? AND p.draft=? AND o.request=?`,
+		pin.Session, pin.Operation, pin.Cluster, pin.Draft, request).Scan(&raw, &image, &total,
+		&disk.Version, &disk.Team, &disk.Member, &disk.Generation, &disk.Size, &disk.Digest)
+	if err != nil {
+		return Result{}, vmimage.ProgramVersion{}, err
+	}
+	gen := pin.Expected
+	if pin.PreviousGeneration != 0 {
+		gen = pin.PreviousGeneration
+		if image != pin.PreviousDigest || gen >= pin.Expected {
+			return Result{}, vmimage.ProgramVersion{}, errors.New("invalid previous pin")
+		}
+	}
+	var out Result
+	if json.Unmarshal(raw, &out) != nil || out.Status != "pinned" || out.Version != 1 || out.Failure != "" ||
+		pin.Action != "pin" || out.Operation != pin.Operation || out.Owner != pin.Owner || out.Draft != pin.Draft ||
+		out.Generation != gen || gen <= 0 || out.Total != total || out.Digest != image || !vmimage.ValidDigest(image) ||
+		disk.Team != pin.Team || disk.Member != pin.Member || disk.Generation != uint64(gen) ||
+		disk.Version != 1 || disk.Size <= 0 || !vmimage.ValidDigest(disk.Digest) {
+		return Result{}, vmimage.ProgramVersion{}, errors.New("invalid program selection")
+	}
+	return out, disk, nil
 }

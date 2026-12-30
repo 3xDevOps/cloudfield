@@ -12,26 +12,37 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
-	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
+	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 )
 
 type installations struct {
 	InstallController
-	server   *Server
-	db       *sql.DB
-	objects  *artifact.Folder
-	installs *assistant.EnvironmentInstalls
+	server      *Server
+	db          *sql.DB
+	objects     *artifact.Folder
+	installs    *assistant.EnvironmentInstalls
+	reservation func(string, int64) (workerplacement.Reservation, bool, error)
 }
 
 var errInstallScope = errors.New("Environment publication unavailable")
 
 func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, objects *artifact.Folder) (*installations, error) {
 	if !cfg.AssistantSandbox || !cfg.DurableCommits || objects == nil || cfg.Workers == nil || cfg.Workers.Joined ||
+		cfg.Workers.LaunchEnvironment != nil || cfg.Workers.CheckEnvironment != nil ||
 		c.team == "" || cfg.Workers.Team != c.team {
 		return nil, errInstallScope
 	}
 	workers := *cfg.Workers
 	i := &installations{InstallController: c, server: s, objects: objects}
+	i.reservation = func(session string, generation int64) (workerplacement.Reservation, bool, error) {
+		active, ok := s.workers.(*workerSessions)
+		if !ok || active == nil || active.workers == nil || active.placer == nil || active.joined {
+			return workerplacement.Reservation{}, false, errInstallScope
+		}
+		return active.placer.Reservation(session, generation)
+	}
+	workers.LaunchEnvironment = i.launchEnvironment
+	workers.CheckEnvironment = i.checkEnvironment
 	if err := workers.PublishOnLaunch(i.resolve); err != nil {
 		return nil, err
 	}
@@ -79,14 +90,7 @@ func (i *installations) resolve(ctx context.Context, run, image string) (WorkerP
 		return WorkerPublication{}, err
 	}
 	return WorkerPublication{Publisher: publisher, Launch: l, ImageDigest: g.ImageDigest,
-		Stage: func(ctx context.Context, out draft.Result, disk vmimage.Disk) error {
-			// The worker's image lookup can outlive a permission or approval.
-			if err := i.checkStage(ctx, g, out); err != nil {
-				return err
-			}
-			if err := i.grants.Stage(ctx, l, out, disk); err != nil {
-				return err
-			}
+		Check: func(ctx context.Context, out draft.Result) error {
 			return i.checkStage(ctx, g, out)
 		},
 		afterPin: func() {
