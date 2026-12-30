@@ -43,9 +43,9 @@ session's owner allows, and manage them. A subsession cannot start subsessions.
 A subsession's report arrives in your inbox and wakes you; do not poll. So does a
 notice that a subsession sat idle or waiting over an hour. Message a
 subsession with send --to <subsession>; it asks you with ask --to <your session>.
-A subsession is closed 24 hours after its success report if nothing happens in
-it: list then shows its ended_at, and send returns -32004 with how to go on
-from its branch.
+After success the subsession stays open for follow-up until its parent or a person
+ends it. Cloudfield releases a dedicated sandbox after 48 hours without
+use by default. Releasing the sandbox does not close the subsession.
 ` + retryUsage
 
 func childCommand(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (any, error) {
