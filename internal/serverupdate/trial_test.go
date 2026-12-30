@@ -303,6 +303,9 @@ func TestAnIncompleteRollbackDoesNotExecute(t *testing.T) {
 	if got := schemaOf(t, dbPath); got != before {
 		t.Fatalf("schema = %d, want the database restored to %d first", got, before)
 	}
+	if _, err := Boot(e.state, e.host); err == nil || !strings.Contains(err.Error(), "restore release") {
+		t.Fatalf("restart admitted failed release: %v", err)
+	}
 	if rec := e.record(t); rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "rollback incomplete: restore "+e.server) {
 		t.Fatalf("record = %+v, want the incomplete rollback recorded", rec)
 	}
@@ -919,7 +922,7 @@ func TestRestoreDatabaseThroughALinkToAnotherFilesystem(t *testing.T) {
 		}
 	}
 	err = restoreDatabase(db, snap)
-	if err == nil || !strings.Contains(err.Error(), "on different filesystems") || !strings.Contains(err.Error(), snap) || !strings.Contains(err.Error(), other) {
+	if err == nil || !strings.Contains(err.Error(), "docs/failure-handling.md#restore-the-update-snapshot") || !strings.Contains(err.Error(), "on different filesystems") || !strings.Contains(err.Error(), snap) || !strings.Contains(err.Error(), other) {
 		t.Fatalf("restoreDatabase = %v, want a refusal naming %s and %s on different filesystems", err, snap, other)
 	}
 	for _, f := range files {
@@ -948,7 +951,7 @@ func TestRestoreDatabaseKeepsTheSnapshotWhenTheRenameFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := restoreDatabase(db, snap)
-	if err == nil || !strings.Contains(err.Error(), "the snapshot is intact at "+snap) {
+	if err == nil || !strings.Contains(err.Error(), "docs/failure-handling.md#restore-the-update-snapshot") || !strings.Contains(err.Error(), "the snapshot is intact at "+snap) {
 		t.Fatalf("restoreDatabase = %v, want an error saying the snapshot is intact at %s", err, snap)
 	}
 	if got, rerr := os.ReadFile(snap); rerr != nil || string(got) != "snapshot" {
@@ -1002,4 +1005,16 @@ func TestSnapshotAndRestoreKeepTheDatabaseFileMode(t *testing.T) {
 	}
 	wantMode(db+"-wal", 0o600)
 	wantMode(db+"-shm", 0o600)
+}
+
+func TestIncompleteRollbackRetriesSnapshotOnPreviousRelease(t *testing.T) {
+	e := newTrialEnv(t)
+	db, snap, before := e.database(t, true)
+	e.write(t, swapRecord{Phase: recordRolledBack, FromVersion: version.Version, ToVersion: "v99.0.0", Database: db, Snapshot: snap, SchemaBefore: before, Error: "failed; rollback incomplete: restore"})
+	if _, err := Boot(e.state, e.host); err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaOf(t, db); got != before {
+		t.Fatalf("schema %d, want %d", got, before)
+	}
 }

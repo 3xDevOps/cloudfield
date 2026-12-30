@@ -1425,9 +1425,45 @@ that copy is lost.
 3. Update again.
 
 An error ending in `rollback incomplete: <error>` means a file could not be
-put back, and the server exits without starting either binary. A binary that
-cannot start at all cannot roll itself back either. Restore the previous
-binaries by hand as described in [install.md](install.md#upgrading).
+put back. Stop the service with `sudo systemctl stop cloudfield-server`.
+If the database restore failed, [restore the snapshot](#restore-the-update-snapshot)
+**before** replacing any binaries. Older releases can skip the restore on
+startup. If only a binary restore failed, leave the database in place.
+Restore every binary listed in `<data-dir>/server-update/swap.json` from
+the exact `from_version` release while the service is stopped.
+
+### Restore the update snapshot
+
+For a failed rename or a snapshot on another filesystem, keep the service
+stopped throughout the restore. Back up the data directory and any external database,
+including remaining WAL files. After a failed rename the WAL may already
+be gone. Do not open the failed database.
+
+In a root Bash shell with SQLite installed, set `db` and `snapshot` to the
+absolute `database` and `snapshot` paths in `<data-dir>/server-update/swap.json`.
+Check that both name the failed update's files. The commands below discard
+all writes since that snapshot. They stage the copy beside the database
+and preserve a symbolic link. Run in a subshell so an error stops the
+restore. On error keep the service stopped and correct the reported failure.
+
+```bash
+(
+set -eu
+target=$(realpath -e "$db")
+test "$(sqlite3 -readonly "$snapshot" 'PRAGMA integrity_check')" = ok
+stage=$(mktemp "$target.restore.XXXXXX")
+cp -- "$snapshot" "$stage"
+cmp -- "$snapshot" "$stage"
+chown --reference="$target" "$stage"
+chmod --reference="$target" "$stage"
+rm -f -- "$target-wal" "$target-shm" "$db-wal" "$db-shm"
+mv -T -- "$stage" "$target"
+test "$(sqlite3 -readonly "$target" 'PRAGMA integrity_check')" = ok
+)
+```
+
+After both checks pass, restore the previous binaries as listed above. Run
+`sudo systemctl start cloudfield-server` and check `cfd server update --status`.
 
 ## A server stop that takes long
 

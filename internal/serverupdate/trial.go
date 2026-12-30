@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -236,7 +237,7 @@ func restoreDatabase(db, snapshot string) error {
 		}
 	}
 	if err := os.Rename(snapshot, file); err != nil {
-		return fmt.Errorf("restore %s from %s: %w; the -wal and -shm files of the failed database were already removed; the snapshot is intact at %s, so a second attempt or the by-hand steps in docs/install.md can still restore it", file, snapshot, err, snapshot)
+		return fmt.Errorf("restore %s from %s: %w; the -wal and -shm files of the failed database were already removed; the snapshot is intact at %s, so a second attempt or the by-hand steps in docs/failure-handling.md#restore-the-update-snapshot can still restore it", file, snapshot, err, snapshot)
 	}
 	return nil
 }
@@ -256,7 +257,7 @@ func canRename(snapshot, file string) error {
 		return fmt.Errorf("stat %s: %w", dir, err)
 	}
 	if info.Sys().(*syscall.Stat_t).Dev != d.Dev {
-		return fmt.Errorf("the snapshot %s and %s are on different filesystems, so the snapshot cannot be renamed onto %s. Copy it into %s, then put the database back by hand with the steps in docs/install.md", snapshot, dir, file, dir)
+		return fmt.Errorf("the snapshot %s and %s are on different filesystems, so the snapshot cannot be renamed onto %s. Copy it into %s, then put the database back by hand with the steps in docs/failure-handling.md#restore-the-update-snapshot", snapshot, dir, file, dir)
 	}
 	if err := unix.Access(dir, unix.W_OK); err != nil {
 		return fmt.Errorf("%s is not writable: %w", dir, err)
@@ -333,6 +334,11 @@ func Boot(dir string, host Host) (*Trial, error) {
 	switch {
 	case rec == nil:
 		return t, nil
+	case rec.Phase == recordRolledBack && strings.Contains(rec.Error, "; rollback incomplete: "):
+		if version.Version != rec.FromVersion {
+			return t, fmt.Errorf("serverupdate: %s; restore release %s before starting", rec.Error, rec.FromVersion)
+		}
+		return t, t.closeByHand()
 	case rec.Phase == recordSwapping:
 		cause := fmt.Sprintf("the update to %s stopped while it replaced the binaries", rec.ToVersion)
 		if version.Version == rec.FromVersion {
