@@ -92,11 +92,11 @@ func TestPublicationLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Publisher{Journal: j, Source: f, Complete: func(ctx context.Context, tx *sql.Tx, s *draft.Store, r draft.Request) (draft.Result, error) {
-		out, err := s.ApplyTx(ctx, tx, r)
-		if err == nil {
-			_, err = tx.ExecContext(ctx, "INSERT INTO receipts VALUES(?,?)", r.Operation, out.Status)
+		out, applyErr := s.ApplyTx(ctx, tx, r)
+		if applyErr == nil {
+			_, applyErr = tx.ExecContext(ctx, "INSERT INTO receipts VALUES(?,?)", r.Operation, out.Status)
 		}
-		return out, err
+		return out, applyErr
 	}}
 	const limit = 32_000_000_000
 	edit := func(g, size int64) Launch {
@@ -105,8 +105,8 @@ func TestPublicationLaunch(t *testing.T) {
 		r := draft.Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1,
 			Session: "terminal", Draft: "draft", Operation: "edit" + name, Action: "edit", Scope: "edit", ArgumentDigest: strings.Repeat("e", 64),
 			Expected: g - 1, Expires: time.Now().Add(time.Hour).Unix()}
-		if out, err := edits.Apply(ctx, r); err != nil || out.Status != "editing" {
-			t.Fatal(out, err)
+		if out, editErr := edits.Apply(ctx, r); editErr != nil || out.Status != "editing" {
+			t.Fatal(out, editErr)
 		}
 		e := Edit{owner, r.Draft, r.Operation, g}
 		x := Transfer{Version: 1, Edit: e, Target: route, Point: artifact.Point{Capture: artifact.Capture{Run: route.Source.Run, Generation: route.Source.Generation, At: time.Now().UTC()}, Disk: sha256.Sum256([]byte(name)), Size: int64(len(name))}}
@@ -119,8 +119,8 @@ func TestPublicationLaunch(t *testing.T) {
 		r.Session, r.Operation, r.Action, r.Scope, r.ArgumentDigest = "session"+name, "pin"+name, "pin", "launch", strings.Repeat("b", 64)
 		f.pin = r
 		disk := vmimage.ProgramVersion{Version: 1, Team: owner.Team, Member: owner.Member, Generation: uint64(g), Size: int64(len(name)), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(name)))}
-		if err := os.WriteFile(filepath.Join(root, disk.Digest), []byte(name), 0400); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(root, disk.Digest), []byte(name), 0400); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		s := draft.Seal{Owner: owner, Version: 1, Draft: e.Draft, Generation: g, Digest: fmt.Sprintf("%064x", g), Complete: true, Verified: true, RootMount: 1,
 			Files: []draft.SealedFile{{Path: "item", Device: 1, Inode: 1, Links: 1, Mount: 1, Size: size, Ranges: []draft.FileRange{{Kind: "data", End: size}}}}}
@@ -130,7 +130,11 @@ func TestPublicationLaunch(t *testing.T) {
 	first := edit(1, limit)
 	good := f.images[1]
 	collect := func(*os.File) (draft.Inventory, error) {
-		return draft.Inventory{RootMount: 1, Files: f.images[f.finish.Expected].Files}, nil
+		image, ok := f.images[f.finish.Expected]
+		if !ok {
+			return draft.Inventory{}, errMismatch
+		}
+		return draft.Inventory{RootMount: 1, Files: image.Files}, nil
 	}
 	rollback := func(walk func(*os.File) (draft.Inventory, error), image string) {
 		t.Helper()
@@ -177,13 +181,13 @@ func TestPublicationLaunch(t *testing.T) {
 	third := edit(3, 100)
 	// Let a second call complete while this one is measuring.
 	overlap := func(root *os.File) (draft.Inventory, error) {
-		if out, _, err := p.pin(ctx, third, f.images[3].Digest, collect); err != nil || out.Status != "pinned" || out.Replayed {
-			t.Fatal(out, err)
+		if winner, _, err := p.pin(ctx, third, f.images[3].Digest, collect); err != nil || winner.Status != "pinned" || winner.Replayed {
+			t.Fatal(winner, err)
 		}
 		return collect(root)
 	}
-	if out, _, err := p.pin(ctx, third, f.images[3].Digest, overlap); err != nil || out.Status != "pinned" || !out.Replayed {
-		t.Fatal(out, err)
+	if replayed, _, err := p.pin(ctx, third, f.images[3].Digest, overlap); err != nil || replayed.Status != "pinned" || !replayed.Replayed {
+		t.Fatal(replayed, err)
 	}
 	opened := f.open
 	f.pin = first.Pin

@@ -140,7 +140,7 @@ func (j *SQLiteJournal) recordTx(ctx context.Context, tx *sql.Tx, t Transfer, ac
 		if editor == "" {
 			return errMismatch
 		}
-		if err := check(ctx, tx, r); err != nil {
+		if err = check(ctx, tx, r); err != nil {
 			return err
 		}
 	}
