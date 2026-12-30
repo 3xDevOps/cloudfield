@@ -458,6 +458,37 @@ func TestFilesWriteCheckoutIsAtomicAndRevisionChecked(t *testing.T) {
 	}
 }
 
+func TestFilesWriteBaseSignsWithMemberKey(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen is not on PATH")
+	}
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	keyPath := filepath.Join(t.TempDir(), "signing")
+	if out, err := exec.CommandContext(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", keyPath).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v: %s", err, out)
+	}
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.FilesWrite(ctx, "ws1", "", "main", "new.txt", []byte("new"), "", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, key); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := e.git(ctx, repo, "cat-file", "commit", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, "\ngpgsig -----BEGIN SSH SIGNATURE-----") {
+		t.Fatal("missing SSH signature")
+	}
+}
+
 func TestFilesWriteBasePreservesTreeAndExecutableMode(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := context.Background()
