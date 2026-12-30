@@ -20,8 +20,10 @@ func TestWorkerTerminalOwnsAndQuiescesItsDraft(t *testing.T) {
 		name      string
 		interrupt bool
 		exit      int
+		freezeErr error
 	}{
-		{"finished", false, 0}, {"failed", false, 1}, {"stopped", true, 0},
+		{"finished", false, 0, nil}, {"failed", false, 1, nil}, {"stopped", true, 0, nil},
+		{"unconfirmed state", false, 0, errors.ErrUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const key = teamA + "-terminal-0123456789abcdef0123456789abcdef"
@@ -73,6 +75,7 @@ func TestWorkerTerminalOwnsAndQuiescesItsDraft(t *testing.T) {
 			if err = host.Resume(ctx, key); err != nil {
 				t.Fatal(err)
 			}
+			g.stateFreezeErr = tc.freezeErr
 			g.procs[guest.MainID].exit(tc.exit)
 			if tc.interrupt {
 				if err = host.Stop(ctx, key, time.Second); err != nil {
@@ -97,7 +100,7 @@ func TestWorkerTerminalOwnsAndQuiescesItsDraft(t *testing.T) {
 				}
 			}
 			if err = host.ExportStopped(ctx, key, func(e Exported) error {
-				if !e.Stopped || e.Clean != (tc.exit == 0 && !tc.interrupt) || e.State == nil || e.Instance == "" || len(e.Checkouts) != 0 {
+				if !e.Stopped || e.Clean != (tc.exit == 0 && !tc.interrupt && tc.freezeErr == nil) || e.State == nil || e.Instance == "" || len(e.Checkouts) != 0 {
 					t.Fatal("incorrect terminal export")
 				}
 				return nil

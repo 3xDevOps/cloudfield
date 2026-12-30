@@ -294,6 +294,14 @@ func (s *service) CacheUse(context.Context, *guestpb.CacheUseRequest) (*guestpb.
 }
 
 func (s *service) PowerOff(context.Context, *guestpb.PowerOffRequest) (*guestpb.PowerOffReply, error) {
+	return s.shutdown(false)
+}
+
+func (s *service) PowerOffWithState(context.Context, *guestpb.PowerOffRequest) (*guestpb.PowerOffReply, error) {
+	return s.shutdown(true)
+}
+
+func (s *service) shutdown(freezeState bool) (*guestpb.PowerOffReply, error) {
 	if s.powerOff == nil {
 		return nil, status.Error(codes.FailedPrecondition, "the helper is not PID 1")
 	}
@@ -302,6 +310,11 @@ func (s *service) PowerOff(context.Context, *guestpb.PowerOffRequest) (*guestpb.
 		_ = s.freezer.thawAny()
 	}
 	syscall.Sync()
+	if freezeState {
+		if err := freezeStateDisk(s.mounts); err != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "freeze the state disk: %v", err)
+		}
+	}
 	go func() {
 		// The reply leaves before the VM goes down.
 		time.Sleep(100 * time.Millisecond)

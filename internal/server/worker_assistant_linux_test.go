@@ -73,8 +73,8 @@ func TestAssistantAttemptOnSelectedLink(t *testing.T) {
 	before := s.build.Worker
 	s.build.Worker = func(ctx context.Context, workerID string) (WorkerEvidence, error) {
 		if calls, _ := worker.took(); calls == "create boot destroy create" {
-			if _, err := s.db.SetMemberRole(ctx, member.ID, domain.RoleViewer, ""); err != nil {
-				t.Fatal(err)
+			if _, roleErr := s.db.SetMemberRole(ctx, member.ID, domain.RoleViewer, ""); roleErr != nil {
+				t.Fatal(roleErr)
 			}
 		}
 		return before(ctx, workerID)

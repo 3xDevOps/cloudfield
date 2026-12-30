@@ -31,6 +31,7 @@ type helper interface {
 	SessionMemory(ctx context.Context, from, target uint64) (guest.SessionMemory, error)
 	SyncClock(context.Context, time.Time) error
 	PowerOff(context.Context) error
+	PowerOffWithState(context.Context) error
 	Freeze(ctx context.Context, id string, timeout time.Duration) error
 	Thaw(ctx context.Context, id string) (bool, error)
 	FreezeSession(ctx context.Context, frozen bool) error

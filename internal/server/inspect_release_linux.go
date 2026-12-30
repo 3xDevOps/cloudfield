@@ -26,9 +26,9 @@ import (
 // receipts. Only the live request supplies the challenge.
 func InspectRelease(ctx context.Context, dataDir, operationID string) (releasev1.Capture, error) {
 	var none releasev1.Capture
-	root, err := OpenCutRoot(dataDir)
-	if err != nil {
-		return none, err
+	root, rootErr := OpenCutRoot(dataDir)
+	if rootErr != nil {
+		return none, rootErr
 	}
 	defer func() { _ = root.Close() }()
 	open := func(rel string) (*os.File, error) {
@@ -88,13 +88,13 @@ func InspectRelease(ctx context.Context, dataDir, operationID string) (releasev1
 		return none, err
 	}
 	inv := workerrelease.Inventory{Worker: q.Worker, Booted: true, Stopped: true, Wake: point.Wake, Disk: point.Disk, Checkouts: []domain.RunID{q.Run}}
-	if err := workerrelease.VerifyInventory(op, inv); err != nil {
+	if err = workerrelease.VerifyInventory(op, inv); err != nil {
 		return none, err
 	}
 	if op.Frozen != nil {
-		raw, err := read("scheduler/" + run + ".json")
-		if err != nil {
-			return none, err
+		raw, readErr := read("scheduler/" + run + ".json")
+		if readErr != nil {
+			return none, readErr
 		}
 		if err = scheduler.InspectTimedWorker(raw, row.WorkspaceID, releaseIntent(op), point.At); err != nil {
 			return none, err

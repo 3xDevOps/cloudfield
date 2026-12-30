@@ -144,15 +144,15 @@ func (s *workerSessions) launchWorkerAssistant(ctx context.Context, member domai
 		if installDestination(held) != installDestination(r) || r.Request.Session != name || r.Closed {
 			return workerplacement.ErrReserved
 		}
-		current, err := os.ReadFile(record)
-		if err != nil || !bytes.Equal(raw, current) {
+		current, readErr := os.ReadFile(record)
+		if readErr != nil || !bytes.Equal(raw, current) {
 			return workerplacement.ErrReserved
 		}
-		if err = s.eligible(ctx, r.Worker); err != nil {
-			return err
+		if eligibleErr := s.eligible(ctx, r.Worker); eligibleErr != nil {
+			return eligibleErr
 		}
-		if err = s.assistantMember(ctx, member); err != nil {
-			return err
+		if memberErr := s.assistantMember(ctx, member); memberErr != nil {
+			return memberErr
 		}
 		return s.assistantRoute(r)
 	}

@@ -4344,7 +4344,7 @@ const file_guest_proto_rawDesc = "" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x022\xa4\x16\n" +
+	"\rSTREAM_STDERR\x10\x022\x83\x17\n" +
 	"\x05Guest\x12H\n" +
 	"\x04Info\x12 .cloudfield.guest.v1.InfoRequest\x1a\x1e.cloudfield.guest.v1.InfoReply\x12H\n" +
 	"\x04Boot\x12 .cloudfield.guest.v1.BootRequest\x1a\x1e.cloudfield.guest.v1.BootReply\x12K\n" +
@@ -4378,7 +4378,8 @@ const file_guest_proto_rawDesc = "" +
 	"\fRemoveHelper\x12(.cloudfield.guest.v1.RemoveHelperRequest\x1a&.cloudfield.guest.v1.RemoveHelperReply\x12]\n" +
 	"\vHelperStats\x12'.cloudfield.guest.v1.HelperStatsRequest\x1a%.cloudfield.guest.v1.HelperStatsReply\x12o\n" +
 	"\x11StopHelperProcess\x12-.cloudfield.guest.v1.StopHelperProcessRequest\x1a+.cloudfield.guest.v1.StopHelperProcessReply\x12c\n" +
-	"\rSessionMemory\x12).cloudfield.guest.v1.SessionMemoryRequest\x1a'.cloudfield.guest.v1.SessionMemoryReplyB<Z:github.com/cloudfield-ai/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\rSessionMemory\x12).cloudfield.guest.v1.SessionMemoryRequest\x1a'.cloudfield.guest.v1.SessionMemoryReply\x12]\n" +
+	"\x11PowerOffWithState\x12$.cloudfield.guest.v1.PowerOffRequest\x1a\".cloudfield.guest.v1.PowerOffReplyB<Z:github.com/cloudfield-ai/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_guest_proto_rawDescOnce sync.Once
@@ -4532,40 +4533,42 @@ var file_guest_proto_depIdxs = []int32{
 	71, // 56: cloudfield.guest.v1.Guest.HelperStats:input_type -> cloudfield.guest.v1.HelperStatsRequest
 	6,  // 57: cloudfield.guest.v1.Guest.StopHelperProcess:input_type -> cloudfield.guest.v1.StopHelperProcessRequest
 	74, // 58: cloudfield.guest.v1.Guest.SessionMemory:input_type -> cloudfield.guest.v1.SessionMemoryRequest
-	3,  // 59: cloudfield.guest.v1.Guest.Info:output_type -> cloudfield.guest.v1.InfoReply
-	9,  // 60: cloudfield.guest.v1.Guest.Boot:output_type -> cloudfield.guest.v1.BootReply
-	12, // 61: cloudfield.guest.v1.Guest.Spawn:output_type -> cloudfield.guest.v1.SpawnReply
-	15, // 62: cloudfield.guest.v1.Guest.Read:output_type -> cloudfield.guest.v1.ReadReply
-	17, // 63: cloudfield.guest.v1.Guest.Write:output_type -> cloudfield.guest.v1.WriteReply
-	19, // 64: cloudfield.guest.v1.Guest.Resize:output_type -> cloudfield.guest.v1.ResizeReply
-	21, // 65: cloudfield.guest.v1.Guest.Signal:output_type -> cloudfield.guest.v1.SignalReply
-	23, // 66: cloudfield.guest.v1.Guest.Status:output_type -> cloudfield.guest.v1.StatusReply
-	25, // 67: cloudfield.guest.v1.Guest.Stats:output_type -> cloudfield.guest.v1.StatsReply
-	27, // 68: cloudfield.guest.v1.Guest.SetClock:output_type -> cloudfield.guest.v1.SetClockReply
-	29, // 69: cloudfield.guest.v1.Guest.PowerOff:output_type -> cloudfield.guest.v1.PowerOffReply
-	31, // 70: cloudfield.guest.v1.Guest.Freeze:output_type -> cloudfield.guest.v1.FreezeReply
-	33, // 71: cloudfield.guest.v1.Guest.Thaw:output_type -> cloudfield.guest.v1.ThawReply
-	35, // 72: cloudfield.guest.v1.Guest.FreezeSession:output_type -> cloudfield.guest.v1.FreezeSessionReply
-	37, // 73: cloudfield.guest.v1.Guest.Sync:output_type -> cloudfield.guest.v1.SyncReply
-	39, // 74: cloudfield.guest.v1.Guest.CacheUse:output_type -> cloudfield.guest.v1.CacheUseReply
-	41, // 75: cloudfield.guest.v1.Guest.TrimCache:output_type -> cloudfield.guest.v1.TrimCacheReply
-	43, // 76: cloudfield.guest.v1.Guest.DiskBudget:output_type -> cloudfield.guest.v1.DiskBudgetReply
-	45, // 77: cloudfield.guest.v1.Guest.Browser:output_type -> cloudfield.guest.v1.BrowserReply
-	47, // 78: cloudfield.guest.v1.Guest.Connect:output_type -> cloudfield.guest.v1.ConnectReply
-	47, // 79: cloudfield.guest.v1.Guest.ConnectHelper:output_type -> cloudfield.guest.v1.ConnectReply
-	55, // 80: cloudfield.guest.v1.Guest.StartHelper:output_type -> cloudfield.guest.v1.StartHelperReply
-	57, // 81: cloudfield.guest.v1.Guest.FreezeHelper:output_type -> cloudfield.guest.v1.FreezeHelperReply
-	59, // 82: cloudfield.guest.v1.Guest.QuiesceHelper:output_type -> cloudfield.guest.v1.QuiesceHelperReply
-	61, // 83: cloudfield.guest.v1.Guest.SetHelperFiles:output_type -> cloudfield.guest.v1.SetHelperFilesReply
-	63, // 84: cloudfield.guest.v1.Guest.CopyHelperHome:output_type -> cloudfield.guest.v1.CopyHelperHomeReply
-	66, // 85: cloudfield.guest.v1.Guest.ReadHelperConversation:output_type -> cloudfield.guest.v1.HomeFileChunk
-	68, // 86: cloudfield.guest.v1.Guest.WriteHomeFiles:output_type -> cloudfield.guest.v1.WriteHomeFilesReply
-	70, // 87: cloudfield.guest.v1.Guest.RemoveHelper:output_type -> cloudfield.guest.v1.RemoveHelperReply
-	72, // 88: cloudfield.guest.v1.Guest.HelperStats:output_type -> cloudfield.guest.v1.HelperStatsReply
-	7,  // 89: cloudfield.guest.v1.Guest.StopHelperProcess:output_type -> cloudfield.guest.v1.StopHelperProcessReply
-	75, // 90: cloudfield.guest.v1.Guest.SessionMemory:output_type -> cloudfield.guest.v1.SessionMemoryReply
-	59, // [59:91] is the sub-list for method output_type
-	27, // [27:59] is the sub-list for method input_type
+	28, // 59: cloudfield.guest.v1.Guest.PowerOffWithState:input_type -> cloudfield.guest.v1.PowerOffRequest
+	3,  // 60: cloudfield.guest.v1.Guest.Info:output_type -> cloudfield.guest.v1.InfoReply
+	9,  // 61: cloudfield.guest.v1.Guest.Boot:output_type -> cloudfield.guest.v1.BootReply
+	12, // 62: cloudfield.guest.v1.Guest.Spawn:output_type -> cloudfield.guest.v1.SpawnReply
+	15, // 63: cloudfield.guest.v1.Guest.Read:output_type -> cloudfield.guest.v1.ReadReply
+	17, // 64: cloudfield.guest.v1.Guest.Write:output_type -> cloudfield.guest.v1.WriteReply
+	19, // 65: cloudfield.guest.v1.Guest.Resize:output_type -> cloudfield.guest.v1.ResizeReply
+	21, // 66: cloudfield.guest.v1.Guest.Signal:output_type -> cloudfield.guest.v1.SignalReply
+	23, // 67: cloudfield.guest.v1.Guest.Status:output_type -> cloudfield.guest.v1.StatusReply
+	25, // 68: cloudfield.guest.v1.Guest.Stats:output_type -> cloudfield.guest.v1.StatsReply
+	27, // 69: cloudfield.guest.v1.Guest.SetClock:output_type -> cloudfield.guest.v1.SetClockReply
+	29, // 70: cloudfield.guest.v1.Guest.PowerOff:output_type -> cloudfield.guest.v1.PowerOffReply
+	31, // 71: cloudfield.guest.v1.Guest.Freeze:output_type -> cloudfield.guest.v1.FreezeReply
+	33, // 72: cloudfield.guest.v1.Guest.Thaw:output_type -> cloudfield.guest.v1.ThawReply
+	35, // 73: cloudfield.guest.v1.Guest.FreezeSession:output_type -> cloudfield.guest.v1.FreezeSessionReply
+	37, // 74: cloudfield.guest.v1.Guest.Sync:output_type -> cloudfield.guest.v1.SyncReply
+	39, // 75: cloudfield.guest.v1.Guest.CacheUse:output_type -> cloudfield.guest.v1.CacheUseReply
+	41, // 76: cloudfield.guest.v1.Guest.TrimCache:output_type -> cloudfield.guest.v1.TrimCacheReply
+	43, // 77: cloudfield.guest.v1.Guest.DiskBudget:output_type -> cloudfield.guest.v1.DiskBudgetReply
+	45, // 78: cloudfield.guest.v1.Guest.Browser:output_type -> cloudfield.guest.v1.BrowserReply
+	47, // 79: cloudfield.guest.v1.Guest.Connect:output_type -> cloudfield.guest.v1.ConnectReply
+	47, // 80: cloudfield.guest.v1.Guest.ConnectHelper:output_type -> cloudfield.guest.v1.ConnectReply
+	55, // 81: cloudfield.guest.v1.Guest.StartHelper:output_type -> cloudfield.guest.v1.StartHelperReply
+	57, // 82: cloudfield.guest.v1.Guest.FreezeHelper:output_type -> cloudfield.guest.v1.FreezeHelperReply
+	59, // 83: cloudfield.guest.v1.Guest.QuiesceHelper:output_type -> cloudfield.guest.v1.QuiesceHelperReply
+	61, // 84: cloudfield.guest.v1.Guest.SetHelperFiles:output_type -> cloudfield.guest.v1.SetHelperFilesReply
+	63, // 85: cloudfield.guest.v1.Guest.CopyHelperHome:output_type -> cloudfield.guest.v1.CopyHelperHomeReply
+	66, // 86: cloudfield.guest.v1.Guest.ReadHelperConversation:output_type -> cloudfield.guest.v1.HomeFileChunk
+	68, // 87: cloudfield.guest.v1.Guest.WriteHomeFiles:output_type -> cloudfield.guest.v1.WriteHomeFilesReply
+	70, // 88: cloudfield.guest.v1.Guest.RemoveHelper:output_type -> cloudfield.guest.v1.RemoveHelperReply
+	72, // 89: cloudfield.guest.v1.Guest.HelperStats:output_type -> cloudfield.guest.v1.HelperStatsReply
+	7,  // 90: cloudfield.guest.v1.Guest.StopHelperProcess:output_type -> cloudfield.guest.v1.StopHelperProcessReply
+	75, // 91: cloudfield.guest.v1.Guest.SessionMemory:output_type -> cloudfield.guest.v1.SessionMemoryReply
+	29, // 92: cloudfield.guest.v1.Guest.PowerOffWithState:output_type -> cloudfield.guest.v1.PowerOffReply
+	60, // [60:93] is the sub-list for method output_type
+	27, // [27:60] is the sub-list for method input_type
 	27, // [27:27] is the sub-list for extension type_name
 	27, // [27:27] is the sub-list for extension extendee
 	0,  // [0:27] is the sub-list for field type_name

@@ -190,7 +190,7 @@ func (e *engine) powerOffQuiesced(ctx context.Context, rec *record, instance str
 	// Once the guest accepts shutdown a lost link must not prevent us
 	// from recording the outcome. Keep the caller's deadline.
 	off, cancelOff := withCallerDeadline(ctx, helperCallTimeout)
-	err = h.PowerOff(off)
+	err = h.PowerOffWithState(off)
 	cancelOff()
 	if err != nil {
 		return fmt.Errorf("vm runtime: power off VM %s: %w", key, err)

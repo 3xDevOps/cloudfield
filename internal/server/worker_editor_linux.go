@@ -228,8 +228,8 @@ func (s *Server) RunEditor(ctx context.Context, job assistant.InstallJob, route 
 		dst := workerrecovery.Target{Source: src, Worker: r.Worker, Generation: route.Generation}
 		stage := sshd.Replacement{Links: w.control.Links, Scope: w.scope, Order: order, Dst: dst, Create: route.CreateID,
 			Check: func(ctx context.Context) error {
-				if err := still(ctx); err != nil {
-					return err
+				if stillErr := still(ctx); stillErr != nil {
+					return stillErr
 				}
 				return check(ctx, r)
 			}}

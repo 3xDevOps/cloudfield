@@ -21,7 +21,7 @@ func TestWorkerCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer live.Close()
+	defer func() { _ = live.Close() }()
 	if err = live.SetMaxLiveSessionsPerMember(ctx, "", 23); err != nil {
 		t.Fatal(err)
 	}
@@ -29,12 +29,12 @@ func TestWorkerCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	root, err := OpenCutRoot(fmt.Sprintf("/proc/self/fd/%d/data", parent.Fd()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if info, statErr := os.Stat(filepath.Join(data, databaseName+"-wal")); statErr != nil || info.Size() == 0 {
 		t.Fatalf("missing WAL: %v", statErr)
 	}

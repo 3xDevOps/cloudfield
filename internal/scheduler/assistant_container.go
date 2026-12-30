@@ -349,8 +349,8 @@ func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.
 		return "", runtime.Spec{}, err
 	}
 	if workers := s.workerAssistants(); workers != nil {
-		cid, err := workers.StartWorkerAssistant(ctx, member, spec)
-		return cid, spec, err
+		cid, startErr := workers.StartWorkerAssistant(ctx, member, spec)
+		return cid, spec, startErr
 	}
 	cid, err := s.createContainer(ctx, spec)
 	if err != nil {
