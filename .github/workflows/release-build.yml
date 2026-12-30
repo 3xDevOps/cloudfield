@@ -752,16 +752,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ inputs.commit }}
+          path: source
+          persist-credentials: false
+      # A promoted release can predate the ZIP extraction test and smoke script.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.tools-commit }}
+          path: tools
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
-          go-version-file: go.mod
+          go-version-file: tools/go.mod
           cache: false
       - name: Package and open the desktop app
-        working-directory: desktop
+        working-directory: source/desktop
         shell: bash
         env:
           VERSION: ${{ inputs.tag }}
@@ -783,7 +790,7 @@ jobs:
           zip -qry "$GITHUB_WORKSPACE/$ASSET" .
           cd "$GITHUB_WORKSPACE"
           export CLOUDFIELD_TEST_DESKTOP_ZIP="$PWD/$ASSET"
-          go test ./internal/localops -run '^TestReleaseDesktopZip$' -count=1
+          go -C tools test ./internal/localops -run '^TestReleaseDesktopZip$' -count=1
           cd "$ASSET.app"
           if [[ "$RUNNER_OS" == macOS ]]; then
             codesign --verify --deep --strict .
@@ -792,7 +799,7 @@ jobs:
             ! grep com.apple.quarantine "$RUNNER_TEMP/attributes" || exit 1
           fi
           export CLOUDFIELD_BIN="$RUNNER_TEMP/cloudfield"
-          cp "$GITHUB_WORKSPACE/scripts/desktop-smoke.py" "$CLOUDFIELD_BIN"
+          cp "$GITHUB_WORKSPACE/tools/scripts/desktop-smoke.py" "$CLOUDFIELD_BIN"
           chmod +x "$CLOUDFIELD_BIN"
           "${launch[@]}" "./$exe" --no-sandbox --user-data-dir="$RUNNER_TEMP/profile" &
           pid=$!
