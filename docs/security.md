@@ -44,7 +44,9 @@ the server's data directory or a backup can read stored secrets.
 3. In the **dashboard**, review **New session → Guardrails**. Check the
    [tier](#permission-tiers) and, for Enhanced sessions, whether you
    want [Always allow](#always-allow). To review eligible requests
-   yourself, check that **Ask me** is selected before launching.
+   yourself, select **Ask me** and check **Status** for an active
+   [approval timer](enhanced-sessions.md#allow-tools-for-a-limited-time).
+   **Turn off now** ends it for all your sessions.
 
 ### Pick the boundary to review
 
@@ -249,8 +251,9 @@ use `/usr/local/bin/sudo`.
 [Always allow](enhanced-sessions.md#always-allow) answers eligible Agent Client Protocol (ACP) tool
 requests in a new [Enhanced session](enhanced-sessions.md) by default. The launcher's setting decides.
 
-**Ask me** leaves tool requests sent to Cloudfield for you to answer. Agents
-keep their native permission bypass and can act without sending a request.
+**Ask me** leaves tool requests sent to Cloudfield for you to answer
+unless an approval timer covers them. Agents keep their native permission
+bypass and can act without sending a request.
 
 Custom command definitions receive no implicit Enhanced answer.
 If `server.info` lists `remember-permission-prompts`, selecting **Ask me**
@@ -262,12 +265,13 @@ A tool request can come from an agent following instructions in a file or
 message.
 With Always allow, Cloudfield can approve that request even when an agent’s
 own rule asked for confirmation. The [permission tier](#permission-tiers)
-still applies. Use **Ask me** when you need to review such requests.
+still applies.
 
 | Decision | What to check |
 | --- | --- |
 | Authority | A card or `run.auto_allow.set` needs steering rights and no other controller. Choosing at launch requires launch permission. A member default requires that permission and covers only sessions they launched and still own. |
-| Callers | The coordination socket used by session tools, hooks, MCP and `cloudfield-internal` offers none of these calls. `child.start` rejects `permission_prompts`. The Assistant cannot enable it. A connector needs `control` and can only enable it by answering or launching. It cannot change the [member setting](local-gateway.md#always-allow) or the saved launch choice. |
+| Callers | The coordination socket used by session tools, hooks, MCP and `cloudfield-internal` offers none of these calls. `child.start` rejects `permission_prompts`. The Assistant cannot enable it. A connector with `control` can enable it by answering or launching. With consent for timed approvals it can also start or stop a timer for its member. It cannot change the [member setting](local-gateway.md#always-allow) or the saved launch choice. |
+| [Always allow for now](enhanced-sessions.md#allow-tools-for-a-limited-time) | A member with launch permission can override **Ask me** for new eligible requests in open and new sessions they launched and still own. Each timer lasts 1, 8 or 24 hours in the dashboard or CLI, or 1 or 8 hours through a connector. A super admin can end and block timers server-wide. Saved settings apply again when the timer ends. |
 | Timing | Cloudfield checks each request, including implicit defaults. The chooser must still have steering rights and nobody else may hold control. [Loss of steering rights](enhanced-sessions.md#when-the-chooser-can-no-longer-steer) permanently ends the choice. |
 | Eligible requests | Only an unambiguous `allow_once` for a known tool kind qualifies. Sudo, plans, questions and ambiguous requests still need a person. |
 | Audit | Each automatic answer requires a timeline note. Cloudfield also notes choices it ends, session choice changes (excluding removed subsession choices) and member changes on affected running sessions. These notes follow saving, so a failed note leaves the change in place. Calls enter [audit history](connectors.md#audit-history) unless the write fails. |
@@ -333,6 +337,7 @@ copied tokens at the provider even after removing a login.
 | Login | Where credentials go |
 | --- | --- |
 | [Claude Code](agents.md#several-logins) | Each added login lives outside member homes at `<data-dir>/logins/<member-id>/claude/<login-id>/`. Cloudfield rejects symlinks, creates directories with mode `0700` and its own files with `0600`. Claude Code sets its own file modes. Bearer tokens are available during sign-in and to sessions using the login until sandbox removal. |
+| Claude Code Console API key | Cloudfield stores the key in `api-key.json` in the added login directory. The file stays outside the sandbox. The session receives the key in `ANTHROPIC_API_KEY`, where the agent, its commands and anyone who can message it can read it. Cloudfield marks the key approved by placing its last 20 characters in the session’s copy of Claude Code’s configuration. Backups in your home can retain those characters. |
 | Usage and status | The server reads usage, login kind and sign-out status. `agent.login.list` returns the launch refusal in `problem`. Only your encrypted [sign-ins export](privacy.md#sign-ins) returns contents through the login API. |
 | Session VMs | Sign-in runs in a separate VM. The host file service resolves each request beneath the selected directory and enforces read-only mounts. Before launch, move or reopen the guest checks mount targets and coverings. Docker checks subpath mounts. Failure blocks startup. A session can still use a default login it can read while the UI shows the added login. |
 | [Codex API key](harnesses.md#codex) | Only you can use `agent.login.api_key` for your account. The server pipes the key to Codex, discards output and checks the saved key before publishing. |
@@ -1162,10 +1167,10 @@ those calls off the hosted edge.
 | Identity | Device-paired calls carry the issuing device. Revocation cuts off those connectors. A tailnet pairing has no device. Use `cloudfield mcp revoke` on your computer to revoke it. |
 | Scope | You pick [scopes](connectors.md#scopes) at consent. `read` always applies across accessible workspaces. Every extra repository must also be accessible. Carried sessions restrict agent reads. Optional `write` and `control` start unchecked. |
 | `write` | Launch agents, send messages and change team memory. A connector can make 30 writes at once, then one every two seconds. |
-| `control` | Decide requests, stop sessions, transfer control, **push session branches** and **open or merge pull requests** where permitted. For an older grant, [reconnect to enable pushes](connectors.md#scopes). Only granted tools appear. The server checks every method and decision against the grant and refuses unlisted methods. |
+| `control` | Decide requests, manage [approval timers](#always-allow), stop sessions, transfer control, **push session branches** and **open or merge pull requests** where permitted. For an older grant, [reconnect to enable pushes or timers](connectors.md#scopes). Only granted tools appear. The server checks every method and decision against the grant and refuses unlisted methods. |
 | [Audit](connectors.md#audit-history) | Creation, revocation and writes including refusals record the member, connector (such as `ChatGPT connector con-7k2m9q4xbd`), method, target and outcome. Parameters stay out. Members read their own records. Admins read all. |
 | Assistant turns | `cloudfield_ask_assistant` uses your conversation and preferences without dashboard view context. The token supplies origin and grant. Only the final reply returns, up to 4 KiB. Exact preference matches are withheld. Paraphrases can escape. |
-| Automatic approvals | External content can steer a turn. Rules apply within current scopes. Outside them, a card is required. Revocation stops waiting prompts. Only you approve on a signed-in Cloudfield device. No connector can create rules or change auto-approval. |
+| Automatic approvals | External content can steer a turn. Rules apply within current scopes. Outside them, a card is required. Revocation stops waiting prompts. Only you approve on a signed-in Cloudfield device. No connector can create Assistant rules or change the Assistant’s auto-approval setting. |
 | Decline | `cloudfield_decide_assistant_card` can decline only cards from that connector's turns and must echo the full summary and all parameters byte for byte. Decide in Cloudfield for cards over 2,000 characters, saved preferences or summaries with line breaks or escaped characters. The Assistant's own socket cannot call `assistant.ask` or `assistant.confirm`. |
 
 ### Pairing and revocation

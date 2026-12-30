@@ -66,7 +66,7 @@ type EnvironmentPlan struct {
 	// LoginID is the added login of theirs mounted, empty for the default.
 	LoginMember domain.MemberID
 	LoginID     domain.LoginID
-	// SecretEnv names the workspace secrets in Env.
+	// SecretEnv names the workspace secrets, and a login's API key, in Env.
 	SecretEnv []string
 	// Egress is OwnEgress or Confined; OwnEgress is the run's own egress
 	// control, from its workspace or an Isolated login.
@@ -370,6 +370,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			if loginErr != nil {
 				return nil, loginErr
 			}
+			if purpose != EnvironmentPurposeLogin && profile.Name == "claude" && env[claudeAPIKey] != "" {
+				plan.SecretEnv = append(plan.SecretEnv, claudeAPIKey)
+			}
 			if confined {
 				logins = withoutAccountConfig(logins, profile, home)
 			}
@@ -515,10 +518,18 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 		}
 		applyCacheEnvironment(env)
-		applyInstallEnvironment(env, home)
+		var scopedPaths []string
 		if layered {
 			if checkErr := scope.check(plan.Mounts, s.cfg.Homes.Root(), homePath); checkErr != nil {
 				return nil, checkErr
+			}
+			if purpose == EnvironmentPurposeRun {
+				scopedPaths = slices.Concat(scope.read, scope.write, scope.denied, scope.covered, []string{harness.HomeRelative(profile.LocalRoot)})
+			}
+		}
+		if dir := applyInstallEnvironment(env, home, scopedPaths); dir != "" {
+			if prepErr := prepareScopedNPM(homeMount.HostPath, dir); prepErr != nil {
+				return nil, fmt.Errorf("scheduler: prepare session tools: %w", prepErr)
 			}
 		}
 	}
@@ -782,17 +793,77 @@ func applyCacheEnvironment(env map[string]string) {
 	}
 }
 
-// Global npm and cargo installs go to the member home, which persists, rather
-// than the image prefix, which vanishes with the container.
-func applyInstallEnvironment(env map[string]string, home string) {
-	prefix := path.Join(home, ".local")
+// Return the private prefix to prepare when npm uses the session default.
+func applyInstallEnvironment(env map[string]string, home string, scopedPaths []string) string {
 	_, npmLower := env["npm_config_prefix"]
-	if _, npmUpper := env["NPM_CONFIG_PREFIX"]; !npmLower && !npmUpper {
-		env["NPM_CONFIG_PREFIX"] = prefix
+	_, npmUpper := env["NPM_CONFIG_PREFIX"]
+	_, cargo := env["CARGO_INSTALL_ROOT"]
+	if (npmLower || npmUpper) && cargo {
+		return ""
 	}
-	if _, set := env["CARGO_INSTALL_ROOT"]; !set {
+	prefix := path.Join(home, ".local")
+	if scopedPaths != nil {
+		// A scoped session reads ~/.local/bin and ~/.local/lib from the
+		// member. Keep installs in its own home, clear of custom agent paths.
+		used := make(map[string]bool)
+		for _, rel := range scopedPaths {
+			dir, _, _ := strings.Cut(rel, "/")
+			used[dir] = true
+		}
+		dir := ".cloudfield-tools"
+		for n := 1; used[dir]; n++ {
+			dir = fmt.Sprintf(".cloudfield-tools-%d", n)
+		}
+		prefix = path.Join(home, dir)
+		env["PATH"] += ":" + path.Join(prefix, "bin")
+	}
+	if !cargo {
 		env["CARGO_INSTALL_ROOT"] = prefix
 	}
+	if !npmLower && !npmUpper {
+		env["NPM_CONFIG_PREFIX"] = prefix
+		if scopedPaths != nil {
+			return path.Base(prefix)
+		}
+	}
+	return ""
+}
+
+// npm ls -g expects lib to exist even before the first install.
+func prepareScopedNPM(home, dir string) error {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ErrScopedSessions
+	}
+	for _, name := range []string{dir, filepath.Join(dir, "lib")} {
+		if err = root.Mkdir(name, 0700); errors.Is(err, os.ErrExist) {
+			entry, statErr := root.Lstat(name)
+			if statErr != nil {
+				return statErr
+			}
+			if !entry.IsDir() {
+				// Replanning must leave the session's own layout alone.
+				return nil
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err = root.Lchown(name, int(owner.Uid), int(owner.Gid)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // confineGitConfig points a confined sandbox's git at the home's own

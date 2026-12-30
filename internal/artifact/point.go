@@ -105,7 +105,20 @@ func (s *Folder) saveDisk(ctx context.Context, m diskManifest, source io.Reader)
 // CheckState verifies the previous point before the controller drops its
 // fallback. The manifest binds block order and lengths to the original disk.
 func (s *Folder) CheckState(ctx context.Context, p Point) error {
-	m, err := s.diskManifest(ctx, p, "state", "")
+	return s.checkDisk(ctx, p, "state", "")
+}
+
+// CheckPark reads each distinct block of the verified image once, including
+// a single read for all full-size holes in a sparse checkout.
+func (s *Folder) CheckPark(ctx context.Context, p Park) error {
+	if p.Checkout == "" {
+		return errors.New("artifact: missing parked checkout")
+	}
+	return s.checkDisk(ctx, p.Point, "park", p.Checkout)
+}
+
+func (s *Folder) checkDisk(ctx context.Context, p Point, kind string, checkout domain.RunID) error {
+	m, err := s.diskManifest(ctx, p, kind, checkout)
 	if err != nil {
 		return err
 	}

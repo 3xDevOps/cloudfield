@@ -250,19 +250,18 @@ func addLogins(t *testing.T, e *testEnv, names ...string) {
 	}
 }
 
-// TestAssistantNeverChangesWhichLoginPays: the order, automatic use and
-// removal of a login decide which login a session uses and bills, so only
-// the member changes them, even with a card.
+// Only the member changes which login a session uses and bills, even with a card.
 func TestAssistantNeverChangesWhichLoginPays(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)
 	addLogins(t, e, "work", "home")
 	calls := map[string]any{
-		protocol.MethodAgentLoginOrder:     protocol.AgentLoginOrderParams{Agent: "claude", LoginIDs: []string{"l-home", "l-work", "default"}},
-		protocol.MethodAgentLoginAutomatic: protocol.AgentLoginAutomaticParams{Agent: "claude", LoginID: "l-work", Automatic: new(false)},
-		protocol.MethodAgentLoginRemove:    protocol.AgentLoginParams{Agent: "claude", LoginID: "l-work"},
+		protocol.MethodAgentLoginOrder:      protocol.AgentLoginOrderParams{Agent: "claude", LoginIDs: []string{"l-home", "l-work", "default"}},
+		protocol.MethodAgentLoginAutomatic:  protocol.AgentLoginAutomaticParams{Agent: "claude", LoginID: "l-work", Automatic: new(false)},
+		protocol.MethodAgentLoginUseAtLimit: protocol.AgentLoginUseAtLimitParams{Agent: "claude", LoginID: "l-work", UseAtLimit: new(false)},
+		protocol.MethodAgentLoginRemove:     protocol.AgentLoginParams{Agent: "claude", LoginID: "l-work"},
 	}
-	for _, method := range []string{protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginRemove} {
+	for method := range calls {
 		if _, perr := adminCardFor(t, e, e.member.ID, method, calls[method]); perr == nil {
 			t.Errorf("%s card made", method)
 		}

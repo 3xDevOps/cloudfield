@@ -563,7 +563,7 @@ func TestAScopedVMLosesItsTokenAtItsStopAndHasANewOneBeforeItStarts(t *testing.T
 }
 
 // A released sandbox takes the session's home and token with it, and the
-// session's next sandbox starts on an empty home.
+// session's next sandbox starts with only its empty install directories.
 func TestAReleasedScopedSandboxLeavesNoHomeAndNoToken(t *testing.T) {
 	t.Parallel()
 	e, _, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.VMSleepAfter = time.Hour })
@@ -589,8 +589,15 @@ func TestAReleasedScopedSandboxLeavesNoHomeAndNoToken(t *testing.T) {
 		t.Fatalf("Resume: %v", err)
 	}
 	waitAwake(t, e.sched, run)
+	for _, name := range []string{".cloudfield-tools", "lib"} {
+		entries, err := os.ReadDir(layer)
+		if err != nil || len(entries) != 1 || entries[0].Name() != name || !entries[0].IsDir() {
+			t.Fatalf("resumed home at %s: %v, %v; want only directory %s", layer, entries, err, name)
+		}
+		layer = filepath.Join(layer, name)
+	}
 	if left, err := os.ReadDir(layer); err != nil || len(left) != 0 {
-		t.Fatalf("the next sandbox's home holds %v, %v; want it empty", left, err)
+		t.Fatalf("resumed install directory: %v, %v; want it empty", left, err)
 	}
 }
 

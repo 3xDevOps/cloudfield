@@ -130,6 +130,9 @@ service Guest {
   // helper; DEADLINE_EXCEEDED processes that did not end in time after
   // the kill, or after SIGTERM while frozen.
   rpc StopHelperProcess(StopHelperProcessRequest) returns (StopHelperProcessReply);
+  // SessionMemory reads the session cgroup's limit and the memory Linux
+  // has online. Only a VM booted with a ceiling accepts this call.
+  rpc SessionMemory(SessionMemoryRequest) returns (SessionMemoryReply);
 }
 
 message InfoRequest {}
@@ -609,4 +612,16 @@ message HelperSample {
   uint64 tree_bytes = 6;
   int64 tree_unix_nanos = 7;
   bool frozen = 8;
+}
+
+message SessionMemoryRequest {
+  // Leave both fields zero to read. To raise the limit, give the current
+  // limit and a larger target within the ceiling. A repeat is safe.
+  uint64 from_bytes = 1;
+  uint64 target_bytes = 2;
+}
+
+message SessionMemoryReply {
+  uint64 limit_bytes = 1;
+  uint64 online_bytes = 2;
 }

@@ -199,7 +199,9 @@ type Checkout struct {
 	ResetToken string `protobuf:"bytes,13,opt,name=reset_token,json=resetToken,proto3" json:"reset_token,omitempty"`
 	// reset_agent is the harness of the session's agent, which decides what
 	// that reset sets aside.
-	ResetAgent    string `protobuf:"bytes,14,opt,name=reset_agent,json=resetAgent,proto3" json:"reset_agent,omitempty"`
+	ResetAgent string `protobuf:"bytes,14,opt,name=reset_agent,json=resetAgent,proto3" json:"reset_agent,omitempty"`
+	// A fresh launch over the previous mirror disk advances the base refs.
+	Advance       bool `protobuf:"varint,15,opt,name=advance,proto3" json:"advance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -330,6 +332,13 @@ func (x *Checkout) GetResetAgent() string {
 		return x.ResetAgent
 	}
 	return ""
+}
+
+func (x *Checkout) GetAdvance() bool {
+	if x != nil {
+		return x.Advance
+	}
+	return false
 }
 
 type SetupReply struct {
@@ -4453,7 +4462,7 @@ const file_git_proto_rawDesc = "" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"K\n" +
 	"\fSetupRequest\x12;\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x1d.cloudfield.guest.v1.CheckoutR\tcheckouts\"\xe5\x02\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x1d.cloudfield.guest.v1.CheckoutR\tcheckouts\"\xff\x02\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -4472,7 +4481,8 @@ const file_git_proto_rawDesc = "" +
 	"\vreset_token\x18\r \x01(\tR\n" +
 	"resetToken\x12\x1f\n" +
 	"\vreset_agent\x18\x0e \x01(\tR\n" +
-	"resetAgent\"H\n" +
+	"resetAgent\x12\x18\n" +
+	"\aadvance\x18\x0f \x01(\bR\aadvance\"H\n" +
 	"\n" +
 	"SetupReply\x12:\n" +
 	"\x06resets\x18\x01 \x03(\v2\".cloudfield.guest.v1.CheckoutResetR\x06resets\"Q\n" +

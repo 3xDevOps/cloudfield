@@ -52,6 +52,7 @@ head branch updates it. See [publishing a branch](connectors.md#writes).
 | `sessions` | `list_sessions`, `get_session` (`read`) | `--archived`, and lists longer than 100 |
 | `subsessions` | `get_session` (`read`) lists a session's subsessions | Turning subsessions on or off |
 | `message` | `message_session` (`write`) | `--attach` |
+| `allow-for-now` | [`allow_for_now`](connectors.md#writes) (`control`) for status, starting a 1- or 8-hour timer and stopping it | A 24-hour timer, `deny` and `permit` |
 | `answer` | `answer` (`write`, plus `control` for blocking questions outside a `needs-input` report), `decide_approval` (`control`) | A person answers questions with pictures, in a group or marked `in_person` on a signed-in device |
 | `resume`, `reopen` | `resume_session` (`write`) | `--login`, `--on-its-own` |
 | `close` | `stop_session` with `outcome` (`control`), `mark_reviewed` (`write`) | `--outcome completed` unless the session's reported success awaits review |

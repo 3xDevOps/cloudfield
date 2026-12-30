@@ -106,7 +106,46 @@ figures dim beside the actual error.
 | Resources by session | Select a sandbox or **Other sessions** below the CPU or memory bar to filter the list. Up to five sandboxes using at least 2% each get segments. **Other sessions** groups the rest. **Everything else** includes hidden sandboxes and host processes. **Show all** clears the filter. |
 | Ranked list | On wide screens, check the 15-minute trend. **Near limit** starts at 80%. **Throttled** flags CPU throttling above 5%. Open a row to inspect a session or your own Environment. |
 | VM memory | The ranking and first line include the VM kernel and cache. The second line and limit bar show usage inside the VM against its kill limit. Its browser counts inside the VM. A separate browser sandbox has its own row. |
+| [Resource map](#resource-map) | Compare CPU, memory and disk use across session VMs. A server administrator must turn this on. |
 | Storage | Inspect data categories, Docker layers, disk limits and kept checkouts. Only super admins see all members' sandbox and storage rows and largest owners. Otherwise you see your own. |
+
+### Resource map
+
+The map is off by default. A server administrator can enable it with
+`sudo cfd-server config set resource-map true`, then
+`sudo systemctl restart cloudfield-server`
+([Server options](server-admin.md#server-options)).
+
+Open **Insights → System → Resource map**. Each tile represents one session
+virtual machine (VM). Choose the resource that sets the tile's size.
+
+- **CPU** shows cores used over about the last minute.
+- **Memory** shows server memory the VM holds. A session asleep in memory
+  still holds it. A session asleep on disk holds none.
+- **Disk** counts the VM's own files and saved memory. It excludes the base
+  shared by checkout disks and data outside session VMs. **Storage** shows
+  the whole filesystem.
+
+Select a tile to see its figures below the map. Select the session name to
+open it. **Held back** means the VM
+[reached its CPU limit or waited for CPU](failure-handling.md#a-session-held-back-for-cpu-or-memory).
+When subsessions share a VM, the list shows each subsession's use once every
+part has a reading. **Shared in the VM** is the remainder, including the
+parent agent unless **Agent** appears separately. The tile shows the split
+when it has room for all the labels.
+
+Tile sizes and percentages show each VM's share of measured use.
+The map shows usage alone when the team's total capacity is unknown.
+A per-session limit cannot tell you how much the team has left.
+The map refreshes every 10 seconds while the tab is visible. It leaves
+missing readings out of the total and marks partial totals **At least**.
+The list shows `Not measured yet`, `The last reading failed` or
+`This server does not measure it` (including CPU and memory with
+`session-runtime docker` and readings unavailable from joined machines).
+
+For sessions you cannot open, the server sends only the amounts and, if
+you can see the member, the owner. **Other session VMs** groups spare VMs
+and VMs whose session is gone. Super admins see each spare separately.
 
 ## Limits
 

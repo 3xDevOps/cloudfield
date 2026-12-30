@@ -391,7 +391,7 @@ func extractNode(archive, dir string, zipped bool) error {
 	}
 	defer func() { _ = root.Close() }()
 	if zipped {
-		return extractZip(archive, root, maxNodeTree)
+		return extractZip(archive, root, maxNodeTree, false)
 	}
 	f, err := os.Open(archive)
 	if err != nil {

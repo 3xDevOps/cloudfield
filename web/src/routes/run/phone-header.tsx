@@ -21,6 +21,7 @@ import type { RunNavigation } from '@/routes/run/header'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { defaultView, runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
+import { useRunAllowForNow } from '@/store/allow-for-now'
 import { diffTotals } from '@/store/diff'
 import { useRunPresentation } from '@/store/hooks'
 import { useParks } from '@/store/parks'
@@ -68,6 +69,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   pullRequest: React.ReactNode
 }) {
   const shown = useRunPresentation(run, 'header')
+  const timer = useRunAllowForNow(run)
   const parks = useParks(run)
   const assistant = useAssistantAvailable()
   // Chat shows an open request's own card, whose answer is the screen's one filled button.
@@ -141,12 +143,13 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
         {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} className={barButton} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
         <RunActions run={run} compact leading={harnessSwitch} views={[...elsewhere, ...panels]} extra={extra} />
       </header>
+      {timer && <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 pb-1">{badges}</div>}
       {account && !keyboard && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words pr-3 pb-1 pl-9 text-ui-sm text-muted coarse:pl-13">{account}{payer && <PerUseBadge title={payer.title} />}</p>}
       {/* Folded, the tabs stay mounted out of sight: each view's panel is labelled by its tab. */}
       <div ref={strip} className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
         {/* Over the row's bottom line, as the tabs' underline is; the scroll padding stops a chosen tab clear of the 22px fade. */}
         {keyboard ? viewTabs : <FadeStrip className="-mb-px scroll-px-6">{viewTabs}</FadeStrip>}
-        {!keyboard && <div className="flex min-w-0 shrink-0 items-center gap-1 pr-3 pl-1 empty:hidden">{badges}</div>}
+        {!keyboard && !timer && <div className="flex min-w-0 shrink-0 items-center gap-1 pr-3 pl-1 empty:hidden">{badges}</div>}
       </div>
       {!keyboard && view === 'changes' && pullRequest && (
         <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-seam px-2 [&>[role=group]]:ml-0 [&>[role=group]]:pl-0">{pullRequest}</div>

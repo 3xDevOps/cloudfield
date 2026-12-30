@@ -214,6 +214,19 @@ The local fleet sends current documents with every report reply. Advance
 truncated replies and unreadable or unverifiable documents prevent
 acknowledgement.
 
+The reference worker processes `remove-team` and `retire-held-vm` orders
+in reply order. It defers both kinds for all teams if it cannot apply
+the settings, documents or machine certificate. It also defers them if
+any order in the reply fails the initial signature, format, destination
+or order ID checks.
+
+If a handler refuses a bound order, the worker skips later orders for
+that team and continues with other teams. If the context is canceled
+or its deadline passes, the worker skips all remaining team orders.
+It does the same if it cannot record an order ID or apply a drain.
+Deferring team orders does not defer drains. Any failure withholds
+acknowledgement of the whole reply.
+
 ## Drain
 
 A `machine-order` with `action` `drain` tells one worker to take no new VM.
@@ -248,20 +261,16 @@ cell and id, or that lacks `order_id`, `team_id`, a positive `epoch` or
 `withdrawal_seq`, or an `issued_at` before its `not_after`.
 
 Apply a removal for the first time only within its `issued_at` to
-`not_after` window, allowing 30 seconds of clock tolerance. A failure
-applying top-level settings, documents, the machine certificate or an
-earlier order defers removal. A later order can still prevent
-acknowledgement. Repeating an authenticated, completed removal changes
-nothing.
+`not_after` window, allowing 30 seconds of clock tolerance. Repeating
+an authenticated, completed removal changes nothing.
 
 ### Retiring a held VM
 
 The reference worker also recognizes `retire-held-vm`. This order names
 one held VM by team, session, generation and create ID after withdrawal
 of the team at a higher epoch. The worker refuses it without a configured
-`RetireHeldVM` handler. It waits for earlier reply processing to succeed
-and binds the order ID before passing the order to the handler. See
-`internal/fleetlink/retire.go`.
+`RetireHeldVM` handler. It binds the order ID before passing the order
+to the handler. See `internal/fleetlink/retire.go`.
 
 ### Order ids
 

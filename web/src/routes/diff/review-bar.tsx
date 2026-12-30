@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { PrimaryElsewhere } from '@/components/workflow/git-data'
 import { message } from '@/lib/format'
 import { cn, surface } from '@/lib/utils'
-import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
+import { openChat, receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
 import type { PatchFile } from '@/routes/diff/parse'
 import { patchReview, review, reviewEntries, reviewMessage, useReview, written, type Review } from '@/routes/diff/review'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -91,7 +91,7 @@ export function ReviewBar({
         {tone === 'done' && <Check aria-hidden className="size-3.5 shrink-0 text-state-done" />}
         <p role="status" className={cn('min-w-0 flex-1 basis-48', tone === 'failed' ? 'text-state-failed' : 'text-text')}>
           {text}{' '}
-          <Button variant="link" onClick={() => useStore.getState().navigate('run', { runId: run.id, view: 'session' })}>
+          <Button variant="link" onClick={() => openChat(run.id)}>
             Open the chat
           </Button>
         </p>

@@ -400,6 +400,7 @@ func (s *Scheduler) saveEarlierWork(entry *supervised, saving chan struct{}) boo
 	}
 	freeVM()
 	freeVM = func() {}
+	s.sizeLost(context.WithoutCancel(ctx), run, cid)
 	now := time.Now().UTC()
 	s.mu.Lock()
 	entry.end, entry.finalizing = nil, false

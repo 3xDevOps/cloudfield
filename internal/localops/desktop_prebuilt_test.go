@@ -1,6 +1,8 @@
 package localops
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -61,7 +63,7 @@ func releaseServer(t *testing.T, tag string, assets map[string][]byte, body func
 
 func TestDownloadDesktopChecksTheSignedManifest(t *testing.T) {
 	const tag = "v1.2.3"
-	name := selfupdate.DesktopAssetName("arm64")
+	name := selfupdate.DesktopAssetName("windows", "arm64")
 	app := zipped(t, []archiveFile{{name: desktopExe, body: "exe"}})
 	served := app
 	base := releaseServer(t, tag, map[string][]byte{name: app}, func(string) []byte { return served })
@@ -71,7 +73,7 @@ func TestDownloadDesktopChecksTheSignedManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	archive, err := DownloadDesktop(context.Background(), base, tag, "arm64", dir, io.Discard)
+	archive, err := DownloadDesktop(context.Background(), base, tag, "windows", "arm64", dir, io.Discard)
 	if err != nil {
 		t.Fatalf("DownloadDesktop: %v", err)
 	}
@@ -85,7 +87,7 @@ func TestDownloadDesktopChecksTheSignedManifest(t *testing.T) {
 
 	served = append([]byte(nil), app...)
 	served[len(served)-1] ^= 0xff
-	_, err = DownloadDesktop(context.Background(), base, tag, "arm64", dir, io.Discard)
+	_, err = DownloadDesktop(context.Background(), base, tag, "windows", "arm64", dir, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("a tampered zip was accepted: %v", err)
 	}
@@ -99,8 +101,8 @@ func TestDownloadDesktopReportsAReleaseWithoutTheApp(t *testing.T) {
 		t.Error("nothing should be downloaded from a release without the app")
 		return nil
 	})
-	_, err := DownloadDesktop(context.Background(), base, "v1.2.3", "amd64", t.TempDir(), io.Discard)
-	if !errors.Is(err, ErrNoPrebuiltDesktop) || !strings.Contains(err.Error(), selfupdate.DesktopAssetName("amd64")) {
+	_, err := DownloadDesktop(context.Background(), base, "v1.2.3", "windows", "amd64", t.TempDir(), io.Discard)
+	if !errors.Is(err, ErrNoPrebuiltDesktop) || !strings.Contains(err.Error(), selfupdate.DesktopAssetName("windows", "amd64")) {
 		t.Fatalf("err = %v, want ErrNoPrebuiltDesktop naming the asset", err)
 	}
 }
@@ -120,7 +122,7 @@ func TestInstallDesktopFromZipRecordsTheCLI(t *testing.T) {
 	}), "app.zip")
 	cli := filepath.Join(home, ".local", "bin", "cloudfield")
 
-	app, err := InstallDesktop("linux", home, DesktopFromZip(archive), cli, []byte("png"))
+	app, err := InstallDesktop("linux", home, DesktopFromZip("windows", archive), cli, []byte("png"))
 	if err != nil {
 		t.Fatalf("InstallDesktop: %v", err)
 	}
@@ -148,7 +150,7 @@ func TestDesktopFromZipRefusesWhatIsNotTheApp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "staged")
-			err := DesktopFromZip(writeArchive(t, zipped(t, tc.files), "app.zip"))(dir)
+			err := DesktopFromZip("windows", writeArchive(t, zipped(t, tc.files), "app.zip"))(dir)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to say %q", err, tc.want)
 			}
@@ -169,7 +171,7 @@ func TestExtractZipStopsAtItsLimits(t *testing.T) {
 		{name: "a", body: "12345"},
 		{name: "b", body: "67890"},
 	}), "big.zip")
-	if err := extractZip(archive, root, 8); err == nil || !strings.Contains(err.Error(), "expands past 8 bytes") {
+	if err := extractZip(archive, root, 8, false); err == nil || !strings.Contains(err.Error(), "expands past 8 bytes") {
 		t.Fatalf("err = %v, want the size limit", err)
 	}
 
@@ -178,10 +180,87 @@ func TestExtractZipStopsAtItsLimits(t *testing.T) {
 		many[i] = archiveFile{name: fmt.Sprintf("f%d", i)}
 	}
 	archive = writeArchive(t, zipped(t, many), "many.zip")
-	if err := extractZip(archive, root, 1<<20); err == nil || !strings.Contains(err.Error(), "entries") {
+	if err := extractZip(archive, root, 1<<20, false); err == nil || !strings.Contains(err.Error(), "entries") {
 		t.Fatalf("err = %v, want the entry limit", err)
 	}
 	if _, err := root.Stat("f0"); !os.IsNotExist(err) {
 		t.Fatalf("entries were extracted from an archive over the entry limit: %v", err)
+	}
+}
+
+func TestUnixDesktopArchive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix filesystem")
+	}
+	for _, tc := range []struct {
+		platform, link string
+		bad            bool
+	}{
+		{"linux", "", false},
+		{"darwin", "MacOS/Cloudfield", false},
+		{"darwin", "../../outside", true},
+		{"darwin", "/tmp/outside", true},
+	} {
+		t.Run(tc.platform+tc.link, func(t *testing.T) {
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			add := func(name, data string, mode os.FileMode) {
+				h := &zip.FileHeader{Name: name}
+				h.SetMode(mode)
+				w, err := zw.CreateHeader(h)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = w.Write([]byte(data)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exe := "cloudfield-desktop"
+			if tc.platform == "darwin" {
+				exe = "Contents/MacOS/Cloudfield"
+				add("Contents/current", tc.link, os.ModeSymlink|0777)
+			}
+			add(exe, "app", 0755)
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			err := DesktopFromZip(tc.platform, writeArchive(t, buf.Bytes(), "app.zip"))(dir)
+			if (err != nil) != tc.bad {
+				t.Fatalf("extract: %v", err)
+			}
+			if !tc.bad && tc.link != "" {
+				if got, err := os.Readlink(filepath.Join(dir, "Contents/current")); err != nil || got != tc.link {
+					t.Fatalf("link %q: %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestFailedMacSwapKeepsBinding(t *testing.T) {
+	home := t.TempDir()
+	setMacSystemApplications(t, t.TempDir())
+	src := func(dir string) error { return os.Mkdir(dir, 0755) }
+	if _, err := InstallDesktop("darwin", home, src, "/first", nil); err != nil {
+		t.Fatal(err)
+	}
+	missing := func(string) error { return nil }
+	if _, err := InstallDesktop("darwin", home, missing, "/second", nil); err == nil {
+		t.Fatal("expected swap failure")
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "Library", "Application Support", "Cloudfield", "cloudfield-cli.json"))
+	if err != nil || !strings.Contains(string(raw), "/first") {
+		t.Fatalf("binding %s: %v", raw, err)
+	}
+}
+
+func TestReleaseDesktopZip(t *testing.T) {
+	archive := os.Getenv("CLOUDFIELD_TEST_DESKTOP_ZIP")
+	if archive == "" {
+		t.Skip("requires release archive")
+	}
+	if err := DesktopFromZip(runtime.GOOS, archive)(archive + ".app"); err != nil {
+		t.Fatal(err)
 	}
 }

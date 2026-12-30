@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,5 +160,33 @@ func TestWorkInTheMinuteBeforeASleepHoldsATimedRelease(t *testing.T) {
 	}
 	if work.Before(before) || due.Before(before.Add(time.Hour)) {
 		t.Fatalf("last work %s, due %s; want the work of its last minute, since %s, and an hour more", work, due, before)
+	}
+}
+
+func TestTimedReleaseLogsReadFailuresBeforeItsFirstDeadline(t *testing.T) {
+	logs := captureLog(t)
+	e := timedEnv(t, &proofs{})
+	run := e.finishedAsleep(t, 2*time.Hour)
+	entry := e.entryOf(run)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	for _, ctx := range []context.Context{canceled, canceled, expired} {
+		if e.sched.tryTimedRelease(ctx, entry, time.Now().UTC()) || !e.timedDue(entry).IsZero() {
+			t.Fatal("a failed read started a release or set a deadline")
+		}
+	}
+	warnings := logs.of("scheduler: timed release", run)
+	if len(warnings) != 2 {
+		t.Fatalf("got %d warnings, want one for each distinct read error", len(warnings))
+	}
+	for i, err := range []error{context.Canceled, context.DeadlineExceeded} {
+		if !strings.Contains(warnings[i], " level=WARN ") || !strings.Contains(warnings[i], " reason=") || !strings.Contains(warnings[i], err.Error()) {
+			t.Fatalf("warning %d did not report %v", i, err)
+		}
+	}
+	if len(logs.of("scheduler: timed release held", run)) != 0 {
+		t.Fatal("a failed read logged a hold without a deadline")
 	}
 }

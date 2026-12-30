@@ -191,8 +191,8 @@ func endMain(ctx context.Context, main process, grace time.Duration) (int, bool)
 // finish records Main's exit and powers the VM off; it holds the key's
 // lock. A VM with checkouts on its disks lingers instead, with only the
 // helper and its git service up, which the server still needs for the
-// session's checkout, until Destroy, a new Start or lingerTimeout: the
-// helper ends every session process when Main exits.
+// session's checkout, until Destroy, a resize, a new Start or lingerTimeout.
+// The helper ends every session process when Main exits.
 func (e *engine) finish(ctx context.Context, rec *record, code int) error {
 	rec.Exited, rec.ExitCode, rec.ExitedAt = true, code, time.Now()
 	if err := e.store(rec); err != nil {

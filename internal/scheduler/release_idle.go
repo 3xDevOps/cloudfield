@@ -128,6 +128,8 @@ func (s *Scheduler) releaseHold(e *supervised) string {
 // agent. The caller holds s.mu.
 func (e *supervised) releaseHoldLocked() string {
 	switch {
+	case e.sizeAsk != nil || e.resizing != nil:
+		return "a size change"
 	case e.spare != nil:
 		return "a spare session"
 	case e.helper != nil:

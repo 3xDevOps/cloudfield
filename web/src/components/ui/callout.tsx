@@ -123,7 +123,7 @@ export function CalloutRow({ mark, tone, title, inline, actions, menuLabel, note
   if (mark && opensUp) {
     return (
       <Callout tone={tone} role={tone === 'failed' ? 'alert' : undefined} icon={false} className="@container/notice min-h-0 bg-soft px-2 py-1">
-        <div id={panelID} hidden={!open} className="max-h-[35dvh] overflow-auto py-2 text-ui-sm wrap-anywhere">
+        <div id={panelID} hidden={!open} className="max-h-[35dvh] overflow-auto py-2 pl-6 text-ui-sm wrap-anywhere">
           {children}
         </div>
         <div className="flex min-h-8 items-center gap-2">
@@ -146,7 +146,7 @@ export function CalloutRow({ mark, tone, title, inline, actions, menuLabel, note
   const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> / {inline}</>}</span>
   // A fixed room above the first line, whatever the line count, so the room under the buttons can match it.
   const line = 'min-h-0 py-1 coarse:min-h-0 coarse:py-3.5'
-  const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
+  const panel = children && <div id={panelID} hidden={!open} className={cn('w-full text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pl-5.5 pointer-fine:mt-2')}>{children}</div>
   return (
     <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-1.5">
       <div data-flow className="flex flex-wrap items-center gap-x-3">
@@ -160,8 +160,8 @@ export function CalloutRow({ mark, tone, title, inline, actions, menuLabel, note
         </div>
         {/* Narrow, the buttons come last, under the row, with as much room below them as the row leaves above its letters; wide, the header keeps the folded row's two-line height, so opening the row does not move them. */}
         {/* On touch a wrapped line of text buttons keeps its 44px targets clear of the buttons above. */}
-        {actions && <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm coarse:gap-y-3.5 @max-xl:order-last @max-xl:w-full @max-xl:pt-2 @max-xl:pb-1.25 coarse:@max-xl:pb-3.5 @xl:min-h-[calc(2lh+--spacing(1))]', children && '@max-xl:pl-5.5')}>{actions}</div>}
-        {note && <p className="w-full pb-1 pl-5.5 text-ui-sm text-muted">{note}</p>}
+        {actions && <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm coarse:gap-y-3.5 @max-xl:order-last @max-xl:w-full @max-xl:pt-2 @max-xl:pb-1.25 coarse:@max-xl:pb-3.5 @xl:min-h-[calc(2lh+--spacing(1))]', children && !opensUp && '@max-xl:pl-5.5')}>{actions}</div>}
+        {note && <p className={cn('w-full pb-1 text-ui-sm text-muted', !opensUp && 'pl-5.5')}>{note}</p>}
         {!opensUp && panel}
       </div>
     </Callout>
