@@ -1763,6 +1763,8 @@ sends no `steer_others` unless `--message-others` is given, so who may steer
 stays as the server holds it, and refuses, changing nothing, when the
 server's workspaces carry no `questions` field:
 `this server does not support the questions setting`.
+For direct `workspace.settings` calls, omitting `steer_others` or sending
+`null` preserves the current policy. Send `""` to allow everyone.
 With them on:
 
 ```sh
