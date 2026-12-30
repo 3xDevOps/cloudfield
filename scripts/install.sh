@@ -331,7 +331,7 @@ if [ "$vm_server" = yes ]; then
 fi
 if [ -n "$BIN_DIR" ]; then
 	# An explicit --bin-dir or CLOUDFIELD_BIN_DIR wins over the role.
-	if [ ! -w "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && command -v sudo >/dev/null 2>&1; then
+	if [ "${CLOUDFIELD_APP_INSTALL:-}" != 1 ] && [ ! -w "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && command -v sudo >/dev/null 2>&1; then
 		sudo="sudo"
 	fi
 elif [ "$ROLE" = client ]; then

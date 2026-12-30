@@ -86,7 +86,7 @@ With the desktop app too (it downloads Electron and takes a few minutes):
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
 ```
 
-Check with `cloudfield version`. On Windows, follow
+Check with `"$HOME/.local/bin/cloudfield" version`. On Windows, follow
 [install.md](install.md#windows-install-script).
 
 ### 2. Install the server over ssh
