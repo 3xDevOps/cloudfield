@@ -648,8 +648,9 @@ keep the sequence number and error for the operator.
 
 **A rebuild takes the server offline.** Back up first. Subtract reusable
 bytes from the file size. Allow that much space in `/var/tmp` and again
-beside the database for its `-wal` file. Set `SQLITE_TMPDIR` for another
-temporary directory if needed. In the same shell, stop the service and
+beside the database for its `-wal` file. To use a different temporary
+directory, replace `sudo sqlite3` below with
+`sudo SQLITE_TMPDIR=/path/to/directory sqlite3` using that directory. In the same shell, stop the service and
 verify it is inactive before rebuilding.
 
 ```sh
@@ -658,7 +659,9 @@ systemctl is-active cloudfield-server
 ```
 
 Only after `inactive`, use the verified database path. If SQLite reports
-an error, preserve the files and resolve it before retrying.
+an error, preserve the files and resolve it before retrying. The command
+stops on error. When it is safe to restart, run
+`sudo systemctl start cloudfield-server` if the service is still stopped.
 
 ```sh
 sudo test -f "$db" && sudo sqlite3 "$db" 'VACUUM;' &&
@@ -801,7 +804,8 @@ can read it. Review errors inside the file before exiting the root shell.
 
 ## Check recovery after a restart
 
-On the **server host**, run `sudo journalctl -u cloudfield-server -f`.
+On the **server host**, run `sudo journalctl -u cloudfield-server --since '15 minutes ago' -f`.
+For an earlier restart, choose a time before it with `--since`.
 If this restart logged `scheduler: recovery: reconnecting sessions`, look
 for `scheduler: recovery: sessions done`. On your linked computer, run
 `cloudfield status` and check the `server` line.
@@ -1176,7 +1180,7 @@ coord.report: capture evidence: ... gitengine: evidence storage limit exceeded: 
 | `evidence unavailable: evidence storage limit exceeded` | Check the published commit or saved tree. The end can remove the checkout without an evidence packet once the work and reason are saved. |
 | `capture evidence: ran out of time (the limit is 2m0s); the work is not lost, report again` | Verify the files, then repeat the report. |
 | `evidence storage limit exceeded: the session's VM sent <n> objects counting <n> bytes, 64 for each object and the rest content the workspace repository does not have, over the limit of 67108864 bytes` | Remove unnecessary new content. Verify the workspace has your upstream base. |
-| `retained Git input exceeds 67108864 bytes` | Evidence allows 64 MiB of new content. Snapshots, live patches and Files diffs allow 128 MiB. Untracked single files above 128 MiB can disappear from diffs. Check `run.diff` and `left_out` in [the patch response](local-gateway.md#get-apiv1runrun_idpatch). |
+| `retained Git input exceeds 67108864 bytes` | If the error says the guest is older, close and relaunch the session. If the server is older, update it. In both cases every file counts. Otherwise evidence allows 64 MiB of new content. Snapshots, live patches and Files diffs allow 128 MiB. Untracked single files above 128 MiB can disappear from diffs. Check `run.diff` and `left_out` in [the patch response](local-gateway.md#get-apiv1runrun_idpatch). |
 | `the session's VM sent <n> objects, over the <n> that the limit of <n> bytes allows at 64 bytes for each object` | Reduce the number of new files. VM evidence counts 64 bytes per object plus content the repository lacks. |
 | `the session's VM sent <n> objects that <id> does not reach` | Preserve the checkout and check Git history before retrying. |
 | `Diff not current: <error>`, `Diff not current: Reported by the session: <error>` or `Diff not current: open the session's Changes tab to see what to do.` | Open **Changes** for the full refusal. `checkout-refused` can trigger `wait` exit 3. Verify the next diff clears the warning. |
