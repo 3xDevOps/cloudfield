@@ -37,6 +37,7 @@ func TestSampleInventory(t *testing.T) {
 	}
 	var lists, reads int
 	var during func()
+	var readErr error
 	disk, memory := uint64(42), uint64(10)
 	inventory := h.service.SampleInventory(func(context.Context) ([]vm.SessionMeter, error) {
 		lists++
@@ -49,7 +50,7 @@ func TestSampleInventory(t *testing.T) {
 				if during != nil {
 					during()
 				}
-				return vm.SessionUsage{MemoryBytes: &memory}, nil
+				return vm.SessionUsage{MemoryBytes: &memory}, readErr
 			}},
 		}, nil
 	})
@@ -68,6 +69,10 @@ func TestSampleInventory(t *testing.T) {
 	if use, err := b.ReadUsage(t.Context()); err != nil || use != (workersample.Usage{DiskBytes: &disk}) {
 		t.Fatalf("stopped = %+v, %v", use, err)
 	}
+	readErr = errors.New("disk unavailable")
+	if use, err := a.ReadUsage(t.Context()); !errors.Is(err, readErr) || use != (workersample.Usage{MemoryBytes: &memory}) {
+		t.Fatalf("partial = %+v, %v", use, err)
+	}
 	during = func() {
 		if err := h.s.worker.Destroy(link, "run-1", 1); err != nil {
 			t.Fatal(err)
@@ -78,7 +83,7 @@ func TestSampleInventory(t *testing.T) {
 			t.Fatalf("removed = %+v, %v", use, err)
 		}
 	}
-	if reads != 2 || lists != 1 {
+	if reads != 3 || lists != 1 {
 		t.Fatalf("lists %d reads %d", lists, reads)
 	}
 	if _, err := inventory.Sessions(t.Context()); err == nil {

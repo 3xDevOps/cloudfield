@@ -566,6 +566,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	freeVM()
 	freeVM = func() {}
+	s.forgetTies(entry.runID)
+	s.sizeLost(context.WithoutCancel(ctx), entry.runID, cid)
 	// A spare's checkout is the spare's own to give back.
 	if !spare {
 		r, removed := s.dropCheckout(ctx, entry, evidenceKey)

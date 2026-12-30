@@ -494,7 +494,7 @@ func TestCachedNeverReadsTheVendor(t *testing.T) {
 	oldTransport := usageHTTPClient.Transport
 	usageHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests++
-		return fixtureResponse(`{"five_hour":{"utilization":20,"resets_at":"2100-01-01T00:00:00Z"}}`), nil
+		return fixtureResponse(`{"five_hour":{"utilization":20,"resets_at":"2100-01-01T00:00:00Z"},"seven_day":{"utilization":95}}`), nil
 	})
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
 	service := New(homes, nil)
@@ -505,6 +505,33 @@ func TestCachedNeverReadsTheVendor(t *testing.T) {
 	read, err := service.Read(t.Context(), member, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if windows := service.CachedClaudeWindows(t.Context(), account); len(windows) != 2 || windows[1].UsedPercent != 95 {
+		t.Fatalf("launch did not see the current reading: %v", windows)
+	}
+	service.now = func() time.Time { return read[0].CheckedAt.Add(cacheTTL) }
+	if windows := service.CachedClaudeWindows(t.Context(), account); len(windows) != 1 || windows[0].ID != "five_hour" {
+		t.Fatalf("after the cache TTL only the window with a future reset should remain: %v", windows)
+	}
+	service.Disabled = func() bool { return true }
+	if windows := service.CachedClaudeWindows(t.Context(), account); len(windows) != 0 {
+		t.Fatal("launch used a reading after usage reads were disabled")
+	}
+	service.Disabled = nil
+	home, err := homes.Path(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := homes.ReadCredential(member, claudeCredentialFile, maxCredentialBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(previous), "4102444800000", "4102444801000", 1)
+	if err = os.WriteFile(filepath.Join(home, claudeCredentialFile), []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if windows := service.CachedClaudeWindows(t.Context(), account); len(windows) != 0 {
+		t.Fatal("launch reused the previous sign-in's reading")
 	}
 	service.now = func() time.Time { return time.Now().Add(24 * time.Hour) }
 	got := service.Cached(account)
@@ -541,6 +568,9 @@ func TestCachedIsStaleAfterAFailedRefresh(t *testing.T) {
 		}
 		if got := service.Cached(domain.AccountOf(member)); read[0].Status != step.want || len(got) != 1 || got[0].Status != step.want {
 			t.Fatalf("with the vendor refusing %v: read %q, cached %+v; want both %s", limited, read[0].Status, got, step.want)
+		}
+		if windows := service.CachedClaudeWindows(t.Context(), domain.AccountOf(member)); (len(windows) != 0) != (step.want == "ok") {
+			t.Fatalf("with status %s the launch saw %v", step.want, windows)
 		}
 	}
 }

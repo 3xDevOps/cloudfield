@@ -946,8 +946,9 @@ Top-level and per-command help are available without a coordination socket:
 capability-neutral discovery, not an assignment, tool registration or claim
 that a terminal, browser, Git credential or image reader exists. Without
 the socket, commands such as `status` and `inbox` return `-32004` and
-exit 4. The native `hook generic wake` helper reports the same error
-but exits 1. Ordinary command hooks stay silent.
+exit 4. In a Standard session, `hook generic wake` reports the same error
+but exits 1. In an Enhanced session it exits 2 because Cloudfield already
+wakes the agent with a prompt. Ordinary command hooks stay silent.
 
 Message, question and reply bodies and report summaries from
 flags, files or standard input are capped at 4 KiB. A success, failure or
@@ -1486,8 +1487,7 @@ cloudfield-internal size
 {"schema_version":"v3","ok":true,"result":{"size":"base","sizes":[{"name":"base","vcpus":8,"memory_bytes":8589934592}],"episodes":[{"kind":"memory","limit":8589934592,"count":3,"first_at":"2026-12-18T09:00:00Z","last_at":"2026-12-18T09:04:10Z","told":true}]}}
 ```
 
-- `size` is the session's size. Every session has `base`, the only size a
-  server has.
+- `size` is the session's size. Every session starts at `base`.
 - `sizes` lists each size with the ceilings a sandbox of this session is
   created with now ([Resource limits](environments.md#resource-limits-and-launch-admission)).
   A sandbox created before an admin changed the server's limits keeps the
@@ -1495,6 +1495,14 @@ cloudfield-internal size
 - `episodes` are the limits the session ran into, oldest first, one per
   kind and limit. For `memory`, `limit` is bytes and `count` the processes
   killed in those samples. `told` means a notice was written.
+
+On a server with [`session-sizes`](server-admin.md#server-options) set,
+the session can request a listed size over its own coordination socket.
+For example, `run.size.set` takes
+`{"size":"mem-32","reason":"The build needs more memory."}`.
+An `accepted` outcome means the request was recorded. Only the people
+asked in [Needs you](failure-handling.md#needs-you) can approve a restart.
+A live subsession sharing the VM prevents the change.
 
 With `limit-notices` off, `size` fails with
 `run.size: limit notices are off on this server (limit-notices)` and code
@@ -3052,8 +3060,9 @@ history persist. Ending a session can leave a kept checkout if saving fails
 view and retained transcripts, changes and captures can outlive the sandbox.
 Recovery also rebinds `coord3.sock` for a
 [spare session](enhanced-sessions.md#spare-sessions) the last server left
-waiting. Removing the session's sandbox state releases the coordination
-directory and retires unread mail. Cleanup waits for in-flight handlers.
+waiting. When Cloudfield finishes cleaning up an ended session, it removes
+the coordination directory and retires unread mail. Releasing an idle
+sandbox keeps both. Cleanup waits for in-flight handlers.
 Retired messages remain in history subject to access and deletion.
 With `--conflict-coordination=false` sessions still receive the identity
 socket. Harnesses that carry instructions get them without reporting

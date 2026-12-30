@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -135,6 +136,87 @@ func TestRunSnapshotCountsUnansweredQuestions(t *testing.T) {
 	if len(list) != 1 || list[0].UnansweredQuestions != 1 {
 		t.Fatalf("ListRunsByWorkspace unanswered_questions = %+v, want one run with 1", list)
 	}
+	mustExec(t, db, `UPDATE runs SET machine = 'worker', vm_generation = 1 WHERE id = ?`, run.ID)
+	if keep, err := db.RunPauseProtection(ctx, run.ID, "worker", 1); err != nil || !keep {
+		t.Fatalf("unanswered room question: keep %v, error %v", keep, err)
+	}
+	reply = &RoomMessage{
+		WorkspaceID: workspace.ID, RunID: run.ID, ActorID: member.ID,
+		Kind: RoomMessageReply, Body: "Yes.", CorrelationID: replied.ID, IdempotencyKey: "reply-2",
+	}
+	if err := db.CreateRoomMessage(ctx, reply); err != nil {
+		t.Fatal(err)
+	}
+	if keep, err := db.RunPauseProtection(ctx, run.ID, "worker", 1); err != nil || keep {
+		t.Fatalf("only the owner's question left: keep %v, error %v", keep, err)
+	}
+}
+
+func TestRunPauseProtection(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	ws, owner := questionsWorkspace(t, db), mustCreateMember(t, db)
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: owner.ID, Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Machine: "worker", VMGeneration: 1}
+	if err := db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		keep, err := db.RunPauseProtection(ctx, run.ID, run.Machine, run.VMGeneration)
+		if err != nil || keep != want {
+			t.Fatalf("keep %v, error %v; want %v", keep, err, want)
+		}
+	}
+	other := mustCreateRun(t, db, ws.ID, owner.ID, domain.RunRunning)
+	mustAsk(t, db, other.ID, "Another session?")
+	check(false)
+	now := time.Now().UTC()
+	q := mustAsk(t, db, run.ID, "Use the default?")
+	check(true)
+	if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", Kind: "default", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+
+	q = &Question{RunID: run.ID, Source: QuestionFromNeedsInput, IdempotencyKey: "input", Text: "Proceed?", Urgency: "blocking"}
+	if _, err := db.CreateQuestion(ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Kind: "words", Answer: "yes", AnsweredBy: owner.ID, At: now}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if _, err := db.ReopenQuestion(ctx, q.ID, owner.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
+func TestRunPauseProtectionRequiresCurrentVM(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	run := mustCreateRun(t, db, mustCreateWorkspace(t, db).ID, mustCreateMember(t, db).ID, domain.RunRunning)
+	mustExec(t, db, `UPDATE runs SET machine = 'worker', vm_generation = 1 WHERE id = ?`, run.ID)
+	if _, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, "held", domain.ActivityNeedsYou, nil, nil, "lfs"); err != nil {
+		t.Fatal(err)
+	}
+	if keep, err := db.RunPauseProtection(ctx, run.ID, "worker", 1); err != nil || !keep {
+		t.Fatalf("owner hold: keep %v, error %v", keep, err)
+	}
+	missing := func(id domain.RunID, machine string, generation int64) {
+		t.Helper()
+		if keep, err := db.RunPauseProtection(ctx, id, machine, generation); !keep || !errors.Is(err, ErrNotFound) {
+			t.Fatalf("stale VM: keep %v, error %v", keep, err)
+		}
+	}
+	missing("missing", "worker", 1)
+	missing(run.ID, "other", 1)
+	missing(run.ID, "worker", 2)
+	if err := db.SetRunSandboxReleased(ctx, run.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	missing(run.ID, "worker", 1)
 }
 
 func TestRunBaseProvenanceMigrationFromV25(t *testing.T) {

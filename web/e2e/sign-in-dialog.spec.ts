@@ -103,26 +103,28 @@ test('a Console login names the organization billed per use', async ({ page, clo
   await expect(dialog.getByText(/billed per use to Test Org/)).toBeVisible()
 })
 
-for (const [ending, text] of [
-  ['apikey-key', 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login'],
-  ['none-nothing', 'nothing was added'],
-] as const) {
-  test(`a sign-in ending ${ending.split('-')[0]} shows the server's refusal in the dialog and adds nothing`, async ({ page, cloudfield }) => {
-    const alice = await memberWithStandIn(cloudfield, 'alice')
-    await openAgents(page, alice)
-    await startAdd(page, 'refused', ending.startsWith('apikey') ? 'Anthropic Console' : 'Claude subscription')
-    const dialog = signInDialog(page)
-    await pasteCode(dialog, ending)
-    const alert = dialog.getByRole('alert').filter({ hasText: 'nothing was added' })
-    await expect(alert).toContainText(text, { timeout: 60_000 })
-    if (ending.startsWith('apikey')) {
-      await expect(alert.getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' })).toHaveAttribute('href', 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
-    }
-    await expect(dialog.getByRole('button', { name: 'Start again' })).toBeVisible()
-    const { logins } = await alice.api.rpc<{ logins: { name: string }[] }>('agent.login.list', { agent: 'claude' })
-    expect(logins.map((login) => login.name)).toEqual(['default'])
-  })
-}
+test('a Console sign-in that saves an API key adds a login billed per use', async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
+  await openAgents(page, alice)
+  await startAdd(page, 'key', 'Anthropic Console')
+  const dialog = signInDialog(page)
+  await pasteCode(dialog, 'apikey-key')
+  await expect(dialog.getByRole('heading', { name: 'Added key' })).toBeVisible({ timeout: 60_000 })
+  await expect(dialog.getByRole('status').first()).toContainText('API key / key@example.com / Test Org')
+  await expect(dialog.getByText(/billed per use to Test Org/)).toBeVisible()
+})
+
+test("a sign-in that saves nothing shows the server's refusal in the dialog and adds nothing", async ({ page, cloudfield }) => {
+  const alice = await memberWithStandIn(cloudfield, 'alice')
+  await openAgents(page, alice)
+  await startAdd(page, 'refused', 'Claude subscription')
+  const dialog = signInDialog(page)
+  await pasteCode(dialog, 'none-nothing')
+  await expect(dialog.getByRole('alert').filter({ hasText: 'nothing was added' })).toBeVisible({ timeout: 60_000 })
+  await expect(dialog.getByRole('button', { name: 'Start again' })).toBeVisible()
+  const { logins } = await alice.api.rpc<{ logins: { name: string }[] }>('agent.login.list', { agent: 'claude' })
+  expect(logins.map((login) => login.name)).toEqual(['default'])
+})
 
 test('nothing pasted into the sign-in is kept in the browser', async ({ page, cloudfield }) => {
   const sentinel = 'zq7sentinel4k2'

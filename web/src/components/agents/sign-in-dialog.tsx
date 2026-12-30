@@ -221,7 +221,8 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
     )
   }
   // The server refuses a sign-in again of another kind than the login's, so a login of known kind is signed in as that kind.
-  const replaceKind: SignInKind = replacing?.kind === 'console' ? 'console' : replacing?.kind === 'subscription' ? 'subscription' : againKind
+  const replacesConsole = replacing?.kind === 'console' || replacing?.kind === 'api_key'
+  const replaceKind: SignInKind = replacesConsole ? 'console' : replacing?.kind === 'subscription' ? 'subscription' : againKind
   const title = replacing ? <>Sign in to <span className="font-code">{replacing.name}</span> again</> : named ? 'Add a Claude Code login' : 'Sign in again'
   return (
     <>
@@ -273,7 +274,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             </div>
           </>
         ) : <Waiting>Reading your agents…</Waiting>
-      ) : replacing && replacing.kind === 'console' && !offersConsole ? (
+      ) : replacing && replacesConsole && !offersConsole ? (
         <>
           <StepBody>
             <Callout tone="failed" role="alert">
@@ -287,11 +288,11 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       ) : replacing ? (
         <>
           <StepBody>
-            {offersConsole && (replacing.kind === 'console' || replacing.kind === 'subscription'
+            {offersConsole && (replacesConsole || replacing.kind === 'subscription'
               ? (
                 <div className="flex flex-col gap-1">
                   <p className="text-ui text-text">Signs in with {replaceKind === 'console' ? 'Anthropic Console' : 'a Claude subscription'}, as this login does; to sign in with {replaceKind === 'console' ? 'a Claude subscription' : 'Anthropic Console'}, add a new login.</p>
-                  {replaceKind === 'console' && <ConsoleDetail id={`${replacing.id}-console`} use="again" />}
+                  {replaceKind === 'console' && <ConsoleDetail id={`${replacing.id}-console`} use={replacing.kind === 'api_key' ? 'again-key' : 'again'} />}
                 </div>
               )
               : <SignInKindChoice value={replaceKind} onChange={setAgainKind} use="again" disabled={busy} />)}

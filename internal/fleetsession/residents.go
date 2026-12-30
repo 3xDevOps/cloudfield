@@ -40,16 +40,16 @@ import (
 // freezes nothing: it thaws its own team's VMs at the machine's fence,
 // where the machine has one (Group).
 //
-// A controller pauses, resumes and stops its own VM of the
-// generation the checks and the machine both record, boots it again once
-// it started and is stopped, and is answered a repeat of its own call
-// alone. A call with no ID, a save, and a call that makes a VM, starts
-// one for the first time or removes one are not taken, but for the
-// removal of a sign-in's VM, which takes no other call. A call on a VM the machine
-// cannot read is neither carried out nor refused.
+// Call handles ordinary Host.Call requests. A controller can pause, resume
+// or stop its own VM at the generation the checks and the machine both
+// record, boot it again after a stop or ask for an earlier call's answer.
+// Call refuses saves and requests without a call ID. For a sign-in VM
+// the only operation is destroy, which no session VM accepts. A call on
+// a VM the machine cannot read is neither carried out nor refused.
 //
-// Create and FirstBoot make and first start a VM under the team's serve
-// order, and Release removes a stopped one. They are no Host calls.
+// The worker routes marked Host.Call requests to Create and FirstBoot
+// under the team's serve order. Release and admission checks use separate
+// guest streams.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
@@ -243,8 +243,8 @@ func callID(controller string, req *hostpb.CallRequest) string {
 // was removed, until the checks settled it. A session of another team, of
 // the team's other controller and a generation this machine has no record
 // of are refused alike, and so is a generation whose create this machine
-// refused before it made a VM. It is not a Host call, and nothing carries
-// one to it yet.
+// refused before it made a VM. The worker answers this request on the
+// admission stream.
 func (r *Residents) Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
 	l, err := r.sessions.link(ctx)
 	if err != nil {

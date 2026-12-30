@@ -3978,6 +3978,112 @@ func (x *HelperSample) GetFrozen() bool {
 	return false
 }
 
+type SessionMemoryRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Leave both fields zero to read. To raise the limit, give the current
+	// limit and a larger target within the ceiling. A repeat is safe.
+	FromBytes     uint64 `protobuf:"varint,1,opt,name=from_bytes,json=fromBytes,proto3" json:"from_bytes,omitempty"`
+	TargetBytes   uint64 `protobuf:"varint,2,opt,name=target_bytes,json=targetBytes,proto3" json:"target_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionMemoryRequest) Reset() {
+	*x = SessionMemoryRequest{}
+	mi := &file_guest_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionMemoryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionMemoryRequest) ProtoMessage() {}
+
+func (x *SessionMemoryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_guest_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionMemoryRequest.ProtoReflect.Descriptor instead.
+func (*SessionMemoryRequest) Descriptor() ([]byte, []int) {
+	return file_guest_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *SessionMemoryRequest) GetFromBytes() uint64 {
+	if x != nil {
+		return x.FromBytes
+	}
+	return 0
+}
+
+func (x *SessionMemoryRequest) GetTargetBytes() uint64 {
+	if x != nil {
+		return x.TargetBytes
+	}
+	return 0
+}
+
+type SessionMemoryReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LimitBytes    uint64                 `protobuf:"varint,1,opt,name=limit_bytes,json=limitBytes,proto3" json:"limit_bytes,omitempty"`
+	OnlineBytes   uint64                 `protobuf:"varint,2,opt,name=online_bytes,json=onlineBytes,proto3" json:"online_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionMemoryReply) Reset() {
+	*x = SessionMemoryReply{}
+	mi := &file_guest_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionMemoryReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionMemoryReply) ProtoMessage() {}
+
+func (x *SessionMemoryReply) ProtoReflect() protoreflect.Message {
+	mi := &file_guest_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionMemoryReply.ProtoReflect.Descriptor instead.
+func (*SessionMemoryReply) Descriptor() ([]byte, []int) {
+	return file_guest_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *SessionMemoryReply) GetLimitBytes() uint64 {
+	if x != nil {
+		return x.LimitBytes
+	}
+	return 0
+}
+
+func (x *SessionMemoryReply) GetOnlineBytes() uint64 {
+	if x != nil {
+		return x.OnlineBytes
+	}
+	return 0
+}
+
 var File_guest_proto protoreflect.FileDescriptor
 
 const file_guest_proto_rawDesc = "" +
@@ -4226,11 +4332,19 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"tree_bytes\x18\x06 \x01(\x04R\ttreeBytes\x12&\n" +
 	"\x0ftree_unix_nanos\x18\a \x01(\x03R\rtreeUnixNanos\x12\x16\n" +
-	"\x06frozen\x18\b \x01(\bR\x06frozen*F\n" +
+	"\x06frozen\x18\b \x01(\bR\x06frozen\"X\n" +
+	"\x14SessionMemoryRequest\x12\x1d\n" +
+	"\n" +
+	"from_bytes\x18\x01 \x01(\x04R\tfromBytes\x12!\n" +
+	"\ftarget_bytes\x18\x02 \x01(\x04R\vtargetBytes\"X\n" +
+	"\x12SessionMemoryReply\x12\x1f\n" +
+	"\vlimit_bytes\x18\x01 \x01(\x04R\n" +
+	"limitBytes\x12!\n" +
+	"\fonline_bytes\x18\x02 \x01(\x04R\vonlineBytes*F\n" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x022\xbf\x15\n" +
+	"\rSTREAM_STDERR\x10\x022\xa4\x16\n" +
 	"\x05Guest\x12H\n" +
 	"\x04Info\x12 .cloudfield.guest.v1.InfoRequest\x1a\x1e.cloudfield.guest.v1.InfoReply\x12H\n" +
 	"\x04Boot\x12 .cloudfield.guest.v1.BootRequest\x1a\x1e.cloudfield.guest.v1.BootReply\x12K\n" +
@@ -4263,7 +4377,8 @@ const file_guest_proto_rawDesc = "" +
 	"\x0eWriteHomeFiles\x12(.cloudfield.guest.v1.WriteHomeFilesChunk\x1a(.cloudfield.guest.v1.WriteHomeFilesReply(\x01\x12`\n" +
 	"\fRemoveHelper\x12(.cloudfield.guest.v1.RemoveHelperRequest\x1a&.cloudfield.guest.v1.RemoveHelperReply\x12]\n" +
 	"\vHelperStats\x12'.cloudfield.guest.v1.HelperStatsRequest\x1a%.cloudfield.guest.v1.HelperStatsReply\x12o\n" +
-	"\x11StopHelperProcess\x12-.cloudfield.guest.v1.StopHelperProcessRequest\x1a+.cloudfield.guest.v1.StopHelperProcessReplyB<Z:github.com/cloudfield-ai/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\x11StopHelperProcess\x12-.cloudfield.guest.v1.StopHelperProcessRequest\x1a+.cloudfield.guest.v1.StopHelperProcessReply\x12c\n" +
+	"\rSessionMemory\x12).cloudfield.guest.v1.SessionMemoryRequest\x1a'.cloudfield.guest.v1.SessionMemoryReplyB<Z:github.com/cloudfield-ai/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_guest_proto_rawDescOnce sync.Once
@@ -4278,7 +4393,7 @@ func file_guest_proto_rawDescGZIP() []byte {
 }
 
 var file_guest_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 72)
+var file_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_guest_proto_goTypes = []any{
 	(Stream)(0),                           // 0: cloudfield.guest.v1.Stream
 	(BrowserRequest_Action)(0),            // 1: cloudfield.guest.v1.BrowserRequest.Action
@@ -4354,6 +4469,8 @@ var file_guest_proto_goTypes = []any{
 	(*HelperStatsRequest)(nil),            // 71: cloudfield.guest.v1.HelperStatsRequest
 	(*HelperStatsReply)(nil),              // 72: cloudfield.guest.v1.HelperStatsReply
 	(*HelperSample)(nil),                  // 73: cloudfield.guest.v1.HelperSample
+	(*SessionMemoryRequest)(nil),          // 74: cloudfield.guest.v1.SessionMemoryRequest
+	(*SessionMemoryReply)(nil),            // 75: cloudfield.guest.v1.SessionMemoryReply
 }
 var file_guest_proto_depIdxs = []int32{
 	4,  // 0: cloudfield.guest.v1.Process.terminal:type_name -> cloudfield.guest.v1.Size
@@ -4414,39 +4531,41 @@ var file_guest_proto_depIdxs = []int32{
 	69, // 55: cloudfield.guest.v1.Guest.RemoveHelper:input_type -> cloudfield.guest.v1.RemoveHelperRequest
 	71, // 56: cloudfield.guest.v1.Guest.HelperStats:input_type -> cloudfield.guest.v1.HelperStatsRequest
 	6,  // 57: cloudfield.guest.v1.Guest.StopHelperProcess:input_type -> cloudfield.guest.v1.StopHelperProcessRequest
-	3,  // 58: cloudfield.guest.v1.Guest.Info:output_type -> cloudfield.guest.v1.InfoReply
-	9,  // 59: cloudfield.guest.v1.Guest.Boot:output_type -> cloudfield.guest.v1.BootReply
-	12, // 60: cloudfield.guest.v1.Guest.Spawn:output_type -> cloudfield.guest.v1.SpawnReply
-	15, // 61: cloudfield.guest.v1.Guest.Read:output_type -> cloudfield.guest.v1.ReadReply
-	17, // 62: cloudfield.guest.v1.Guest.Write:output_type -> cloudfield.guest.v1.WriteReply
-	19, // 63: cloudfield.guest.v1.Guest.Resize:output_type -> cloudfield.guest.v1.ResizeReply
-	21, // 64: cloudfield.guest.v1.Guest.Signal:output_type -> cloudfield.guest.v1.SignalReply
-	23, // 65: cloudfield.guest.v1.Guest.Status:output_type -> cloudfield.guest.v1.StatusReply
-	25, // 66: cloudfield.guest.v1.Guest.Stats:output_type -> cloudfield.guest.v1.StatsReply
-	27, // 67: cloudfield.guest.v1.Guest.SetClock:output_type -> cloudfield.guest.v1.SetClockReply
-	29, // 68: cloudfield.guest.v1.Guest.PowerOff:output_type -> cloudfield.guest.v1.PowerOffReply
-	31, // 69: cloudfield.guest.v1.Guest.Freeze:output_type -> cloudfield.guest.v1.FreezeReply
-	33, // 70: cloudfield.guest.v1.Guest.Thaw:output_type -> cloudfield.guest.v1.ThawReply
-	35, // 71: cloudfield.guest.v1.Guest.FreezeSession:output_type -> cloudfield.guest.v1.FreezeSessionReply
-	37, // 72: cloudfield.guest.v1.Guest.Sync:output_type -> cloudfield.guest.v1.SyncReply
-	39, // 73: cloudfield.guest.v1.Guest.CacheUse:output_type -> cloudfield.guest.v1.CacheUseReply
-	41, // 74: cloudfield.guest.v1.Guest.TrimCache:output_type -> cloudfield.guest.v1.TrimCacheReply
-	43, // 75: cloudfield.guest.v1.Guest.DiskBudget:output_type -> cloudfield.guest.v1.DiskBudgetReply
-	45, // 76: cloudfield.guest.v1.Guest.Browser:output_type -> cloudfield.guest.v1.BrowserReply
-	47, // 77: cloudfield.guest.v1.Guest.Connect:output_type -> cloudfield.guest.v1.ConnectReply
-	47, // 78: cloudfield.guest.v1.Guest.ConnectHelper:output_type -> cloudfield.guest.v1.ConnectReply
-	55, // 79: cloudfield.guest.v1.Guest.StartHelper:output_type -> cloudfield.guest.v1.StartHelperReply
-	57, // 80: cloudfield.guest.v1.Guest.FreezeHelper:output_type -> cloudfield.guest.v1.FreezeHelperReply
-	59, // 81: cloudfield.guest.v1.Guest.QuiesceHelper:output_type -> cloudfield.guest.v1.QuiesceHelperReply
-	61, // 82: cloudfield.guest.v1.Guest.SetHelperFiles:output_type -> cloudfield.guest.v1.SetHelperFilesReply
-	63, // 83: cloudfield.guest.v1.Guest.CopyHelperHome:output_type -> cloudfield.guest.v1.CopyHelperHomeReply
-	66, // 84: cloudfield.guest.v1.Guest.ReadHelperConversation:output_type -> cloudfield.guest.v1.HomeFileChunk
-	68, // 85: cloudfield.guest.v1.Guest.WriteHomeFiles:output_type -> cloudfield.guest.v1.WriteHomeFilesReply
-	70, // 86: cloudfield.guest.v1.Guest.RemoveHelper:output_type -> cloudfield.guest.v1.RemoveHelperReply
-	72, // 87: cloudfield.guest.v1.Guest.HelperStats:output_type -> cloudfield.guest.v1.HelperStatsReply
-	7,  // 88: cloudfield.guest.v1.Guest.StopHelperProcess:output_type -> cloudfield.guest.v1.StopHelperProcessReply
-	58, // [58:89] is the sub-list for method output_type
-	27, // [27:58] is the sub-list for method input_type
+	74, // 58: cloudfield.guest.v1.Guest.SessionMemory:input_type -> cloudfield.guest.v1.SessionMemoryRequest
+	3,  // 59: cloudfield.guest.v1.Guest.Info:output_type -> cloudfield.guest.v1.InfoReply
+	9,  // 60: cloudfield.guest.v1.Guest.Boot:output_type -> cloudfield.guest.v1.BootReply
+	12, // 61: cloudfield.guest.v1.Guest.Spawn:output_type -> cloudfield.guest.v1.SpawnReply
+	15, // 62: cloudfield.guest.v1.Guest.Read:output_type -> cloudfield.guest.v1.ReadReply
+	17, // 63: cloudfield.guest.v1.Guest.Write:output_type -> cloudfield.guest.v1.WriteReply
+	19, // 64: cloudfield.guest.v1.Guest.Resize:output_type -> cloudfield.guest.v1.ResizeReply
+	21, // 65: cloudfield.guest.v1.Guest.Signal:output_type -> cloudfield.guest.v1.SignalReply
+	23, // 66: cloudfield.guest.v1.Guest.Status:output_type -> cloudfield.guest.v1.StatusReply
+	25, // 67: cloudfield.guest.v1.Guest.Stats:output_type -> cloudfield.guest.v1.StatsReply
+	27, // 68: cloudfield.guest.v1.Guest.SetClock:output_type -> cloudfield.guest.v1.SetClockReply
+	29, // 69: cloudfield.guest.v1.Guest.PowerOff:output_type -> cloudfield.guest.v1.PowerOffReply
+	31, // 70: cloudfield.guest.v1.Guest.Freeze:output_type -> cloudfield.guest.v1.FreezeReply
+	33, // 71: cloudfield.guest.v1.Guest.Thaw:output_type -> cloudfield.guest.v1.ThawReply
+	35, // 72: cloudfield.guest.v1.Guest.FreezeSession:output_type -> cloudfield.guest.v1.FreezeSessionReply
+	37, // 73: cloudfield.guest.v1.Guest.Sync:output_type -> cloudfield.guest.v1.SyncReply
+	39, // 74: cloudfield.guest.v1.Guest.CacheUse:output_type -> cloudfield.guest.v1.CacheUseReply
+	41, // 75: cloudfield.guest.v1.Guest.TrimCache:output_type -> cloudfield.guest.v1.TrimCacheReply
+	43, // 76: cloudfield.guest.v1.Guest.DiskBudget:output_type -> cloudfield.guest.v1.DiskBudgetReply
+	45, // 77: cloudfield.guest.v1.Guest.Browser:output_type -> cloudfield.guest.v1.BrowserReply
+	47, // 78: cloudfield.guest.v1.Guest.Connect:output_type -> cloudfield.guest.v1.ConnectReply
+	47, // 79: cloudfield.guest.v1.Guest.ConnectHelper:output_type -> cloudfield.guest.v1.ConnectReply
+	55, // 80: cloudfield.guest.v1.Guest.StartHelper:output_type -> cloudfield.guest.v1.StartHelperReply
+	57, // 81: cloudfield.guest.v1.Guest.FreezeHelper:output_type -> cloudfield.guest.v1.FreezeHelperReply
+	59, // 82: cloudfield.guest.v1.Guest.QuiesceHelper:output_type -> cloudfield.guest.v1.QuiesceHelperReply
+	61, // 83: cloudfield.guest.v1.Guest.SetHelperFiles:output_type -> cloudfield.guest.v1.SetHelperFilesReply
+	63, // 84: cloudfield.guest.v1.Guest.CopyHelperHome:output_type -> cloudfield.guest.v1.CopyHelperHomeReply
+	66, // 85: cloudfield.guest.v1.Guest.ReadHelperConversation:output_type -> cloudfield.guest.v1.HomeFileChunk
+	68, // 86: cloudfield.guest.v1.Guest.WriteHomeFiles:output_type -> cloudfield.guest.v1.WriteHomeFilesReply
+	70, // 87: cloudfield.guest.v1.Guest.RemoveHelper:output_type -> cloudfield.guest.v1.RemoveHelperReply
+	72, // 88: cloudfield.guest.v1.Guest.HelperStats:output_type -> cloudfield.guest.v1.HelperStatsReply
+	7,  // 89: cloudfield.guest.v1.Guest.StopHelperProcess:output_type -> cloudfield.guest.v1.StopHelperProcessReply
+	75, // 90: cloudfield.guest.v1.Guest.SessionMemory:output_type -> cloudfield.guest.v1.SessionMemoryReply
+	59, // [59:91] is the sub-list for method output_type
+	27, // [27:59] is the sub-list for method input_type
 	27, // [27:27] is the sub-list for extension type_name
 	27, // [27:27] is the sub-list for extension extendee
 	0,  // [0:27] is the sub-list for field type_name
@@ -4463,7 +4582,7 @@ func file_guest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_guest_proto_rawDesc), len(file_guest_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   72,
+			NumMessages:   74,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

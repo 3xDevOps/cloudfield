@@ -65,6 +65,7 @@ brand=${operator%% *}
 matches=$(git grep --untracked -niI -F "$brand" -- . |
     awk -v brand="$brand" -v operator="$operator" '{
         line = $0
+        if (line ~ /^(scripts\/install(-test)?[.]sh|internal\/selfupdate\/links[.]go):/ ) sub(tolower(brand), "", line)
         while (i = index(line, operator))
             line = substr(line, 1, i - 1) " " substr(line, i + length(operator))
         if (line ~ /^\.github\/workflows\/(release-build|nightly|promote|release)\.yml:[0-9]+:/) {

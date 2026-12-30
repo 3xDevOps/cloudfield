@@ -23,10 +23,11 @@ import (
 
 // DB is the SQLite-backed Store implementation.
 type DB struct {
-	db     *sql.DB
-	spares bool
-	launch *launchMark
-	scope  *carryScope
+	db      *sql.DB
+	allowMu *sync.RWMutex
+	spares  bool
+	launch  *launchMark
+	scope   *carryScope
 	// carriedSince is when the migration that creates carried_trees ran.
 	carriedSince time.Time
 	// stepsOn is the Assistant's steps switched on that level writes use;
@@ -69,7 +70,7 @@ var _ Store = (*DB)(nil)
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
 func (d *DB) WithSpares() *DB {
-	return &DB{db: d.db, spares: true, launch: d.launch, scope: d.scope, carriedSince: d.carriedSince, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn, stmts: d.stmts}
+	return &DB{db: d.db, allowMu: d.allowMu, spares: true, launch: d.launch, scope: d.scope, carriedSince: d.carriedSince, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn, stmts: d.stmts}
 }
 
 // Open opens (creating if necessary) the SQLite database at path, enables
@@ -127,7 +128,7 @@ func open(path, synchronous string) (*DB, error) {
 		db.Close() //nolint:errcheck // the read error takes precedence
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	d := &DB{db: db, launch: &launchMark{}, scope: scope, carriedSince: since, memory: &memorySettings{}, stmts: newStatements()}
+	d := &DB{db: db, allowMu: new(sync.RWMutex), launch: &launchMark{}, scope: scope, carriedSince: since, memory: &memorySettings{}, stmts: newStatements()}
 	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
 	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
 	return d, nil
@@ -145,7 +146,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db, launch: &launchMark{}, memory: &memorySettings{}, stmts: newStatements()}, nil
+	return &DB{db: db, allowMu: new(sync.RWMutex), launch: &launchMark{}, memory: &memorySettings{}, stmts: newStatements()}, nil
 }
 
 // Close closes the underlying database.

@@ -223,8 +223,7 @@ func (s *Service) canReceiveAnswer(ctx context.Context, run *domain.Run) (bool, 
 // QuestionLink is the dashboard path that opens Needs you at question id.
 func QuestionLink(id string) string { return "/?page=needs-you&id=" + url.QueryEscape(id) }
 
-// RequestLink is the dashboard path that opens Needs you at carry request
-// id, where it is answered.
+// RequestLink opens Needs you at the request, where it is answered.
 func RequestLink(id string) string { return "/?page=needs-you&request=" + url.QueryEscape(id) }
 
 // needOf is the foremost of needsOf.
@@ -243,7 +242,6 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 		return nil
 	}
 	background := run.Mode == domain.LaunchHeadless
-	inputs = withoutCarry(inputs)
 	var needs []*need
 	for i := range inputs {
 		if inputs[i].SessionID == domain.SudoSessionID {
@@ -359,7 +357,11 @@ func refusedChild(run *domain.Run) (string, bool) {
 func agentInputs(inputs []domain.RunInputRequest, kinds ...string) []*domain.RunInputRequest {
 	var out []*domain.RunInputRequest
 	for i := range inputs {
-		if inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, inputs[i].Kind) {
+		switch inputs[i].SessionID {
+		case domain.SudoSessionID, domain.CarrySessionID, domain.SizeSessionID:
+			continue
+		}
+		if slices.Contains(kinds, inputs[i].Kind) {
 			out = append(out, &inputs[i])
 		}
 	}

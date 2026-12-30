@@ -156,6 +156,7 @@ func TestVMRecordFromAnEarlierReleaseNamingMoreThanItsLaunchIsRefused(t *testing
 		"base":       func(rec *record) { rec.Base.Path = other },
 		"processors": func(rec *record) { rec.CPUs++ },
 		"memory":     func(rec *record) { rec.MemoryMiB *= 2 },
+		"growth":     func(rec *record) { rec.Growth = &memoryGrowth{TargetMiB: rec.MemoryMiB * 2} },
 		"network":    func(rec *record) { rec.Egress = !rec.Egress },
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -51,6 +51,7 @@ const (
 	WorkerResourceSubscribe Kind = "worker-resource-subscribe"
 	WorkerResourceSample    Kind = "worker-resource-sample"
 	UsageRecord             Kind = "usage-record"
+	DeliveryRecord          Kind = "delivery-record"
 
 	WorkerInventory        Kind = "worker-inventory"
 	WorkerInventoryRequest Kind = "worker-inventory-request"
@@ -79,7 +80,7 @@ func limit(kind Kind) int {
 		return MaxLargeBytes
 	case KeyCertificate, Floor, TeamCertificate, MachineCertificate, DenyList, OwnerStatement, ServeOrder,
 		PlacementGrant, PlacementLease, MachineOrder, LeaseCreate, WorkerJoin, WorkerReport,
-		WorkerResourceSubscribe, WorkerResourceSample, UsageRecord,
+		WorkerResourceSubscribe, WorkerResourceSample, UsageRecord, DeliveryRecord,
 		WorkerInventory, WorkerInventoryRequest, ControllerSnapshot:
 		return MaxBytes
 	}

@@ -221,6 +221,7 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     const firstRun = await screen.findByRole('region', { name: 'First session' })
     expect(firstRun.textContent).toContain('choose a workspace first')
+    expect(within(firstRun).getByRole('button', { name: 'Skip and go to board', description: 'Return through Settings > Setup guide.' })).toBeDefined()
     fireEvent.click(within(firstRun).getByRole('button', { name: 'Choose a repository' }))
     expect(currentStep()).toContain('Repository')
   })
@@ -1151,7 +1152,7 @@ describe('onboarding wizard', () => {
     await screen.findByText('Fetch required')
     fireEvent.change(await screen.findByLabelText('Repository path'), { target: { value: '/src/repo' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
-    await screen.findByRole('button', { name: 'Use a different repository' })
+    await screen.findByRole('button', { name: 'Use a different folder' })
     expect(client.localLinkRepo).toHaveBeenCalledWith('/src/repo', workspace.id)
     expect(screen.queryByRole('button', { name: 'Push now' })).toBeNull()
     expect(screen.queryByLabelText('Push command')).toBeNull()
@@ -1327,7 +1328,7 @@ describe('onboarding wizard', () => {
 
     // Re-pointing is the way back to the form, with the old path to edit.
     fireEvent.click(
-      screen.getByRole('button', { name: 'Use a different repository' }),
+      screen.getByRole('button', { name: 'Use a different folder' }),
     )
     expect(
       screen.getByLabelText<HTMLInputElement>('Repository path').value,
@@ -1337,7 +1338,7 @@ describe('onboarding wizard', () => {
   /** Re-points the step at a second clone, leaving it connected. */
   async function toOtherClone() {
     fireEvent.click(
-      screen.getByRole('button', { name: 'Use a different repository' }),
+      screen.getByRole('button', { name: 'Use a different folder' }),
     )
     fireEvent.change(screen.getByLabelText('Repository path'), {
       target: { value: '/home/alice/code/other' },
@@ -1531,7 +1532,7 @@ describe('onboarding wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Push now' }))
     await waitFor(() => expect(client.localRepoPush).toHaveBeenCalledTimes(1))
     fireEvent.click(
-      screen.getByRole('button', { name: 'Use a different repository' }),
+      screen.getByRole('button', { name: 'Use a different folder' }),
     )
     // The form comes back prefilled with the same path; the member changes
     // their mind and reconnects it.
@@ -1596,7 +1597,7 @@ describe('onboarding wizard', () => {
     expect(screen.queryByLabelText('Repository path')).toBeNull()
     expect(client.localLinkRepo).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Choose another workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change repository' }))
     fireEvent.click(
       await screen.findByRole('button', { name: `Use ${workspace.name}` }),
     )
@@ -1614,7 +1615,7 @@ describe('onboarding wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Push now' }))
     await screen.findByText(/Pushed/)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Choose another workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change repository' }))
     fireEvent.click(
       await screen.findByRole('button', { name: `Use ${otherWorkspace.name}` }),
     )
@@ -1739,17 +1740,23 @@ describe('onboarding wizard', () => {
     useStore.setState({ identityKey: null })
   })
 
-  it('finishes onboarding by going to the board', async () => {
+  it('explains how to return before skipping the first session and clearing the draft', async () => {
     seed()
-    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const client = fakeApi()
+    render(<OnboardingRoute params={{}} client={client} />)
     await toFirstRunStep()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Go to board' }))
+    expect(screen.getByRole('button', { name: 'Skip and go to board', description: 'Return through Settings > Setup guide.' })).toBeDefined()
+    fireEvent.change(await screen.findByLabelText('Task'), { target: { value: 'Review the README' } })
+    expect(useStore.getState().onboardingFirstRun.task).toBe('Review the README')
+    fireEvent.click(screen.getByRole('button', { name: 'Skip and go to board', description: /clears your draft.*Settings > Setup guide/ }))
 
+    expect(client.runLaunch).not.toHaveBeenCalled()
     expect(useStore.getState()).toMatchObject({
       onboarded: true,
       onboardingStep: 'Repository',
       onboardingWorkspace: '',
+      onboardingFirstRun: { task: '' },
       route: { name: 'board', params: {} },
     })
   })

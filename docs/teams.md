@@ -457,7 +457,8 @@ installation runs as root. Check the repository path printed in the error.
 3. Check **Needs you** for blockers. Answer native plan or permission
    requests in Chat for Enhanced sessions or the terminal for Standard
    sessions. Review a reported success in **Finished** before closing.
-   **Turn ended** groups quiet open sessions there. Optional questions
+   **Turn ended** groups quiet open sessions, above **Finished: review** in
+   the sidebar and inside **Finished** on the board. Optional questions
    don't block work. Other people may see **Working** while the owner reviews.
 
 Use `--workspace <name-or-id>` where required if you have several workspaces.
@@ -624,6 +625,11 @@ saved agent, per-agent mode and model, and permission tier. **New session**
 saves the tier immediately and agent choices on launch or leaving a blank
 task. Quick launch uses the saved choices with no task and allows
 subsessions for that session. Saved values grant no authority.
+
+Picking [Permission prompts](enhanced-sessions.md#always-allow) in
+**New session** saves a separate choice when the session starts. This
+applies to new sessions, including quick launches and scheduled templates.
+Clearing agent defaults leaves that choice in place.
 
 Replace stale choices yourself. A member merge keeps the survivor's
 settings. The Assistant and connectors can fill in missing launch options.
