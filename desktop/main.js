@@ -415,12 +415,18 @@ function main() {
   const chooserTail =
     'Electron asks xdg-desktop-portal for the chooser when the portal offers one (version 4 or newer), kdialog on KDE when installed, and GTK otherwise; run the app from a terminal to see any error Electron prints'
 
+  let lastDirectory
   ipcMain.handle('dialog:choose-folder', async (event) => {
     const target = senderWindow(event)
     if (!target) throw new Error('no window asked for the folder dialog')
-    const options = { title: 'Choose repository folder', properties: ['openDirectory'] }
+    const options = { title: 'Choose repository folder', properties: ['openDirectory'], defaultPath: lastDirectory }
+    const choose = async (...args) => {
+      const result = await dialog.showOpenDialog(...args, options)
+      if (!result.canceled) lastDirectory = path.dirname(result.filePaths[0])
+      return result
+    }
     if (process.platform !== 'linux') {
-      const { canceled, filePaths } = await dialog.showOpenDialog(target, options)
+      const { canceled, filePaths } = await choose(target)
       return canceled ? '' : filePaths[0]
     }
     const kdeWayland =
@@ -454,9 +460,7 @@ function main() {
       target.on('blur', onBlur)
       target.on('focus', onFocus)
       if (focused) arm()
-      const shown = kdeWayland
-        ? dialog.showOpenDialog(options)
-        : dialog.showOpenDialog(target, options)
+      const shown = kdeWayland ? choose() : choose(target)
       shown.then(
         (result) => {
           done()
