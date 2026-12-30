@@ -49,7 +49,8 @@ type step struct {
 	hold       <-chan struct{}
 	// limit answers a Responses request with Codex's usage limit: a 429
 	// whose error type is usage_limit_reached.
-	limit bool
+	limit           bool
+	contextExceeded bool
 	// escalated asks Codex to run the command outside its sandbox, which a
 	// mode whose approval policy is on-request asks the member about.
 	escalated bool
@@ -208,13 +209,14 @@ func (m *mockModel) tails(marker string) string {
 // reply is what the mock answers a request with: a tool call when tool is
 // set, a compaction summary when compaction is, text otherwise.
 type reply struct {
-	tool       string
-	namespace  string
-	args       any
-	text       string
-	compaction bool
-	usage      int
-	limit      bool
+	tool            string
+	namespace       string
+	args            any
+	text            string
+	compaction      bool
+	usage           int
+	limit           bool
+	contextExceeded bool
 }
 
 func (m *mockModel) messages(w http.ResponseWriter, body []byte) {
@@ -310,6 +312,12 @@ func (m *mockModel) responses(w http.ResponseWriter, body []byte) {
 		tools[i] = tool.Name
 	}
 	rep := m.reply(tools, m.record(body, last, tools), string(last), []string{codexCompactTrigger}, segments)
+	if rep.contextExceeded {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"Context window exceeded"}}`)
+		return
+	}
 	if rep.limit {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -427,6 +435,9 @@ func (m *mockModel) reply(tools []string, body, last string, compactPrompts []st
 	s := steps[done]
 	if s.hold != nil {
 		<-s.hold
+	}
+	if s.contextExceeded {
+		return reply{contextExceeded: true}
 	}
 	if s.limit {
 		return reply{limit: true}
