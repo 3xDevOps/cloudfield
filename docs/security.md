@@ -624,6 +624,14 @@ returns its content but a [sign-ins export](privacy.md#sign-ins) you make,
 encrypted. `agent.login.list` gives an added login's signed-out
 reason as `problem`, the words a launch on it is refused with.
 
+A login's Console API key is in `api-key.json` in that directory, which no
+container mounts. A session on the login gets the key in its environment as
+`ANTHROPIC_API_KEY`, where the agent, its commands and anyone who can message
+the session can read it, and the last 20 characters in its copy of Claude
+Code's configuration, which marks the key approved. Claude Code can back those
+characters up in your home. The full key is not written there, because a backup
+would outlive the login.
+
 On a server that runs sessions as VMs (`session-runtime vm`), the sign-in
 runs in a VM of its own, and a session's login files reach its guest
 through the VM's file service: the server

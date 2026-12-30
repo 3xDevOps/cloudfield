@@ -128,7 +128,7 @@ describe('sign-in dialog: add', () => {
 
   it('shows a refusal in the dialog verbatim and says nothing was added', async () => {
     const user = userEvent.setup()
-    const refusal = 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Keep the key as your default login or as a workspace secret (docs/harnesses.md#use-an-api-key); nothing was added'
+    const refusal = 'the sign-in ended before Claude Code saved a login (docs/harnesses.md#claude-code); nothing was added'
     show({
       agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000004' })),
       agentLoginResult: vi.fn(async () => { throw new ApiError(200, refusal, -32002) }),
@@ -139,7 +139,7 @@ describe('sign-in dialog: add', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     const alert = await within(dialog).findByRole('alert')
     expect(alert.textContent).toBe(refusal)
-    expect(within(alert).getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' }).getAttribute('href')).toBe('https://github.com/cloudfield-ai/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
+    expect(within(alert).getByRole('link', { name: 'docs/harnesses.md#claude-code' }).getAttribute('href')).toBe('https://github.com/cloudfield-ai/cloudfield/blob/main/docs/harnesses.md#claude-code')
     const steps = within(dialog).getByRole('list', { name: 'Steps' })
     expect(steps.textContent).not.toContain('Done')
     expect(steps.querySelector('[aria-current="step"]')!.textContent).toBe('Not added, failed')
@@ -588,7 +588,7 @@ describe('sign-in dialog: default login', () => {
 describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
   const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: false })
   const consoleDetail = (dialog: HTMLElement) => document.getElementById(within(dialog).getByRole('radiogroup', { name: 'Sign in with' }).getAttribute('aria-describedby')!)!.textContent
-  const apiKeyRefusal = 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login; nothing was added'
+  const emptyRefusal = 'the sign-in ended before Claude Code saved a login; nothing was added'
 
   it('asks which account before the default login opens its terminal, then runs the chosen command', async () => {
     const user = userEvent.setup()
@@ -655,7 +655,7 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'api')
     await user.click(await within(dialog).findByRole('radio', { name: 'Anthropic Console' }))
     expect(within(dialog).getByText('Sign in to another Claude subscription or Anthropic Console account beside your default login.')).toBeDefined()
-    expect(consoleDetail(dialog)).toBe('If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, adds nothing: Cloudfield does not keep an added login holding an API key.')
+    expect(consoleDetail(dialog)).toBe('If Claude Code asks how to sign in, either choice works. Sign in with your Console account creates no API key. Create an API key saves one, which Cloudfield keeps with this login. Either way the API bills each request.')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'api', { console: true })
     expect(await within(dialog).findByText('claude auth login --console', { selector: 'span' })).toBeDefined()
@@ -689,7 +689,7 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     show({
       agentList: vi.fn(async () => [claude]),
       agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000011' })),
-      agentLoginResult: vi.fn(async () => { throw new ApiError(200, apiKeyRefusal, -32603) }),
+      agentLoginResult: vi.fn(async () => { throw new ApiError(200, emptyRefusal, -32603) }),
     })
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
@@ -713,6 +713,21 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     expect(await within(dialog).findByText('Signs in with Anthropic Console, as this login does; to sign in with a Claude subscription, add a new login.')).toBeDefined()
     expect(within(dialog).getByText(/replaces nothing/).textContent).toBe('If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, replaces nothing: this login stays as it was.')
     expect(within(dialog).queryByRole('radiogroup', { name: 'Sign in with' })).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'work', { replace: work.id, console: true })
+  })
+
+  it('signs an API key login in again through the Console, for a new key', async () => {
+    const user = userEvent.setup()
+    const client = show({
+      agentList: vi.fn(async () => [claude]),
+      agentLoginState: vi.fn(async () => state({ logins: [fallback, { ...work, kind: 'api_key', per_use: true }] })),
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000012' })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to work again' })
+    expect((await within(dialog).findByText(/this login holds an API key/)).textContent).toBe('If Claude Code asks how to sign in, choose Create an API key: this login holds an API key, and the new key replaces it here. The old key works until you delete it in the Anthropic Console.')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'work', { replace: work.id, console: true })
   })

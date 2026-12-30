@@ -99,6 +99,9 @@ cloudfield workspace env set --workspace app --secret ANTHROPIC_API_KEY
 cloudfield workspace env list --workspace app
 ```
 
+To keep a Claude Code key to yourself, [add it as a login](agents.md#add-a-login):
+choose **Anthropic Console**, then **Create an API key**.
+
 Use [Codex key sign-in](#codex) for a saved Codex login.
 The agent sections below list server variables from
 `/etc/cloudfield/cloudfield-server.env` with the shipped service. These can
@@ -150,7 +153,7 @@ browser. Check the saved account before a billable request.
 | Multiple credentials | Cloudfield looks for subscription, saved key, then active profile. The displayed label cannot guarantee billing. Check `CLAUDE_CONFIG_DIR`, `ANTHROPIC_PROFILE` and `ANTHROPIC_CONFIG_DIR`. Cloudfield checks `~/.config/anthropic` regardless of those variables. |
 | Missing Console login | Check for symlinks, extra hard links, invalid JSON, configuration over 64 MiB, profile over 1 MiB or an expired token without refresh. Isolated sessions discard renewed files. |
 | Gateway | Use `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL`. The server doesn't pass through `CLAUDE_CODE_OAUTH_TOKEN`. |
-| [Added login](agents.md#several-logins) | Its files cover `~/.claude/.credentials.json` and `~/.config/anthropic`. The unused one is read-only. Cloudfield masks `~/.claude/.config.json` and copies settings without account keys. Docker needs volume subpath support. |
+| [Added login](agents.md#several-logins) | Its files cover `~/.claude/.credentials.json` and `~/.config/anthropic`. An unused one is read-only. An API key is passed as `ANTHROPIC_API_KEY`. Cloudfield masks `~/.claude/.config.json` and copies settings without account keys. Docker needs volume subpath support. |
 | `it holds no sign-in right now` | Retry after refresh. For a changed sign-in kind, use **Sign in again**. For `has no directory on this server`, check `cloudfield agent logins` and have the operator inspect `<data-dir>/logins/`. |
 
 Claude Code sessions set `IS_SANDBOX=1` and `DISABLE_AUTOUPDATER=1`.

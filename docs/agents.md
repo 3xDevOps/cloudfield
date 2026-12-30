@@ -520,16 +520,17 @@ What happens depends on what the sign-in saved:
   `~/.config/anthropic`; as an added login, in the login's directory.
 - A Console API key, as **Create an API key** saves. As the default login it
   is kept as `primaryApiKey` in Claude Code's configuration in your home,
-  kind `api_key`. As an added login Cloudfield refuses it and adds nothing
-  ([Add a login](#add-a-login)); signing an added login in again, it
-  replaces nothing.
+  kind `api_key`. As an added login it is kept in the login's directory,
+  outside your home, and a session on the login gets it as
+  `ANTHROPIC_API_KEY` ([security.md](security.md#several-logins)). Signing
+  a `console` login in again, it replaces nothing.
 
 Either Console sign-in as the default login is billed per use
 ([harnesses.md](harnesses.md#claude-code)). For the default login, **Sign
 in with** starts at **Anthropic Console** when that login is of kind
 `console` or `api_key`, else at **Claude subscription**. **Sign in again** of
-an added login of kind `subscription` or `console` offers no choice: the
-server runs the sign-in of the kind the login recorded, also when the client
+an added login of kind `subscription`, `console` or `api_key` offers no
+choice: the server runs the sign-in of the kind the login recorded, also when the client
 sends no `console`, and refuses `console` for a subscription login, so the
 dialog says which kind it runs; to sign in with the other kind, add a new
 login. One of unknown kind offers **Sign in with**, and the server runs what
@@ -698,16 +699,12 @@ digit, and is unique among your logins. `default` and names starting with
 `lgn-`, the form of a login's id, are refused.
 
 You can add a Claude subscription (claude.ai) sign-in, or, with **Anthropic
-Console** or `--console`, an Anthropic Console sign-in that creates no API key.
-`agent.login.add` takes `console: true` for the second. Nothing is added when
-the sign-in:
+Console** or `--console`, an Anthropic Console sign-in, with or without
+creating an API key. `agent.login.add` takes `console: true` for the second.
+Removing a login that holds an API key deletes Cloudfield's copy and does not
+revoke the key: delete it in the Anthropic Console. Nothing is added when the
+sign-in:
 
-- saved a Console API key: `the sign-in saved an Anthropic Console API key,
-  which Cloudfield does not keep as an added login: Claude Code copies it into
-  backups in your home, where it would outlive the login. Keep the key as your
-  default login or as a workspace secret (docs/harnesses.md#use-an-api-key);
-  nothing was added` ([harnesses.md](harnesses.md#use-an-api-key)). Cloudfield
-  does not revoke the key;
 - saved nothing: `the sign-in ended before Claude Code saved a login; nothing
   was added`;
 - recorded the same email and organisation as a login you have: `this sign-in
@@ -744,7 +741,9 @@ returns as the login's `problem`. **Sign in again**, on the login's row on the
 dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add named login**
 without the **Name** step: it says which kind the login signs in with, as
 this login does, and that the other kind needs a new login, and for an
-Anthropic Console login what an API key leads to (nothing is replaced); then
+Anthropic Console login which answer to give Claude Code: **Create an API
+key** for a login of kind `api_key`, **Sign in with your Console account** for
+one of kind `console`; then
 **Start sign-in**, then the terminal. A login whose kind Cloudfield does not
 know offers **Sign in with** instead. On a server whose `agent.list` gives no
 `console_login_command`, an Anthropic Console login is not signed in again:
@@ -796,7 +795,7 @@ sure of the new sign-in.
 | --- | --- |
 | `#` | Position in your order |
 | `LOGIN` | Name; `default` is the login in your home |
-| `KIND` | `subscription`, `console` (a Console sign-in without a key), or `api_key` (a default login only) |
+| `KIND` | `subscription`, `console` (a Console sign-in without a key), or `api_key` (a Console API key) |
 | `PLAN`, `EMAIL`, `ORGANISATION` | What Claude Code recorded at sign-in |
 | `USAGE` | Each usage window's share used; otherwise the read's status, such as `unsupported` for a Console login, which has no windows, or `stale`; `not read` when the request failed; `-` when nothing was read. Errors are printed under the table |
 | `AUTOMATIC` | Whether the login is eligible by default |
@@ -818,7 +817,7 @@ cloudfield agent logins remove personal         # asks first; --yes without a te
 - **Order** sets the priority for launches without `--login`.
   A new login of kind `subscription` goes just before
   the first login in your order whose recorded kind is `console` or
-  `api_key`, or last when there is none; a new `console` login goes last. The
+  `api_key`, or last when there is none; a new `console` or `api_key` login goes last. The
   first eligible login with Automatic on is the
   [launch default](#which-login-a-session-starts-on).
 - **Rename** changes the name; the id stays.

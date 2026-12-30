@@ -370,6 +370,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			if loginErr != nil {
 				return nil, loginErr
 			}
+			if purpose != EnvironmentPurposeLogin && profile.Name == "claude" && env[claudeAPIKey] != "" {
+				plan.SecretEnv = append(plan.SecretEnv, claudeAPIKey)
+			}
 			if confined {
 				logins = withoutAccountConfig(logins, profile, home)
 			}

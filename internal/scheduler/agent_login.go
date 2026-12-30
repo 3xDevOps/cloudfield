@@ -422,7 +422,7 @@ func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedH
 // readdSteps is how the owner of agent's added login name, account's,
 // signs it in again: Sign in again keeps the login, and the CLI removes it
 // and adds it again, with --console for a login that recorded a Console
-// sign-in.
+// sign-in or API key.
 func (s *Scheduler) readdSteps(account domain.Account, agent, name string) string {
 	flags := ""
 	if agent == "codex" {
@@ -431,7 +431,7 @@ func (s *Scheduler) readdSteps(account domain.Account, agent, name string) strin
 		}
 		return fmt.Sprintf("end sessions on it, then run cloudfield agent login codex --as %s --replace%s", name, flags)
 	}
-	if recorded, err := s.cfg.Logins.Identity(account.Member, agent, account.Login); err == nil && recorded.Kind == memberhome.LoginConsole {
+	if recorded, err := s.cfg.Logins.Identity(account.Member, agent, account.Login); err == nil && recorded.PerUse() {
 		flags = " --console"
 	}
 	return fmt.Sprintf("its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove %s, then cloudfield agent login %s --as %s%s", name, agent, name, flags)
