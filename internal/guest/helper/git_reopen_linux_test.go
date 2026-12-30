@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,6 +104,103 @@ func TestAReopenedCheckoutBootsOnItsBranchTip(t *testing.T) {
 	}
 	if id, _, err = p.host.VMCheckout(testRun, os.Getuid(), os.Getgid()); err != nil || id.Head != "" {
 		t.Errorf("VMCheckout after the start = %+v, %v; want no head", id, err)
+	}
+}
+
+func TestFirstBootAdvancesThePreparedMirrorBeforeSetup(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	root := filepath.Dir(filepath.Dir(p.repo))
+	disk := filepath.Join(t.TempDir(), string(testRun))
+	runGit(t, root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, disk)
+	runGit(t, disk, "checkout", "--quiet", "-b", gitengine.PreparedBranch, p.base)
+	seed := filepath.Join(root, "seed")
+	runGit(t, seed, "mv", "README", "moved")
+	runGit(t, seed, "commit", "--quiet", "-m", "move")
+	tip := runGit(t, seed, "rev-parse", "HEAD")
+	p.stop()
+	p.guestDir = filepath.Dir(disk)
+	p.serve(t, nil, []guest.CheckoutMount{{Key: string(testRun), Target: disk}})
+	client, err := guest.DialGit(p.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	pack := exec.CommandContext(ctx, "git", "-C", seed, "pack-objects", "--stdout", "--revs")
+	pack.Stdin = strings.NewReader(tip + "\n^" + p.base + "\n")
+	data, err := pack.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = client.Install(ctx, string(testRun), nil, "", "", bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	id := guest.Checkout{Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, BaseBranch: "main", Base: tip, Head: tip, Advance: true, UID: os.Getuid(), GID: os.Getgid()}
+	if _, err = client.Setup(ctx, []guest.Checkout{id}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"HEAD", p.branch, "main", "origin/main"} {
+		if got := runGit(t, disk, "rev-parse", "--verify", ref); got != tip {
+			t.Errorf("%s = %s, want %s", ref, got, tip)
+		}
+	}
+	if got := runGit(t, disk, "status", "--porcelain"); got != "" {
+		t.Errorf("setup would see uncommitted changes: %s", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(disk, "moved")); err != nil || string(data) != "hello\n" {
+		t.Fatalf("setup would see moved = %q, %v", data, err)
+	}
+}
+
+func TestMirrorBootRetriesAfterPublishingTheDestinationBranch(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", gitengine.PreparedBranch)
+	runGit(t, dir, "commit", "-qm", "first", "--allow-empty")
+	runGit(t, dir, "switch", "-c", "session")
+	runGit(t, dir, "commit", "-qm", "second", "--allow-empty")
+	tip := runGit(t, dir, "rev-parse", "HEAD")
+	runGit(t, dir, "switch", gitengine.PreparedBranch)
+	id := guest.Checkout{Branch: "session", BaseBranch: "main", Base: tip, Head: tip, Advance: true}
+	if err := prepareBranch(t.Context(), dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if branch := runGit(t, dir, "symbolic-ref", "HEAD"); branch != "refs/heads/session" {
+		t.Fatalf("retry left HEAD on %q", branch)
+	}
+	if got := runGit(t, dir, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("retry left the session at %q, want %q", got, tip)
+	}
+}
+
+func TestMirrorBootRetriesAnInterruptedIndexWrite(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	// A tracked path named HEAD must not be mistaken for a revision.
+	if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte("text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "--", "HEAD")
+	runGit(t, dir, "commit", "-qm", "base")
+	runGit(t, dir, "switch", "-c", "next")
+	if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte("new text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "--", "HEAD")
+	runGit(t, dir, "commit", "-qm", "edit")
+	tip := runGit(t, dir, "rev-parse", "--verify", "HEAD")
+	runGit(t, dir, "switch", "-c", gitengine.PreparedBranch, "main")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "index.lock"), []byte("interrupted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := guest.Checkout{Branch: "session", BaseBranch: "main", Head: tip, Base: tip, Advance: true}
+	if err := prepareBranch(t.Context(), dir, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, dir, "status", "--porcelain"); got != "" {
+		t.Fatalf("dirty after retry: %s", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "HEAD")); err != nil || string(got) != "new text\n" {
+		t.Fatalf("file after retry = %q, %v", got, err)
 	}
 }
 

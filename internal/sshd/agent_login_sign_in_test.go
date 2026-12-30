@@ -86,11 +86,12 @@ func (f *signInSeam) RunningLoginSignIn(domain.MemberID, string) *protocol.Agent
 }
 
 var signInParams = map[string]json.RawMessage{
-	protocol.MethodAgentLoginList:   json.RawMessage(`{"agent":"claude"}`),
-	protocol.MethodAgentLoginAdd:    json.RawMessage(`{"agent":"claude","name":"work"}`),
-	protocol.MethodAgentLoginResult: json.RawMessage(`{"agent":"claude","login_id":"lgn-signin0000"}`),
-	protocol.MethodAgentLoginCancel: json.RawMessage(`{"agent":"claude","login_id":"lgn-signin0000"}`),
-	protocol.MethodAgentLoginCheck:  json.RawMessage(`{"agent":"claude"}`),
+	protocol.MethodAgentLoginList:       json.RawMessage(`{"agent":"claude"}`),
+	protocol.MethodAgentLoginAdd:        json.RawMessage(`{"agent":"claude","name":"work"}`),
+	protocol.MethodAgentLoginResult:     json.RawMessage(`{"agent":"claude","login_id":"lgn-signin0000"}`),
+	protocol.MethodAgentLoginCancel:     json.RawMessage(`{"agent":"claude","login_id":"lgn-signin0000"}`),
+	protocol.MethodAgentLoginCheck:      json.RawMessage(`{"agent":"claude"}`),
+	protocol.MethodAgentLoginUseAtLimit: json.RawMessage(`{"agent":"claude","login_id":"lgn-work000000","use_at_limit":false}`),
 }
 
 var replaceParams = json.RawMessage(`{"agent":"claude","replace":"lgn-work000000"}`)

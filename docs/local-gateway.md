@@ -134,18 +134,26 @@ the gateway. Use **More > Forward a port…** for other services.
 A session forward reaches servers listening on the
 session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 
-On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
-local preview shared with the agent. If a server browser is already open,
-**Desktop** opens the site afresh; it doesn't copy logins or form
-entries. **Annotate** picks elements on the shared page. **Take control** gives
-you control. Click outside the pane to give it back. **Server browser**, closing
-the pane or disconnecting ends the local preview. The server browser has its
-own tabs and cookies. Use it for sites outside the session.
+In the desktop app, **Browser** runs the page on your computer and shares it
+with the agent. It opens the site you last had open in that session, or the
+only site there is; with several, pick one the first time. If the server
+browser already shows a site of the session and nobody is driving it, the site
+opens afresh on your computer, without its logins or form entries. Scroll,
+click and type as in any browser. **Annotate** picks elements on the shared
+page, which still scrolls while you pick. While the agent drives, **Take
+control** gives you control. Click outside the pane to give it back.
+
+To use the server browser instead, open **Browser actions** (the three dots)
+and choose **Server browser**. The session stays on it until you choose
+**This computer** or restart the app. Closing the pane or disconnecting ends the
+local preview. The server browser has its own tabs and cookies. Use it for
+sites outside the session.
 
 The shared desktop preview only loads resources from this session's forwarded
 sites. If a site uses a separate API, forward its port too. For third-party
 services, CDN assets, popups or workers, use the server browser or open the
-local link in your own browser. When you restart a development server, wait
+local link in your own browser. When a page asks for something from another
+site, a notice names that site and offers **Open in the server browser**. When you restart a development server, wait
 for its address to return in **Ports**, then reload the page if needed.
 
 The agent can see and operate the shared preview, not a separate tab you open
@@ -2193,6 +2201,7 @@ The dashboard also calls these methods through the same route:
 | `agent.list` | `{"account_member_id":"<member-id>"}` (must identify the caller or be empty) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"unwindable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents; `installed` reads the caller's `~/.local/bin`. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced, and `unwindable` whether `run.unwind` can take its Enhanced sessions back to an earlier message. |
 | `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes ended sessions whose sandbox is not yet removed. This check reserves nothing. |
 | `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. `{"agent":"claude","workspace_id":"<workspace-id>"}` also asks what signs Claude Code in there whatever the login. | `paid_by` answers `workspace_id`: a workspace or server variable or `~/.claude/settings.json`, or `""` for none. Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"`. |
+| `agent.login.use_at_limit` | `{"agent":"claude","login_id":"default","use_at_limit":false}` | `{}`. Only the owner can set this on a Claude subscription login. Use the ID and optional `use_at_limit` from `agent.login.list`. See [Usage credits](agents.md#usage-credits). |
 | `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. `replace` set to `default`, with no `name`, signs the default login in where `agent.list` gives `sign_in_sandbox`. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
 | `agent.login.remove` | `{"agent":"codex","login_id":"<login-id>"}` | Removes the caller's named login and its files when unused. |
 | `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation or a Codex session using the default path (an ended one until its sandbox is removed) returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
@@ -3392,7 +3401,7 @@ authority.
 | `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one) | `{"unit_path":"...","note":"..."}` |
 | `daemon.status` | `{}` | `{"installed":bool,"unit_path":"..."}` |
 | `forward.watch` | `{"run_id":"<run-id>"}` | Start discovering websites for a running session. |
-| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. |
+| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. With `"keep_stopped":true`, refuse a port whose forwarding was turned off instead of turning it on again. |
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |

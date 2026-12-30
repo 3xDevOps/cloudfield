@@ -599,7 +599,9 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	opts := domain.LaunchOptions{
 		Limits:     limits,
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: account, AccountLogin: login, Fallback: policy,
-		Admitted: unlockAuthorization, Created: created, Queue: queue, Base: selected,
+		NamedLogin: p.Login != "" && signInsInPerson(ctx),
+		LoginOwner: attempt == nil && member == account && signInsInPerson(ctx),
+		Admitted:   unlockAuthorization, Created: created, Queue: queue, Base: selected,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch, Machine: p.MachineID,
 	}
 	if !p.RememberPermissionPrompts && opts.PermissionPrompts == "" {

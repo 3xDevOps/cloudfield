@@ -81,7 +81,7 @@ func (o RetireHeldVMOrder) check(t *trust, workerID string) error {
 // this machine, and its id is bound to it; nothing of any other is kept.
 // Each one is written to the log with what became of it and, once it is
 // read whole, with what it names: never the signed order or a key.
-func (w *worker) retire(ctx context.Context, payload []byte, token string, applied bool, now time.Time) error {
+func (w *worker) retire(ctx context.Context, payload []byte, token string, applied bool, bindingErr error, now time.Time) error {
 	var o RetireHeldVMOrder
 	if err := decode(signed.MachineOrder, payload, &o); err != nil {
 		slog.Warn(retireAudit, "outcome", retireMalformed)
@@ -104,6 +104,10 @@ func (w *worker) retire(ctx context.Context, payload []byte, token string, appli
 	if err := o.check(&w.joined.trust, w.joined.WorkerID); err != nil {
 		audit(retireRefused, err)
 		return err
+	}
+	if bindingErr != nil {
+		audit(retireRebound, nil)
+		return bindingErr
 	}
 	if !applied {
 		audit(retireWaiting, nil)

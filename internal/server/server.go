@@ -626,7 +626,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if err != nil {
 				return nil, err
 			}
-			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git, RunDiskBytes: cfg.RunDiskBytes}
 			if s.issuer != nil {
 				if s.environments, err = s.openEnvironments(cfg.DataDir, images, func(ctx context.Context, member domain.MemberID) (string, error) {
 					return s.sched.EnvironmentInUse(ctx, member)

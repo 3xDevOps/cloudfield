@@ -203,6 +203,8 @@ export interface UiSlice {
   /** The viewport preset each run's Browser was given; without one it follows
    * its pane. Never persisted. */
   browserPresets: Record<string, string>
+  /** The runs whose Browser the member moved to the server browser on the desktop. Never persisted. */
+  browserOnServer: Record<string, true>
   /** The address each run's Browser was asked to open and has not taken yet,
    * or '' to only put the keyboard in its address bar. Never persisted. */
   browserRequests: Record<string, string>
@@ -269,6 +271,7 @@ export interface UiSlice {
   setDetailsFolded: (section: string, folded: boolean) => void
   setWorkflowOpen: (open: boolean) => void
   setBrowserPreset: (runID: string, preset: string | null) => void
+  setBrowserOnServer: (runID: string, on: boolean) => void
   requestBrowser: (runID: string, address: string | null) => void
 }
 
@@ -319,6 +322,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   detailsFolded: {},
   workflowOpen: false,
   browserPresets: {},
+  browserOnServer: {},
   browserRequests: {},
   dismissedUpdates: { cli: '', server: '', shell: '' },
   sysboxNudgeDismissed: false,
@@ -447,5 +451,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   setDetailsFolded: (section, folded) => set((s) => ({ detailsFolded: withEntry(s.detailsFolded, section, folded ? true : null) })),
   setWorkflowOpen: (workflowOpen) => set({ workflowOpen }),
   setBrowserPreset: (runID, preset) => set((s) => ({ browserPresets: withEntry(s.browserPresets, runID, preset) })),
+  setBrowserOnServer: (runID, on) => set((s) => ({ browserOnServer: withEntry(s.browserOnServer, runID, on ? true : null) })),
   requestBrowser: (runID, address) => set((s) => ({ browserRequests: withEntry(s.browserRequests, runID, address) })),
 })

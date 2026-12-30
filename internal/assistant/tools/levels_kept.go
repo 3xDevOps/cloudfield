@@ -164,7 +164,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodConnectorList:            keepPaths("sign_in"),
 	protocol.MethodSlackStatus:              keepPaths("configured connected"),
 	protocol.MethodAgentLoginList: keepPaths("sign_in.console sign_in.ends_at",
-		under("logins[].", "per_use automatic position")),
+		under("logins[].", "per_use automatic use_at_limit position")),
 	protocol.MethodHostList: keepPaths(under("hosts[].", `id sessions session_cap environments environments_copied
 		protocol round_trip_ms needs_update home_allowed
 		link_since session_link_down refusal_at second_connection_at report_at joined_at

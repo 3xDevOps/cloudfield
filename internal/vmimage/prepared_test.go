@@ -35,6 +35,32 @@ func TestPreparedDiskLeavesItsJournalUnallocated(t *testing.T) {
 	}
 }
 
+func TestReadyCheckoutDiskPinsOnlyAnExistingBase(t *testing.T) {
+	needTools(t, "mkfs.ext4", "qemu-img")
+	s := openStore(t, nil)
+	ext4Only(s)
+	path := filepath.Join(t.TempDir(), "disk.qcow2")
+	if id, err := s.NewCheckoutDisk(t.Context(), "next", 64<<20, nil, nil, path); err != nil || id != "" {
+		t.Fatalf("missing disk = %q, %v", id, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a cache miss left an overlay: %v", err)
+	}
+	if err := s.KeepCheckoutDisk(t.Context(), "ws", "1-1", "previous", 64<<20, noNeed, writeF); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.NewCheckoutDisk(t.Context(), "previous", 64<<20, nil, nil, path)
+	if err != nil || id != "prepared:previous" {
+		t.Fatalf("ready disk = %q, %v", id, err)
+	}
+	if err = s.DropKeptCheckoutDisks(); err != nil {
+		t.Fatal(err)
+	}
+	if !sameFile(RootPin(path, id), filepath.Join(s.preparedDir(), "previous", "disk.raw")) {
+		t.Fatal("the launch lost its backing disk when the kept slot was removed")
+	}
+}
+
 func TestKeptPreparedDiskOutlivesTheSweepUntilAnotherTakesItsSlot(t *testing.T) {
 	needTools(t, "mkfs.ext4")
 	s := openStore(t, nil)

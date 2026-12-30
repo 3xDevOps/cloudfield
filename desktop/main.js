@@ -512,6 +512,8 @@ function main() {
     created.on('blur', () => {
       if (!created.webContents.isDestroyed()) created.webContents.send('window:blur')
     })
+    // Chromium gives the keyboard back to a focused guest without a DOM event in the page.
+    created.on('focus', () => created.webContents.send('window:focus'))
     const sendMaximized = (maximized) => () => {
       if (created.isDestroyed()) return
       created.webContents.send('window:maximized-change', maximized)

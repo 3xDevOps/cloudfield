@@ -1355,6 +1355,8 @@ export const api = {
   agentLoginOrder: (agent: string, loginIDs: string[]) => call<unknown>('agent.login.order', { agent, login_ids: loginIDs }),
   agentLoginAutomatic: (agent: string, loginID: string, automatic: boolean) =>
     call<unknown>('agent.login.automatic', { agent, login_id: loginID, automatic }),
+  agentLoginUseAtLimit: (loginID: string, useAtLimit: boolean) =>
+    call<unknown>('agent.login.use_at_limit', { agent: 'claude', login_id: loginID, use_at_limit: useAtLimit }),
   agentModels: (name: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
@@ -1519,8 +1521,9 @@ export const api = {
   localSyncStop: (runID: string) =>
     local<SyncSessionState>('sync.stop', { run_id: runID }),
   localForwardWatch: (runID: string) => local<Record<string, never>>('forward.watch', { run_id: runID }),
-  localForwardSite: (target: string, port: number) =>
-    local<LocalForwardStartResult>('forward.site', { target, port }),
+  /** `keepStopped` refuses a site the member turned off in Ports instead of turning it on again. */
+  localForwardSite: (target: string, port: number, keepStopped = false) =>
+    local<LocalForwardStartResult>('forward.site', { target, port, ...(keepStopped && { keep_stopped: true }) }),
   localForwardStart: (target: string, port: number) =>
     local<LocalForwardStartResult>('forward.start', { target, port }),
   localForwardStop: (target: string, port: number) =>

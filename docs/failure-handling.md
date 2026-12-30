@@ -1857,7 +1857,7 @@ launch retried on an older image, is on the line twice.
 | `plan_ms` | Resolving the environment image, mounts, variables and the agent's files. |
 | `image_ms` | VM: finding the image's base disk, or pulling and converting it on first use. |
 | `disks_ms` | VM: creating the root, data and cache disks. |
-| `checkout_disk_ms` | VM: the checkout's disk, built from the base commit when no session has used it. |
+| `checkout_disk_ms` | VM: creating the checkout disk. While a mirror prepares a new base, a launch can use the previous disk and bring the checkout up to date in `setup_git_ms`. Without a usable disk the launch builds one. |
 | `prepare_ms` | VM: the state disk, the VM's record and attaching the agent program disks, and on a start after a stop a new cache disk. |
 | `helper_disk_ms` | VM: the helper disk: hashing a server binary not seen before, and building its disk when it has none. |
 | `network_ms` | VM: the host side of the VM network and its firewall. |
@@ -2350,17 +2350,18 @@ until you choose **Retry** or **Start a new conversation**; and a session
 started in Standard and switched to Enhanced, whose container would rerun its
 launch command.
 
-While it sleeps, the Chat view shows a one-row notice, **Asleep since
-&lt;time&gt;, processes stopped**, with **Resume** at its end. Selecting the
-row unfolds what the sleep kept and what it stopped. A session VM saved to
+While it sleeps, the line over the Chat view's message box shows **Asleep
+since &lt;time&gt;, processes stopped**, with **Resume** at its end. In a
+narrow window, or beside to-dos or subagents, it shortens to **Asleep** or
+its moon icon. Selecting it unfolds what the sleep kept and what it stopped. A session VM saved to
 disk reads **Asleep since &lt;time&gt;** alone, because its processes are
-saved. While the session wakes, the row reads **Waking…**.
+saved. While the session wakes, it reads **Waking…**.
 
 The session wakes when you start typing a message in the Chat view's
 composer or send one, change its model, mail reaches it, you type in its
 terminal, open a shell tab, use its Browser view,
 start `cfd ssh` or a port forward to it, run `cfd resume <session-id>`,
-or choose **Resume** on that row. Opening the session or its Browser view
+or choose **Resume** there. Opening the session or its Browser view
 without acting does not wake it. Neither does a message or mail to a Standard
 session whose agent is not running: it waits until **Resume** or **Start a
 new conversation** starts the agent
@@ -2603,7 +2604,7 @@ sleeping session, Standard or Enhanced: mail, `cloudfield-internal report
 
 A Standard session's Chat and Terminal views, and an Enhanced session's
 Chat view, show **Asleep since** with **Resume** while it sleeps.
-Selecting the row says whether the session is kept in memory or saved to
+Selecting it says whether the session is kept in memory or saved to
 disk; the session's details read **Kept in memory while asleep** or **Saved to
 disk while asleep**, and `cfd sessions <session-id>` says the same on
 its `asleep` line.
@@ -3420,10 +3421,11 @@ read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
 when the check ends` until it ends. A session's diff watch retries its
 snapshot through that error for a minute before it marks the diff not
-current, so the check a session's VM runs on every start marks nothing
-when it ends within that minute; its last snapshot, taken as the watch
-stops, waits for none. Evidence capture and checkout removal,
-which hold every session's operations, check nothing themselves and fail at
+current. In a VM, setup and the agent can start while this check runs.
+The first diff can appear later and includes edits made during the check.
+The last snapshot, taken as the watch stops, waits for none.
+Evidence capture and checkout removal, which hold every session's
+operations, check nothing themselves and fail at
 once with that error on an object not yet checked. Cleanup that meets a
 refused object, or one not yet checked, keeps the checkout as for
 unpublished commits, with the refusal or that error as its reason; when

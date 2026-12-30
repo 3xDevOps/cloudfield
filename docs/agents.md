@@ -83,10 +83,10 @@ curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scrip
 With the desktop app too (it downloads Electron and takes a few minutes):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --role client
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
 ```
 
-Check with `cloudfield version`. On Windows, follow
+Check with `"$HOME/.local/bin/cloudfield" version`. On Windows, follow
 [install.md](install.md#windows-install-script).
 
 ### 2. Install the server over ssh
@@ -866,10 +866,34 @@ its plan limit
 Manage them at claude.ai under **Settings → Usage**. On a Team or Enterprise
 plan an admin turns them on. Check the provider settings before running
 work that could incur charges.
-In **Agents**, open the Claude Code login list, or run `cloudfield agent logins`.
+
+In **Agents**, select the login count on the Claude Code card, such as
+**1 login**, or run `cloudfield agent logins`.
 Where Anthropic reports the amounts, you see `Usage credits spent: USD 12.34
 of USD 50.00` and `Usage credits balance: USD 5.00`. Only the login owner sees
 these amounts.
+The amounts alone do not tell you whether usage credits are on.
+
+**Start new sessions at the plan limit** is on by default for each
+Claude subscription login. Turn it off to stop an automatic launch on
+that login when the server's last valid reading shows at least 95% of
+the 5-hour or weekly allowance used. Cloudfield does not try another
+login. Running sessions keep going and can spend credits.
+
+The switch stays off across restarts. The usage reading does not.
+After a server restart or when Claude refreshes its sign-in, Cloudfield
+needs a new reading. An expired sign-in or a failed usage check can
+also leave Cloudfield without one. Until it gets a current reading,
+automatic starts can still spend credits. Check **Agents** for usage
+before relying on the pause.
+
+To start one session anyway, choose the login by name under
+**New session → Login** or name it on the command line. For example,
+to use the login in your home, run
+`cloudfield session "Review the README" --agent claude --login default`.
+This leaves the switch off. Templates do not accept `--login`. To retry
+a template, wait for the reset or turn the switch on. Only you can
+change the switch. It does not change your settings at Anthropic.
 
 ### Which login a session starts on
 

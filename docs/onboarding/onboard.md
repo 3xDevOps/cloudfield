@@ -18,13 +18,13 @@ If it is missing from the search path, check the install location below
 before reinstalling. Check the version and reuse a working client.
 
 If it is missing, confirm the computer, OS and permission to install the
-command-line client. These commands skip the desktop app. The client can
+CLI and, on Mac or Linux, the desktop app. The Windows CLI can
 open the dashboard in a browser.
 
 - On macOS or Linux run this as the user.
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
+  curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
   "$HOME/.local/bin/cloudfield" version
   ```
 
