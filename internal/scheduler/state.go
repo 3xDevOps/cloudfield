@@ -146,7 +146,7 @@ func publicReasonWithoutNotes(reason string) string {
 		cause = strings.TrimPrefix(cause, runtime.ErrStartLater.Error()+": ")
 		if boot, ok := strings.CutPrefix(cause, "vm runtime: VM "); ok {
 			if _, detail, ok := strings.Cut(boot, " failed to boot: "); ok && detail != "" {
-				reason = detail
+				reason = "provisioning: " + detail
 			}
 		}
 	}
