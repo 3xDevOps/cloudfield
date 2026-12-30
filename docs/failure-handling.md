@@ -2345,9 +2345,9 @@ started in Standard and switched to Enhanced, whose container would rerun its
 launch command.
 
 While it sleeps, the line over the Chat view's message box shows **Asleep
-since &lt;time&gt;, processes stopped**, with **Resume** at its end. A narrow
-window shortens it to **Asleep**. Selecting it unfolds what the sleep kept
-and what it stopped. A session VM saved to
+since &lt;time&gt;, processes stopped**, with **Resume** at its end. In a
+narrow window, or beside to-dos or subagents, it shortens to **Asleep** or
+its moon icon. Selecting it unfolds what the sleep kept and what it stopped. A session VM saved to
 disk reads **Asleep since &lt;time&gt;** alone, because its processes are
 saved. While the session wakes, it reads **Waking…**.
 

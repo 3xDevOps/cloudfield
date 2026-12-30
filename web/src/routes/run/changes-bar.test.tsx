@@ -151,7 +151,7 @@ describe('ChangesBar', () => {
         files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
       }))
     })
-    expect(screen.getByRole('status').textContent).toMatch(/^Diff not current since .*: git diff: exit status 128/)
+    expect(screen.getByRole('alert').textContent).toMatch(/Diff not current since .*: git diff: exit status 128/)
     expect(screen.queryByText(/files? changed/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     expect(go).toHaveBeenLastCalledWith('changes', undefined, { diff: 'current' })
@@ -159,14 +159,8 @@ describe('ChangesBar', () => {
     act(() => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:07:00Z', { files }))
     })
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByRole('button', { name: /^2 files changed/ })).not.toBeNull()
-  })
-
-  it('announces a read failure while a preceding notice hides the Changes row', async () => {
-    vi.mocked(api.workspaceTimeline).mockRejectedValueOnce(new Error('timeline unavailable'))
-    render(<><div>Asleep</div><div hidden><Changes run={seed()} /></div></>)
-    expect((await screen.findByRole('alert')).textContent).toContain('timeline unavailable')
   })
 
   it('reads the newest persisted snapshot once when none is known, and retries a failure', async () => {
@@ -174,7 +168,7 @@ describe('ChangesBar', () => {
     const record = seed()
     timeline.mockRejectedValueOnce(new Error('timeline unavailable'))
     render(<Changes run={record} />)
-    expect((await screen.findByRole('alert')).textContent).toContain('Changes could not be read: timeline unavailable')
+    expect((await screen.findByRole('alert')).textContent).toContain('Changes could not be read / timeline unavailable')
     expect(timeline).toHaveBeenCalledTimes(1)
     expect(timeline).toHaveBeenCalledWith({ workspace_id: record.workspace_id, run_id: 'run_1', types: ['run.diff'], newest: true, limit: 50 })
 

@@ -27,7 +27,7 @@ import { allowed } from '@/lib/permissions'
 import type { RunParks } from '@/lib/types'
 import { chevronTurn, cn, focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
-import { shelfFold } from '@/routes/run/composer-fold'
+import { sleepFold } from '@/routes/run/composer-fold'
 import { noSandboxHint } from '@/routes/run/composer-state'
 import { useResumeAction } from '@/routes/run/resume-action'
 import { shelfItem, shelfList, toggleSessionBar } from '@/routes/run/session-bars'
@@ -250,7 +250,7 @@ function useMaySteer(run: RunRecord) {
   return allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
 }
 
-function sleepShape(run: RunRecord, wake: Wake) {
+export function sleepShape(run: RunRecord, wake: Wake) {
   const waking = run.waking === true || wake.busy
   const failure = wake.error ?? run.wake_error
   const settled = !isTerminal(run.status) && !['releasing', 'ending', 'starting', 'none'].includes(run.sandbox?.state ?? '')
@@ -299,14 +299,14 @@ export function SleepBar({ run, wake }: { run: RunRecord; wake: Wake }) {
   const { waking, quiet } = sleepShape(run, wake)
   const asleep = quiet && !waking
   useEffect(() => {
-    if (asleep) return () => toggleSessionBar(run.id, sleepBar, false)
+    if (asleep) return () => useStore.getState().setSessionRow(run.id, sleepBar, false)
   }, [asleep, run.id])
   if (!quiet) return null
   if (waking) {
     return (
       <p data-slot="sleep-bar" className="col-start-4 col-end-6 row-start-2 flex h-6.5 min-w-0 items-center gap-1.5 justify-self-end px-2 text-ui-sm text-muted coarse:h-11">
         <Spinner label="Waking" />
-        <span className="min-w-0 truncate">Waking…<span className={shelfFold.words}> {wakingDetail(run)}</span></span>
+        <span className="min-w-0 truncate">Waking…<span className={sleepFold.detail}> {wakingDetail(run)}</span></span>
       </p>
     )
   }
@@ -314,7 +314,7 @@ export function SleepBar({ run, wake }: { run: RunRecord; wake: Wake }) {
   const stopped = run.asleep_saved ? '' : ', processes stopped'
   return (
     <section aria-label="Sleep" data-slot="sleep-bar" className="contents">
-      <p id={aboutID} hidden={!open} className={cn(shelfList, 'pt-1.5 pr-2 pb-2 pl-7 text-ui-sm text-muted coarse:pl-8')}>{sleepAbout(run, maySteer)}</p>
+      <p id={aboutID} hidden={!open} className={cn(shelfList, 'pt-1.5 pr-2 pb-2 pl-8 text-ui-sm text-muted coarse:pl-9')}>{sleepAbout(run, maySteer)}</p>
       <Button
         variant="ghost"
         size="card"
@@ -325,10 +325,10 @@ export function SleepBar({ run, wake }: { run: RunRecord; wake: Wake }) {
         onClick={() => toggleSessionBar(run.id, sleepBar, !open)}
       >
         <Moon aria-hidden className="text-icon-faint" />
-        <span className={cn('min-w-0 truncate', shelfFold.stop)}>
-          Asleep<span className={shelfFold.detail}> since <time dateTime={run.asleep_since}>{at}</time></span><span className={shelfFold.words}>{stopped}</span>
+        <span className={cn('min-w-0 truncate', sleepFold.word)}>
+          Asleep<span className={sleepFold.time}> since <time dateTime={run.asleep_since}>{at}</time></span><span className={sleepFold.detail}>{stopped}</span>
         </span>
-        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', shelfFold.detail, chevronTurn, open && '-rotate-90')} />
+        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', sleepFold.word, chevronTurn, open && '-rotate-90')} />
       </Button>
       {maySteer && (
         <Button variant="ghost" size="card" hint={wakeHint(run)} className={cn(shelfItem, 'col-start-5 font-medium text-text')} onClick={() => void wake.act()}>

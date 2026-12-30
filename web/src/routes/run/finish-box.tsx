@@ -1,4 +1,4 @@
-import { NoticeActions, noticeFold } from '@/components/ui/notice-actions'
+import { NoticeActions, noticeFold, noticeShort, noticeShortIcon } from '@/components/ui/notice-actions'
 import { Archive, ArchiveRestore, Download, Check, TriangleAlert } from '@/components/icons'
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -302,7 +302,8 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           <NoticeActions>
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
             <Button fold={noticeFold} size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
-              <Check aria-hidden />{!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
+              <Check aria-hidden className={noticeShortIcon} />{!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
+              {shown && !busy && <span aria-hidden data-short className={noticeShort}>{label === 'Mark complete' ? 'Complete' : 'Close'}{confirms && '…'}</span>}
             </Button>
             {canResume && <ResumeButton fold={noticeFold} run={run} disabled={busy} />}
             {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" fold={noticeFold} disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}><Undo2 aria-hidden />Not yet</Button>}

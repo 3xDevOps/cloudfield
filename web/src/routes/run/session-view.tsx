@@ -332,8 +332,9 @@ const joinedShelf = cn(
 function SessionNotices({ children }: { children: React.ReactNode }) {
   return (
     <div className={sessionColumn}>
-      <div data-slot="session-notices" className="pointer-events-auto origin-bottom rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[div:not(:empty)]:-mb-3.5 has-[div:not(:empty)]:pb-3.5 has-[div:not(:empty)]:ring-1">
-        <div className="flex max-h-[45dvh] flex-col divide-y divide-seam overflow-y-auto rounded-t-composer *:shrink-0 [&_[data-slot=callout]]:rounded-none [&_[data-slot=callout]]:bg-transparent [&_[data-slot=callout]]:pr-1.5 [&_[data-slot=callout]]:pl-3 coarse:[&_[data-slot=callout]]:pl-4 [&_[data-slot=callout]]:shadow-none [&_[data-slot=callout]]:ring-0 [&_[aria-label=Finish]]:rounded-none [&_[aria-label=Finish]]:border-0 [&_[aria-label=Finish]]:bg-transparent [&_[aria-label=Finish]]:pr-1.5 [&_[aria-label=Finish]]:pl-3 coarse:[&_[aria-label=Finish]]:pl-4">
+      {/* Reversed around its one child, it overflows at the top: a detail opens above its row, which stays in view with its actions. */}
+      <div data-slot="session-notices" className="pointer-events-auto flex max-h-[45dvh] origin-bottom flex-col-reverse overflow-y-auto rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[>div:not(:empty)]:-mb-3.5 has-[>div:not(:empty)]:pb-3.5 has-[>div:not(:empty)]:ring-1">
+        <div className="flex shrink-0 flex-col divide-y divide-seam [&_[data-slot=callout]]:rounded-none [&_[data-slot=callout]]:bg-transparent [&_[data-slot=callout]]:pr-1.5 [&_[data-slot=callout]]:pl-3 coarse:[&_[data-slot=callout]]:pl-4 [&_[data-slot=callout]]:shadow-none [&_[data-slot=callout]]:ring-0 [&_[aria-label=Finish]]:rounded-none [&_[aria-label=Finish]]:border-0 [&_[aria-label=Finish]]:bg-transparent [&_[aria-label=Finish]]:pr-1.5 [&_[aria-label=Finish]]:pl-3 coarse:[&_[aria-label=Finish]]:pl-4">
           {children}
         </div>
       </div>

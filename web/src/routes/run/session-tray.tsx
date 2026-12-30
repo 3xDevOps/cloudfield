@@ -9,15 +9,16 @@ import { machineAway } from '@/routes/run/machine-callout'
 import { PlanBar } from '@/routes/run/plan-bar'
 import { trayItem } from '@/routes/run/session-bars'
 import { SessionMeters } from '@/routes/run/session-meters'
-import { SleepBar, type Wake } from '@/routes/run/sleep-callout'
+import { SleepBar, sleepShape, type Wake } from '@/routes/run/sleep-callout'
 import type { RunRecord } from '@/store/runs'
 
 /** In the shelf over the composer's box: to-dos, subagents, changed files and, while the session sleeps, since when with Resume (`wake`); each list opens above them. */
 export function SessionShelf({ run, go, changes, wake }: { run: RunRecord; go: RunNavigation['go']; changes: boolean; wake?: Wake }) {
+  const sleeps = wake !== undefined && sleepShape(run, wake).quiet
   return (
     <>
-      {run.acp && <PlanBar runID={run.id} />}
-      <AgentsBar runID={run.id} />
+      {run.acp && <PlanBar runID={run.id} brief={sleeps} />}
+      <AgentsBar runID={run.id} brief={sleeps} />
       {changes && <ChangesBar run={run} go={go} />}
       {wake && <SleepBar run={run} wake={wake} />}
     </>

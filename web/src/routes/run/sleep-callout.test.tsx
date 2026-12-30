@@ -71,6 +71,15 @@ describe('SleepCallout', () => {
     expect(screen.getByRole('button', { name: /^Asleep since/ }).getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('leaves another list of the shelf open as the session wakes', () => {
+    act(() => useStore.setState({ changesOpen: { run_1: true }, expandedRows: { run_1: { 'plan-bar': true } } }))
+    const view = render(<Chat run={record({ asleep_since: since })} />)
+    view.rerender(<Chat run={record({})} />)
+    expect(useStore.getState().changesOpen.run_1).toBe(true)
+    expect(useStore.getState().expandedRows.run_1?.['plan-bar']).toBe(true)
+    act(() => useStore.setState({ changesOpen: {}, expandedRows: {} }))
+  })
+
   it('resumes on Resume and folds a failed wake to one row that keeps the real error', async () => {
     const resume = vi.spyOn(api, 'runResume').mockRejectedValue(new Error('scheduler: insufficient host memory headroom: 1.2 GiB available'))
     render(<SleepCallout run={record({ asleep_since: since })} />)

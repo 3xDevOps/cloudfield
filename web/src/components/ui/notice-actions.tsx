@@ -4,6 +4,9 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 export const noticeFold = '[button[data-compact]_&]:sr-only'
+/** A main action's one word, which stands in for its folded words and its icon (`noticeShortIcon`) while there is room for it. */
+export const noticeShort = 'hidden [button[data-compact=short]_&]:inline'
+export const noticeShortIcon = '[button[data-compact=short]_&]:hidden'
 
 export function NoticeActions({ children, label = 'More actions' }: { children: ReactNode; label?: string }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -26,8 +29,9 @@ export function NoticeActions({ children, label = 'More actions' }: { children: 
       const fits = () => group.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1 && title.getBoundingClientRect().right + past <= summary.getBoundingClientRect().right && title.scrollWidth <= title.clientWidth
       for (const button of buttons.reverse()) {
         if (fits()) break
-        if (button.querySelector('svg')) button.setAttribute('data-compact', '')
+        if (button.querySelector('svg')) button.setAttribute('data-compact', button.querySelector('[data-short]') ? 'short' : '')
       }
+      if (!fits()) for (const button of buttons) if (button.dataset.compact === 'short') button.setAttribute('data-compact', '')
       const overflow = !fits() && buttons.length > 0
       group.style.display = overflow ? 'none' : 'flex'
       if (trigger) trigger.style.display = ''

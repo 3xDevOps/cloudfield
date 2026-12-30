@@ -46,3 +46,13 @@ export const shelfFold = {
   detail: '@max-[34em]/composer:hidden',
   stop: '@max-[23em]/composer:hidden',
 }
+
+/**
+ * A sleeping session's state in the shelf: what stopped, the time, then the word. Beside to-dos or subagents, which
+ * stand before it, each gives way sooner.
+ */
+export const sleepFold = {
+  detail: '@max-[43em]/composer:hidden [[data-slot=plan-bar]~*_&]:hidden [[data-slot=agents-bar]~*_&]:hidden',
+  time: '@max-[34em]/composer:hidden [[data-slot=plan-bar]~*_&]:@max-[50em]/composer:hidden [[data-slot=agents-bar]~*_&]:@max-[50em]/composer:hidden',
+  word: '@max-[23em]/composer:hidden [[data-slot=plan-bar]~*_&]:@max-[30em]/composer:hidden [[data-slot=agents-bar]~*_&]:@max-[30em]/composer:hidden',
+}

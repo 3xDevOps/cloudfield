@@ -25,6 +25,8 @@ interface State {
   teammate?: boolean
   /** The session has changed files, which the composer's shelf counts. */
   changed?: boolean
+  /** The session's stream: an unfinished to-do list with a long to-do in hand, and a subagent. */
+  plan?: boolean
 }
 
 interface Planted {
@@ -106,6 +108,27 @@ async function open(page: Page, cloudfield: Cloudfield, state: State): Promise<P
       if (query.run_id !== 'run-finish-1' || !query.types?.includes('run.diff')) return route.continue()
       const files = Array.from({ length: 18 }, (_, i) => ({ path: `src/export/step-${i + 1}.ts`, status: 'M', additions: i === 0 ? 36 : 28, deletions: i === 0 ? 6 : 3 }))
       return route.fulfill(json({ events: [{ id: 'diff-1', seq: 1, time: iso(30), workspace_id: workspace, run_id: 'run-finish-1', actor_id: '', type: 'run.diff', payload: { files } }], next_seq: 2, more: false }))
+    })
+  }
+  if (state.plan) {
+    await page.routeWebSocket(/\/ws\/acp/, (ws) => {
+      let opened = false
+      ws.onMessage(() => {
+        if (opened) return
+        opened = true
+        const now = iso(30)
+        const plan = [
+          { content: 'Read the billing module', status: 'completed', priority: 'medium' },
+          { content: 'Round the invoice totals to cents and update the export tests', status: 'in_progress', priority: 'medium' },
+        ]
+        const items = [
+          { seq: 1, epoch: 0, time: now, turn: 1, kind: 'turn_start' },
+          { seq: 2, epoch: 0, time: now, turn: 1, kind: 'plan', plan },
+          { seq: 3, epoch: 0, time: now, turn: 1, kind: 'tool_call', tool_call: { id: 'call-agent', title: 'Check the exports', tool_kind: 'think', tool_name: 'Task', status: 'completed', raw_input: { description: 'Check the exports', prompt: 'Check the exports', subagent_type: 'general-purpose' } } },
+        ]
+        const head = { ok: true, seq: 3, replay: items.length, epoch: 0, live: true, has_control: true, control_generation: 1, state: { turn_in_flight: false, queued: 0, pending: [], last_activity: now, prompt_images: true, plan } }
+        ws.send([head, ...items.map((item) => ({ seq: item.seq, item }))].map((frame) => JSON.stringify(frame)).join('\n'))
+      })
     })
   }
   await page.route('**/api/v1/run.seen', (route) => route.fulfill(json({})))
@@ -190,6 +213,42 @@ test('a finished session that sleeps shows its close and its Resume at once, on 
   await expect(shelf.getByText(/^Cloudfield stopped the idle container\./)).toBeHidden()
   await resume.click()
   await expect.poll(() => planted.sent).toEqual(['run.resume {"run_id":"run-finish-1"}'])
+})
+
+test('an unfinished session that sleeps keeps its sleep readable beside its to-dos, subagents and files', async ({ page, cloudfield }, testInfo) => {
+  await open(page, cloudfield, { changed: true, plan: true, run: { mode: 'acp', acp: true, state: 'waiting', reason: '', review: undefined, asleep_since: iso(25) } })
+  const shelf = page.locator('[data-slot="composer-shelf"]')
+  const asleep = shelf.getByRole('button', { name: /^Asleep since/ })
+  const items = [
+    page.getByRole('region', { name: 'To-dos', exact: true }).getByRole('button'),
+    page.getByRole('region', { name: 'Subagents and workflows' }).getByRole('button'),
+    shelf.getByRole('button', { name: /^18 files changed/ }),
+    asleep,
+    shelf.getByRole('button', { name: 'Resume', exact: true }),
+  ]
+  for (const [name, width, words] of [['desktop', 1440, /^Asleep since/], ['600', 600, /^Asleep/], ['430', 430, /^Asleep/], ['360', 360, undefined]] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const item of items) await expect(item).toBeInViewport()
+    if (words) await expect.poll(() => asleep.evaluate((el) => (el as HTMLElement).innerText.trim())).toMatch(words)
+    const cut = await asleep.locator('span').first().evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(cut, `the sleep's words cut at ${width}px`).toBeLessThanOrEqual(1)
+    const boxes = await Promise.all(items.map(edges))
+    boxes.slice(1).forEach((box, i) => expect(box.left, `item ${i + 1} clear of the one before at ${width}px`).toBeGreaterThanOrEqual(boxes[i].right))
+    await page.screenshot({ path: testInfo.outputPath(`asleep-with-to-dos-${name}.png`), animations: 'disabled' })
+  }
+})
+
+test('on a phone the close keeps a word, and opening its detail on a short screen keeps its row in view', async ({ page, cloudfield }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 420 })
+  await open(page, cloudfield, { changed: true, run: { mode: 'acp', acp: true, asleep_since: iso(25), wake_error: 'scheduler: insufficient host memory headroom: 1.2 GiB available' }, check: { merged_pull_request: true, warnings: [unmerged] } })
+  const close = box(page).getByRole('button', { name: 'Close as merged' })
+  await expect.poll(() => close.evaluate((el) => (el as HTMLElement).innerText)).toMatch(/Close/)
+  const row = box(page).getByRole('button', { name: /^Finished/ })
+  await row.click()
+  await expect(row).toHaveAttribute('aria-expanded', 'true')
+  await expect(row).toBeInViewport({ ratio: 1 })
+  await expect(close).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: testInfo.outputPath('finish-opened-short-360.png'), animations: 'disabled' })
 })
 
 test('a failed wake and a finished session each keep a row of their own', async ({ page, cloudfield }, testInfo) => {
