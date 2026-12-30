@@ -91,18 +91,21 @@ func (op environmentOperation) confirmation(trustedTurn bool, now time.Time) (*p
 	}, nil
 }
 
+func (m *member) trustedInstallTurnLocked() bool {
+	origin := m.origin
+	return !m.removing && !m.replacing.Load() && !m.connectorShell && (m.sess == nil || !m.sess.connector) &&
+		m.running != "" && m.running != flushEntry && origin.Door == Door(origin.Door).Door &&
+		origin.Grant == "" && origin.Batch == "" && origin.Client == "" && origin.ConnectorID == "" && len(origin.Scopes) == 0
+}
+
 func (s *Service) environmentCard(ctx context.Context, m *member, op environmentOperation, persistent bool) (*Card, error) {
 	if !persistent {
 		return nil, nil
 	}
 	m.mu.Lock()
-	origin, entry := m.origin, m.running
-	isolated := !m.removing && !m.replacing.Load() && !m.connectorShell && (m.sess == nil || !m.sess.connector)
+	origin, trusted := m.origin, m.trustedInstallTurnLocked()
 	m.mu.Unlock()
-	trusted := isolated && m.id == op.Member && entry != "" && entry != flushEntry &&
-		origin.Door == Door(origin.Door).Door && origin.Grant == "" && origin.Batch == "" &&
-		origin.Client == "" && origin.ConnectorID == "" && len(origin.Scopes) == 0 && !s.outsideRead(ctx, m)
-	c, err := op.confirmation(trusted, time.Now())
+	c, err := op.confirmation(trusted && m.id == op.Member && !s.outsideRead(ctx, m), time.Now())
 	if err != nil {
 		return nil, err
 	}

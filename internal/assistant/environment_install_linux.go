@@ -261,6 +261,34 @@ func (i *EnvironmentInstalls) pickup(ctx context.Context, tx *sql.Tx, edit draft
 	return InstallJob{Edit: op.edit(), Package: op.Package, Version: op.Version, Digest: op.Digest}, nil
 }
 
+// CheckPublication verifies the approval for the pinned generation, which
+// may predate the current draft. The caller separately authorizes the launch.
+func (i *EnvironmentInstalls) CheckPublication(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit, out draft.Result) error {
+	if tx == nil || out.Version != 1 || out.Status != "pinned" || out.Failure != "" ||
+		out.Operation == "" || out.Operation == edit.Operation || out.Owner != edit.Owner || out.Draft != edit.Draft {
+		return ErrInstallDenied
+	}
+	op, err := claimedEdit(ctx, tx, edit, false)
+	if err != nil {
+		return err
+	}
+	live, err := i.records.current(ctx, tx, op.Member)
+	if err != nil {
+		return err
+	}
+	if !live.Granted || live.OutsideRead || live.Member != op.Member || live.Team != op.Team || live.Cluster != op.Cluster || live.Session != op.Session {
+		return ErrInstallDenied
+	}
+	result, err := storedOutcome(ctx, tx, op)
+	if err != nil {
+		return err
+	}
+	if result.Status != "published" || result.InterruptedBy != (InstallAuthority{}) || result.Generation != out.Generation || result.Digest != out.Digest || result.UncompressedBytes != out.Total {
+		return ErrInstallDenied
+	}
+	return nil
+}
+
 // Publisher binds capture, recovery and completion to the claimed edit.
 // current still checks the worker fence and reservation. source separately
 // authorizes each launch and finish, and supplies the sealed evidence.
