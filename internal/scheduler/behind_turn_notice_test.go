@@ -21,16 +21,26 @@ const behindTurnTitle = "Message queued behind the turn"
 func behindTurnRoom(t *testing.T, e *testEnv, run *domain.Run) (send func(string, bool) (collab.Result, error), skip func()) {
 	t.Helper()
 	var ahead atomic.Int64
+	var passes atomic.Uint64
 	room, send := roomSender(t, e, run, func(cfg *collab.Config) {
 		cfg.Now = func() time.Time { return time.Now().UTC().Add(time.Duration(ahead.Load())) }
 		cfg.WorkerInterval = 5 * time.Millisecond
-		cfg.BehindTurns, cfg.NoticeQueued = e.sched.QueuedBehindTurns, e.sched.NoticeQueued
+		cfg.BehindTurns = func(before time.Time) map[domain.RunID][]acphost.Behind {
+			passes.Add(1)
+			return e.sched.QueuedBehindTurns(before)
+		}
+		cfg.NoticeQueued = e.sched.NoticeQueued
 	})
 	if err := room.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = room.Close() })
-	return send, func() { ahead.Store(int64(collab.QueuedBehindTurnAfter + time.Second)) }
+	return send, func() {
+		ahead.Store(int64(collab.QueuedBehindTurnAfter + time.Second))
+		// The next scan starts only after the previous pass has recorded its notices.
+		target := passes.Load() + 2
+		waitFor(t, "a complete notice pass", func() bool { return passes.Load() >= target })
+	}
 }
 
 // queuedBehind is the room message id as run's queue reports it.
@@ -148,7 +158,6 @@ func TestNoBehindTurnNoticeWithoutARunningTurn(t *testing.T) {
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the first turn's end", turnEnded("end_turn", 1))
 	_, skip := behindTurnRoom(t, e, run)
-	skip()
 	msg := &store.RoomMessage{
 		WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
 		Body: "no turn holds this", IdempotencyKey: "no turn",
@@ -162,7 +171,7 @@ func TestNoBehindTurnNoticeWithoutARunningTurn(t *testing.T) {
 	if ok, err := e.db.MarkRoomMessageAgentQueued(t.Context(), msg.ID); err != nil || !ok {
 		t.Fatalf("mark queued = %v, %v", ok, err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	skip()
 	if _, ok := queuedBehind(e, run.ID, msg.ID); ok {
 		t.Fatal("a message no turn holds reads as queued behind one")
 	}
