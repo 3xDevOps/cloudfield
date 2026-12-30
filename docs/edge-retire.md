@@ -7,9 +7,9 @@ Server admins [move each server](edge.md#moving-to-another-address-of-the-edge).
 
 Use a trusted computer. If possible, lock the device remotely. It may still display [push notifications](privacy.md#push-notifications).
 
-If someone could use the lost device's browser or your GitHub account, [secure your account](edge.md#recovering-a-github-account). Ask the edge operator to block the account. This ends browser sessions and signs out every device, including this computer. While blocked, have each server admin [revoke the lost device](#if-you-cant-sign-in) immediately.
+If someone could use the lost device's browser or your GitHub account, [secure your account](edge.md#recovering-a-github-account). Ask the edge operator to block the account. This ends browser sessions and removes the account’s devices from the edge, including this computer. Existing server connections can stay open. While blocked, have each server admin [review the server’s devices](#if-you-cant-sign-in) and immediately revoke the lost device and any unfamiliar ones.
 
-Once your GitHub account is secure, confirm the account ID with the operator and ask them to unblock it. Run `cloudfield login` on the trusted computer, adding `--edge '<edge-url>'` for a custom edge. Check for unfamiliar devices.
+Once your GitHub account is secure, confirm the account ID with the operator and ask them to unblock it. Run `cloudfield login` on the trusted computer, adding `--edge '<edge-url>'` for a custom edge. Check each server’s device list again. The edge’s Devices page alone cannot confirm server access has ended.
 
 ### 1. Sign the device out of the edge
 
