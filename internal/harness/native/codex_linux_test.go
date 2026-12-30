@@ -400,6 +400,10 @@ func TestCodexPaginatedConversation(t *testing.T) {
 			t.Fatal("unexpected record", pair[0])
 		}
 	}
+	settings := strings.Replace(original, `"thread_settings":{`, `"thread_settings":{"service_tier":"default","reasoning_effort":"medium","reasoning_summary":"auto",`, 1)
+	must(src.WriteFile(rel, []byte(settings), 0600))
+	data, err = c.Capture(src)
+	must(err)
 	if _, err = db.Exec("DELETE FROM thread_read_receipts"); err != nil {
 		t.Fatal(err)
 	}
@@ -419,6 +423,11 @@ func TestCodexPaginatedConversation(t *testing.T) {
 	dest, init := codexFixture(t, ".codex")
 	must(init.Close())
 	must(c.Restore(dest, data, sha256.Sum256(data)))
+	content, err := dest.ReadFile(rel)
+	must(err)
+	if string(content) != settings || settings == original {
+		t.Fatal("expected the exact thread settings")
+	}
 	got, err := c.Capture(dest)
 	must(err)
 	if !bytes.Equal(data, got) {
