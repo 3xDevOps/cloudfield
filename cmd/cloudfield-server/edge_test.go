@@ -180,7 +180,8 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	ctx := context.Background()
 	admin := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleAdmin}
 	viewer := &domain.Member{DisplayName: "Vic", PublicKey: deviceKey(t), Color: "#3cb44b", Role: domain.RoleViewer}
-	for _, m := range []*domain.Member{admin, viewer} {
+	pending := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Role: domain.RoleAdmin, Pending: true}
+	for _, m := range []*domain.Member{admin, viewer, pending} {
 		if err = db.CreateMember(ctx, m); err != nil {
 			t.Fatal(err)
 		}
@@ -190,8 +191,9 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 	state := edgeagent.OpenState(dir)
 	var out bytes.Buffer
 	for id, want := range map[domain.MemberID]string{
-		viewer.ID: "is viewer; console recovery restores an admin",
-		"nobody":  "no member nobody; the admins are: " + string(admin.ID) + " (Ada)",
+		pending.ID: "is pending",
+		viewer.ID:  "is viewer; console recovery restores an admin",
+		"nobody":   "no member nobody; the admins are: " + string(admin.ID) + " (Ada)",
 		"": "the server has members, so a claim without --admin would be refused; name the admin to connect: cloudfield-server edge claim-code --admin <member id>; " +
 			"the admins are: " + string(admin.ID) + " (Ada); an admin reaches the same result from the dashboard",
 	} {

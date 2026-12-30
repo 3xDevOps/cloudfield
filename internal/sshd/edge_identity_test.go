@@ -142,6 +142,13 @@ func TestClaimCodeForAnAdminRecoversThatAdmin(t *testing.T) {
 		return banner, err
 	}
 
+	pending := &domain.Member{DisplayName: "Pat", TailnetLogin: "pat@example.com", Role: domain.RoleAdmin, Pending: true}
+	if err := e.store.CreateMember(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if banner, err := claim(pending.ID, octo); err == nil || !strings.Contains(banner, "is pending") {
+		t.Fatalf("recovery for a pending admin = %v, banner %q", err, banner)
+	}
 	if banner, err := claim(bob.ID, octo); err == nil || !strings.Contains(banner, "is collaborator, not an admin") {
 		t.Fatalf("recovery for a collaborator = %v, banner %q", err, banner)
 	}
@@ -158,8 +165,8 @@ func TestClaimCodeForAnAdminRecoversThatAdmin(t *testing.T) {
 	if deviceStatus(t, e, laptop) != domain.DeviceApproved {
 		t.Fatal("the claiming device is not approved")
 	}
-	if members, _ := e.store.ListMembers(ctx); len(members) != 2 {
-		t.Fatalf("members after recovery = %d, want the same two", len(members))
+	if members, _ := e.store.ListMembers(ctx); len(members) != 3 {
+		t.Fatalf("members after recovery = %d, want the same three", len(members))
 	}
 	if after, _ := e.store.GetMember(ctx, bob.ID); after.Role != domain.RoleCollaborator {
 		t.Fatalf("bob's role changed to %s", after.Role)
