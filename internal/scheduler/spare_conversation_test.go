@@ -14,6 +14,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
 
@@ -109,12 +110,28 @@ func TestAClaimedSparesAgentHearsWhatAColdLaunchsDoes(t *testing.T) {
 // and the new one gets the task.
 func TestAClaimWhoseWaitingAgentRefusesAConversationStartsTheAgentAgain(t *testing.T) {
 	t.Parallel()
-	e, rt := newSpareEnv(t)
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	h := &hookedMemory{}
+	e, rt := newSpareEnv(t, withHookedMemory(t, h), func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
+	seedKnowledge(t, e, h.Service, false)
+	// A changed rule makes the retry resolve a different delivery.
+	h.rendered = func() { addRule(t, e, h.Service) }
 	refuse := new(atomic.Int32)
 	rt.fixture.RefuseSessionsNext = refuse
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	agents := len(rt.all())
+	// The claim has no pack. Turn knowledge on as the waiting agent opens.
+	enable := func(id domain.RunID) {
+		if id == spare && strings.Contains(string(debug.Stack()), ").openAgent(") && hook.Swap(nil) != nil {
+			if err := e.db.SetWorkspaceKnowledge(t.Context(), e.ws.ID, true); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	hook.Store(&enable)
 	refuse.Store(1)
 	if claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); claimed.ID != spare {
 		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
@@ -126,6 +143,13 @@ func TestAClaimWhoseWaitingAgentRefusesAConversationStartsTheAgentAgain(t *testi
 	}
 	if prompts := execs[agents].wire.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong again"}) {
 		t.Fatalf("the new agent was prompted %v, want the launch's task", prompts)
+	}
+	all := deliveries(t, e, spare)
+	if len(all) != 2 {
+		t.Fatalf("got %d deliveries, want the refused and replacement packs", len(all))
+	}
+	if all[0].File != store.KnowledgeFileSuperseded || !strings.Contains(all[0].FileError, "session/new") || all[1].File != store.KnowledgeFileWritten {
+		t.Fatalf("first delivery = %q (%q), replacement = %q; want session/new refusal then success", all[0].File, all[0].FileError, all[1].File)
 	}
 }
 
