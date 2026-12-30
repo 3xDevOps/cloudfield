@@ -4501,8 +4501,12 @@ never writes `cloudfield.ui`, so its layout cannot replace the dashboard's.
   the page runs; review comments; the shell on show. The window draws its view
   only after that arrived. Publish stays in the dashboard, which keeps Changes
   mounted, so its button in the window opens the dialog there.
-- A Standard session's dashboard gives up control of a terminal that moved, and
-  asks for it again once it is back.
+- A Standard session's dashboard gives up control of a terminal that moved, the
+  window asks for it, and the dashboard asks again on return if the window still
+  held it.
+- **Move back to session** closes the window only once the dashboard says it
+  holds the work. Switching servers and **Clear local state** close every such
+  window first, and none saves the start-up snapshot.
 - In the desktop app `desktop/main.js` allows only that address as a new window,
   and only from the dashboard's own; it gets the main window's options and guards
   and closes with it.

@@ -1,3 +1,4 @@
+import { poppedView } from '@/lib/pop-out'
 import { toast } from 'sonner'
 import { api, ApiError, type Api, type ApiErrorData, type TypingSignalParams } from '@/lib/api'
 import { edgeHost, errorSentence, message } from '@/lib/format'
@@ -1127,7 +1128,8 @@ export function connect(store: RootStore, client: Api = api): () => void {
   // A long live session would otherwise save once, at its first load.
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   const saveNow = () => {
-    if (!signal.aborted && store.getState().staleSince === null) saveSnapshot(store)
+    // The dashboard saves; a popped-out window may outlast its server.
+    if (!poppedView && !signal.aborted && store.getState().staleSince === null) saveSnapshot(store)
   }
   const scheduleSave = () => {
     if (saveTimer) clearTimeout(saveTimer)

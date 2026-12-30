@@ -35,7 +35,7 @@ export const interruptedSend = 'The window closed while this was being sent. Che
 type FromWindow =
   /** It is open, said again and again and answered each time; `first` once it can take over what the view holds. */
   | ({ type: 'here'; first?: boolean } & PoppedView)
-  | ({ type: 'back' } & PoppedView)
+  | ({ type: 'back'; carried: unknown } & PoppedView)
   /** It is closing or reloading, and hands over what it held unsent. */
   | ({ type: 'left'; carried: unknown } & PoppedView)
   | { type: 'navigate'; name: string; params: Params }
@@ -43,7 +43,7 @@ type FromWindow =
   | { type: 'publish'; runId: string; key: string }
   | { type: 'answer'; runId: string; fact: string }
 /** What the dashboard tells a popped-out window. */
-type ToWindow = { type: 'show'; params?: Params; address?: string } | { type: 'back' } | { type: 'heard' } | { type: 'carry'; carried: unknown }
+type ToWindow = { type: 'show'; params?: Params; address?: string } | { type: 'back' } | { type: 'heard' } | { type: 'taken' } | { type: 'carry'; carried: unknown }
 
 const channel = 'cloudfield:window'
 const sayHereEvery = 2000
@@ -122,6 +122,13 @@ export function bringBack(runId: string, view: RunView) {
   usePopOuts.getState()[keyOf(runId, view)]?.postMessage({ channel, type: 'back' } satisfies ToWindow & { channel: string }, window.location.origin)
 }
 
+/** Closes every popped-out window: the dashboard is about to leave or forget the server they show. */
+export function closePopOuts() {
+  const call = new BroadcastChannel(channel)
+  call.postMessage('bye')
+  call.close()
+}
+
 /** Listens, in the dashboard, to the windows its views are in. */
 export function listenToPopOuts(on: {
   navigate: (name: string, params: Params) => void
@@ -140,6 +147,8 @@ export function listenToPopOuts(on: {
     }
     if (said.type === 'left') return carriers[said.view]?.put(said.runId, said.carried)
     if (said.type === 'back') {
+      if (said.carried !== undefined) carriers[said.view]?.put(said.runId, said.carried)
+      ;(event.source as Window).postMessage({ channel, type: 'taken' } satisfies ToWindow & { channel: string }, window.location.origin)
       forget(said.runId, said.view)
       on.navigate('run', { runId: said.runId, view: said.view })
     } else if (said.type === 'navigate') on.navigate(said.name, said.params)
@@ -175,7 +184,15 @@ export function navigateDashboard(name: string, params: Params, href: string) {
 }
 
 export function browseInDashboard(runId: string, address: string, href: string) {
-  if (!tell({ type: 'browser', runId, address })) window.open(href, '_blank')
+  if (tell({ type: 'browser', runId, address })) return
+  const next = window.open(href, '_blank')
+  // The new dashboard calls out once it listens.
+  const call = new BroadcastChannel(channel)
+  call.onmessage = ({ data }) => {
+    if (data !== 'who') return
+    next?.postMessage({ channel, type: 'browser', runId, address } satisfies FromWindow & { channel: string }, window.location.origin)
+    call.close()
+  }
 }
 
 const gone = () => toast.error('The dashboard this window came from is closed. Finish here, then open Cloudfield again.')
@@ -189,10 +206,19 @@ export function answerInDashboard(runId: string, fact: string) {
   if (!tell({ type: 'answer', runId, fact })) gone()
 }
 
-/** Closes this window and shows its view in the dashboard again. */
+let returning: { timer: ReturnType<typeof setTimeout> } | null = null
+
+/** Shows this window's view in the dashboard again, and closes it once the dashboard says it holds what the view did. */
 export function moveBack(own: PoppedView) {
-  if (tell({ type: 'back', ...own })) window.close()
-  else gone()
+  if (returning) return
+  const carried = carriers[own.view]?.take(own.runId)
+  const stay = () => {
+    returning = null
+    if (carried !== undefined) carriers[own.view]?.put(own.runId, carried)
+    gone()
+  }
+  if (!tell({ type: 'back', ...own, carried })) return stay()
+  returning = { timer: setTimeout(stay, answerWithin) }
 }
 
 /** Keeps the dashboard told that this window is open. `onReady` runs once what the view held there has arrived. */
@@ -207,7 +233,7 @@ export function keepDashboardTold(own: PoppedView, on: { ready: () => void; show
   const late = setTimeout(on.ready, answerWithin)
   const timer = setInterval(() => here(), sayHereEvery)
   const call = new BroadcastChannel(channel)
-  call.onmessage = () => here()
+  call.onmessage = ({ data }) => (data === 'bye' ? window.close() : here())
   const leave = () => {
     const carried = carriers[own.view]?.take(own.runId)
     if (carried !== undefined) tell({ type: 'left', ...own, carried })
@@ -216,6 +242,12 @@ export function keepDashboardTold(own: PoppedView, on: { ready: () => void; show
     if (event.origin !== window.location.origin || event.source !== window.opener || event.data?.channel !== channel) return
     unanswered = null
     if (event.data.type === 'heard') return
+    if (event.data.type === 'taken') {
+      if (!returning) return
+      clearTimeout(returning.timer)
+      returning = null
+      return window.close()
+    }
     if (event.data.type === 'back') return moveBack(own)
     if (event.data.type === 'carry') {
       if (event.data.carried !== undefined) carriers[own.view]?.put(own.runId, event.data.carried)

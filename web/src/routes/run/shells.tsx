@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { FadeStrip } from '@/components/ui/fade-strip'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { registerCarrier } from '@/lib/pop-out'
+import { controlMoving } from '@/routes/run/control-moving'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { onTabListKeyDown } from '@/lib/keys'
@@ -457,10 +458,13 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
 }
 
 // Which shell is on show moves with Terminal; the shells themselves are read from the server.
-registerCarrier<Pick<RunShellDockState, 'hidden' | 'activeTab' | 'shellShown'>>('terminal', {
+registerCarrier<Pick<RunShellDockState, 'hidden' | 'activeTab' | 'shellShown'> & { control: boolean }>('terminal', {
   take: (runID) => {
-    const held = useStore.getState().shellDocks[runID]
-    return held && { hidden: held.hidden, activeTab: held.activeTab, shellShown: held.shellShown }
+    const held = useStore.getState().shellDocks[runID] ?? initialRunShellDock
+    return { control: controlMoving.delete(runID), hidden: held.hidden, activeTab: held.activeTab, shellShown: held.shellShown }
   },
-  put: (runID, carried) => useStore.setState((s) => ({ shellDocks: { ...s.shellDocks, [runID]: { ...(s.shellDocks[runID] ?? initialRunShellDock), ...carried } } })),
+  put: (runID, { control, ...carried }) => {
+    if (control) controlMoving.add(runID)
+    useStore.setState((s) => ({ shellDocks: { ...s.shellDocks, [runID]: { ...(s.shellDocks[runID] ?? initialRunShellDock), ...carried } } }))
+  },
 })

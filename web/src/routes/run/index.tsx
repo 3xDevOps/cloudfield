@@ -180,7 +180,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const visited = useVisited([view], elsewhere)
   // Changes and Files stay mounted once closed as panels, as they do as views, so a Publish draft or an open file survives.
   const opened = useVisited(open, elsewhere)
-  const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && opened.has(item) && !open.includes(item) && (!visited.has(item) || away(item)))
+  const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && !open.includes(item) && !visited.has(item) && (opened.has(item) || away(item)))
   // A link's file, line or review is for the one panel the route names; Changes elsewhere keeps the repo its tab holds.
   const named = usePageRoute((route) => (focused ? route.params.view : undefined))
   const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
@@ -313,8 +313,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     onApply: (ids) => {
       setDetails(ids.includes('details'))
       // The tile's own view, and a view another tab holds, stay where they are.
-      const panels = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !panel.window && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
-      changeTiles((layout) => withTabPanels(layout, tabId, panels.map((panel) => panel.id as RunView)))
+      const next = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !panel.window && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
+      changeTiles((layout) => withTabPanels(layout, tabId, [...next.map((panel) => panel.id as RunView), ...panels.filter(away)]))
     },
     onDetach: (id, card) => {
       openToSide(run.id, id as RunView, card)
@@ -511,8 +511,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />
           </TabsContent>
         )}
-        {visited.has('changes') && !open.includes('changes') && !away('changes') && (
-          <TabsContent value="changes" aria-label={runViewLabel.changes} forceMount inert={view !== 'changes'} className={cn(panel, view !== 'changes' && 'invisible')}>
+        {visited.has('changes') && !open.includes('changes') && (
+          <TabsContent value="changes" aria-label={runViewLabel.changes} forceMount inert={view !== 'changes' || away('changes')} className={cn(panel, (view !== 'changes' || away('changes')) && 'invisible')}>
             <ChangesView runID={run.id} agent={agent} agentName={agentName} />
           </TabsContent>
         )}

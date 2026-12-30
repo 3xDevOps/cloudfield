@@ -12,6 +12,7 @@ import { runLabel } from '@/lib/status'
 import { BrowserView } from '@/routes/browser'
 import { ChangesView } from '@/routes/diff'
 import { RunAgentContext, RunParamsContext } from '@/routes/run/agent-context'
+import { controlMoving } from '@/routes/run/control-moving'
 import { CapturesDialog } from '@/routes/run/captures'
 import { RunSession } from '@/routes/run/session-host'
 import { TerminalView } from '@/routes/run/terminal-view'
@@ -24,6 +25,9 @@ import type { RunRecord } from '@/store/runs'
 function View({ run, view }: { run: RunRecord } & Pick<PoppedView, 'view'>) {
   const { agent, agentName, shells } = useContext(RunAgentContext)!
   const [captures, setCaptures] = useState<HTMLElement | true | null>(null)
+  useEffect(() => {
+    if (view === 'terminal' && controlMoving.delete(run.id)) agent.session.takeControl()
+  }, [])
   const openCaptures = (opener: HTMLElement | null) => setCaptures(opener ?? true)
   return (
     <>

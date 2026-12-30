@@ -3,11 +3,12 @@ import type * as React from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
-import { isPoppedOut, usePopOuts } from '@/lib/pop-out'
+import { isPoppedOut, poppedView, usePopOuts } from '@/lib/pop-out'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useAgentTerminal } from '@/routes/run/agent-terminal'
 import { useSendLaunchImages } from '@/routes/run/launch-images'
+import { controlMoving } from '@/routes/run/control-moving'
 import { askedInline, useTakeoverParty } from '@/routes/run/multiplayer-controls'
 import { useRunRoom } from '@/routes/run/room'
 import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
@@ -36,17 +37,16 @@ export function RunSession({ run, views, children }: { run: RunRecord; views: Ru
   // A terminal in a window of its own is typed in there, so this one asks for control no more.
   const away = usePopOuts((windows) => isPoppedOut(windows, run.id, defaultView(run)))
   const agent = useAgentTerminal(run, surfaceShown.current && !away)
-  // Control a person asked for by hand is given up as well, and asked for again once the terminal is back.
-  const gaveUp = useRef(false)
+  // Control moves with the terminal, also when it was taken by hand, and comes back only if the window still held it.
   const { localControl, session } = agent
   useEffect(() => {
-    if (away && localControl) {
-      gaveUp.current = true
+    if (poppedView) {
+      if (localControl) controlMoving.add(run.id)
+      else controlMoving.delete(run.id)
+    } else if (away && localControl) {
+      controlMoving.add(run.id)
       session.releaseControl()
-    } else if (!away && gaveUp.current) {
-      gaveUp.current = false
-      session.takeControl()
-    }
+    } else if (!away && controlMoving.delete(run.id)) session.takeControl()
   }, [away, localControl])
   const { agents } = useAgentList()
   const agentName = agentDisplayNames(agents)[run.harness] ?? run.harness
