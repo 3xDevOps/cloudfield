@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
@@ -16,6 +17,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
@@ -27,6 +29,7 @@ type editorSite struct {
 	target                       workerrecovery.Target
 	stale, lose, checkpoint      bool
 	holds, runs, removes, stages int
+	abandons                     int
 }
 
 func makeEditor(t *testing.T, clean bool) (*editorSite, draftterminal.Edit) {
@@ -51,6 +54,13 @@ func (w *editorSite) ReserveEditor(_ context.Context, job assistant.InstallJob) 
 	}
 	w.holds++
 	return w.route, nil
+}
+func (w *editorSite) abandonEditorHold(_ context.Context, job assistant.InstallJob) error {
+	if job != w.job {
+		return errInstallScope
+	}
+	w.abandons++
+	return nil
 }
 func (w *editorSite) CheckEditor(_ context.Context, tx *sql.Tx, job assistant.InstallJob, r EditorRoute, x draftterminal.Transfer) (int64, error) {
 	if tx == nil || job != w.job || r != w.route || w.stale {
@@ -122,6 +132,95 @@ func (w *editorSite) StageEditor(_ context.Context, target workerrecovery.Target
 	}
 	w.stages++
 	return nil
+}
+
+func (w *editorSite) checkExpiry(t *testing.T, e draftterminal.Edit, editor string, queued bool) {
+	t.Helper()
+	var got string
+	var marked bool
+	err := w.s.installs.db.QueryRowContext(t.Context(), `SELECT editor,EXISTS(SELECT 1 FROM install_queue WHERE id=?)
+ FROM drafts WHERE draft=? AND generation=? AND published=0`, e.Operation, e.Draft, e.Generation).Scan(&got, &marked)
+	if err != nil || got != editor || marked != queued {
+		t.Fatalf("editor %q, queued %v, error %v", got, marked, err)
+	}
+	if w.holds != 0 || w.runs != 0 || w.removes != 0 || w.stages != 0 {
+		t.Fatalf("holds %d runs %d removals %d stages %d", w.holds, w.runs, w.removes, w.stages)
+	}
+}
+
+func TestEditorExpiry(t *testing.T) {
+	w, e := makeEditor(t, true)
+	i := w.s.installs
+	if _, err := i.db.ExecContext(t.Context(), `CREATE TRIGGER fail_recent BEFORE INSERT ON install_recent
+ BEGIN SELECT RAISE(ABORT, 'recent write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		time.Sleep(time.Until(time.Unix(w.job.Edit.Expires, 0)))
+		checkCard := func(state string) {
+			t.Helper()
+			cards, err := i.installs.Cards(ctx, domain.MemberID(e.Member))
+			if err != nil || len(cards) != 1 || cards[0].ID != e.Operation || cards[0].State != state || cards[0].EnvironmentResult != nil {
+				t.Fatalf("want one %s card without a result, got %v, error %v", state, cards, err)
+			}
+		}
+		if err := w.s.RunInstallEditors(ctx); err == nil || !strings.Contains(err.Error(), "recent write failed") {
+			t.Fatal("expected expiry rollback", err)
+		}
+		w.checkExpiry(t, e, w.job.Edit.Session, true)
+		checkCard(protocol.AssistantCardRunning)
+		if _, err := i.db.ExecContext(ctx, "DROP TRIGGER fail_recent"); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := w.s.RunInstallEditors(ctx); err != nil {
+				t.Fatal(err)
+			}
+			w.checkExpiry(t, e, "", false)
+			checkCard(protocol.AssistantCardExpired)
+			if pending, err := i.installs.Pending(ctx); err != nil || len(pending) != 0 {
+				t.Fatal("expired edit still queued", err)
+			}
+		}
+	})
+}
+
+func TestEditorExpiryRequiresProof(t *testing.T) {
+	for name, change := range map[string]string{
+		"missing":     "DELETE FROM install_queue",
+		"generation":  "UPDATE install_queue SET generation=generation+1",
+		"payload":     "UPDATE install_queue SET payload=X''",
+		"receipt":     "UPDATE draft_operations SET result=X''",
+		"revoked":     "UPDATE install_grants SET revoked=1",
+		"reservation": "INSERT INTO install_reservations SELECT operation,request FROM draft_operations",
+		"capture":     "INSERT INTO editor_captures(operation,evidence) SELECT id,X'' FROM install_jobs",
+		"lost route":  "DELETE FROM install_editors",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, e := makeEditor(t, true)
+			if name == "lost route" {
+				if _, _, err := w.s.ReserveInstall(t.Context(), e); err != nil {
+					t.Fatal(err)
+				}
+				w.holds = 0
+			}
+			if _, err := w.s.installs.db.ExecContext(t.Context(), change); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				time.Sleep(time.Until(time.Unix(w.job.Edit.Expires, 0)))
+				if err := w.s.RunInstallEditors(ctx); err == nil || w.abandons != 0 {
+					t.Fatalf("abandoned %d holds, error %v", w.abandons, err)
+				}
+				w.checkExpiry(t, e, w.job.Edit.Session, name != "missing" && name != "lost route")
+				if pending, err := w.s.installs.installs.Pending(ctx); err != nil || len(pending) != 1 || pending[0] != e {
+					t.Fatal("lost pending edit", err)
+				}
+			})
+		})
+	}
 }
 
 func TestEditorReconcile(t *testing.T) {

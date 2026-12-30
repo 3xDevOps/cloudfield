@@ -35,6 +35,8 @@ func newEnvironmentRecords(ctx context.Context, db *sql.DB, current func(context
  decision INTEGER, failure TEXT NOT NULL DEFAULT '', revoked INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS install_jobs(
  id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL, result BLOB);
+ CREATE TABLE IF NOT EXISTS install_queue(
+ id TEXT PRIMARY KEY, payload BLOB NOT NULL, generation INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS install_unfinished ON install_jobs(id) WHERE result IS NULL;
  CREATE TABLE IF NOT EXISTS install_recent(member TEXT PRIMARY KEY, id TEXT NOT NULL);`)
 	return environmentRecords{time.Now, current}, err
@@ -117,7 +119,11 @@ func (r environmentRecords) claimInstall(ctx context.Context, tx *sql.Tx, op env
 	if err = tx.QueryRowContext(ctx, "UPDATE install_cards SET claimed=1 WHERE id=? AND decision=1 AND claimed=0 AND revoked=0 AND failure='' RETURNING terms", op.ID).Scan(&raw); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO install_jobs(id,payload,generation) VALUES(?,?,?)", op.ID, raw, generation)
+	if _, err = tx.ExecContext(ctx, "INSERT INTO install_jobs(id,payload,generation) VALUES(?,?,?)", op.ID, raw, generation); err != nil {
+		return err
+	}
+	// Earlier jobs cannot acquire this marker on restart.
+	_, err = tx.ExecContext(ctx, "INSERT INTO install_queue(id,payload,generation) VALUES(?,?,?)", op.ID, raw, generation)
 	return err
 }
 
@@ -127,7 +133,8 @@ func (out environmentResult) validFor(op environmentOperation) bool {
 	}
 	published := out.Status == "published" && environmentDigest.MatchString(out.Digest) && out.UncompressedBytes > 0 && out.Failure == ""
 	failed := out.Status == "failed" && out.Failure != "" && out.Digest == "" && out.UncompressedBytes == 0
-	return published || failed
+	expired := out.Status == "expired" && out.Failure == "" && out.Digest == "" && out.UncompressedBytes == 0 && out.InterruptedBy == (InstallAuthority{})
+	return published || failed || expired
 }
 
 // A running job can finish after a newer proposal has already failed.

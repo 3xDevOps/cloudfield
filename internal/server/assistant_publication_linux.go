@@ -214,6 +214,12 @@ func (s *Server) ReserveInstall(ctx context.Context, edit draftterminal.Edit) (a
 	if i == nil {
 		return assistant.InstallJob{}, nil, errInstallScope
 	}
+	i.dispatch.Lock()
+	defer i.dispatch.Unlock()
+	return i.reserveInstall(ctx, edit)
+}
+
+func (i *installations) reserveInstall(ctx context.Context, edit draftterminal.Edit) (assistant.InstallJob, draftterminal.Journal, error) {
 	p, err := i.publisher(ctx, edit, InstallLaunchGrant{})
 	if err != nil {
 		return assistant.InstallJob{}, nil, err

@@ -281,6 +281,72 @@ func (i *EnvironmentInstalls) Pending(ctx context.Context) ([]draftterminal.Edit
 	return edits, rows.Err()
 }
 
+// Queued requires positive evidence that no reservation has consumed the job.
+func (i *EnvironmentInstalls) Queued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, error) {
+	job, err := i.Pickup(ctx, tx, edit)
+	if err != nil {
+		return InstallJob{}, err
+	}
+	var id string
+	if err = tx.QueryRowContext(ctx, `SELECT id FROM install_queue JOIN install_jobs USING(id,generation,payload)
+ WHERE id=? AND generation=? AND result IS NULL`, edit.Operation, edit.Generation).Scan(&id); err != nil {
+		return InstallJob{}, err
+	}
+	return job, nil
+}
+
+func (i *EnvironmentInstalls) takeQueued(ctx context.Context, tx *sql.Tx, edit draftterminal.Edit) (InstallJob, error) {
+	job, err := i.Queued(ctx, tx, edit)
+	if err != nil {
+		return InstallJob{}, err
+	}
+	var id string
+	if err = tx.QueryRowContext(ctx, "DELETE FROM install_queue WHERE id=? RETURNING id", edit.Operation).Scan(&id); err != nil {
+		return InstallJob{}, err
+	}
+	return job, nil
+}
+
+// ExpireQueued retires only an edit that never reached a worker. A placement
+// hold may exist outside the journal. Its cancellation must be safe to retry.
+func (i *EnvironmentInstalls) ExpireQueued(ctx context.Context, edit draftterminal.Edit, cancelHold func(context.Context, *sql.Tx, InstallJob) error) error {
+	if cancelHold == nil {
+		return ErrInstallDenied
+	}
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	job, err := i.takeQueued(ctx, tx, edit)
+	if err != nil {
+		return err
+	}
+	if job.Edit.Expires > i.records.now().Unix() {
+		return ErrInstallDenied
+	}
+	if err = cancelHold(ctx, tx, job); err != nil {
+		return err
+	}
+	op, err := (environmentSource{i.records}).committedEdit(ctx, tx, edit)
+	if err != nil {
+		return err
+	}
+	if op.edit() != job.Edit || op.Expires > i.records.now().Unix() {
+		return ErrInstallDenied
+	}
+	var generation int64
+	if err = tx.QueryRowContext(ctx, `UPDATE drafts SET editor=''
+ WHERE cluster=? AND team=? AND member=? AND draft=? AND generation=? AND editor=? AND published<generation
+ RETURNING generation`, edit.Cluster, edit.Team, edit.Member, edit.Draft, edit.Generation, op.Session).Scan(&generation); err != nil {
+		return err
+	}
+	if err = i.records.completeInstall(ctx, tx, environmentResult{Schema: 1, Operation: op, Generation: generation, Status: "expired"}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Reserve returns work only after the worker reservation commits. reserve
 // must fence its writer and consume the exact edit operation once in tx.
 // It must not dispatch work itself.
@@ -293,7 +359,7 @@ func (i *EnvironmentInstalls) Reserve(ctx context.Context, edit draftterminal.Ed
 		return InstallJob{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.Pickup(ctx, tx, edit)
+	job, err := i.takeQueued(ctx, tx, edit)
 	if err != nil {
 		return InstallJob{}, err
 	}

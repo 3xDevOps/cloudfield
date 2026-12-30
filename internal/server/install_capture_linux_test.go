@@ -69,7 +69,7 @@ func approveTestInstall(t *testing.T, s *Server, editor InstallEditorGrant, edit
 		assistant.InstallAuthority
 		Draft, ID, Action, Package, Version, Digest, ArgumentDigest string
 		Generation, Expires                                         int64
-	}{editor.InstallAuthority, edit.Draft, edit.Operation, "install", "example", "1", pkg, args, 0, editor.Expires}
+	}{editor.InstallAuthority, edit.Draft, edit.Operation, "install", "example", "1", pkg, args, 0, time.Now().Add(10 * time.Minute).Unix()}
 	turn := assistant.InstallAccess{InstallAuthority: editor.InstallAuthority, Granted: true, TrustedTurn: true, Turn: "turn", Door: assistant.Door("").Door}
 	cards, err := assistant.NewEnvironmentInstalls(ctx, s.installs.db, func(context.Context, *sql.Tx, domain.MemberID) (assistant.InstallAccess, error) { return turn, nil })
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/assistant"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -23,12 +24,45 @@ func NewWorkerInstallController(cluster, team string, grants *InstallGrants) (*I
 
 type installWorkers interface {
 	EditorWorkers
+	abandonEditorHold(context.Context, assistant.InstallJob) error
 	ReserveRecoveryEditor(context.Context, assistant.InstallJob, workerrecovery.Session) (workerrecovery.Target, error)
 }
 
 func (i *installations) bindEditors(workers installWorkers, dir string) {
 	i.editors, i.scratch = workers, dir
 	i.grants.Current = i.currentEditor
+}
+
+var errEditorExpired = errors.New("editor approval expired")
+
+func (i *installations) cancelEditorHold(ctx context.Context, tx *sql.Tx, job assistant.InstallJob) error {
+	r := job.Edit
+	var conflict bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM install_reservations WHERE operation=?)
+ OR EXISTS(SELECT 1 FROM install_editors WHERE operation=? OR session=?)
+ OR EXISTS(SELECT 1 FROM editor_captures WHERE operation=?)`, r.Operation, r.Operation, r.Session, r.Operation).Scan(&conflict)
+	if err != nil {
+		return err
+	}
+	if conflict {
+		return errInstallScope
+	}
+	return i.editors.abandonEditorHold(ctx, job)
+}
+
+func (s *Server) abandonEditorHold(_ context.Context, job assistant.InstallJob) error {
+	w, err := s.editorWorkers()
+	if err != nil {
+		return err
+	}
+	_, held, err := w.placer.Reservation(job.Edit.Session, 1)
+	if err != nil {
+		return err
+	}
+	if held {
+		return errInstallScope
+	}
+	return nil
 }
 
 // The placer reads this same store. Hold outside the transaction, then
@@ -39,12 +73,19 @@ func (i *installations) holdEditor(ctx context.Context, edit draftterminal.Edit)
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	job, err := i.installs.Pickup(ctx, tx, edit)
+	job, err := i.installs.Queued(ctx, tx, edit)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
+	}
+	if job.Edit.Expires <= time.Now().Unix() {
+		if err = i.installs.ExpireQueued(ctx, edit, i.cancelEditorHold); err != nil {
+			return nil, err
+		}
+		i.server.assistant.InstallChanged(domain.MemberID(edit.Member))
+		return nil, errEditorExpired
 	}
 	route, err := i.editors.ReserveEditor(ctx, job)
 	if err != nil {
@@ -159,7 +200,10 @@ func (i *installations) runEditor(ctx context.Context, e draftterminal.Edit) err
 	var saved, done bool
 	err := i.db.QueryRowContext(ctx, "SELECT stopped,retained FROM install_editors WHERE operation=?", e.Operation).Scan(&saved, &done)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, _, err = i.server.ReserveInstall(ctx, e)
+		_, _, err = i.reserveInstall(ctx, e)
+		if errors.Is(err, errEditorExpired) {
+			return nil
+		}
 	}
 	if err != nil || done {
 		return err

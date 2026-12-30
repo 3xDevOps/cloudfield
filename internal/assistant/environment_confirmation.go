@@ -50,6 +50,10 @@ func (r environmentRecords) memberCardTx(ctx context.Context, tx *sql.Tx, actor 
 		if readErr != nil {
 			return nil, readErr
 		}
+		if out.Status == "expired" {
+			card.State = protocol.AssistantCardExpired
+			return card, nil
+		}
 		card.State = protocol.AssistantCardFailed
 		if out.Status == "published" {
 			card.State = protocol.AssistantCardSucceeded
