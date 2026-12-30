@@ -59,14 +59,15 @@ func (r *Residents) Listeners(root string) *Listeners {
 // folder is where the sockets of key's VM are, and the record of them:
 // <root>/<team>/streams/<session>/<generation>.
 func (ls *Listeners) folder(key listening) string {
-	return filepath.Join(ls.root, key.team.String(), "streams", key.run, strconv.FormatInt(key.generation, 10))
+	return filepath.Join(ls.root, key.team.String(), "streams", hostvm.StreamDir(key.run), strconv.FormatInt(key.generation, 10))
 }
 
 const socketsFile = "sockets.json"
 
-// listens reports whether run names a VM that may have sockets: a
-// session's or a sign-in's.
-func listens(run string) bool { return stagedRun.MatchString(run) || vmkind.IsSignIn(run) }
+func listens(run string) bool {
+	_, sandbox := vmkind.WorkerSandbox(run)
+	return stagedRun.MatchString(run) || vmkind.IsSignIn(run) || sandbox
+}
 
 // Listen has each path of sockets, by port, carry the connections of the
 // VM of exactly the create b names to its controller. Each path is
@@ -188,7 +189,7 @@ func (ls *Listeners) Reattach(ctx context.Context) error {
 			readErr = json.Unmarshal(raw, &sockets)
 		}
 		if err = errors.Join(genErr, readErr); err == nil {
-			err = ls.Listen(ctx, hostvm.Binding{Team: teamkey.Key(parts[0]), Run: parts[2], Generation: generation}, sockets)
+			err = ls.Listen(ctx, hostvm.Binding{Team: teamkey.Key(parts[0]), Run: hostvm.StreamRun(parts[2]), Generation: generation}, sockets)
 		}
 		if err != nil {
 			slog.Warn("fleet sessions: a VM's sockets do not listen again", "record", record, "error", err)

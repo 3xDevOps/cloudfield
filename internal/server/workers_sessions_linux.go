@@ -20,6 +20,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
@@ -77,6 +78,12 @@ func (h workerHosts) OnSignIns(reach func(name string, host domain.HostID, gener
 // of a sign-in, which has no record but its one create: at must name that
 // create's generation and the worker it is made on.
 func (h workerHosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	if kind, _ := vmkind.WorkerSandbox(at.Run); kind == vmkind.Assistant {
+		if !h.s.WorkerAssistantsEnabled() || at.Generation != 1 {
+			return nil, errNoWorkerSession
+		}
+		return h.s.dial(ctx, string(at.Host), domain.RunID(at.Run), at.Generation, port)
+	}
 	if !vmkind.IsSignIn(at.Run) {
 		return h.Hosts.DialGuest(ctx, at, port)
 	}
@@ -290,6 +297,12 @@ func (h workerHosts) StateTarget() string { return h.s.state.Target }
 // StateDirs has every agent run on a joined machine: each directory an
 // agent keeps on its state disk is one of the disk's.
 func (h workerHosts) StateDirs() bool { return h.s.joined }
+
+// EmptyStateDisk keeps the worker's recovery disk away from the home
+// when the agent has no database directory of its own.
+func (h workerHosts) EmptyStateDisk() bool {
+	return !h.s.joined && h.s.launchEnvironment != nil && h.s.state.Dir == hostproto.StateDir && h.s.state.Target == hostproto.StateTarget
+}
 
 // Environment names a saved environment to the machines that hold a copy.
 func (h workerHosts) Environment(ctx context.Context, run, image string) (string, error) {

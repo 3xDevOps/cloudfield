@@ -27,7 +27,7 @@ type EditorRoute struct {
 // capture and any destination. RunEditor reconciles by operation on retry.
 type EditorWorkers interface {
 	ReserveEditor(context.Context, assistant.InstallJob) (EditorRoute, error)
-	CheckEditor(context.Context, assistant.InstallJob, EditorRoute, draftterminal.Transfer) (int64, error)
+	CheckEditor(context.Context, *sql.Tx, assistant.InstallJob, EditorRoute, draftterminal.Transfer) (int64, error)
 	RunEditor(context.Context, assistant.InstallJob, EditorRoute) (artifact.Point, io.ReadCloser, error)
 	RemoveEditor(context.Context, assistant.InstallJob, EditorRoute) error
 	StageEditor(context.Context, workerrecovery.Target, workerrecovery.Restore) error

@@ -16,7 +16,9 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
@@ -174,12 +176,14 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 	copies := link.Conn.Copies(x.Scope, ch, closed)
 	// Every bound is checked before a byte of an image is asked for.
 	parked := req.Kind == fleetsession.ExportParked || req.Kind == fleetsession.ExportQuiesced
+	kind, _ := vmkind.WorkerSandbox(string(req.Run))
+	draft := kind == vmkind.Terminal
 	switch {
 	case h.Copy != (copies != nil) || h.Copy && h.Blocks != 0:
 		err = errors.New("unexpected export transport")
 	case h.Kind != int(req.Kind):
 		err = errors.New("the header is of another kind of export")
-	case h.Size <= 0 || h.Size > linkwire.ExportMaxState:
+	case draft && (parked || h.Size != vm.DraftDiskBytes || h.Blocks != 0), !draft && (h.Size <= 0 || h.Size > linkwire.ExportMaxState):
 		err = fmt.Errorf("a state disk of %d bytes is out of bounds", h.Size)
 	case parked && (h.CheckoutSize <= 0 || h.CheckoutSize > linkwire.ExportMaxCheckout), !parked && h.CheckoutSize != 0:
 		err = fmt.Errorf("a checkout of %d bytes is out of bounds", h.CheckoutSize)

@@ -47,11 +47,11 @@ func (p *Provider) binding(team teamkey.Key, run string) (record, string, bool, 
 	if err != nil {
 		return record{}, "", false, err
 	}
-	rec, _, err := p.load(team, run)
+	rec, _, err := p.readBinding(team, run)
 	switch {
 	case err == nil:
 		return rec, root, true, nil
-	case runPattern.MatchString(run) && errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist):
 		return record{}, root, false, nil
 	}
 	return record{}, "", false, err

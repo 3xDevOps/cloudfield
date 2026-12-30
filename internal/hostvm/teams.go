@@ -2,6 +2,8 @@ package hostvm
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -64,6 +66,7 @@ type Teams struct {
 	// stateDirs is set by BindStateDirs.
 	stateDirs    bool
 	environments environmentConfig
+	draft        *workerSandboxes
 	of           map[teamkey.Key]*Service
 }
 
@@ -139,6 +142,11 @@ func (t *Teams) service(key teamkey.Key) (*Service, error) {
 	s.unlisten, s.home = t.unbind(key), t.home(key)
 	s.stateDirs = t.stateDirs
 	s.environments = t.environments
+	if t.draft != nil {
+		bound := *t.draft
+		bound.team, bound.own, bound.streams = key, filepath.Join(t.dataDir, "teams", key.String()), t.streams
+		s.draft = &bound
+	}
 	t.of[key] = s
 	return s, nil
 }
@@ -278,17 +286,48 @@ type scope struct{ team teamkey.Key }
 
 func (s scope) key(run string) string { return s.team.String() + "-" + run }
 
-// run is the session or the sign-in of the team's VM key, and false for
-// any other key.
-func (s scope) run(key string) (string, bool) {
-	run, ok := strings.CutPrefix(key, s.team.String()+"-")
-	return run, ok && (runPattern.MatchString(run) || vmkind.IsSignIn(run))
+// WorkerSandboxes reports whether this worker accepts isolated terminals
+// and Assistants under a create statement.
+func (t *Teams) WorkerSandboxes() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.draft != nil
 }
 
-// fits reports whether run is a session or a sign-in whose VM the engine can name
-// for this team.
+// StreamDir keeps the full Assistant ID in a shorter form so its Unix
+// socket paths fit under the default worker data directory.
+func StreamDir(run string) string {
+	if kind, _ := vmkind.WorkerSandbox(run); kind == vmkind.Assistant {
+		_, id, _ := strings.Cut(run, "-")
+		raw, _ := hex.DecodeString(id)
+		return "a-" + base64.RawURLEncoding.EncodeToString(raw)
+	}
+	return run
+}
+
+// StreamRun recovers the VM name from a stream directory on restart.
+func StreamRun(dir string) string {
+	if short, ok := strings.CutPrefix(dir, "a-"); ok {
+		raw, err := base64.RawURLEncoding.Strict().DecodeString(short)
+		if err != nil || len(raw) != 16 {
+			return ""
+		}
+		row, _ := vmkind.Of(vmkind.Assistant)
+		return row.NamePrefix + hex.EncodeToString(raw)
+	}
+	return dir
+}
+
+// run returns the name from this team's VM key.
+func (s scope) run(key string) (string, bool) {
+	run, ok := strings.CutPrefix(key, s.team.String()+"-")
+	return run, ok && s.fits(run)
+}
+
+// fits reports whether the engine can name this team's VM.
 func (s scope) fits(run string) bool {
-	return (runPattern.MatchString(run) || vmkind.IsSignIn(run)) && len(s.key(run)) <= maxKey
+	_, sandbox := vmkind.WorkerSandbox(run)
+	return (runPattern.MatchString(run) || vmkind.IsSignIn(run) || sandbox) && len(s.key(run)) <= maxKey
 }
 
 // scopedEngine is the engine as one team's Service drives it: every key it

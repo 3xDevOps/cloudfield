@@ -97,6 +97,7 @@ type Service struct {
 	// stateDirs is what BindStateDirs set as the service was made.
 	stateDirs    bool
 	environments environmentConfig
+	draft        *workerSandboxes
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
@@ -169,9 +170,18 @@ func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
 func (s *Service) Close() error { return s.runner.Close() }
 
 func (s *Service) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	// Only a team's service, whose calls are exact, has sign-ins.
-	if run := req.GetRunId(); !runPattern.MatchString(run) && (!s.exact || !vmkind.IsSignIn(run)) {
+	run := req.GetRunId()
+	kind, sandbox := vmkind.WorkerSandbox(run)
+	if !runPattern.MatchString(run) && !(s.exact && (vmkind.IsSignIn(run) || sandbox && s.draft != nil)) {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: fmt.Sprintf("no session %q", req.GetRunId())}, nil
+	}
+	if sandbox {
+		_, first := ctx.Value(firstBootKey{}).(firstBoot)
+		op := req.GetOp()
+		if op != "" && op != "admit" && op != "create" && !(op == "boot" && first) &&
+			!(kind == vmkind.Terminal && (op == "pause" || op == "resume" || op == "stop")) {
+			return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: "this sandbox does not take that call"}, nil
+		}
 	}
 	return s.runner.Call(ctx, req), nil
 }

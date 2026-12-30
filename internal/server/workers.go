@@ -89,6 +89,9 @@ type WorkerSessions struct {
 	// Claude Code logins, each in a VM of its own. It needs HoldPath and
 	// FinalizePath. Off, they run where they did.
 	SignIns bool
+	// SandboxImage opts into the worker's standard image for private
+	// editors and isolated Assistants. Empty leaves the paths disabled.
+	SandboxImage string
 	// TimedRelease allows the scheduler to release a sleeping session
 	// through its worker. Joined machines never take this path.
 	TimedRelease bool

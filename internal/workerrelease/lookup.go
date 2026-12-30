@@ -2,8 +2,33 @@ package workerrelease
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 )
+
+// Pending reads the exact operation from a snapshot of the deliveries
+// directory. Even an unreadable confirmation prevents treating it as pending.
+func Pending(id string, read func(string) ([]byte, error)) (Operation, error) {
+	var d folder
+	b, err := read(d.path(id, ".operation"))
+	if err != nil {
+		return Operation{}, err
+	}
+	op, err := operationOf(b)
+	if err != nil {
+		return Operation{}, err
+	}
+	if op.ID != id {
+		return Operation{}, errors.New("workerrelease: another operation is stored under this id")
+	}
+	if _, err := read(d.path(id, ".confirmation")); !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
+			return Operation{}, err
+		}
+		return Operation{}, errors.New("workerrelease: a confirmation is already stored")
+	}
+	return op, nil
+}
 
 // Delivered returns the operation kept under id and the confirmation
 // stored for it, both read from the directory now. It sends nothing and

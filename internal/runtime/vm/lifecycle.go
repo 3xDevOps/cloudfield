@@ -105,6 +105,12 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 		e.retireCache(rec)
 		return errors.Join(e.releasePrograms(rec), e.store(rec))
 	}
+	if rec.Kind == vmkind.Terminal && rec.Instance != "" && !rec.DraftInterrupted {
+		rec.DraftInterrupted = true
+		if err = e.store(rec); err != nil {
+			return err
+		}
+	}
 	// Up, a saved VM is a guest a wake resumed, which runs past its saved
 	// state and is mapped from its memory file until it is down.
 	if rec.Saved {
@@ -721,8 +727,8 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 // pause freezes the session's processes, as Docker's pause freezes a
 // container's, when the VM's checkouts live on its own disks: the git
 // service outside the session keeps serving them, so a close can commit a
-// paused session. Any other VM's vCPUs stop. The guest keeps its memory
-// either way.
+// paused session. A worker terminal also keeps its helper up to flush the
+// frozen draft. Other VMs stop their vCPUs.
 func (e *engine) pause(ctx context.Context, key string) error {
 	unlock, err := e.lockCtx(ctx, key)
 	if err != nil {
@@ -733,7 +739,7 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if len(rec.CheckoutDisks) == 0 {
+	if len(rec.CheckoutDisks) == 0 && !(rec.Kind == vmkind.Terminal && rec.Instance != "") {
 		e.syncState(ctx, rec)
 		// As in save: a pause that lands is not left behind an error.
 		err = newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx))

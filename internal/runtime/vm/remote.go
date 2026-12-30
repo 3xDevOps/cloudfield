@@ -24,8 +24,10 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // Hosts is the primary's reach to the machines that run session VMs for
@@ -80,6 +82,12 @@ type SessionStager interface {
 // The disk itself is then always there, at StateTarget.
 type StateDirStager interface {
 	StateDirs() bool
+}
+
+// EmptyStateStager keeps a recovery disk at the machine's fixed target
+// even for a selected environment with no agent state directories.
+type EmptyStateStager interface {
+	EmptyStateDisk() bool
 }
 
 // EnvironmentStager is a SessionStager whose machines hold copies of saved
@@ -803,12 +811,19 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			}
 		}
 		target := stager.StateTarget()
+		empty, ok := stager.(EmptyStateStager)
+		recoveryOnly := !listed && len(state) == 0 && target == hostproto.StateTarget &&
+			ok && empty.EmptyStateDisk() && vmimage.ValidDigest(hs.GetImageDigest())
 		switch {
-		case !listed && (len(state) != 1 || state[0].Subpath != "0"):
+		case !listed && !recoveryOnly && (len(state) != 1 || state[0].Subpath != "0"):
 			return refuse("a checkout and not exactly one state directory")
 		case target == "":
 			return refuse("a state directory, which its machine is not known to keep anywhere")
-		case listed:
+		case recoveryOnly && (OverlapsWorkerState(spec.WorktreeMountPath) || slices.ContainsFunc(spec.Mounts, func(m runtime.Mount) bool {
+			return m.Kind == runtime.MountSeed || OverlapsWorkerState(m.ContainerPath)
+		})):
+			return refuse("a checkout, mount or seed conflicting with its recovery disk")
+		case listed || recoveryOnly:
 			hs.StateDisk = true
 		case state[0].ContainerPath != target:
 			return refuse("a state directory at " + state[0].ContainerPath + ", where its machine keeps none")

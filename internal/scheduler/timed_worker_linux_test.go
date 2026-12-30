@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -321,6 +322,27 @@ func TestTimedWorkerReleaseUsesOnlyTheConfirmedCapture(t *testing.T) {
 				}
 				if entry.end.Timed == nil || entry.end.Timed.Rule != timedHelper {
 					t.Fatal("release did not use the subsession rule")
+				}
+				raw, err := os.ReadFile(f.s.sidecarPath(run))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = InspectTimedWorker(raw, row.WorkspaceID, f.intent, f.at); err != nil {
+					t.Fatal(err)
+				}
+				wrong := f.intent
+				wrong.Wake++
+				if InspectTimedWorker(raw, row.WorkspaceID, wrong, f.at) == nil || InspectTimedWorker(raw, row.WorkspaceID, f.intent, f.at.Add(time.Second)) == nil {
+					t.Fatal("accepted a sidecar for another capture")
+				}
+				var sc sidecar
+				if err = json.Unmarshal(raw, &sc); err != nil {
+					t.Fatal(err)
+				}
+				sc.Ending.WorkerStopping = false
+				damaged, err := json.Marshal(sc)
+				if err != nil || InspectTimedWorker(damaged, row.WorkspaceID, f.intent, f.at) == nil {
+					t.Fatalf("missing stop decision: %v", err)
 				}
 				if err = os.RemoveAll(row.Worktree); err != nil {
 					t.Fatal(err)
