@@ -1036,8 +1036,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 
 	t.Run("commit past the snapshot bound", func(t *testing.T) {
 		pair := newGitPair(t, nil)
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-		defer cancel()
+		ctx := heavyContext(t)
 		// commitAll has no size bound, so neither has a VM's.
 		big, err := os.Create(filepath.Join(pair.checkout, "big.bin"))
 		if err == nil {
