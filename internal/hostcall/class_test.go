@@ -1,10 +1,11 @@
 package hostcall
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -41,9 +42,30 @@ func TestJournalKeepsTheClassOfARefusalBesideItsAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "refused_class") || strings.Contains(string(data), "refusedClass") || strings.Contains(string(data), "4096") ||
-		strings.Count(string(data), `"class":"memory"`) != 1 || strings.Count(string(data), `"class"`) != 1 {
-		t.Fatalf("the journal is %s", data)
+	at := time.Unix(0, 409600000)
+	extra, err := marshalLine(at, phaseEnd, req("op-figures", "run-a", 1, 2, "admit"), answers["op-figures"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	classes := 0
+	dec := json.NewDecoder(bytes.NewReader(append(data, extra...)))
+	for dec.More() {
+		var l line
+		if err := dec.Decode(&l); err != nil {
+			t.Fatal(err)
+		}
+		if l.Class != "" {
+			classes++
+			if l.Class != "memory" {
+				t.Errorf("unexpected journal class %q", l.Class)
+			}
+		}
+		if bytes.Contains(l.Reply, []byte("refused_class")) || bytes.Contains(l.Reply, []byte("refusedClass")) || bytes.Contains(l.Reply, []byte("4096")) {
+			t.Errorf("unexpected class in reply %s", l.Reply)
+		}
+	}
+	if classes != 1 {
+		t.Fatalf("journal has %d classes, want one", classes)
 	}
 
 	// After a restart, with the journal compacted on the way.

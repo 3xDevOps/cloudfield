@@ -152,6 +152,10 @@ func (d *device) startPushed(t *testing.T, id, title string) {
 func (h *harness) startPushes(id string, want int) *store.CarryRequest {
 	h.t.Helper()
 	r, err := h.db.GetCarryRequest(h.ctx, id)
+	for deadline := time.Now().Add(10 * time.Second); err == nil && r.Pushes < want && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		r, err = h.db.GetCarryRequest(h.ctx, id)
+	}
 	if err != nil || r.Pushes != want || r.FirstPushedAt.IsZero() != (want == 0) {
 		h.t.Fatalf("request %+v, %v; want %d pushes recorded", r, err, want)
 	}

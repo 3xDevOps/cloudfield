@@ -81,12 +81,14 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 				return
 			}
 			step.committed = true
-			_ = linkwire.WriteLine(ch, linkwire.Taken)
 		}
 	}
 	b.mu.Lock()
 	b.staged = append(b.staged, step)
 	b.mu.Unlock()
+	if step.committed {
+		_ = linkwire.WriteLine(ch, linkwire.Taken)
+	}
 }
 
 // steps waits for the worker's end to have taken n stage streams.
