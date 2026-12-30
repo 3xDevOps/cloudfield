@@ -244,6 +244,8 @@ func (g *Gateway) localForwardSite(r *http.Request, body []byte) (any, *protocol
 	var params struct {
 		Target string `json:"target"`
 		Port   int    `json:"port"`
+		// KeepStopped refuses a site the member turned off, for a caller that only wants to open it.
+		KeepStopped bool `json:"keep_stopped"`
 	}
 	if perr := decodeParams(body, &params); perr != nil {
 		return nil, perr
@@ -251,6 +253,14 @@ func (g *Gateway) localForwardSite(r *http.Request, body []byte) (any, *protocol
 	runID, ok := strings.CutPrefix(params.Target, "run:")
 	if !ok || strings.TrimSpace(runID) == "" || params.Port < 1 || params.Port > 65535 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "expected a run:<session-id> target and a port between 1 and 65535"}
+	}
+	if params.KeepStopped {
+		g.local.mu.Lock()
+		stopped := g.local.stoppedSites[siteKey{params.Target, params.Port}]
+		g.local.mu.Unlock()
+		if stopped {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("forwarding of port %d is turned off", params.Port)}
+		}
 	}
 	w := g.watchSites(runID, false)
 	w.mu.Lock()

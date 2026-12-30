@@ -97,6 +97,8 @@ type SizeOpStore interface {
 	// HeldSizeOps lists the latest unreleased size change of each session.
 	HeldSizeOps(ctx context.Context) ([]*SizeOp, error)
 	// ReturnRunSize ends an agent's size on stop, or anyone's on removal.
+	// Removal also ends unfinished changes and clears returns owed to that
+	// sandbox. Pass an empty expect when removing one that holds no size.
 	// Returns nil when the size stays or was already changed back to the
 	// launch size. A newer change than expect returns ErrConflict. Usage
 	// is recorded in the same transaction when enabled.
@@ -330,9 +332,22 @@ func (d *DB) ReturnRunSize(ctx context.Context, run domain.RunID, expect string,
 	}
 	var returned *SizeOp
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		if removed {
+			if _, execErr := tx.ExecContext(ctx, `UPDATE run_size_ops SET state = CASE WHEN state = ? THEN ? ELSE ? END,
+				detail = ?, updated_at = ?, ended_at = ? WHERE run_id = ? AND ended_at IS NULL`,
+				SizeOpPending, SizeOpDropped, SizeOpUndone, "the session's sandbox was removed during the size change", stamp, stamp, run); execErr != nil {
+				return execErr
+			}
+			if _, execErr := tx.ExecContext(ctx, `UPDATE run_size_ops SET return_owed = 0 WHERE run_id = ? AND return_owed = 1`, run); execErr != nil {
+				return execErr
+			}
+		}
 		held, txErr := scanSizeOp(tx.QueryRowContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
 			WHERE run_id = ? AND `+heldSizeOp+` ORDER BY rowid DESC LIMIT 1`, run))
 		if errors.Is(txErr, sql.ErrNoRows) {
+			if removed && expect == "" {
+				return nil
+			}
 			return ErrNotFound
 		}
 		if txErr != nil {

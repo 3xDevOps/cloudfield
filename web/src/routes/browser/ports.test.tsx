@@ -1,5 +1,7 @@
+import userEvent from '@testing-library/user-event'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { api } from '@/lib/api'
+import type { Mock } from 'vitest'
+import { api, type LocalForwardStartResult } from '@/lib/api'
 import type { DevBrowserPage, DevController, DevPort } from '@/lib/types'
 import { BrowserView } from '@/routes/browser'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -184,36 +186,194 @@ describe('opening a port on this computer', () => {
     expect(screen.getByRole('link', { name: 'http://localhost:43100' })).toBeDefined()
   })
 
-  it('keeps the shared desktop page while a dev server restarts and links to its new local port', async () => {
+  describe('on the desktop', () => {
     const session_id = 'preview-29d9b18d-f7e0-4096-92ef-99a28bd28616'
     const localPage = { ...page, session_id, url: 'http://localhost:5173/draft?theme=dark#note' }
-    vi.stubGlobal('cloudfieldDesktop', { platform: 'linux', preview: { command: vi.fn(), onWindowBlur: vi.fn() } })
-    useStore.setState({ info: serverInfo, capabilities: { ...local, ws: ['dev/preview'], local: ['forward.site', 'forward.status', 'forward.stop'] } })
     const site = { target: 'run:run_1', port: 5173, local_port: 41000, scheme: 'http' as const, conns: 1 }
-    const status = vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [site] })
-    vi.mocked(api.devBrowserOpen).mockImplementationOnce(async (request) => {
-      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, session_id, state: 'running' })
-      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [localPage], selected_page_id: localPage.page_id })
-      return { page: localPage, control: request }
-    })
-    render(<BrowserView {...shared} runID="run_1" />)
-    await screen.findByRole('link', { name: 'http://localhost:41000' })
-    fireEvent.click(await listed())
-    await waitFor(() => expect(StubSocket.last()?.url).toContain('/ws/dev/preview'))
-    const socket = StubSocket.last()
-    act(() => socket.onmessage!({ data: JSON.stringify({ ok: true, session_id }) }))
+    const other = { ...site, port: 8000, local_port: 41002 }
     const external = () => screen.findByRole('link', { name: 'Open in my browser' })
-    expect((await external()).getAttribute('href')).toBe('http://localhost:41000/draft?theme=dark#note')
-    status.mockResolvedValue({ forwards: [] })
-    act(refreshForwards)
-    await screen.findByText(/This site is not forwarded/)
-    expect(screen.queryByRole('link', { name: 'Open in my browser' })).toBeNull()
-    status.mockResolvedValue({ forwards: [{ ...site, local_port: 41001 }] })
-    act(refreshForwards)
-    expect((await external()).getAttribute('href')).toBe('http://localhost:41001/draft?theme=dark#note')
-    expect(socket.closed).toBe(false)
-    expect(screen.getByRole('button', { name: 'Desktop' }).getAttribute('aria-pressed')).toBe('true')
-    expect(api.devBrowserOpen).toHaveBeenCalledTimes(1)
+    const previews = () => StubSocket.opened.filter((socket) => socket.url.includes('/ws/dev/preview'))
+    const connected = async () => {
+      await waitFor(() => expect(previews()).toHaveLength(1))
+      act(() => previews()[0]!.onmessage!({ data: JSON.stringify({ ok: true, session_id }) }))
+    }
+    beforeEach(() => {
+      sessionStorage.clear()
+      vi.stubGlobal('cloudfieldDesktop', { platform: 'linux', preview: { command: vi.fn(), onWindowBlur: vi.fn(), onWindowFocus: vi.fn() } })
+      useStore.setState({ info: serverInfo, browserOnServer: {}, capabilities: { ...local, ws: ['dev/preview'], local: ['forward.site', 'forward.status', 'forward.stop'] } })
+      vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [site] })
+      vi.mocked(api.devBrowserOpen).mockImplementation(async (request) => {
+        const opened = { ...localPage, url: request.url === 'http://localhost:5173/' ? localPage.url : request.url! }
+        vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, session_id, state: 'running' })
+        vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [opened], selected_page_id: opened.page_id })
+        return { page: opened, control: request }
+      })
+    })
+
+    it('opens the only site by itself, gives the lease back, and keeps the page while its dev server restarts', async () => {
+      const status = vi.mocked(api.localForwardStatus)
+      render(<BrowserView {...shared} runID="run_1" />)
+      await connected()
+      expect((await external()).getAttribute('href')).toBe('http://localhost:41000/draft?theme=dark#note')
+      await waitFor(() => expect(api.devControlRelease).toHaveBeenCalled())
+      status.mockResolvedValue({ forwards: [] })
+      act(refreshForwards)
+      await screen.findByText(/This site is not forwarded/)
+      expect(screen.queryByRole('link', { name: 'Open in my browser' })).toBeNull()
+      status.mockResolvedValue({ forwards: [{ ...site, local_port: 41001 }] })
+      act(refreshForwards)
+      expect((await external()).getAttribute('href')).toBe('http://localhost:41001/draft?theme=dark#note')
+      expect(previews()[0]!.closed).toBe(false)
+      expect(screen.getByRole('img', { name: 'Runs on this computer' })).toBeDefined()
+      expect(api.devBrowserOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it('asks which of several sites to open once, then comes back to the one that was open', async () => {
+      vi.mocked(api.localForwardStatus).mockResolvedValue({ forwards: [site, other] })
+      const first = render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByRole('link', { name: 'http://localhost:41002' })
+      expect(previews()).toHaveLength(0)
+      fireEvent.click(await listed())
+      await connected()
+      await external()
+      first.unmount()
+      StubSocket.install()
+      vi.mocked(api.devBrowserOpen).mockClear()
+      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: false, state: 'not_started' })
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [] })
+      render(<BrowserView {...shared} runID="run_1" />)
+      await connected()
+      await waitFor(() => expect(api.devBrowserOpen).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://localhost:5173' })))
+    })
+
+    it('brings a page the server browser shows to this computer, unless someone drives it or the member chose the server', async () => {
+      const onServer = { ...page, url: 'http://localhost:5173/cart' }
+      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, state: 'running', session_id: page.session_id })
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [onServer], selected_page_id: page.page_id })
+      useStore.setState({ browserOnServer: { run_1: true } })
+      const pinned = render(<BrowserView {...shared} runID="run_1" />)
+      await external()
+      expect(previews()).toHaveLength(0)
+      pinned.unmount()
+      useStore.setState({ browserOnServer: {} })
+      controller = { kind: 'run_agent', control_session_id: 'agent', control_generation: 4, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+      const driven = render(<BrowserView {...shared} runID="run_1" />)
+      await external()
+      await screen.findByText('The agent is driving')
+      expect(previews()).toHaveLength(0)
+      driven.unmount()
+      controller = null
+      render(<BrowserView {...shared} runID="run_1" />)
+      await connected()
+      await waitFor(() => expect(api.devBrowserOpen).toHaveBeenCalledWith(expect.objectContaining({ url: onServer.url, session_id })))
+    })
+
+    it('waits to hear who drives before it opens anything, and leaves a page the person took over where it is', async () => {
+      const onServer = { ...page, url: 'http://localhost:5173/cart' }
+      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, state: 'running', session_id: page.session_id })
+      const list = Promise.withResolvers<{ pages: DevBrowserPage[]; selected_page_id: string }>()
+      vi.mocked(api.devBrowserPages).mockReturnValueOnce(list.promise)
+      controller = { kind: 'run_agent', control_session_id: 'agent', control_generation: 4, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+      const driver = Promise.withResolvers<void>()
+      vi.mocked(api.devControlStatus).mockImplementation(async () => {
+        await driver.promise
+        return { surface, controller }
+      })
+      render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByRole('link', { name: 'http://localhost:41000' })
+      expect(previews()).toHaveLength(0)
+      driver.resolve()
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [onServer], selected_page_id: page.page_id })
+      await act(async () => { list.resolve({ pages: [onServer], selected_page_id: page.page_id }) })
+      fireEvent.click(await screen.findByRole('button', { name: 'Take control' }))
+      await screen.findByRole('img', { name: 'You are driving' })
+      expect(previews()).toHaveLength(0)
+    })
+
+    it('opens nothing on a page list that arrives while the driver is still being read', async () => {
+      const onServer = { ...page, url: 'http://localhost:5173/cart' }
+      vi.mocked(api.devBrowserStatus).mockResolvedValue({ available: true, running: true, state: 'running', session_id: page.session_id })
+      vi.mocked(api.devBrowserPages).mockRejectedValueOnce(new Error('connection lost')).mockResolvedValue({ pages: [onServer], selected_page_id: page.page_id })
+      const driver = Promise.withResolvers<{ surface: typeof surface; controller: DevController }>()
+      vi.mocked(api.devControlStatus).mockReturnValue(driver.promise)
+      render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByText('connection lost')
+      await waitFor(() => expect(api.devBrowserPages).toHaveBeenCalledTimes(2), { timeout: 3000 })
+      expect(previews()).toHaveLength(0)
+      await act(async () => { driver.resolve({ surface, controller: { kind: 'run_agent', control_session_id: 'agent', control_generation: 4, connected: true, acquired_at: '2026-09-26T00:00:00Z' } }) })
+      await screen.findByText('The agent is driving')
+      expect(previews()).toHaveLength(0)
+    })
+
+    it('opens the page also when the window loses focus meanwhile', async () => {
+      render(<BrowserView {...shared} runID="run_1" />)
+      await waitFor(() => expect(previews()).toHaveLength(1))
+      const { onWindowBlur } = (window as unknown as { cloudfieldDesktop: { preview: { onWindowBlur: Mock } } }).cloudfieldDesktop.preview
+      act(() => onWindowBlur.mock.calls[0]![0]())
+      await connected()
+      await external()
+      await waitFor(() => expect(api.devControlRelease).toHaveBeenCalled())
+    })
+
+    it('hosts nothing once the pane closed while its site was being forwarded', async () => {
+      vi.mocked(api.localForwardStatus).mockResolvedValue({ forwards: [] })
+      const forward = Promise.withResolvers<LocalForwardStartResult>()
+      vi.spyOn(api, 'localForwardSite').mockReturnValue(forward.promise)
+      const pane = render(<BrowserView {...shared} runID="run_1" />)
+      await listed()
+      fireEvent.change(address(), { target: { value: 'localhost:4000' } })
+      fireEvent.submit(address().closest('form')!)
+      await waitFor(() => expect(api.localForwardSite).toHaveBeenCalled())
+      pane.unmount()
+      await act(async () => { forward.resolve({ target: 'run:run_1', port: 4000, local_port: 4000, state: 'active' }) })
+      expect(previews()).toHaveLength(0)
+    })
+
+    it('gives way to another driver’s command that overtakes the answer to its own release', async () => {
+      const released = Promise.withResolvers<{ released: boolean }>()
+      vi.mocked(api.devControlRelease).mockReturnValue(released.promise)
+      render(<BrowserView {...shared} runID="run_1" />)
+      await connected()
+      await external()
+      await waitFor(() => expect(api.devControlRelease).toHaveBeenCalled())
+      controller = { kind: 'run_agent', control_session_id: 'agent', control_generation: 9, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+      act(() => previews()[0]!.onmessage!({ data: JSON.stringify({ id: 1, request: { session_id, operation: 'click', page_id: 'gone' } }) }))
+      await screen.findByText('The agent is driving', undefined, { timeout: 900 })
+      released.resolve({ released: true })
+    })
+
+    it('gives way to another driver’s first command also while it still believes it holds the lease', async () => {
+      render(<BrowserView {...shared} runID="run_1" />)
+      await connected()
+      await external()
+      await waitFor(() => expect(api.devControlRelease).toHaveBeenCalled())
+      fireEvent.focusIn(address())
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+      await waitFor(() => expect(api.devBrowserNavigate).toHaveBeenCalled())
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined())
+      controller = { kind: 'run_agent', control_session_id: 'agent', control_generation: 9, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+      act(() => previews()[0]!.onmessage!({ data: JSON.stringify({ id: 1, request: { session_id, operation: 'click', page_id: 'gone' } }) }))
+      await screen.findByText('The agent is driving', undefined, { timeout: 900 })
+    })
+
+    it('forwards a site typed before it was found, and offers the server browser for an outside address', async () => {
+      vi.mocked(api.localForwardStatus).mockResolvedValue({ forwards: [] })
+      const forward = vi.spyOn(api, 'localForwardSite').mockResolvedValue({ target: 'run:run_1', port: 4000, local_port: 4000, state: 'active' })
+      render(<BrowserView {...shared} runID="run_1" />)
+      await listed()
+      const go = (typed: string) => {
+        fireEvent.change(address(), { target: { value: typed } })
+        fireEvent.submit(address().closest('form')!)
+      }
+      go('localhost:4000')
+      await connected()
+      expect(forward).toHaveBeenCalledWith('run:run_1', 4000, true)
+      await waitFor(() => expect(address().value).toBe('http://localhost:4000'))
+      go('example.com')
+      fireEvent.click(await screen.findByRole('button', { name: 'Open in the server browser' }))
+      expect(useStore.getState().browserOnServer).toEqual({ run_1: true })
+      expect(previews()[0]!.closed).toBe(true)
+    })
   })
 
   it('keeps the sandbox interface address when opening a forwarded site in the server browser', async () => {
@@ -260,11 +420,14 @@ describe('opening a port on this computer', () => {
 describe('with a page open', () => {
   beforeEach(showPage)
 
-  it('offers the ports under the focused address field and navigates to the one chosen', async () => {
+  it('offers the ports under the pressed address field and navigates to the one chosen', async () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await screen.findByLabelText('Shared browser page')
     await screen.findByRole('button', { name: 'Ports, 2 listening' })
     act(() => address().focus())
+    // The pane focuses the field as it opens: that alone puts no list over the page.
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.mouseDown(address())
     const offers = within(screen.getByRole('listbox', { name: 'Listening ports' })).getAllByRole('option')
     expect(offers.map((offer) => offer.textContent)).toEqual(['localhost:5173node', 'localhost:8000python3.12'])
     fireEvent.keyDown(address(), { key: 'ArrowDown' })
@@ -293,7 +456,7 @@ describe('with a page open', () => {
   it('navigates to a port pressed in the offers without taking focus from the field', async () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await screen.findByRole('button', { name: 'Ports, 2 listening' })
-    act(() => address().focus())
+    await userEvent.click(address())
     const offer = screen.getByRole('option', { name: /localhost:5173/ })
     expect(fireEvent.mouseDown(offer)).toBe(false)
     await waitFor(() => expect(api.devBrowserNavigate).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://localhost:5173' })))
@@ -324,6 +487,11 @@ describe('with a page open', () => {
     const toolbar = within(screen.getByRole('toolbar', { name: 'Browser' }))
     expect(toolbar.getByRole('button', { name: 'Ports, 2 listening' })).toBeDefined()
     expect(toolbar.queryByRole('button', { name: 'Forward' })).toBeNull()
+    expect(address().value).toBe('localhost:3000/')
+    act(() => address().focus())
+    expect(address().value).toBe(page.url)
+    expect(address().selectionEnd).toBe(page.url.length)
+    act(() => address().blur())
     fireEvent.pointerDown(toolbar.getByRole('button', { name: 'Browser actions' }), { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Forward' }))
     await waitFor(() => expect(api.devBrowserNavigate).toHaveBeenCalledWith(expect.objectContaining({ direction: 'forward' })))

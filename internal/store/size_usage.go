@@ -27,6 +27,8 @@ type sizePeriod struct {
 
 // since is the first instant not yet recorded. If the VM disappears
 // across a restart, observed is the last instant we can account for.
+// An empty size keeps only the end of the last period, so a wake after
+// a clock correction cannot count part of that period again.
 type sizeClock struct {
 	run             domain.RunID
 	size            string
@@ -77,15 +79,16 @@ func setSizeClock(ctx context.Context, tx *sql.Tx, run domain.RunID, size string
 		return err
 	}
 	if err == nil {
+		stamp = max(stamp, c.observed)
+	}
+	if c.size != "" {
 		if change == nil && size == c.size {
 			return nil
 		}
 		if change == nil && size != "" || change != nil && c.size != change.From {
 			return fmt.Errorf("store: session %s still holds size %s: %w", run, c.size, ErrConflict)
 		}
-		// A clock correction must not put two sizes in the same interval.
-		stamp = max(stamp, c.observed)
-		if err = c.advance(ctx, tx, stamp, true); err != nil {
+		if err = c.advance(ctx, tx, stamp, size); err != nil {
 			return err
 		}
 	}
@@ -95,17 +98,18 @@ func setSizeClock(ctx context.Context, tx *sql.Tx, run domain.RunID, size string
 			return err
 		}
 	}
-	if size != "" {
-		_, err = tx.ExecContext(ctx, "INSERT INTO usage_size(run,size,since,observed) VALUES(?,?,?,?)", run, size, stamp, stamp)
+	if c.size == "" && (size != "" || change != nil) {
+		_, err = tx.ExecContext(ctx, `INSERT INTO usage_size(run,size,since,observed) VALUES(?,?,?,?)
+			ON CONFLICT(run) DO UPDATE SET size=excluded.size,since=excluded.since,observed=excluded.observed`, run, size, stamp, stamp)
 		return err
 	}
 	return nil
 }
 
-func (c sizeClock) advance(ctx context.Context, tx *sql.Tx, at int64, end bool) error {
+func (c sizeClock) advance(ctx context.Context, tx *sql.Tx, at int64, nextSize string) error {
 	until := decodeTime(max(c.observed, at))
 	start := decodeTime(c.since)
-	for until.Sub(start) >= time.Hour || end && start.Before(until) {
+	for until.Sub(start) >= time.Hour || nextSize != c.size && start.Before(until) {
 		next := start.Add(time.Hour)
 		if next.After(until) {
 			next = until
@@ -116,11 +120,7 @@ func (c sizeClock) advance(ctx context.Context, tx *sql.Tx, at int64, end bool) 
 		}
 		start = next
 	}
-	if end {
-		_, err := tx.ExecContext(ctx, "DELETE FROM usage_size WHERE run=?", c.run)
-		return err
-	}
-	_, err := tx.ExecContext(ctx, "UPDATE usage_size SET since=?, observed=? WHERE run=?", start.UnixNano(), until.UnixNano(), c.run)
+	_, err := tx.ExecContext(ctx, "UPDATE usage_size SET size=?, since=?, observed=? WHERE run=?", nextSize, start.UnixNano(), until.UnixNano(), c.run)
 	return err
 }
 
@@ -144,7 +144,7 @@ func checkpointSizes(ctx context.Context, tx *sql.Tx, at time.Time, inventory ma
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT run, size, since, observed FROM usage_size ORDER BY run")
+	rows, err := tx.QueryContext(ctx, "SELECT run, size, since, observed FROM usage_size WHERE size <> '' ORDER BY run")
 	if err != nil {
 		return err
 	}
@@ -157,10 +157,10 @@ func checkpointSizes(ctx context.Context, tx *sql.Tx, at time.Time, inventory ma
 	}
 	for _, c := range clocks {
 		if inventory != nil && inventory[c.run] != c.size {
-			err = c.advance(ctx, tx, c.observed, true)
+			err = c.advance(ctx, tx, c.observed, "")
 		} else {
 			delete(inventory, c.run)
-			err = c.advance(ctx, tx, stamp, false)
+			err = c.advance(ctx, tx, stamp, c.size)
 		}
 		if err != nil {
 			return err

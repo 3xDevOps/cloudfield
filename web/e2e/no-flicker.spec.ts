@@ -104,7 +104,7 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     const current = '[data-run-row][aria-current="page"]'
     await expect(page.locator(`#sidebar-group-working ${current}`)).toBeVisible()
     await press('Interrupt', page.getByRole('button', { name: 'Interrupt the agent' }), { moving })
-    await expect(page.locator(`#sidebar-group-finished ${current}`)).toHaveAccessibleName(/^Turn ended · /)
+    await expect(page.locator(`#sidebar-group-ended ${current}`)).toHaveAccessibleName(/^Turn ended · /)
     await page.waitForTimeout(1000)
   }
 })

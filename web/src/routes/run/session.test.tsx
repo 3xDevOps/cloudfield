@@ -201,7 +201,7 @@ describe('the Enhanced session view', () => {
     act(() => useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
       files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
     })))
-    const note = await screen.findByText(/^Diff not current since /, { selector: '[data-slot=callout] span' })
+    const note = (await screen.findByText('Diff not current')).closest('[data-slot=callout]')!
     expect(note.closest('[data-slot="composer-shelf"], [data-slot="composer-tray"]')).toBeNull()
     expect(note.compareDocumentPosition(screen.getByRole('combobox', { name: 'Message the agent' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })

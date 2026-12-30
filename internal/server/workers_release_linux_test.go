@@ -1,0 +1,167 @@
+package server
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
+)
+
+func TestWorkerReleaseAndReturnOverSessionLinks(t *testing.T) {
+	c := newRunningLinkCase(t)
+	ctx, s := c.ctx, c.e.s
+	r, err := s.made(c.id, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := r.Statement()
+	if !ok {
+		t.Fatal("no create statement")
+	}
+	record := workercheck.VMRecord{
+		Team: st.Team, Controller: st.Controller, Session: c.id, Generation: 1, Grant: st.CreateID,
+		Admission: workercheck.Admission{Under: workercheck.UnderOrder, GrantID: r.OrderRef, Epoch: st.Epoch,
+			Seq: st.Seq, CreateID: st.CreateID, CreatedAt: signed.At(time.Now())},
+	}
+	state := strings.Repeat("session state\n", 300)
+	checkout := strings.Repeat("checkout\n", 500)
+	inv := workerrelease.Inventory{
+		Worker: "w0", Booted: true, Stopped: true, Wake: 4,
+		Disk: sha256.Sum256([]byte(state)), Checkouts: []domain.RunID{c.run},
+	}
+	kept, err := workerrelease.OpenRemovals(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parks, releases atomic.Int32
+	c.lost.set(func(l *linkEnd) {
+		l.listed = []*hostpb.VMState{{RunId: c.id, Generation: 1, Booted: true, Exited: true, Wake: inv.Wake}}
+		l.admitted[linkMade(c.id, 1)] = record.Admission
+		l.export = func(nc ssh.NewChannel, ask linkwire.ExportAsk) {
+			if ask.Run != c.id || ask.Generation != 1 || ask.Create != st.CreateID || ask.Finish != inv.Wake {
+				_ = nc.Reject(ssh.Prohibited, "unknown export")
+				return
+			}
+			ch, reqs, exportErr := nc.Accept()
+			if exportErr != nil {
+				return
+			}
+			defer func() { _ = ch.Close() }()
+			go ssh.DiscardRequests(reqs)
+			h := linkwire.ExportHeader{
+				Kind: ask.Kind, Inventory: inv, Instance: "vm", Clean: true,
+				StateName: s.state.Dir, StateTarget: s.state.Target, Size: int64(len(state)),
+			}
+			body := state
+			if ask.Kind == int(fleetsession.ExportParked) {
+				h.CheckoutSize, h.CheckoutDigest = int64(len(checkout)), sha256.Sum256([]byte(checkout))
+				body += checkout
+				switch parks.Add(1) {
+				case 1:
+					body = body[:len(body)-1]
+				case 2:
+					body = body[:len(body)-1] + "!"
+				}
+			}
+			if linkwire.WriteFrame(ch, h) != nil {
+				return
+			}
+			lines := bufio.NewReader(ch)
+			answer, exportErr := linkwire.ReadExportLine(lines)
+			if exportErr == nil && answer.Body {
+				if _, exportErr = io.WriteString(ch, body); exportErr != nil || int64(len(body)) < h.Size+h.CheckoutSize {
+					return
+				}
+				answer, exportErr = linkwire.ReadExportLine(lines)
+			}
+			if exportErr == nil && answer.OK {
+				_, _ = ch.Write([]byte{linkwire.ExportEnded})
+			}
+		}
+		l.release = func(nc ssh.NewChannel) {
+			releases.Add(1)
+			ch, reqs, releaseErr := nc.Accept()
+			if releaseErr != nil {
+				return
+			}
+			defer func() { _ = ch.Close() }()
+			go ssh.DiscardRequests(reqs)
+			var op workerrelease.Operation
+			if releaseErr = linkwire.ReadFrame(ch, &op); releaseErr != nil {
+				t.Error(releaseErr)
+				return
+			}
+			confirmation, found, releaseErr := kept.Confirmed(op)
+			if releaseErr != nil {
+				t.Error(releaseErr)
+				return
+			}
+			if found {
+				_ = linkwire.WriteFrame(ch, linkwire.ReleaseAnswer{Confirmation: &confirmation})
+				return
+			}
+			if releaseErr = workerrelease.Verify(record, op.Request, inv); releaseErr != nil {
+				t.Error(releaseErr)
+				return
+			}
+			if releaseErr = kept.Decide(op, "vm"); releaseErr != nil {
+				t.Error(releaseErr)
+				return
+			}
+			l.set(func(l *linkEnd) {
+				l.listed, l.admitted, l.export = nil, nil, nil
+				delete(l.made, linkMade(c.id, 1))
+			})
+			// The first reply is lost after the worker has removed the source.
+			if _, releaseErr = kept.Removed(op); releaseErr != nil {
+				t.Error(releaseErr)
+			}
+		}
+	})
+	for attempt := int32(1); attempt <= 2; attempt++ {
+		err = s.lifecycle.End(ctx, c.run)
+		if err == nil || parks.Load() != attempt || releases.Load() != 0 {
+			t.Fatalf("attempt %d: %v, %d exports, %d releases", attempt, err, parks.Load(), releases.Load())
+		}
+	}
+	if err = s.lifecycle.End(ctx, c.run); !errors.Is(err, workerrelease.ErrUnconfirmed) || releases.Load() != 1 {
+		t.Fatalf("lost reply: %v, %d releases", err, releases.Load())
+	}
+	p, err := s.db.WorkerPlacement(ctx, c.run)
+	if err != nil || p.State != store.WorkerReleasing || p.Worker != "w0" || p.Generation != 1 {
+		t.Fatalf("before confirmation: %+v, %v", p, err)
+	}
+	if err = s.lifecycle.End(ctx, c.run); err != nil || releases.Load() != 2 || parks.Load() != 3 {
+		t.Fatalf("retry: %v, %d exports, %d releases", err, parks.Load(), releases.Load())
+	}
+	closesWithin(t, "the released session's stream", c.lostEnd)
+	if err = c.lost.client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w1 := "w1"
+	c.e.site.selects.Store(&w1)
+	if err = c.call("create", 2, c.specAt(2, "A=2")); err != nil {
+		t.Fatal(err)
+	}
+	calls, stages := c.taking.took()
+	if calls != "create" || len(stages) != 1 || stages[0].Generation != 2 || stages[0].Run != c.id ||
+		stages[0].State == nil || *stages[0].State != *linkwire.ImageOf(int64(len(state)), inv.Disk) ||
+		stages[0].Park == nil || *stages[0].Park != *linkwire.ImageOf(int64(len(checkout)), sha256.Sum256([]byte(checkout))) {
+		t.Fatalf("return on w1: calls %q, stages %+v", calls, stages)
+	}
+}

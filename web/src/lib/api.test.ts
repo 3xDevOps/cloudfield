@@ -62,6 +62,18 @@ describe('token bootstrap', () => {
   })
 })
 
+it('dismisses only a signed-out connector record and keeps live revocation separate', async () => {
+  const fetchSpy = fakeFetch()
+  vi.stubGlobal('fetch', fetchSpy)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await api.connectorDismiss('signed-out-con-old')
+  await api.connectorRevoke('con-live')
+  expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+    ['/api/v1/connector.revoke', { connector_id: 'signed-out-con-old', dismiss: true }],
+    ['/api/v1/connector.revoke', { connector_id: 'con-live' }],
+  ])
+})
+
 it('sends the power-off confirmation only when given separately from force', async () => {
   const fetchSpy = fakeFetch()
   vi.stubGlobal('fetch', fetchSpy)
@@ -300,6 +312,7 @@ describe('agent login methods', () => {
     await api.agentLoginRemove('claude', 'lgn-new00000001')
     await api.agentLoginOrder('claude', ['lgn-new00000001', 'default'])
     await api.agentLoginAutomatic('claude', 'default', false)
+    await api.agentLoginUseAtLimit('default', false)
 
     expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(init?.body as string)])).toEqual([
       ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated' }],
@@ -313,6 +326,7 @@ describe('agent login methods', () => {
       ['/api/v1/agent.login.remove', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.order', { agent: 'claude', login_ids: ['lgn-new00000001', 'default'] }],
       ['/api/v1/agent.login.automatic', { agent: 'claude', login_id: 'default', automatic: false }],
+      ['/api/v1/agent.login.use_at_limit', { agent: 'claude', login_id: 'default', use_at_limit: false }],
     ])
     expect(api.agentLoginSocket('lgn-new00000001')).toContain('/ws/terminal?agent_login=lgn-new00000001&token=tok_logins')
   })

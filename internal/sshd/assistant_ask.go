@@ -254,7 +254,7 @@ func askPrompt(ctx context.Context, svc AssistantService, member domain.MemberID
 		}
 		key = "connector:" + id.connector + ":auto:" + rand.Text()
 	}
-	origin := assistant.ConnectorOrigin(id.connectorClient, id.connector, id.connector, id.scopes)
+	origin := assistant.ConnectorOrigin(id.connectorClient, id.connector, id.connector, publicConnectorScopes(id.scopes))
 	entry, err := svc.Prompt(ctx, member, p.Prompt, key, nil, origin)
 	if err == nil && (entry.Origin.Door != protocol.AssistantDoorConnector || entry.Origin.Grant != id.connector) {
 		err = fmt.Errorf("%w: %s", assistant.ErrNoEntry, entry.ID)
@@ -280,5 +280,5 @@ func (s *Server) ConnectorGrantScopes(ctx context.Context, member domain.MemberI
 	if err = s.CheckConnectorGrant(ctx, ConnectorGrant{Member: c.Member, Device: c.Device, Provider: c.Provider, Subject: c.Subject}); err != nil {
 		return nil, err
 	}
-	return c.Scopes, nil
+	return publicConnectorScopes(c.Scopes), nil
 }

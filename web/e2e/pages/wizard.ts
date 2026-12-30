@@ -29,11 +29,6 @@ class Step {
   button(name: string | RegExp): Locator {
     return this.section.getByRole('button', { name, exact: true })
   }
-
-  async expand(caption: string): Promise<void> {
-    const trigger = this.section.getByRole('button', { name: new RegExp(`^${caption}`) })
-    if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
-  }
 }
 
 class GitIdentity {
@@ -69,7 +64,7 @@ class RepositoryStep extends Step {
   }
 
   change(): Locator {
-    return this.button('Choose another workspace')
+    return this.button('Change repository')
   }
 
   localClone(): Locator {
@@ -149,35 +144,8 @@ class AgentStep extends Step {
     return this.button('Skip for now')
   }
 
-  async configuration(): Promise<ConfigurationPrompt> {
-    await this.expand('Agent config files')
-    return new ConfigurationPrompt(this.page)
-  }
-
-}
-
-
-/** The Agent config files section: the prompt for an agent on the member's own computer. */
-class ConfigurationPrompt {
-  constructor(private readonly page: Page) {}
-
-  get section(): Locator {
-    return this.page.getByRole('region', {
-      name: 'Agent config files',
-      exact: true,
-    })
-  }
-
-  prompt(): Locator {
-    return this.section.getByLabel('Prompt', { exact: true })
-  }
-
-  copy(): Locator {
-    return this.section.getByRole('button', { name: 'Copy prompt', exact: true })
-  }
-
-  openRemoteFiles(): Locator {
-    return this.section.getByRole('button', { name: 'Open remote files', exact: true })
+  get configuration(): Locator {
+    return this.section.getByRole('region', { name: 'Agent config files', exact: true })
   }
 }
 

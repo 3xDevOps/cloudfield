@@ -234,19 +234,19 @@ func (s *Scheduler) readSizeFacts(ctx context.Context, run domain.RunID, asker d
 			continue
 		}
 		if target.Workspace == "" {
-			ws, err := s.cfg.Store.GetWorkspace(ctx, row.WorkspaceID)
-			if err != nil {
-				return nil, fmt.Errorf("scheduler: read workspace for size of %s: %w", run, err)
+			ws, workspaceErr := s.cfg.Store.GetWorkspace(ctx, row.WorkspaceID)
+			if workspaceErr != nil {
+				return nil, fmt.Errorf("scheduler: read workspace for size of %s: %w", run, workspaceErr)
 			}
 			target = permissions.RunTarget(row, ws.SteerOthers)
 		}
-		m, err := s.cfg.Store.GetMember(ctx, a.member)
-		if errors.Is(err, store.ErrNotFound) {
+		m, memberErr := s.cfg.Store.GetMember(ctx, a.member)
+		if errors.Is(memberErr, store.ErrNotFound) {
 			attachments[i] = sizeAttachment{}
 			continue
 		}
-		if err != nil {
-			return nil, fmt.Errorf("scheduler: read member for size of %s: %w", run, err)
+		if memberErr != nil {
+			return nil, fmt.Errorf("scheduler: read member for size of %s: %w", run, memberErr)
 		}
 		if m.Pending || permissions.Check(permissions.Steer, permissions.ActorOf(m), target) != nil {
 			attachments[i] = sizeAttachment{}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
@@ -529,6 +530,33 @@ func TestHarnessUpdateHidesTheLogins(t *testing.T) {
 	})
 	if !hidden {
 		t.Fatalf("updater mounts %+v leave the Claude login visible", updates[0].Mounts)
+	}
+}
+
+// The updater of a session on an API key login gets no key.
+func TestHarnessUpdateGetsNoAPIKeyOfALogin(t *testing.T) {
+	t.Parallel()
+	const key = "test-key-not-a-real-key-000000000000"
+	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, rt, _ := newUpdateEnv(t, func(c *Config) { c.Logins = logins })
+	installInHome(t, e, "claude")
+	login := (&personalLoginEnv{accountEnv: &accountEnv{testEnv: e}, logins: logins}).addLogin(t, e.member.ID, "lgn-key0000000", "key", `{"primaryApiKey":"`+key+`"}`)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "task", "claude", domain.LaunchTUI, domain.LaunchOptions{AccountLogin: login.Login})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the update", func() bool { return len(rt.updates()) == 1 })
+	waitHarnessUpdates(t, e)
+	if e.rt.byName(string(run.ID)).spec.Env[claudeAPIKey] != key {
+		t.Fatal("the session has no key")
+	}
+	for name, value := range rt.updates()[0].Env {
+		if strings.Contains(value, key) {
+			t.Errorf("the updater's %s holds the login's key", name)
+		}
 	}
 }
 

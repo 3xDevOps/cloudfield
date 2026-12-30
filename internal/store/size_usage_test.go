@@ -179,6 +179,53 @@ func TestSizeUsageChangeRollsBackWithItsOperation(t *testing.T) {
 	}
 }
 
+func TestSizeUsageClockCorrectionAcrossReopen(t *testing.T) {
+	path := templateDBPath(t)
+	db := openDBAt(t, path)
+	ctx := t.Context()
+	start := time.Date(2026, 12, 15, 17, 0, 0, 0, time.UTC)
+	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+	hold := func(run domain.RunID, size string, seconds int) {
+		t.Helper()
+		if err := db.RecordSizeHeld(ctx, run, size, at(seconds)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold("vm", "base", 0)
+	if err := db.CheckpointUsage(ctx, at(90)); err != nil {
+		t.Fatal(err)
+	}
+	hold("vm", "", 60)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = openDBAt(t, path)
+	hold("vm", "base", 75)
+	hold("other", "base", 75)
+	hold("vm", "", 120)
+	hold("other", "", 120)
+
+	hold("vm", "base", 150)
+	if err := db.CheckpointUsage(ctx, at(180)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecoverSizeUsage(ctx, map[domain.RunID]string{"vm": "large"}, at(165)); err != nil {
+		t.Fatal(err)
+	}
+	hold("vm", "", 210)
+	want := []usageRecord{
+		{Version: 1, Held: &sizePeriod{"vm", "base", at(0), at(90)}},
+		{Version: 1, Held: &sizePeriod{"vm", "base", at(90), at(120)}},
+		{Version: 1, Held: &sizePeriod{"other", "base", at(75), at(120)}},
+		{Version: 1, Held: &sizePeriod{"vm", "base", at(150), at(180)}},
+		{Version: 1, Held: &sizePeriod{"vm", "large", at(180), at(210)}},
+	}
+	if got := readSizeUsage(t, db); !reflect.DeepEqual(got, want) {
+		b, _ := json.Marshal(got)
+		t.Fatalf("unexpected size history after clock correction %s", b)
+	}
+}
+
 func TestSizeUsageRecoveryEndsMissingVMAtLastObservation(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()

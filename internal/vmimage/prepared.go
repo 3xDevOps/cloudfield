@@ -13,7 +13,8 @@ import (
 )
 
 // NewCheckoutDisk creates a qcow2 disk at path over the prepared disk
-// cached under key, building that on first use: a filesystem of size bytes
+// cached under key. With nil fill it returns "", nil if the disk is not
+// ready. Otherwise it builds it on first use: a filesystem of size bytes
 // holding what fill puts in an empty directory, about as many bytes as need
 // gives. It returns the ID of that prepared disk, for the caller to record.
 // The filesystem is XFS with reflink where the server can make one, else
@@ -27,7 +28,7 @@ func (s *Store) NewCheckoutDisk(ctx context.Context, key string, size int64, nee
 		return "", fmt.Errorf("vmimage: checkout disk: %w", err)
 	}
 	base, err := s.pinPrepared(ctx, disk.Growth, key, size, need, fill, func(id string) string { return RootPin(path, id) })
-	if err != nil {
+	if err != nil || base.ID == "" {
 		return "", err
 	}
 	_, err = s.NewRootDisk(ctx, base, path)
@@ -119,6 +120,9 @@ func (s *Store) pinPrepared(ctx context.Context, class disk.Class, key string, s
 		}
 		if !errors.Is(statErr, fs.ErrNotExist) {
 			return Base{}, fmt.Errorf("vmimage: prepared disk %s: %w", id, statErr)
+		}
+		if fill == nil {
+			return Base{}, nil
 		}
 		built := s.builds.DoChan(base.ID, func() (any, error) {
 			buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildTimeout)

@@ -1,14 +1,17 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { settingsPrompt } from '@/lib/agent-guides'
 import { ApiError, type Api } from '@/lib/api'
-import { StubSocket } from '@/test/stub-socket'
 import { configPrompt } from '@/lib/config-prompt'
+import { StubSocket } from '@/test/stub-socket'
 import type { GatewayCapabilities } from '@/lib/types'
 import { OnboardingRoute } from '@/routes/onboarding'
 import { AgentStep } from '@/routes/onboarding/agent-step'
 import { FirstRunStep } from '@/routes/onboarding/first-run-step'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
+import { onboardingSteps } from '@/store/ui'
 import { capability } from '@/lib/capability'
 import {
   agentInfo,
@@ -17,6 +20,9 @@ import {
   serverInfo,
   workspace,
 } from '@/test/fixtures'
+
+const setupPrompt = `Follow https://cloudfield.ai/onboard.md to finish setup with me.
+Stop and tell me if you can’t read it all. Pause at each User step.`
 
 const localCaps: GatewayCapabilities = {
   gateway: 'local',
@@ -61,15 +67,10 @@ function renderStep(client: Api, caps: GatewayCapabilities = localCaps) {
     )
   }
   const view = render(<Host />)
-  expandConfiguration()
   return { onNext, view }
 }
 
-/** The prompt sits behind the step's Agent config files disclosure. */
-function expandConfiguration() {
-  const trigger = screen.queryByRole('button', { name: /^Agent config files/ })
-  if (trigger && trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
-}
+afterEach(() => vi.unstubAllEnvs())
 
 beforeEach(() => {
   vi.restoreAllMocks()
@@ -77,8 +78,27 @@ beforeEach(() => {
   seed()
 })
 
+it('keeps the self-contained config disclosure and hides guide links by default', async () => {
+  vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', undefined)
+  useStore.setState({ onboardingStep: 'Agent' })
+  render(<OnboardingRoute params={{}} client={fakeApi()} />)
+  const trigger = await screen.findByRole('button', { name: /^Agent config files/ })
+  expect(screen.queryByRole('button', { name: 'Copy setup prompt' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy settings prompt' })).toBeNull()
+  expect(screen.queryByLabelText('Prompt')).toBeNull()
+  fireEvent.click(trigger)
+  expect(screen.getByLabelText('Prompt').textContent).toBe(configPrompt)
+  expect(configPrompt).toContain('cloudfield config push --dry-run')
+  expect(screen.getByRole('button', { name: 'Copy prompt' })).toBeDefined()
+})
+
 describe('agents step', () => {
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', '1')
+  })
+
   it('keeps setup and agent config files independent of local gateway capabilities', async () => {
+    const user = userEvent.setup()
     const client = fakeApi({
       agentList: vi.fn(async () => [agentInfo({ display_name: 'Claude Code', installed: false })]),
     })
@@ -89,18 +109,34 @@ describe('agents step', () => {
       local: ['link.status'],
     })
 
-    expect(await screen.findByText('Claude Code')).toBeDefined()
-    expect(screen.getByLabelText('Prompt').textContent).toBe(configPrompt)
-    expect(screen.getByRole('button', { name: 'Copy prompt' })).toBeDefined()
+    const agents = await screen.findByRole('list', { name: 'Agents' })
+    const add = screen.getByRole('button', { name: 'Add agent…' })
+    const settings = screen.getByRole('region', { name: 'Agent config files' })
+    expect(agents.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(add.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(settings).getByText(/optional.*paste.*coding agent/i)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Open remote files', description: /files your agent copied/ })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /^Agent config files/ })).toBeNull()
+    expect(within(settings).getByLabelText('Prompt').textContent).toBe(settingsPrompt)
+    await user.click(screen.getByRole('button', { name: 'Copy settings prompt' }))
+    expect(await navigator.clipboard.readText()).toBe(`Follow https://cloudfield.ai/agent-settings.md to copy my settings. Never copy credentials.
+Stop and tell me if you can’t read it all. Wait for my approval before uploading.`)
     fireEvent.click(screen.getByRole('button', { name: 'Set up Claude Code' }))
     expect(await screen.findByRole('button', { name: 'Install Claude Code' })).toBeDefined()
   })
 
+  it.each(['config.roots', 'config.import'])('hides the settings prompt when the gateway only supports %s', async (method) => {
+    renderStep(fakeApi(), { ...localCaps, methods: ['agent.list', method] })
+    await screen.findByText('Claude Code')
+    expect(screen.queryByRole('region', { name: 'Agent config files' })).toBeNull()
+  })
+
   it('leaves agent config files optional when skipping agent setup', async () => {
-    const client = fakeApi()
+    const client = fakeApi({ agentList: vi.fn(async () => []) })
     const { onNext } = renderStep(client)
+    await screen.findByRole('button', { name: 'Add agent…' })
     fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }))
-    expect(onNext).toHaveBeenCalledTimes(1)
+    expect(onNext).toHaveBeenCalledExactlyOnceWith(true)
   })
 })
 
@@ -310,20 +346,43 @@ describe('first run', () => {
 })
 
 describe('onboarding route', () => {
-  it('reaches the Agent step with the extras collapsed', async () => {
-    seed()
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES', '1')
+  })
+
+  it.each(onboardingSteps)('copies the setup prompt by keyboard above the work on %s', async (step) => {
+    const user = userEvent.setup()
+    useStore.setState({ onboardingStep: step })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const work = await screen.findByRole('region', { name: step })
+    const setup = screen.getByRole('region', { name: 'Don’t want to do this yourself?' })
+    expect(setup.compareDocumentPosition(work) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(setup).getByText(/coding agent on your computer/)).toBeDefined()
+    expect(within(setup).getByLabelText('Prompt').textContent).toBe(setupPrompt)
+    within(setup).getByRole('button', { name: 'Copy setup prompt' }).focus()
+    await user.keyboard('{Enter}')
+    expect(await navigator.clipboard.readText()).toBe(setupPrompt)
+  })
+
+  it('selects only the requested prompt when copying fails, including on nested screens', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new DOMException('Clipboard denied', 'NotAllowedError'))
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     fireEvent.click(await screen.findByRole('button', { name: `Use ${workspace.name}` }))
     fireEvent.click(await screen.findByRole('button', { name: 'Link local repository' }))
+    await user.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
+    expect(window.getSelection()?.toString()).toBe(setupPrompt)
     fireEvent.change(await screen.findByLabelText('Repository path'), {
       target: { value: '/home/alice/code/myproject' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
-    expect(await screen.findByRole('region', { name: 'Agent' })).toBeDefined()
-    expect(screen.queryByRole('region', { name: 'Agent config files' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /^Agent config files/ }))
-    expect(screen.getByRole('region', { name: 'Agent config files' })).toBeDefined()
+    await user.click(await screen.findByRole('button', { name: 'Copy settings prompt' }))
+    expect(window.getSelection()?.toString()).toBe(settingsPrompt)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add agent…' }))
+    await screen.findByRole('button', { name: 'Add agent' })
+    await user.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
+    expect(window.getSelection()?.toString()).toBe(setupPrompt)
   })
 })

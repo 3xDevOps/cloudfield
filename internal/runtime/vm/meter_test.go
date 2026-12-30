@@ -73,12 +73,23 @@ func TestSessionMeters(t *testing.T) {
 	if use, err = a.Read(t.Context()); err != nil || use.Helpers == nil || *use.Helpers != 0 {
 		t.Fatalf("no helpers = %+v, %v", use, err)
 	}
+	if err = os.Remove(filepath.Join(dir, "memory.current")); err != nil {
+		t.Fatal(err)
+	}
+	use, err = a.Read(t.Context())
+	if !errors.Is(err, errMeterMemory) || err.Error() != errMeterMemory.Error() || use.MemoryBytes != nil || use.CPUUsec == nil || *use.CPUUsec != 902 || use.DiskBytes == nil {
+		t.Fatalf("without memory = %+v, %v", use, err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "memory.current"), []byte("1000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err = errors.Join(os.Remove(filepath.Join(dir, "cpu.stat")), os.Remove(rec.Data.Path)); err != nil {
 		t.Fatal(err)
 	}
 	g.slots = func(context.Context) ([]guest.HelperSample, error) { return nil, errors.New("guest unavailable") }
 	use, err = a.Read(t.Context())
-	if err != nil || use.MemoryBytes == nil || *use.MemoryBytes != 750 || use.Helpers != nil || use.DiskBytes != nil || use.CPUUsec != nil {
+	if !errors.Is(err, errMeterCPU) || !errors.Is(err, errMeterDisk) || !errors.Is(err, errMeterHelpers) ||
+		use.MemoryBytes == nil || *use.MemoryBytes != 750 || use.Helpers != nil || use.DiskBytes != nil || use.CPUUsec != nil {
 		t.Fatalf("partial = %+v, %v", use, err)
 	}
 	g.slots = func(context.Context) ([]guest.HelperSample, error) {
@@ -96,11 +107,19 @@ func TestSessionMeters(t *testing.T) {
 	}
 }
 
+func writeMeterCPU(t *testing.T, e *engine, key string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(e.cgroup(key), "cpu.stat"), []byte("usage_usec 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSessionMetersPaused(t *testing.T) {
 	h := newTeamHarness(t)
 	host := &Host{e: h.engine}
 	key := teamA + "-run-a"
 	h.createStarted(key, sessionSpec(key))
+	writeMeterCPU(t, h.engine, key)
 	rec := mustLoad(t, h.engine, key)
 	rec.Frozen = true
 	if err := h.engine.store(rec); err != nil {
@@ -140,6 +159,7 @@ func TestSessionMetersSkipUnfinishedCreate(t *testing.T) {
 	}
 	key := teamB + "-run-b"
 	h.createStarted(key, sessionSpec(key))
+	writeMeterCPU(t, h.engine, key)
 	meters, err := host.SessionMeters(t.Context())
 	if err != nil || len(meters) != 1 || meters[0].VM.Key != key {
 		t.Fatalf("meters beside a VM without a record = %+v, %v", meters, err)
@@ -163,6 +183,7 @@ func TestSessionMetersBoundStalledReaders(t *testing.T) {
 			keys := []string{teamA + "-a", teamA + "-b", teamA + "-c", teamB + "-d"}
 			for _, key := range keys {
 				h.createStarted(key, sessionSpec(key))
+				writeMeterCPU(t, h.engine, key)
 				rec := mustLoad(t, h.engine, key)
 				rec.Helpers = true
 				if err := h.engine.store(rec); err != nil {
@@ -197,7 +218,7 @@ func TestSessionMetersBoundStalledReaders(t *testing.T) {
 					t.Fatalf("VM %s paused = %v, want %v", m.VM.Key, m.VM.Paused, wantPaused)
 				}
 				use, err := m.Read(ctx)
-				if err != nil || m.VM.Key != keys[i] || use.Helpers != nil || use.MemoryBytes == nil {
+				if (m.VM.Paused && err != nil) || (!m.VM.Paused && !errors.Is(err, errMeterHelpers)) || m.VM.Key != keys[i] || use.Helpers != nil || use.MemoryBytes == nil {
 					t.Fatalf("VM %s = %+v, %v", m.VM.Key, use, err)
 				}
 			}
@@ -213,6 +234,7 @@ func TestSessionMetersHelperAfterSlowDisk(t *testing.T) {
 	host := &Host{e: h.engine}
 	key := teamA + "-a"
 	h.createStarted(key, sessionSpec(key))
+	writeMeterCPU(t, h.engine, key)
 	rec := mustLoad(t, h.engine, key)
 	rec.Helpers = true
 	if err := h.engine.store(rec); err != nil {
@@ -260,6 +282,12 @@ func TestSessionMeterBindsUnitLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(dir, "memory.current"), []byte("1\n"), 0o600),
+		os.WriteFile(filepath.Join(dir, "memory.stat"), []byte("inactive_file 0\n"), 0o600),
+	); err != nil {
 		t.Fatal(err)
 	}
 	if _, next := read("3000000"); next == first {

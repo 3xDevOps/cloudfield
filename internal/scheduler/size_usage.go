@@ -113,8 +113,13 @@ func (s *Scheduler) observeSizes(ctx context.Context) {
 	}
 }
 
-// sizeLost ends the ledger's clock of run, whose sandbox cid was removed.
+// sizeLost ends the size and its clock before run can get another sandbox.
+// Caller holds the session's lifecycle lock.
 func (s *Scheduler) sizeLost(ctx context.Context, run domain.RunID, cid runtime.ID) {
+	s.returnSize(ctx, run, cid, true)
+	if err := s.HideSizeRequests(ctx, run); err != nil {
+		slog.Warn("scheduler: withdraw the size requests of a removed sandbox", "run", run, "error", err)
+	}
 	if !s.recordsSizes() {
 		return
 	}

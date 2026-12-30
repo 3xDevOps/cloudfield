@@ -696,6 +696,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 				slog.Warn("scheduler: record the terminals of a sandbox removed while it slept", "run", entry.runID, "error", endErr)
 			}
 			s.removeSandboxFiles(entry.runID)
+			s.sizeLost(context.WithoutCancel(ctx), entry.runID, cid)
 			s.sandboxGone(entry, nil)
 			return woke{}, errSandboxMissing
 		}

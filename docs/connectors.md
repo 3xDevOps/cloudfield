@@ -329,7 +329,11 @@ than `offline_access`, the only one the OAuth metadata lists in
 | --- | --- | --- |
 | `read` | Always granted | Every read-only tool |
 | `write` | **Launch and message**, unchecked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
-| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+| `control` | **Stop and approve**, unchecked by default | Deciding permission requests, setting temporary approvals across your sessions, stopping and closing sessions, switching a session's mode, handing sessions to teammates, pushing session branches, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+
+To publish a session branch or manage automatic tool approvals with a connector added before the consent page named that action,
+select **Reconnect** in **Settings → Connections → MCP connectors** and check
+**Stop and approve** again. Renewing the existing sign-in keeps its original permissions.
 
 Leave both boxes unchecked for read-only access. **Stop and approve** can
 allow a merge into the target branch. Do not rely on a second prompt before a
@@ -349,7 +353,7 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 `run.review`, `run.relaunch`, `run.protect`, `run.archive`, `memory.add`,
 `memory.pin`, `memory.unpin` and `assistant.ask` need `write`; `run.kill`, `run.close`,
 `run.mode.switch` (it discards a turn in progress), `run.handoff`,
-`run.pr.create` and `run.pr.merge` need `control`.
+`run.git.push`, `run.pr.create` and `run.pr.merge` need `control`.
 `run.input.respond` needs `control` to decide a permission request and `write`
 to answer a question. `question.answer` needs `write` for a session's
 `needs-input` question and `control` for any other `blocking` one, and is
@@ -357,7 +361,7 @@ refused, whatever the scopes, for a question with pictures, in a group, or
 marked `in_person`: a person answers those on their own signed-in device,
 under Needs you in the Cloudfield dashboard or with `cloudfield answer`
 ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)).
-`run.launch` with `permission_prompts: allow` needs
+`member.allow_for_now` and `run.launch` with `permission_prompts: allow` need
 `control` ([Always allow](local-gateway.md#always-allow)). `run.review` with `complete` needs `control` for a live
 session unless its agent reported success and the session awaits review, since
 completing any other live session ends it. Every other method, such as
@@ -375,6 +379,9 @@ asks for one, and revokes the old connector once the new connection calls
 Cloudfield. Connectors added before scopes existed have all three.
 
 ## What it can do
+
+See the [command comparison and helper setup](connector-coverage.md) for
+the connector equivalent of each `cfd` command.
 
 The connector has these tools and no others:
 
@@ -400,9 +407,11 @@ The connector has these tools and no others:
 | `cloudfield_ask_assistant`, `cloudfield_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `cloudfield_watch`, `cloudfield_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `cloudfield_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
+| `cloudfield_allow_for_now` | Check, start or stop [timed approvals](enhanced-sessions.md#allow-tools-for-a-limited-time) for your open and new sessions | `control` |
 | `cloudfield_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
 | `cloudfield_switch_session_mode` | Switch a live session to Standard or Enhanced, discarding the turn in progress | `control` |
 | `cloudfield_handoff_session` | Give a session to a teammate, who then owns and controls it | `control` |
+| `cloudfield_publish_session` | Push a reviewed commit on a live session's branch to the workspace origin without force | `control` |
 | `cloudfield_pr_create`, `cloudfield_pr_merge` | Open a pull request from a session's pushed branch; merge it on GitHub | `control` |
 
 Things to ask:
@@ -443,9 +452,8 @@ questions, permission request text, terminal lines and memory notes. `search`
 and `fetch` keep OpenAI's shapes, with no `untrusted` field: their descriptions
 say titles and text are data, `fetch`'s text marks where agent text begins, and
 it returns a session's title, task, reason and
-[warning](enhanced-sessions.md) whole. A permission
-request longer than 600 characters is decided only in the dashboard, never by
-`cloudfield_decide_approval`. Lists return 20 rows by default, at most 100, and say
+[warning](enhanced-sessions.md) whole. For a longer permission
+request, [read all its parts](#writes) before deciding it. Lists return 20 rows by default, at most 100, and say
 how many matched when they cut rows; `cloudfield_needs_attention` returns at most 30
 items, pending permission requests and questions first, since a sudo request
 expires after 10 minutes, then the rest oldest first. A
@@ -767,8 +775,8 @@ it lists `publish_refusals`, each with its `branch`, `outcome`, `head`,
 `retry` (whether publishing again tries it) and `retry_reason` (why not)
 and, for a refusal, `size`, `bound` and `command`, and the error of a failed
 commit or publish or a kept checkout under `untrusted.publish_errors`, by
-branch, since a commit hook can write it. A person publishes them again
-from the dashboard or `cloudfield republish`; no connector can.
+branch, since a commit hook can write it. Only a person can retry saving
+those branches to Cloudfield from the dashboard or with `cloudfield republish`.
 For a session whose agent did not restore its conversation it says none is
 open, with the agent's error under `untrusted.conversation_error`, and
 `cloudfield_needs_attention` lists it as `conversation`. Only a person retries
@@ -932,8 +940,9 @@ request with two allow once or two reject once options, or two options
 sharing an id, is refused. With `always`,
 an allow also turns on [Always allow](local-gateway.md#always-allow) for
 that session and every subsession under it, replacing their own choices
-except one the server ended because its member could no longer steer it; the member-wide setting is not offered to
-a connector. `cloudfield_launch_session` accepts `permission_prompts` in every
+except one the server ended because its member could no longer steer it.
+The saved member-wide setting is unavailable to a connector.
+`cloudfield_launch_session` accepts `permission_prompts` in every
 mode. Omit it to use your saved **New session** choice, then your member
 setting. Without `control`, a saved **Always allow** leaves the session
 following your member setting. A saved **Ask me** applies with either
@@ -942,6 +951,15 @@ one launch only. Use `ask` to leave eligible ACP tool requests for a person.
 Native agent launch settings stay the same.
 Standard and non-ACP Background have no Cloudfield tool approval layer.
 Explicit `allow` needs the `control` scope. See [launch settings](harnesses.md#modes-and-what-the-session-container-does).
+
+Call `cloudfield_allow_for_now` with `{}` to read the timer, session count,
+pending count and `revision`. Only start a timer when the member explicitly
+asks and confirms. Eligible tools can run even in sessions set to **Ask me**.
+Send `state: "on"`, `confirm: true`, `hours: 1` or `8` and the current
+`revision` as `was`. To stop early, send `state: "off"` with a fresh
+`was`. Requests already waiting still need a person. Use the dashboard
+or CLI to change the server policy.
+
 Any other tool call is cut off
 after 40 seconds, inside ChatGPT's wait, and answers within 2 seconds of that
 even when the server is still working on it (7 seconds for
@@ -1007,6 +1025,25 @@ the old one. A step that failed after the note was stored does not fail the
 call: the result still holds the note's `id`, and names the step in
 `warnings` and in a `Warning:` sentence of the text. `cloudfield_memory_pin`
 does the same for a pin or unpin that is stored.
+
+To publish a live session's work on GitHub, use the same `run_id` throughout.
+For an extra repository, also pass its `repos[].workspace_id` as `repo` on each call.
+
+1. Review the commits with `cloudfield_session_changes`. It returns the
+   checked-out `branch` and full commit ID in `head`. The optional diff can
+   include uncommitted work. Ask the session to commit any changes you want
+   to publish, then review again.
+2. Call `cloudfield_publish_session` with that `branch` and `head` as
+   `expected_head`. It pushes commits only. Check for `pushed: true`.
+3. Call `cloudfield_pr_create` with `title`, `body` and the pushed `head` as
+   `expected_head`. Set `draft: true` for a draft. If creation fails, the
+   push still stands. Check `cloudfield_pr_status` before trying again.
+
+The push requires permission to steer the session and push to the repository.
+It goes to the same branch at the workspace's `origin`, which must have one
+push URL. A connector cannot force-push, choose another destination or push
+to the session base, workspace base or remote default branch. If the branch
+or commit moves, review `cloudfield_session_changes` again.
 
 `cloudfield_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
 pull request's `repository`, `number` and `head_oid` `cloudfield_pr_status`
@@ -1121,7 +1158,8 @@ do not hold:
 - File attachments; send a link or pasted text instead.
 - Web push subscriptions.
 - Cancelling an Enhanced session's turn, setting its options such as effort,
-  deciding a queued message, and "always" answers to permission requests.
+  deciding a queued message, and choosing an agent's own persistent
+  permission option.
 
 Whether you see a prompt before a call depends on the client and its
 settings. Cloudfield shows no confirmation card of its own for these tools,
@@ -1186,7 +1224,8 @@ The server also keeps a durable audit history of:
   `cfd-server device review` on the server is written to the database
   directly and is not recorded
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
-  `member.permission_prompts.set`, an answer that turned it on and a launch with
+  `member.permission_prompts.set`, `member.allow_for_now`, `server.allow_for_now`,
+  an answer that turned it on and a launch with
   `permission_prompts` or `remember_permission_prompts`, including a reset
 - changes to a [joined machine](security.md#who-may-change-a-joined-machine): `host.join_code`, never the
   code, `host.set`, `host.remove`, `host.workspace.set` and
@@ -1203,8 +1242,8 @@ The server also keeps a durable audit history of:
   `question.answer` and `question.dismiss`, however they were made; each
   names the question id, never the answer
 
-A connector whose refresh token lapsed after 30 days unused is deleted without
-an entry.
+Expiry after 30 days without a refresh appears in **MCP connectors** for
+30 days. It does not create an audit entry.
 
 An entry names the member, how the call arrived, the method, the workspace,
 the session, note, question, connector, member,
@@ -1276,6 +1315,35 @@ with `cfd mcp revoke`. It keeps acting as its member after that member can no
 longer sign in; a super admin finds its id in the VIA column of `cfd audit`
 and runs `cfd mcp revoke <id>`, or removes the member.
 
+## Sign in again
+
+Open **Settings → Connections → MCP connectors**. If a connector says
+**Signed out**, select **Sign in again**. Follow the steps for the app
+shown in Settings. Start sign-in from that app. If the address changed, [add the connector
+at the new address](#adding-a-connector-again-at-a-new-address).
+If the page asks for a code, get one in Settings or run `cfd mcp`.
+
+Ask the client “What needs me in Cloudfield?” to check the connection.
+**Dismiss** removes the notice and leaves new connections alone.
+The row disappears after 30 days.
+
+Each successful refresh moves the sign-in deadline 30 days ahead. With
+seven days left, Settings shows the deadline. Use the client before then
+so it can refresh its sign-in. Check that the warning clears.
+Each connection has its own deadline. If you connected the app again,
+check **last used** and choose **Revoke** on the old connection.
+
+Cloudfield also sends the warning and a sign-out notice to your enabled
+push devices and linked Slack account. It waits for quiet hours to end
+and for the dashboard to be idle. A pending sign-out notice does not
+keep the [server awake](server-sleep.md). If it sleeps, delivery waits
+until it wakes. Notices expire after 30 days.
+
+Sign-out notices cover inactivity,
+an administrator revoking your connector and reuse of an old refresh
+token after the one-minute grace period. Revoking your own connector
+does not send a notice.
+
 ## Troubleshooting
 
 `cfd mcp` prints errors as `cloudfield: rpc error <code>: <message>`.
@@ -1314,9 +1382,8 @@ On the page that opens when you connect:
 | `Cannot connect as your GitHub account: the edge's sign-in for it was already opened in another browser.` or `... this consent page was opened in another browser than the one that signed in at the edge.` | The page was opened or posted from a browser other than the one that chose the server. Start again from your MCP client in one browser |
 | `The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused.` | The server's edge speaks protocol 4, but something sent the old hand-off. Start again from your MCP client |
 
-If an app asks you to sign in again, the connector was revoked or cut off.
-Connect again from the app; `cfd mcp` prints the URL and a code if the page
-asks for one.
+If an app asks you to [sign in again](#sign-in-again), start the connection
+from that app.
 
 ## Connector terms and privacy
 

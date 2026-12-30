@@ -28,10 +28,58 @@ func (r *Residents) BindRemovals(kept *workerrelease.Removals) {
 // paths.
 var errUnreleased = errors.New("this machine did not release the session's VM, which it still accounts for")
 
+// LookupRelease reads an earlier epoch's completed removal on a current
+// link of the same controller. It cannot finish a pending release.
+func (r *Residents) LookupRelease(ctx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+	none := workerrelease.Confirmation{}
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return none, refused(err)
+	}
+	r.mu.Lock()
+	kept := r.removals
+	r.mu.Unlock()
+	if kept == nil {
+		return none, errors.New("this machine takes no release of a VM from a team's controller yet")
+	}
+	req := op.Request
+	run := string(req.Run)
+	_, err = workerrelease.OperationDigest(op)
+	switch {
+	case err != nil:
+		return none, err
+	case req.Team != l.Team.String() || req.Controller != l.Controller:
+		return none, fmt.Errorf("%w: the operation is not of this link's team and controller", workerrelease.ErrRefused)
+	case op.Epoch >= l.Epoch:
+		return none, fmt.Errorf("%w: the operation is of epoch %d, and this link of %d", workerrelease.ErrRefused, op.Epoch, l.Epoch)
+	}
+	leave, err := r.turn(ctx, l.Team.String()+"/"+run)
+	if err != nil {
+		return none, err
+	}
+	defer leave()
+
+	if req.Worker != r.sessions.worker.Name() || !r.sessions.worker.Retired(l, run, req.Generation) {
+		return none, workerrelease.ErrRefused
+	}
+	answer, confirmed, err := kept.Confirmed(op)
+	if err != nil || !confirmed {
+		return none, workerrelease.ErrRefused
+	}
+	made, err := r.teams.Made(ctx, run)
+	if err != nil {
+		return none, errUnread
+	}
+	if made != 0 || !r.sessions.worker.Retired(l, run, req.Generation) {
+		return none, workerrelease.ErrRefused
+	}
+	return answer, nil
+}
+
 // Release removes the stopped VM that op names, for the controller of
 // ctx's link, and returns the confirmation that answers op once this
-// machine has kept it. It is not a Host call, and nothing carries one to
-// it yet.
+// machine has kept it. The worker receives op and sends the confirmation
+// on the release stream.
 //
 // Nothing in op says who asks. The team, the controller and the epoch are
 // the link's, and op must name all three as they are. The release waits

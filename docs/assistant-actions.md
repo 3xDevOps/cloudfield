@@ -772,12 +772,13 @@ existed refuses it and closes nothing:
 - `Stopped at step 2: the wait timed out after 10 seconds.`
 
 The Assistant uses only the server browser, never a [desktop
-preview](local-gateway.md#forwarding-a-port) you share from the Browser tab's **Desktop**
-button. While you share one, it makes no browser card, an approved card
+preview](local-gateway.md#forwarding-a-port), which the desktop app's Browser tab
+shares while it is open. While you share one, it makes no browser card, an approved card
 runs nothing, and steps under way stop before the next:
 `daily.drive: this session is showing a desktop preview; the Assistant uses only the server browser. Switch the Browser tab to Server browser, then ask again`,
 or after a step, `Stopped at step 2: this session is showing a desktop preview; ...`
-in the same words. Retry works once you switch back to **Server browser**.
+in the same words. Choose **Server browser** in the tab's **Browser actions**
+menu, or close the tab, then Retry.
 
 The steps take the browser only while nobody drives it:
 `Someone is driving the browser. The Assistant waits until it is free.`

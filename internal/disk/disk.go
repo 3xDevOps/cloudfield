@@ -519,12 +519,15 @@ func measureTree(ctx context.Context, parent, name, kind, except string, files *
 	if _, err = root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
 		return map[string]int64{}, false, nil
 	}
-	tree := root.FS()
-	if except != "" {
-		tree = without{FS: tree, dir: name, entry: except}
-	}
 	if files == nil {
 		files = &FileSet{counted: newSeen(root)}
+	}
+	return files.measureFS(ctx, root.FS(), name, kind, except)
+}
+
+func (files *FileSet) measureFS(ctx context.Context, tree fs.FS, name, kind, except string) (sizes map[string]int64, uncounted bool, err error) {
+	if except != "" {
+		tree = without{FS: tree, dir: name, entry: except}
 	}
 	u := componentTreeOwners(ctx, tree, files.counted, func(path string) (string, string) {
 		_, rest, _ := strings.Cut(path, "/")

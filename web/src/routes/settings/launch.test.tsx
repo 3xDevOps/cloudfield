@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { LaunchDefaultsResult } from '@/lib/types'
 import { LaunchDefaultsSection } from '@/routes/settings/launch'
 import { useStore } from '@/store'
+import { useAllowForNow } from '@/store/allow-for-now'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { fakeApi, serverInfo } from '@/test/fixtures'
 
@@ -97,6 +98,22 @@ describe('saved launch defaults settings', () => {
     expect(screen.getByText(/New sessions use your saved choice/).textContent).toBe('New sessions use your saved choice, Always allow. Changing this setting replaces it.')
     expect(screen.getByText(/^Off.*sessions that follow this setting.*waits in Needs you.*Details → Permission prompts/)).toBeDefined()
     expect(screen.queryByText(/every tool request sent to Cloudfield waits/)).toBeNull()
+  })
+
+  it('separates a saved launch choice from a timer while the member setting is off', async () => {
+    const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults', 'remember-permission-prompts', 'allow-for-now'] }
+    show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 }, launch_permission_prompts: 'allow' }, info)
+    await screen.findByText(/New sessions use your saved choice/)
+    const now = new Date().toISOString()
+    act(() => useAllowForNow.setState({ result: {
+      active: true, denied: false, now, set_at: now, set_by: info.member.id, revision: 'current', client: 'dashboard',
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(), sessions: 0, pending: 0,
+    } }))
+    expect(screen.getByText(/^Off\. Check Details/)).toBeDefined()
+    expect(screen.getByText(/New sessions use your saved choice/).textContent).toContain('Always allow')
+    expect(screen.getByText(/Always allow for now overrides Ask me/)).toBeDefined()
+    act(() => useAllowForNow.setState(useAllowForNow.getInitialState(), true))
+    expect(screen.getByText(/^Off.*waits in Needs you/)).toBeDefined()
   })
 
   it('points to session exceptions after turning off a saved Always allow', async () => {
