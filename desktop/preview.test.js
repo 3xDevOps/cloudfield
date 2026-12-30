@@ -35,7 +35,7 @@ function fixture() {
   }
   function tab(id) {
     const calls = []
-    const world = vm.createContext({ document: {} })
+    const world = vm.createContext({ document: {}, devicePixelRatio: 1 })
     const guest = Object.assign(new EventEmitter(), {
       id, hostWebContents: host, session: ses, url: 'about:blank', getURL() { return this.url }, getTitle: () => 'App',
       async loadURL(address) { this.url = address; this.emit('did-frame-navigate') },

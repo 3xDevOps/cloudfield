@@ -177,6 +177,7 @@ class PreviewPage {
       this.snapshot = null
     }
     guest.on('did-frame-navigate', invalidate)
+    guest.on('did-navigate', () => { this.blocked = undefined })
     guest.on('did-navigate-in-page', invalidate)
     guest.on('render-process-gone', invalidate)
     guest.on('console-message', (_event, level, message) => {
@@ -188,6 +189,11 @@ class PreviewPage {
     const list = this.logs[kind]
     list.push({ ...entry, sequence: ++this.sequence, captured_at: new Date().toISOString() })
     if (list.length > 100) this.discarded[kind] = list.shift().sequence
+  }
+
+  // The first outside host this document asked for, so the dashboard can say why the page looks incomplete.
+  block(address) {
+    if (/^https?:/.test(address) && URL.canParse(address)) this.blocked ??= new URL(address).host.slice(0, 255)
   }
 
   // No RPC method name, option bag or executable source comes from a caller.
@@ -273,6 +279,14 @@ class PreviewPage {
     return { result: { session_id: this.group.id } }
   }
 
+  // The page renders at the screen's density; a capture is one image pixel per CSS pixel.
+  async cssSize(data, width, height, frame) {
+    if (await this.evaluate('devicePixelRatio') === 1) return data
+    const { nativeImage } = require('electron')
+    const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64')).resize({ width, height, quality: 'best' })
+    return (frame ? image.toJPEG(70) : image.toPNG()).toString('base64')
+  }
+
   async capture(r, page, metrics) {
     const frame = r.operation === 'frame'
     check(r.full_page === undefined || typeof r.full_page === 'boolean' && !(frame && r.full_page))
@@ -280,9 +294,10 @@ class PreviewPage {
     check(width > 0 && height > 0 && width <= 8192 && height <= 8192 && width * height <= 32 * 1024 * 1024,
       'Page exceeds screenshot dimensions', 'resource_limit')
     const format = frame ? 'jpeg' : 'png'
-    const { data } = await this.send('Page.captureScreenshot', { format, ...(frame ? { quality: 70 } : {}),
+    const shot = await this.send('Page.captureScreenshot', { format, ...(frame ? { quality: 70 } : {}),
       captureBeyondViewport: !!r.full_page, ...(r.full_page ? { clip: { x: 0, y: 0, width, height, scale: 1 } } : {}) })
     this.target(page)
+    const data = await this.cssSize(shot.data, width, height, frame)
     check(data.length <= Math.floor((frame ? 2 : 8) * 1024 * 1024 / 3) * 4, 'Screenshot exceeds size limit', 'resource_limit')
     if (r.full_page) {
       const { cssContentSize } = await this.send('Page.getLayoutMetrics')
@@ -319,7 +334,7 @@ class PreviewPage {
           await this.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${restrict})()` })
         }
         if (this.width !== width || this.height !== height) {
-          await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+          await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false })
           this.width = width
           this.height = height
           this.viewport = randomUUID()
@@ -453,7 +468,8 @@ class PreviewPage {
     if (['inspect', 'snapshot', 'capture', 'wait'].includes(op)) this.target(r)
     const { pageX: scroll_x, pageY: scroll_y } = metrics.cssVisualViewport
     const page = { session_id: this.group.id, page_id: this.id, page_revision: this.revision, viewport_id: this.viewport,
-      width: this.width, height: this.height, url: this.group.remote(guest.getURL()), title: guest.getTitle().slice(0, 2048), scroll_x, scroll_y }
+      width: this.width, height: this.height, url: this.group.remote(guest.getURL()), title: guest.getTitle().slice(0, 2048), scroll_x, scroll_y,
+      ...(this.blocked && { blocked_host: this.blocked }) }
     if (op === 'capture' || op === 'frame') return this.capture(r, page, metrics)
     return { result: { ...result, page } }
   }

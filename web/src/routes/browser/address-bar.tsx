@@ -9,8 +9,9 @@ import { cn, surface } from '@/lib/utils'
 
 /** Shows the page's address until someone types; what they type then stays
  * until it is submitted, dropped with Escape, or the page moves on while the
- * field is not focused. While it has focus it offers the run's listening
- * ports that match what is typed. */
+ * field is not focused. Pressed, typed in or stepped through with an arrow
+ * key, it offers the run's listening ports that match; focus alone, which the
+ * pane gives it as it opens, offers nothing. */
 export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpened, place, trailing, loading, compact = false }: {
   /** The page's address. */
   url: string
@@ -98,7 +99,6 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
         }}
         onFocus={(event) => {
           focused.current = true
-          setOffering(true)
           setChosen(null)
           event.currentTarget.select()
         }}
@@ -108,7 +108,10 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
         }}
         // A press that focuses the field places a caret after onFocus has
         // selected the address, so the selection is made again on release.
-        onMouseDown={(event) => { pressedIn.current = document.activeElement !== event.currentTarget }}
+        onMouseDown={(event) => {
+          pressedIn.current = document.activeElement !== event.currentTarget
+          setOffering(true)
+        }}
         onMouseUp={(event) => {
           const field = event.currentTarget
           if (pressedIn.current && field.selectionStart === field.selectionEnd) field.select()

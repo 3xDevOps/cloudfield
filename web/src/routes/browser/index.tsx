@@ -11,8 +11,6 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HeadTools, headChip } from '@/components/ui/head-tools'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
-import { segmented } from '@/components/ui/radio-pills'
-import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip } from '@/components/ui/tooltip'
 import { api, ApiError } from '@/lib/api'
@@ -21,7 +19,7 @@ import { coarsePointer, useDelayed, useElementSize, useMediaQuery } from '@/lib/
 import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { keyboardBusy, onTabListKeyDown } from '@/lib/keys'
 import { memberColor, memberName, resolveMember } from '@/lib/member-name'
-import { forwardURL, portAddress } from '@/lib/ports'
+import { forwardURL, portAddress, refreshForwards } from '@/lib/ports'
 import type { DevBrowserCloseParams, DevBrowserPage, DevBrowserResetParams, DevBrowserStatusResult, DevController, DevControlFence, DevSurface } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { FrameFocusContext } from '@/routes/run/agent-context'
@@ -30,7 +28,7 @@ import { codeConflict } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { CoveredRoute, useCapability } from '@/store/hooks'
 import { isTerminal } from '@/store/runs'
-import { isRunLocal, normalizeAddress } from './address'
+import { isRunLocal, lastAddress, normalizeAddress, rememberAddress } from './address'
 import { PreviewHost } from './preview-host'
 import { PreviewSurface } from './preview-surface'
 import { AddressBar } from './address-bar'
@@ -48,14 +46,16 @@ import { UnreadMark } from '@/components/ui/status-dot'
 let tabControlSession: string | undefined
 
 const fitDelay = 250
+const localFitDelay = 50
 // The head toolbar's own width, counted in mouse-sized controls, decides what folds into Browser actions: under
 // `narrowBelow` Annotate, Screenshot and Open in my browser; under `compactBelow` Forward and Console and network too.
 // Open in my browser and your avatar while you drive each need their own room on top.
 const narrowBelow = 300
 const compactBelow = 380
-// From here the viewport chip fits beside the rest, and from `wideWithSwitchFrom` the Desktop | Server browser switch too.
+// From here the viewport chip fits beside the rest.
 const wideFrom = 580
-const wideWithSwitchFrom = 760
+// A desktop preview that ran this long and then lost its connection, as over a laptop's sleep, is opened again.
+const settledAfter = 30_000
 
 const stateTitles: Record<string, string> = {
   creating: 'Starting the browser',
@@ -65,7 +65,7 @@ const stateTitles: Record<string, string> = {
 
 interface Lease { surface: DevSurface; fence: DevControlFence }
 /** `card` names the card whose Stop steps the notice is about; it goes when that card ends. */
-interface Notice { tone: 'failed' | 'info'; text: string; card?: string }
+interface Notice { tone: 'failed' | 'info'; text: string; card?: string; /** An address only the server browser can open. */ serverURL?: string }
 type Confirmation =
   | { action: 'close'; target: DevBrowserCloseParams }
   | { action: 'reset'; target: DevBrowserResetParams }
@@ -155,7 +155,16 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const guests = useRef<HTMLDivElement>(null)
   const hosting = useRef<PreviewHost | null>(null)
   const [host, setHost] = useState<PreviewHost | null>(null)
-  const [preferServer, setPreferServer] = useState(false)
+  const pinned = useStore((state) => state.browserOnServer[runID] === true)
+  const setPinned = useStore((state) => state.setBrowserOnServer)
+  const [failedHere, setFailedHere] = useState(false)
+  const onServer = pinned || failedHere
+  // Someone else's input is on its way in and the lease does not name them yet.
+  const [yielded, setYielded] = useState(false)
+  const settling = useRef(0)
+  const started = useRef(false)
+  const startedAt = useRef(0)
+  const [hushed, setHushed] = useState('')
   const surfaceHandle = useRef<BrowserSurfaceHandle>(null)
   const menuTrigger = useRef<HTMLButtonElement>(null)
   // Gets the keyboard back when the confirmation closes, unless it was confirmed: a closed page takes its chip along.
@@ -223,12 +232,13 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       setLease(null)
       setController(null)
     }
+    settling.current++
     try {
       await api.devControlRelease({ run_id: runID, surface: given.surface, ...given.fence })
     } catch (cause) {
       // Stale means the lease was already taken or revoked, which is the aim.
       if (alive.current && !isConflict(cause)) setNotice({ tone: 'failed', text: message(cause) })
-    }
+    } finally { settling.current-- }
   }, [runID])
 
   // A lease held here never expires and keeps the agent out, so it is given
@@ -239,7 +249,12 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   useEffect(() => {
     focused.current = !document.hidden
     const blur = () => { focused.current = false; void release() }
-    const stop = desktopBridge()?.preview?.onWindowBlur(blur)
+    const stopBlur = desktopBridge()?.preview?.onWindowBlur(blur)
+    // The keyboard returns to the page it left without a DOM event.
+    const stopFocus = desktopBridge()?.preview?.onWindowFocus?.(() => {
+      focused.current = true
+      if (guests.current?.contains(document.activeElement)) void reuse.current()
+    })
     const documentBlur = () => { if (!hosting.current) blur() }
     const focus = () => { focused.current = !document.hidden }
     const visibility = () => { if (document.hidden) blur(); else focus() }
@@ -263,7 +278,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     document.addEventListener('keydown', elsewhere)
     for (const type of uses) document.addEventListener(type, back, { capture: true, passive: true })
     return () => {
-      stop?.()
+      stopBlur?.()
+      stopFocus?.()
       window.removeEventListener('blur', documentBlur)
       window.removeEventListener('focus', focus)
       document.removeEventListener('visibilitychange', visibility)
@@ -371,6 +387,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
 
   const acquire = async (given: DevSurface, takeover: boolean, expected: number): Promise<DevControlFence | null> => {
     mutation.current++
+    settling.current++
     try {
       const result = await api.devControlAcquire({ run_id: runID, surface: given, control_session_id: controlSession, expected_generation: expected, takeover })
       if (!result.controller) return null
@@ -394,7 +411,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       else if (takeover || !isConflict(cause)) setNotice({ tone: 'failed', text: message(cause) })
       void refresh()
       return null
-    } finally { mutation.current++ }
+    } finally {
+      mutation.current++
+      settling.current--
+    }
   }
 
   /** The lease, taken first when nobody holds it. Null when someone else does. */
@@ -405,6 +425,15 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     if (now.other || !now.surface) return Promise.resolve(null)
     return acquiring.current ??= acquire(now.surface, false, 0).finally(() => { acquiring.current = null })
   }
+
+  /** The page on this computer took a press or a key, which the shell's window has focus for. */
+  const use = () => {
+    focused.current = true
+    away.current = false
+    return ensureControl()
+  }
+  const reuse = useRef(use)
+  reuse.current = use
 
   const perform = async (operation: () => Promise<void>, kind: 'load' | 'work' | 'takeover' = 'work') => {
     if (inFlight.current) return
@@ -444,10 +473,48 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     setController(null)
     setPages([])
     setStatus(null)
-    setPreferServer(true)
     mutation.current++
-    if (reason) setNotice({ tone: 'info', text: `${reason} Using the server browser.` })
+    if (reason) {
+      const again = performance.now() - startedAt.current > settledAfter
+      if (again) started.current = false
+      else setFailedHere(true)
+      setNotice({ tone: 'info', text: `${reason} ${again ? 'Opening it again.' : 'Using the server browser.'}` })
+    }
     void refresh()
+  }
+  const toServer = (url?: string) => {
+    setPinned(runID, true)
+    setNotice(null)
+    stopHosting()
+    if (url) requestBrowser(runID, url)
+  }
+  /** Someone else drives now. Their name follows once the server has settled whose lease it is. */
+  const yieldInput = () => {
+    const given = lastSurface.current
+    mutation.current++
+    hold(null)
+    setYielded(true)
+    void (async () => {
+      for (let attempt = 0; given && alive.current && attempt < 5; attempt++) {
+        const now = (await api.devControlStatus({ run_id: runID, surface: given })).controller ?? null
+        if (now?.control_session_id !== controlSession) {
+          mutation.current++
+          return setController(now)
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
+    })().catch(() => {}).finally(() => setYielded(false))
+  }
+  /** Forwards an address of the session to this computer. False when there is no site to forward. */
+  const forwarded = async (url: string) => {
+    if (website(url)) return true
+    if (!isRunLocal(url) || !cap.hasLocal('forward.site')) return false
+    const { port, protocol } = new URL(url)
+    try {
+      await api.localForwardSite(`run:${runID}`, Number(port || (protocol === 'https:' ? 443 : 80)))
+    } catch { return false }
+    refreshForwards()
+    return true
   }
   useEffect(() => {
     if (host && !bridge) stopHosting()
@@ -458,28 +525,29 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     const now = latest.current
     let session = now.status?.session_id
     let taken: DevControlFence | null
-    if (bridge && guests.current && !hosting.current && (startLocal || (!session && !preferServer && website(url)))) {
+    if (bridge && guests.current && !hosting.current && (startLocal || (!session && !onServer && await forwarded(url)))) {
       if (held.current) await release()
-      const preview = new PreviewHost(guests.current, bridge, runID, () => {
-        if (hosting.current !== preview || !held.current) return
-        mutation.current++
-        hold(null)
-        setController(null)
-      }, (reason) => { if (hosting.current === preview) stopHosting(reason) })
+      const preview = new PreviewHost(guests.current, bridge, runID, (command) => {
+        if (hosting.current !== preview || settling.current || (command && (held.current || inFlight.current))) return false
+        yieldInput()
+        return true
+      }, (reason) => { if (hosting.current === preview) stopHosting(reason) },
+      (next) => { if (alive.current && hosting.current === preview) updatePage(next) })
       hosting.current = preview
+      startedAt.current = performance.now()
       try {
         session = await preview.connected
       } catch (cause) {
         if (hosting.current !== preview) return false
         hosting.current = null
-        setPreferServer(true)
+        setFailedHere(true)
         setNotice({ tone: 'info', text: `${message(cause)} Using the server browser.` })
         return !startLocal && !session && now.status?.available
           ? openWithControl(url, undefined, { control_session_id: controlSession, control_generation: 0 }) : false
       }
       if (hosting.current !== preview) return false
       setHost(preview)
-      setPreferServer(false)
+      lastSurface.current = browserSurface(session)
       setStatus({ available: true, running: true, session_id: session, state: 'running' })
       setPages([])
       taken = await acquire(browserSurface(session), false, 0)
@@ -511,6 +579,11 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const go = async (typed: string): Promise<boolean> => {
     const url = normalizeAddress(typed)
     if (!url || (!latest.current.status?.available && !(bridge && website(url)))) return false
+    started.current = true
+    if (hosting.current && !isRunLocal(url) && !website(url)) {
+      setNotice({ tone: 'info', text: 'The preview on this computer opens only this session’s own sites.', serverURL: url })
+      return false
+    }
     if (inFlight.current) {
       // Enter during another action waits for it; only the latest one waits.
       queued.current?.settle(false)
@@ -524,6 +597,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       else {
         const taken = await ensureControl()
         if (!taken) return
+        if (hosting.current) await forwarded(url)
         const result = await api.devBrowserNavigate({ run_id: runID, session_id: shown.session_id, page_id: shown.page_id, page_revision: shown.page_revision, ...taken, direction: 'url', url, timeout_ms: 15000 })
         updatePage(result.page)
         opened = true
@@ -562,7 +636,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     setSelected(next.page_id)
   })
   const choosePreset = async (value: string) => {
-    if (latest.current.surface && !(await ensureControl())) return
+    if (!local && latest.current.surface && !(await ensureControl())) return
     setPreset(runID, value === 'fit' ? null : value)
   }
   const takeOver = () => {
@@ -637,7 +711,14 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   }
 
   useEffect(() => {
-    if (!fence || !page || !target || (page.width === target.width && page.height === target.height)) return
+    if (!page || !target || (page.width === target.width && page.height === target.height)) return
+    if (local) {
+      if (other || yielded) return
+      // A page that moved on meanwhile is sized once its new revision is read.
+      const soon = setTimeout(() => void local.resize(page, target).then((result) => { if (alive.current) updatePage(result.page) }, () => {}), localFitDelay)
+      return () => clearTimeout(soon)
+    }
+    if (!fence) return
     let timer = setTimeout(function apply() {
       if (inFlight.current || fitting.current || (surfaceHandle.current && !surfaceHandle.current.idle())) {
         timer = setTimeout(apply, fitDelay)
@@ -659,7 +740,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     }, fitDelay)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fence?.control_generation, page?.page_id, page?.page_revision, page?.width, page?.height, target?.width, target?.height])
+  }, [local, !other && !yielded, fence?.control_generation, page?.page_id, page?.page_revision, page?.width, page?.height, target?.width, target?.height])
 
   // Run from an effect so the queued address sees the page and session the
   // finished action left, which an open or a navigation has only just set.
@@ -680,9 +761,29 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, status === null])
 
+  useEffect(() => {
+    if (page && page.url !== 'about:blank') rememberAddress(runID, page.url)
+  }, [runID, page?.url])
+  // On the desktop the page runs here without being asked: the one the session shows, else the one last open here, else
+  // the only site there is. Once per pane, so a page a person closes stays closed.
+  const sites = ports?.forwards?.filter((item) => item.scheme) ?? []
+  const last = lastAddress(runID)
+  const opensHere = !bridge || onServer || local || other || !status || request !== undefined ? undefined
+    : page ? (site ? page.url : undefined)
+      : last && website(last) ? last
+        : sites.length === 1 ? `${sites[0]!.scheme}://localhost:${sites[0]!.port}/` : undefined
+  useEffect(() => {
+    if (!opensHere || pending || started.current) return
+    started.current = true
+    // Nobody has used the page yet, so the lease that opens it is given straight back.
+    away.current = true
+    void perform(async () => { await openPage(opensHere, true) }, 'load')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opensHere, pending])
+
   const empty = Boolean(status?.available) && !page
   useEffect(() => {
-    if (tileFocused && empty && !window.matchMedia?.(coarsePointer).matches) address.current?.focus()
+    if (tileFocused && empty && !opensHere && !window.matchMedia?.(coarsePointer).matches) address.current?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [empty])
 
@@ -717,17 +818,19 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const waiting = useDelayed(!status && !readError)
   if (!run) return <MissingRun runId={runID} tiled />
   const loading = pending === 'load'
+  const blockedHost = local && page ? local.selectedTab(page)?.page.blocked_host : undefined
   const switchShown = Boolean(bridge && (local || (site && !status?.session_id?.startsWith('preview-'))))
   // A touch control is half as wide again as a mouse one.
-  const room = bar.width / (coarse ? 1.5 : 1) - (external ? 30 : 0) - (lease ? 28 : 0)
+  const room = bar.width / (coarse ? 1.5 : 1) - (external ? 30 : 0) - (lease && !local ? 28 : 0)
   // Narrow, Annotate starts from Browser actions, and while it is on its toggle
   // takes the place of Keyboard, which a page being annotated has no use for.
   const narrow = bar.width > 0 && room < narrowBelow
   const compact = bar.width > 0 && room < compactBelow
-  const wide = bar.width === 0 || room >= (switchShown ? wideWithSwitchFrom : wideFrom)
+  const wide = bar.width === 0 || room >= wideFrom
   const missingSite = local && page && isRunLocal(page.url) && ports?.forwards && !site
   const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError }
-    : missingSite ? { tone: 'info' as const, text: 'This site is not forwarded. Check Ports, then reload when it is available.' } : null)
+    : missingSite ? { tone: 'info' as const, text: 'This site is not forwarded. Check Ports, then reload when it is available.' }
+      : blockedHost && blockedHost !== hushed ? { tone: 'info' as const, text: `Parts of this page come from ${blockedHost}, which a preview on this computer does not load.`, serverURL: page!.url } : null)
   const ViewportIcon = chosen?.Icon ?? MonitorSmartphone
   const viewportItems = (
     <MenuRadioGroup value={chosen ? preset : 'fit'} onValueChange={(value) => void choosePreset(value)}>
@@ -742,7 +845,13 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   )
 
   const selfMember = resolveMember({ members, mergedInto }, self ?? '').member
-  const shareHere = () => { if (!local && page) void perform(async () => { await openPage(page.url, true) }, 'load') }
+  const shareHere = () => {
+    if (local || !page) return
+    setPinned(runID, false)
+    setFailedHere(false)
+    started.current = true
+    void perform(async () => { await openPage(page.url, true) }, 'load')
+  }
   const PlaceIcon = local ? Monitor : Server
   // The page's ring and the driver row take the driver's identity: a person's colour, or the working colour for an agent.
   const driverColour = other?.kind === 'member' ? memberColor(driverMember) : 'var(--state-working)'
@@ -785,15 +894,6 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           {unseenLogs > 0 && <span className="text-ui-sm font-semibold text-state-failed tabular-nums">{unseenLogs}</span>}
         </Button>
       )}
-      {switchShown && wide && (
-        <div role="group" aria-label="Shared preview" className={cn(segmented.track, 'shrink-0 flex-nowrap')}>
-          <SlidingIndicator activeKey={local ? 'desktop' : 'server'} className={segmented.thumb} />
-          <Button data-indicator-key="desktop" size="sm" variant="ghost" aria-pressed={!!local} hint="Share a fresh preview of this site with the agent on this computer"
-            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:bg-transparent aria-pressed:hover:not-aria-disabled:bg-transparent aria-pressed:shadow-none')} disabled={!local && (!!other || !!pending)} onClick={shareHere}>Desktop</Button>
-          <Button data-indicator-key="server" size="sm" variant="ghost" aria-pressed={!local} hint="Close the desktop preview and return to the server browser"
-            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:bg-transparent aria-pressed:hover:not-aria-disabled:bg-transparent aria-pressed:shadow-none')} disabled={!!pending} onClick={() => { if (local) stopHosting() }}>Server browser</Button>
-        </div>
-      )}
       <Menu>
         <MenuTrigger asChild>
           <Button ref={menuTrigger} variant="ghost" size="icon" label="Browser actions">
@@ -820,10 +920,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           <MenuItem icon={<Camera />} disabled={!page} onSelect={screenshot}>Screenshot</MenuItem>
           {narrow && external && <MenuItem icon={<ExternalLink />} onSelect={() => window.open(external.href, '_blank', 'noopener,noreferrer')}>Open in my browser</MenuItem>}
           {compact && <MenuItem icon={<Bug />} disabled={!page} onSelect={() => setLogsOpen(!logsOpen)}>{logsOpen ? 'Hide console and network' : unseenLogs ? `Console and network (${unseenLogs} new)` : 'Console and network'}</MenuItem>}
-          {switchShown && !wide && <>
+          {switchShown && <>
             <MenuSeparator />
             <MenuLabel>Shared preview</MenuLabel>
-            <MenuRadioGroup value={local ? 'desktop' : 'server'} onValueChange={(value) => { if (value === 'desktop') shareHere(); else if (local) stopHosting() }}>
+            <MenuRadioGroup value={local ? 'desktop' : 'server'} onValueChange={(value) => { if (value === 'desktop') shareHere(); else if (local) toServer() }}>
               <MenuRadioItem value="desktop" disabled={!local && (!!other || !!pending)}>Desktop</MenuRadioItem>
               <MenuRadioItem value="server" disabled={!!pending}>Server browser</MenuRadioItem>
             </MenuRadioGroup>
@@ -834,7 +934,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           <MenuItem icon={<RotateCcw />} tone="danger" disabled={!surface} onSelect={() => { leavingMenu.current = true; void ask('reset') }}>Reset browser…</MenuItem>
         </MenuContent>
       </Menu>
-      {lease && (
+      {lease && !local && (
         <span className="flex shrink-0 items-center gap-1.5 pr-1 pl-1.5 text-ui-sm text-muted">
           <span role="img" aria-label="You are driving" className="grid place-items-center"><Avatar name={selfMember ? memberName({ members, mergedInto }, self ?? '') : 'You'} member={selfMember} control /></span>
           <span aria-hidden className="hidden @3xl:inline">You are driving</span>
@@ -898,15 +998,16 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('flex shrink-0 animate-fade-in items-start gap-2 border-b border-seam py-1.5 pr-1.5 pl-2.5 text-ui-sm text-text motion-reduce:animate-none', shownNotice.tone === 'failed' && 'bg-state-failed/(--tone-wash)')}>
           {shownNotice.tone === 'failed' ? <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span> : <span className="flex h-lh shrink-0 items-center"><Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
           <span className="min-w-0 flex-1 break-words py-px">{shownNotice.text}</span>
-          {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
+          {shownNotice.serverURL && <Button variant="secondary" size="sm" onClick={() => toServer(shownNotice.serverURL)}>Open in the server browser</Button>}
+          {(notice || shownNotice.serverURL) && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => { if (notice) setNotice(null); else if (blockedHost) setHushed(blockedHost) }}><X /></Button>}
         </div>
       )}
       <div style={other && page ? { '--driver': driverColour } as React.CSSProperties : undefined}
         className={cn('relative min-h-0 min-w-0 flex-1', other && page && 'after:pointer-events-none after:absolute after:inset-0 after:z-10 after:outline-[1.5px] after:-outline-offset-[1.5px] after:outline-(--driver) after:outline-solid')}>
         {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
         {page && local ? (
-          <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} control={fence} free={!other}
-            paused={pending !== null} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
+          <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} free={!other && !yielded}
+            acquire={use} pick={annotating && !unannotatable ? pick : undefined}
             onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take control to use the page.` })}
             onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }} />
         ) : page ? (
