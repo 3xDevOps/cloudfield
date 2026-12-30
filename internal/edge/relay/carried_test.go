@@ -61,13 +61,17 @@ func carriedEnv(t *testing.T, budget int64, egress *fakeEgress) (*env, *regional
 // carriedEnvAt is carriedEnv with g as the relay.
 func carriedEnvAt(t *testing.T, g *regionalStub, budget int64, egress *fakeEgress) *env {
 	t.Helper()
-	e := newEnvWith(t, budget, egress, g.url)
-	fp := edgeproto.EdgeKeyFingerprint(e.r.pub)
-	g.fingerprint.Store(&fp)
-	e.r.probeRegionals()
-	if got := e.r.Metrics().Regionals[0]; got.State != RegionalUp {
-		t.Fatalf("regional relay %+v", got)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
+	fp := edgeproto.EdgeKeyFingerprint(key.Public().(ed25519.PublicKey))
+	g.fingerprint.Store(&fp)
+	e := newEnvKeyed(t, key, budget, egress, g.url)
+	// A concurrent explicit probe could publish an older byte total after the next sample.
+	eventually(t, "the startup probe marking the regional relay up", func() bool {
+		return e.r.Metrics().Regionals[0].State == RegionalUp
+	})
 	return e
 }
 
