@@ -2679,7 +2679,8 @@ answers `-32004` `<method>: this session's checkout was removed; pull the
 branch to edit its files`, and any other failure `-32004` with the error
 itself. Neither follows a symlink in a path, and no path may name `.git`. A
 session whose VM runs a guest older than the server answers `-32004` with the
-reason and the remedy: close the session and relaunch it.
+reason and the remedy: close the session, then choose **Resume** or run
+`cloudfield resume <session-id>`.
 
 `files.find` and `files.search` take the same **View** access and addressing
 as `files.tree`, for a quick open and a find in files. `files.find` returns
@@ -2718,7 +2719,8 @@ past 10 seconds, its wait for a turn included, answers `-32004`
 For a VM session whose VM is not running, both answer from the last snapshot
 the server recorded, as `files.read` does, and wake nothing. A session whose VM
 runs a guest older than the server answers `-32004` with the reason and the
-remedy: close the session and relaunch it. A session checkout or recorded
+remedy: close the session, then choose **Resume** or run
+`cloudfield resume <session-id>`. A session checkout or recorded
 snapshot that is gone answers `-32004` `<method>: this session's checkout was
 removed; pull the branch to see its files`, a workspace without a repository
 `<method>: workspace has no repository yet`, and any other failure `-32004`
