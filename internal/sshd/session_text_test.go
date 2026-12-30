@@ -13,6 +13,7 @@ import (
 // carry.Reads (carryViewer), with the function that reads it.
 var readsSessionText = map[string]string{
 	protocol.MethodRunGet:                "runSnapshot: WireRun, Inputs; runGet: each pull request's title and head (Text, Head); lastInterruption: transcriptRefusal",
+	protocol.MethodRunSizeRequest:        "runSizeRequest: person and transcriptRefusal",
 	protocol.MethodRunConsole:            "runConsole: owner in person and transcriptRefusal",
 	protocol.MethodRunList:               "runSnapshot: WireRun, Inputs; listRuns: carrySearcher",
 	protocol.MethodRunArchive:            "runSnapshot: WireRun, Inputs",

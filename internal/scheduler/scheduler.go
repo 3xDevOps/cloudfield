@@ -194,6 +194,9 @@ type Config struct {
 	// LimitNotices tells a session's agent of the limits the session runs
 	// into and answers run.size.
 	LimitNotices bool
+	// Sizes lists the additional memory limits an owner can approve.
+	// An empty list disables size changes.
+	Sizes []Size
 	// Helpers is how the scheduler reaches the helpers in session VMs, and
 	// PlaceHelpers lets a subsession run as one beside its parent, in the
 	// parent's VM, where placeHelper allows it; HelperRoom is how many
@@ -395,6 +398,8 @@ type Scheduler struct {
 
 	oom        oomWatcher
 	held       cpuHolds
+	ties       sizeTies
+	sizeUse    sizeUsage
 	livePoints ctxlock.Mutex
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
@@ -442,6 +447,9 @@ type Scheduler struct {
 	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
+	// sizeClaims counts the full memory of each resized VM while it holds
+	// memory. Guarded by capacityGate.
+	sizeClaims map[runtime.ID]uint64
 	// Only one start saves idle VMs at a time, under vmMemoryMu. Other
 	// probes need to count its claim without waiting for the saves.
 	savingFor atomic.Pointer[memoryClaim]
@@ -1234,6 +1242,9 @@ type supervised struct {
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool
+	sizeAsk     *sizeAsking
+	// A wake must wait for the new size to be committed or rolled back.
+	resizing chan struct{}
 	// typedAt, browsedAt and execAt are when a member last typed in the
 	// composer, used the development browser, and had an exec running.
 	typedAt   time.Time
@@ -1331,6 +1342,9 @@ func (s *Scheduler) startSupervision(entry *supervised) {
 	entry.waitStarted = true
 	s.goWaitLocked(entry)
 	s.mu.Unlock()
+	if len(s.cfg.Sizes) > 0 {
+		s.observeSizes(context.WithoutCancel(s.superCtx))
+	}
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {
@@ -1585,6 +1599,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	s.recoverSizes(ctx)
 	// Reconcile usage and rank waiting returns before admitting starts.
 	s.noteAwake("recovery")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
@@ -1665,6 +1680,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
 			s.retellLimits(ctx)
+			s.retellSizes(ctx)
 			s.stopRevokedRuns(ctx)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)

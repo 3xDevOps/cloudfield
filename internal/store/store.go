@@ -357,6 +357,7 @@ type Store interface {
 	AllowForNowStore
 	RunLimitStore
 	LimitEpisodeStore
+	SizeOpStore
 	SessionCapStore
 	AwakeSettingsStore
 	DelegateGrantStore

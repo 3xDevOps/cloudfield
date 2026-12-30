@@ -87,14 +87,16 @@ export interface AttentionRequest {
   id: string
   kind: string
   title?: string
+  /** Plain text showing what a requested session size change would stop. */
+  body?: string
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string
   /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
   tool_kind?: string
-  /** Set by the server on a carried session's request to its person (internal/carry): its options are the answers. */
+  /** A request for a specific member, with answers supplied by the server. */
   carry?: boolean
-  /** A carried session's request's kind (internal/carry RequestKind), such as `merge` or `unconfined_start`. */
+  /** `size` for a restart at another size, otherwise a carried session's request kind (internal/carry). */
   carry_kind?: string
   /** A start request's title in parts, on a person's own read: the question, why the session cannot start carried, and
    * the error of the start allowed before, which is text from git or a tool. */

@@ -13,6 +13,22 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/serversetup"
 )
 
+func TestSessionSizesConfig(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if o.sessionSizes != "" {
+		t.Fatal("expected sizes to be off by default")
+	}
+	if err := fs.Set("session-sizes", "mem-16,mem-32"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"mem-0", "mem-8,mem-8", "large"} {
+		if err := fs.Set("session-sizes", invalid); err == nil || o.sessionSizes != "mem-16,mem-32" {
+			t.Fatalf("setting %q left sizes %q, error %v", invalid, o.sessionSizes, err)
+		}
+	}
+}
+
 func TestApplyConfigFilePrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
 	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "min-free-disk": "9090", "durable-commits": "true"}); err != nil {

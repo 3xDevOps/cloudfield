@@ -274,7 +274,7 @@ func TestASilentForwardDoesNotHoldASandbox(t *testing.T) {
 	if used := lastUsedOf(e.sched, run); !used.Equal(old) {
 		t.Fatalf("the connection moved the last use to %s", used)
 	}
-	exec := e.sched.keepAwake(run, nil).(*awakeExec)
+	exec := e.sched.keepAwake(run, e.member.ID, nil).(*awakeExec)
 	if hold := e.sched.releaseHold(entry); hold != "" {
 		t.Fatalf("an open exec held the sandbox from its release: %s", hold)
 	}

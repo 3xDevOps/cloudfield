@@ -44,6 +44,8 @@ const (
 	// MethodRunSize reads the session's size, the sizes its server has and
 	// the limits the session ran into. It has no params and changes nothing.
 	MethodRunSize = "run.size"
+	// MethodRunSizeSet requests a size change subject to restart consent.
+	MethodRunSizeSet = "run.size.set"
 	// MethodRunCopyAdd, MethodRunCopyList and MethodRunCopyRemove make,
 	// list and remove the session's working copies: clones of its checkout
 	// on the checkout's own disk.
@@ -453,6 +455,26 @@ type RunSizeResult struct {
 	Sizes []RunSize `json:"sizes"`
 	// Episodes are the limits the session ran into, oldest first.
 	Episodes []RunLimitEpisode `json:"episodes"`
+	// Fits names the largest size above Size that the machine has room for
+	// now, when a process of the session was killed for memory at Size.
+	Fits string `json:"fits,omitempty"`
+}
+
+// RunSizeSetParams are the params of run.size.set.
+type RunSizeSetParams struct {
+	Size   string `json:"size" jsonschema:"the name of one of the sizes run.size lists"`
+	Reason string `json:"reason" jsonschema:"why the session needs it, in a sentence; the people asked to allow the restart read it"`
+}
+
+// RunSizeSetResult is the result of run.size.set. Outcome is accepted,
+// already, not_allowed, no_room, too_soon, setup_running, cannot_resume or
+// running. Until is when a too_soon ends, in RFC 3339. Stops lists what an
+// accepted restart stops.
+type RunSizeSetResult struct {
+	Outcome string   `json:"outcome"`
+	Detail  string   `json:"detail,omitempty"`
+	Until   string   `json:"until,omitempty"`
+	Stops   []string `json:"stops,omitempty"`
 }
 
 // RunSize is a named ceiling for a session's sandbox.

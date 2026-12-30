@@ -239,6 +239,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunParksDiscard:         protocol.RunParksDiscardParams{Parked: []protocol.ParkRef{{Checkout: "zebu", Manifest: strings.Repeat("0", 64)}}},
 	protocol.MethodRunParksRetry:           protocol.RunIDParams{},
 	protocol.MethodRunPatch:                protocol.RunPatchParams{},
+	protocol.MethodRunSizeRequest:          protocol.RunSizeRequestParams{Size: "base"},
 	protocol.MethodRunPause:                sweepIDs{},
 	protocol.MethodRunProtect:              protocol.RunProtectParams{},
 	protocol.MethodRunPull:                 protocol.RunPullParams{},
@@ -550,7 +551,8 @@ var sweepPersonReads = map[string]bool{
 // state or text, by what they do to them. Each reader calls them after every
 // reader has called the rest, so no reader's read follows another's write.
 var sweepWrites = map[string]string{
-	protocol.MethodRunKill: "lifecycle", protocol.MethodRunRelease: "lifecycle", protocol.MethodRunClose: "lifecycle",
+	protocol.MethodRunSizeRequest: "lifecycle",
+	protocol.MethodRunKill:        "lifecycle", protocol.MethodRunRelease: "lifecycle", protocol.MethodRunClose: "lifecycle",
 	protocol.MethodRunParksDiscard: "lifecycle", protocol.MethodRunParksRetry: "lifecycle",
 	protocol.MethodRunArchive: "lifecycle", protocol.MethodRunReview: "lifecycle", protocol.MethodRunPause: "lifecycle",
 	protocol.MethodRunResume: "lifecycle", protocol.MethodRunWake: "lifecycle", protocol.MethodRunRelaunch: "lifecycle",
