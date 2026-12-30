@@ -511,6 +511,13 @@ for large files. A capture failure keeps the checkout and transcript.
 Check `cloudfield sessions --all` and review [publish failures](#push-and-publish-bounds)
 before removing saved work.
 
+If your server offers **Clean up sessions**, open it from **Sessions**.
+Choose **Count** or **GB**, enter a target and choose **Select oldest**.
+The preview covers your sessions across workspaces. It skips excluded rows
+and counts shared data only once its last reference is selected. Adjust the
+checkboxes and choose **Review selection** to see the rows and estimate.
+Closing a preview removes nothing. Space is freed only after collection.
+
 ### Task templates and schedules
 
 A template saves launch choices for one workspace. Workspace admins

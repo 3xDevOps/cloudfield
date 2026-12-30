@@ -207,6 +207,8 @@ var sweepParams = map[string]any{
 	protocol.MethodRunAutoAllowSet:         protocol.RunAutoAllowSetParams{State: protocol.AutoAllowOff, Was: protocol.AutoAllowInherit},
 	protocol.MethodRunChildren:             protocol.RunChildrenParams{},
 	protocol.MethodRunChildrenAllow:        protocol.RunChildrenAllowParams{},
+	protocol.MethodRunCleanupEstimate:      protocol.RunCleanupEstimateParams{Revision: "zebu-revision", TargetBytes: 1},
+	protocol.MethodRunCleanupList:          struct{}{},
 	protocol.MethodRunClose:                protocol.RunCloseParams{Outcome: string(domain.RunAbandoned)},
 	protocol.MethodRunCloseCheck:           protocol.RunCloseCheckParams{},
 	protocol.MethodRunConsole:              protocol.RunIDParams{},

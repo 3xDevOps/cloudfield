@@ -33,7 +33,7 @@ import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
-import { useAccountNeeds, useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
+import { cleanupAccess, useAccountNeeds, useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
@@ -150,6 +150,28 @@ function withTurnEnded(groups: SidebarGroup[]): ListGroup[] {
 }
 
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
+  const cleanup = useStore((s) => !!cleanupAccess(s))
+  const current = useStore((s) => s.route.name === 'sessions' && s.route.params.view === 'cleanup')
+  const navigate = useStore((s) => s.navigate)
+  return (
+    <>
+      <SessionRows regroup={regroup} />
+      {cleanup && (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-current={current ? 'page' : undefined}
+          className="mb-1 justify-start aria-[current=page]:bg-selection"
+          onClick={() => navigate('sessions', { view: 'cleanup' })}
+        >
+          Clean up sessions
+        </Button>
+      )}
+    </>
+  )
+}
+
+function SessionRows({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] }) {
   const listed = useSidebarGroups()
   const owner = useOwnerFilter()
   const workspace = useStore((s) => s.activeWorkspace)
