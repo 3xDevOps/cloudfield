@@ -466,12 +466,14 @@ top to bottom:
    theirs (`ownedBy` in `src/store/selectors.ts`), and once `member.list`
    has loaded, an ID that names no member reads as Everyone
    (`ownerFilterOf` in `src/store/hooks.ts`).
-4. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
-   **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
+4. **Sessions** (`sidebar-runs.tsx`), a `region` with five groups, **Needs you**,
+   **Turn ended**, **Finished: review**, **Working** and **Finished** (see
+   [Session groups](design-system/layout.md#session-groups)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
    quarter and the count in a `CountBadge`; the count stays in the button's
-   name. Every group starts expanded and lists all
-   of its sessions; a group
+   name. Every group starts expanded. Turn ended and
+   Finished: review show three sessions, plus any on screen, and offer the rest; the others list
+   all of theirs. A group
    closes only when its header is pressed, and the list fades back in when
    the viewer reopens it (rows never glide their height, and a group that
    mounts with hydration does not fade). Until the first sessions arrive, six
@@ -640,7 +642,7 @@ the failed ones first and then the newest, and **Show older (n)** under it
 reads the next 100; a failed one moves up among the listed subsessions once
 read.
 Under **Finished**, whose badge counts every finished row of the workspace
-(the chosen person's under the owner filter), **Show older (n)** reads the
+outside Turn ended (the chosen person's under the owner filter), **Show older (n)** reads the
 next 100 rows. The group stays while rows are left to read, even when the
 owner filter hides every row held.
 The parent's count and its Details (**Subsessions**) still include them. One that failed, was interrupted or
@@ -2818,10 +2820,10 @@ running"; beside the chip, the chip's own count stands.
 | Waiting for agents | Hourglass | `waiting-agents`: held background subagents or workflows, ACP Task agents, a session with live subsessions, or a `waiting --for agents` report | Working |
 | Waiting for CI | Hourglass | `waiting-ci`: a `waiting --for ci` report | Working |
 | Waiting for process | Hourglass | `waiting-tools`: a background task the agent holds, such as Claude's Monitor, or a `waiting --for process` report | Working |
-| Turn ended | Reply arrow | `waiting`, legacy `idle`, or a parked session with no `state`: the turn ended without a verified reason. Asks nothing | Finished → Turn ended, unless stalled or still waiting |
+| Turn ended | Reply arrow | `waiting`, legacy `idle`, or a parked session with no `state`: the turn ended without a verified reason. Asks nothing | Turn ended; on the board, Finished → Turn ended, unless stalled or still waiting |
 | Stale wait | Fading pulse | `waiting` with `cause` `wait-expired`: a waiting report went stale. Asks nothing | Working |
 | Waiting | Hourglass | a session whose request waits on another member, read "Waiting for *name*" | Working |
-| Answered | Reply arrow | `answered`: an `answered` report, the agent replied with nothing pending. Its reason is the summary, with no call to action. Also a live `finished` session a member answered **Not yet** (no `review`, with a `review_changed_at`), read "Not finished yet" | Finished → Turn ended |
+| Answered | Reply arrow | `answered`: an `answered` report, the agent replied with nothing pending. Its reason is the summary, with no call to action. Also a live `finished` session a member answered **Not yet** (no `review`, with a `review_changed_at`), read "Not finished yet" | Turn ended; on the board, Finished → Turn ended |
 | Needs you | Question mark, nodding | `needs-you`: a reported question or blocker, a pending permission, an unanswered question | Needs you, for the member a condition below names |
 | Finished: review | Finish line | `finished` (a reported success on a live session) unless answered **Not yet**, or a `completed` run whose `review` is `ready` or `later` | Finished: review, never Needs you |
 | Completed / Merged | Check in a ring / Joining streams | `completed`, `merged` | Finished |
@@ -2991,7 +2993,7 @@ change it, so the session stays in Finished: review.
 
 **The finish box** (`FinishBox`, `src/routes/run/finish-box.tsx`) is where a
 finished session is ended from its own page. It sits directly above the Chat
-composer, under the Asleep and files-changed rows, and at the foot of every
+composer's shelf, under any other notice, and at the foot of every
 other session view. A live session shows it only once its agent has reported
 success; an ended session shows its strip to a member who may resume or
 archive it.
@@ -3383,8 +3385,8 @@ the server's events with an RPC response.
   Resume button shows, on every surface: the viewer may steer, and
   `canResumeEnded` holds for an ended session, or, on a server that lists
   the `sandbox` feature, `canResumeOpen` for an open one. A session that is only asleep
-  or paused gets no Resume on its rows; an asleep one has it on its sandbox
-  line. Rows draw `ResumeButton`
+  or paused gets no Resume on its rows; an asleep one has it in the
+  composer's shelf (`SleepBar`), or on its line above a terminal. Rows draw `ResumeButton`
   (`routes/board/card-action.tsx`), whose tooltip on an open session with
   `released_at` reads `No sandbox since <time>`. Every button calls
   `useResumeRun`, which runs the command above with no confirm; for a subsession whose parent has
@@ -4473,6 +4475,44 @@ See
 [Changes view and Publish](#changes-view-and-publish) for the panel the button
 opens.
 
+### Popped-out windows
+
+Changes, Terminal and Browser can move into a window of their own
+(`src/lib/pop-out.ts`, `routes/run/pop-out-window.tsx`), from their panel's
+head and **Move** menu or, where one is a tile's main view, from the chat card's
+head. Files stays: its unsaved edits are shared with the Files page and guard a
+server switch, which another window cannot see. `window.open` loads the same
+bundle at `/?run=…&view=…&window=1`, which `App` draws as `PopOutWindow` instead
+of the shell: a title bar, that one view, no navigation and no update checks. It
+never writes `cloudfield.ui`, so its layout cannot replace the dashboard's.
+
+- The view is in one place. `usePopOuts` holds the open windows by session and
+  view; meanwhile the view's chip, marked with a window, brings it up,
+  `navigate` sends a link into the view there, and a main view leaves **… is in
+  its own window** with **Show the window** and **Move it back here**. A panel
+  keeps its place in the tab's `panels`, so it returns once the window closes;
+  the Layout menu offers **Move … back here**.
+- The two windows talk over `postMessage`, checked for the dashboard's origin.
+  The window says `here` every two seconds and counts the dashboard gone when
+  that goes unanswered: a link then opens a new one, and **Move back to session**
+  keeps the window and says why. A dashboard that reloads calls its windows over
+  a `BroadcastChannel`. In the window, `navigate` and `requestBrowser` go to the
+  dashboard, which comes to the front.
+- What a view holds in memory moves through its `registerCarrier`, once as the
+  window loads and back on `pagehide`: unsent annotations, the viewport and where
+  the page runs; review comments; the shell on show. The window draws its view
+  only after that arrived. Publish stays in the dashboard, which keeps Changes
+  mounted, so its button in the window opens the dialog there.
+- A Standard session's dashboard gives up control of a terminal that moved, the
+  window asks for it, and the dashboard asks again on return if the window still
+  held it.
+- **Move back to session** closes the window only once the dashboard says it
+  holds the work. Switching servers and **Clear local state** close every such
+  window first, and none saves the start-up snapshot.
+- In the desktop app `desktop/main.js` allows only that address as a new window,
+  and only from the dashboard's own; it gets the main window's options and guards
+  and closes with it.
+
 ### Panels
 
 Details, Browser, Changes, Files and, on an Enhanced session, Terminal open
@@ -4545,7 +4585,8 @@ makes through the workbench stores the layout of the panels open in that
 tile. A preset or a saved layout opens exactly its panels.
 
 A panel's head carries its name (a grip under the pointer, to drag it),
-**Expand**, **Move** and **Close**. **Move** lists Move up, Move down, Put
+**Expand**, **Move**, **Open … in its own window** (not Details; see
+[Popped-out windows](#popped-out-windows)) and **Close**. **Move** lists Move up, Move down, Put
 beside and Put below, then **Open in its own tile**, or **Open in a new
 tab** where the tile area has no room to split the tile, which moves the
 keyboard to the heading of the tile the view lands in and keeps the repo
@@ -4858,6 +4899,14 @@ finished or ended. `state.plan` arrives in the subscribe ack; after that,
 item (one without `plan_parent_id`): an emptied list arrives without
 entries and clears it, a `truncated` item that lost its entries leaves it,
 and a `reset` item clears it.
+
+`SleepBar` (`sleep-callout.tsx`, a `region "Sleep"`) is the shelf's trailing
+item in Chat while the session sleeps with nothing wrong: since when, what
+the sleep kept behind it (`expandedRows[runID]['sleep-bar']`, closed when the
+session wakes), and **Resume**, then **Waking…**. `SleepNotice` takes over
+above the composer once a wake fails; `useWake`, held by `SessionView`, is the
+one request both read. Above a terminal, which has no shelf, `SleepCallout`
+draws the same as a line.
 
 The changes bar (`changes-bar.tsx`) is the tray's trailing item, "14 files
 +612 −140" (named "14 files changed +612 −140"), and **Review**. The tray
@@ -5558,7 +5607,7 @@ message waits until a conversation opens`, and a message the server marks
 (`receipt` in `routes/diff/agent-send.ts`, `deliveryLabel` in
 `components/palette/inject-dialog.tsx`). A paused session shows no
 row, since its Resume restores the conversation, and an asleep one its sleep
-row. A sign-in failure row stays above it without **Retry Enhanced** and
+in the shelf. A sign-in failure row stays above it without **Retry Enhanced** and
 says to choose **Retry**. The Activity feed words the `run.sleep` event that
 carries the error as **Conversation not restored**, and one with no sleep
 state and no error as **Awake**. An event whose `agent` field is `stopped`
@@ -6940,8 +6989,9 @@ gateway lists the `run.repos` method.
 gateway and the server-hosted tailnet gateway serve it in the same bundle. It shows the
 session's own Chromium, which the server starts beside the session's container in the
 same network namespace, so `http://localhost:3000` is the app in the session, not
-the phone or laptop looking at it. The desktop can instead host the session's
-shared browser locally for a forwarded site. It keeps guests in a separate
+the phone or laptop looking at it. The desktop app instead hosts the session's
+shared browser locally for a forwarded site; see [Desktop
+preview](#desktop-preview) below. It keeps guests in a separate
 partition and connects the session's browser operations over `/ws/dev/preview`.
 A separate tab opened at the local address never joins that connection.
 No debugging/CDP endpoint is exposed to the dashboard.
@@ -6980,10 +7030,11 @@ and **Open in my browser** and your avatar taking their own room first:
   actions**, and that button carries a short red stroke instead of the count.
 - **Viewport**, a chip at the address field's end that opens a menu: **Fit the
   pane**, **Desktop** 1280 × 800, **Tablet** 820 × 1180, **Phone** 390 × 844.
-  In a toolbar narrower than 580px (760px with Desktop | Server browser) the
+  In a toolbar narrower than 580px the
   same choices head the **Browser actions** menu instead.
 - **Browser actions**: **New page**, **Screenshot**, **Release control**
-  while this tab drives, **Close page…** and **Reset browser…**.
+  while this tab drives, **Close page…** and **Reset browser…**. In the desktop
+  app it also holds **This computer** and **Server browser**, where the page runs.
 - Who is driving, when it is not nobody; see Control below.
 
 A second page or a popup adds a `tablist` named "Pages" under the toolbar;
@@ -7005,7 +7056,8 @@ typed without one, because the server accepts absolute `http(s)` URLs and
 `about:blank` only: `localhost`, `*.localhost`, an IPv4 literal or a bracketed
 IPv6 literal becomes `http://`, any other host `https://`, and an address
 that already has a scheme is sent as typed. There is no search fallback and
-no history. Focus selects the whole address. What is being typed is kept
+no history. Focus selects the whole address. In a toolbar narrower than 380px
+the field leaves `http://` out until it has focus, so the port stays in view. What is being typed is kept
 until it is submitted, dropped with Escape, or the page moves on while the
 field is not focused. Enter navigates the selected page, or opens the first
 one. Enter pressed while another action is still in flight runs when that
@@ -7018,8 +7070,10 @@ message and leaves the typed address in the field:
 dev.browser.navigate: browser: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3000/
 ```
 
-With a page open, the focused field is a `combobox` that offers the listening
-ports whose address contains what is typed, in a `listbox` under it. Up and
+With a page open, the field is a `combobox` that offers the listening
+ports whose address contains what is typed, in a `listbox` under it. A press on
+the field, typing or an arrow key brings the offers up; focus alone, which the
+pane gives the field as it opens, does not. Up and
 Down choose one, Enter or a press opens it, and Escape drops the offers with
 the draft. With no page open the pane already lists them.
 
@@ -7050,6 +7104,29 @@ still require the exact port. See [Forwarding a port](../docs/local-gateway.md#f
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
 `cloudfield forward <session-id> <port>` beside **Copy the command**.
+
+<a id="desktop-preview"></a>**Desktop preview** (`preview-host.ts`, `preview-surface.tsx`, `desktop/preview.js`).
+On the desktop the pane opens without being asked, once per mount: the page the
+server browser shows when it is a forwarded site nobody else drives, else the
+address this window last had open for the session (`lastAddress`, in
+`sessionStorage`), else the only forwarded site. `browserOnServer` in the store
+holds the sessions a member moved to the server browser. A preview that ran for
+30 seconds and lost its connection is opened again; one that fails sooner falls
+back to the server browser.
+
+- The guest takes native input whenever nobody else drives, lease or not, so a
+  wheel or a click never waits for a round trip. Its focus takes the lease in
+  the background. The server's `release-input`, or any command that is not a
+  read and not this pane's own, makes the guest inert before the command runs,
+  until the lease names nobody else.
+- While annotating, the guest is inert and the layer over it hands wheels on
+  through `sendInputEvent`, so they glide as they do on the page. Inspection,
+  resizing and scroll positions go straight to the shell; only the agent's and
+  the toolbar's commands pass through the server.
+- The guest renders at the screen's density. Captures are resized to one image
+  pixel per CSS pixel, which the server checks.
+- `blocked_host` is the first host outside the forwards the document asked for.
+  The pane names it and offers the server browser.
 
 **Control.** Input to the page is serialized by one lease per session browser
 (`dev.control.*`, surface `browser`). The server fences every mutation by the

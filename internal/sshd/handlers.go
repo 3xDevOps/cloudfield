@@ -48,7 +48,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureRememberPermissionPrompts, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeatureAllowForNow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureRememberPermissionPrompts, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
 	if !s.cfg.Operator.Current().Managed {
 		features = append(features, protocol.FeatureMachineManagement)
 	}
@@ -78,6 +78,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	}
 	if s.cfg.AssistantActions {
 		features = append(features, protocol.FeatureAssistantActions)
+	}
+	if s.cfg.Services.ResourceMap != nil {
+		features = append(features, protocol.FeatureResourceMap)
 	}
 	if s.cfg.AwakeSettings {
 		features = append(features, protocol.FeatureAwakeSettings)
@@ -593,7 +596,9 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	opts := domain.LaunchOptions{
 		Limits:     limits,
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: account, AccountLogin: login, Fallback: policy,
-		Admitted: unlockAuthorization, Created: created, Queue: queue, Base: selected,
+		NamedLogin: p.Login != "" && signInsInPerson(ctx),
+		LoginOwner: attempt == nil && member == account && signInsInPerson(ctx),
+		Admitted:   unlockAuthorization, Created: created, Queue: queue, Base: selected,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch, Machine: p.MachineID,
 	}
 	if !p.RememberPermissionPrompts && opts.PermissionPrompts == "" {
@@ -718,7 +723,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	} else {
 		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireStillCarried(ctx, run)
 	}
-	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
+	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy, out.AllowForNow = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)
 		if err == nil {

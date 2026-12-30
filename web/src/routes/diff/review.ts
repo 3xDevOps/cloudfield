@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { RoomMessage } from '@/lib/types'
 import { linePrefix, type PatchFile, type PatchLine } from '@/routes/diff/parse'
+import { interruptedSend, poppedView, registerCarrier } from '@/lib/pop-out'
 import { useStore } from '@/store'
 import { pruneRuns } from '@/store/runs'
 
@@ -246,3 +247,16 @@ export function reviewMessage(entries: ReviewEntry[], repo?: string): string {
   const count = entries.length === 1 ? '1 review comment' : `${entries.length} review comments`
   return [`${count} on your changes${repo ? ` in ${repo}` : ''}. Each quotes the diff lines it is about; line numbers are the new file's unless marked removed.`, ...blocks].join('\n\n')
 }
+
+// A repo of a session with several has a review of its own.
+registerCarrier<Record<string, Pick<Review, 'comments' | 'error'>>>('changes', {
+  take: (runID) => {
+    const held = Object.entries(useReviews.getState()).filter(([key, { comments, sending }]) => comments.length > 0 && !(sending && !poppedView) && (key === runID || key.startsWith(runID + repoSeparator)))
+    if (held.length === 0) return undefined
+    for (const [key] of held) patchReview(key, { comments: [], error: undefined, sending: undefined })
+    return Object.fromEntries(held.map(([key, { comments, error, sending }]) => [key, { comments, error: sending ? interruptedSend : error }]))
+  },
+  put: (_, carried) => {
+    for (const [key, { comments, error }] of Object.entries(carried)) patchReview(key, { comments: [...review(key).comments, ...comments], error })
+  },
+})

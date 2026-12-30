@@ -357,7 +357,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
+	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.ListForCensus) }
 	opts.Released = func() error { return workerNeverHeld(dir) }
 	if parts.Own {
 		// The one server of the machine releases each VM itself, or
@@ -385,7 +385,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	loaded := func(records func() []workercheck.Resident) error {
 		opened, openErr := fleetsession.OpenAccounts(fleetsession.AccountParts{
 			Path: filepath.Join(dir, "host", "attempts.json"), Project: parts.Project, Basis: parts.Basis, Share: parts.Share,
-			Census: fleetsession.CensusOf(records, engine.List, staged),
+			Census: fleetsession.CensusOf(records, engine.ListForCensus, staged),
 		})
 		if openErr != nil {
 			return openErr

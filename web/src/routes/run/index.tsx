@@ -26,6 +26,8 @@ import { RawEventsDialog } from '@/routes/run/raw-events'
 import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { RunDetails } from '@/routes/run/details'
+import { bringBack, isPoppedOut, popOut, popOutViews, showPopOut, usePopOuts } from '@/lib/pop-out'
+import { PoppedOut } from '@/routes/run/popped-out'
 import { arrive, firstOpen, markOpened, settle } from '@/routes/run/first-open'
 import { ChatHead, RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
@@ -115,7 +117,10 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
   const { tabId, panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
-  const open = panelOrder.filter((item) => panels.includes(item as RunView)) as RunView[]
+  const windows = usePopOuts()
+  const away = (item: RunView) => isPoppedOut(windows, run.id, item)
+  // A panel keeps its place while its view is in a window of its own, and is back there once that closes.
+  const open = panelOrder.filter((item) => panels.includes(item as RunView) && !away(item as RunView)) as RunView[]
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
   const mobile = useIsMobile()
@@ -175,7 +180,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const visited = useVisited([view], elsewhere)
   // Changes and Files stay mounted once closed as panels, as they do as views, so a Publish draft or an open file survives.
   const opened = useVisited(open, elsewhere)
-  const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && opened.has(item) && !open.includes(item) && !visited.has(item))
+  const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && !open.includes(item) && !visited.has(item) && (opened.has(item) || away(item)))
   // A link's file, line or review is for the one panel the route names; Changes elsewhere keeps the repo its tab holds.
   const named = usePageRoute((route) => (focused ? route.params.view : undefined))
   const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
@@ -289,6 +294,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       minWidth: panelMinWidth[id],
       count: id === 'changes' && changedFiles > 0 ? changedFiles : undefined,
       detach: roomBeside ? 'beside' : 'tab',
+      popOut: popOutViews.includes(id) ? () => popOut(run.id, id) : undefined,
+      window: away(id) ? { show: () => showPopOut(run.id, id), back: () => bringBack(run.id, id) } : undefined,
       arrow: arrows[id],
       own: id === view,
       tools: id === 'terminal' || id === 'browser',
@@ -306,8 +313,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     onApply: (ids) => {
       setDetails(ids.includes('details'))
       // The tile's own view, and a view another tab holds, stay where they are.
-      const panels = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
-      changeTiles((layout) => withTabPanels(layout, tabId, panels.map((panel) => panel.id as RunView)))
+      const next = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !panel.window && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
+      changeTiles((layout) => withTabPanels(layout, tabId, [...next.map((panel) => panel.id as RunView), ...panels.filter(away)]))
     },
     onDetach: (id, card) => {
       openToSide(run.id, id as RunView, card)
@@ -334,7 +341,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     if (already) goTo(next, options, extra)
   }
   useEffect(() => {
-    if (controls && browserRequest !== undefined && browser) go('browser')
+    if (!controls || browserRequest === undefined || !browser) return
+    if (showPopOut(run.id, 'browser', { address: browserRequest })) requestBrowser(run.id, null)
+    else go('browser')
   }, [controls, browserRequest, browser])
   const openDialog = (kind: 'captures' | 'events') => (opener: HTMLElement | null) => {
     returnTo.current = opener
@@ -496,22 +505,23 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             <TraceView run={run} nav={nav} />
           </TabsContent>
         )}
-        {terminalHost && !open.includes('terminal') && (
+        {away(view) && <PoppedOut run={run} view={view} />}
+        {terminalHost && !open.includes('terminal') && !away('terminal') && (
           <TabsContent value="terminal" aria-label={runViewLabel.terminal} forceMount inert={view !== 'terminal'} className={cn(panel, view !== 'terminal' && 'invisible')}>
             <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />
           </TabsContent>
         )}
         {visited.has('changes') && !open.includes('changes') && (
-          <TabsContent value="changes" aria-label={runViewLabel.changes} forceMount inert={view !== 'changes'} className={cn(panel, view !== 'changes' && 'invisible')}>
+          <TabsContent value="changes" aria-label={runViewLabel.changes} forceMount inert={view !== 'changes' || away('changes')} className={cn(panel, (view !== 'changes' || away('changes')) && 'invisible')}>
             <ChangesView runID={run.id} agent={agent} agentName={agentName} />
           </TabsContent>
         )}
-        {files && visited.has('files') && !open.includes('files') && (
+        {files && visited.has('files') && !open.includes('files') && !away('files') && (
           <TabsContent value="files" aria-label={runViewLabel.files} forceMount inert={view !== 'files'} className={cn(panel, view !== 'files' && 'invisible')}>
             <RunFiles run={run} shown={view === 'files'} />
           </TabsContent>
         )}
-        {view === 'browser' && (
+        {view === 'browser' && !away('browser') && (
           <TabsContent value="browser" aria-label={runViewLabel.browser} className={panel}>
             <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />
           </TabsContent>
@@ -594,7 +604,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           bare={mobile}
           chat={(
             <>
-              {!mobile && <ChatHead run={run} view={view} views={main} covering={covered} peeking={Boolean(bench.big && bench.peek)} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
+              {!mobile && <ChatHead run={run} view={view} views={main} covering={covered} peeking={Boolean(bench.big && bench.peek)} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} onPopOut={popOutViews.includes(view) && !away(view) ? () => popOut(run.id, view) : undefined} />}
               {mainPane}
             </>
           )}

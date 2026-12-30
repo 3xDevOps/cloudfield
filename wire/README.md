@@ -14,6 +14,7 @@ when it gains a dependency outside the list in that file.
 | `limits/v1` | The limits one team shares | [docs/limits.md](docs/limits.md) |
 | `placement/v1` | The placement grant, which lets a worker create one thing, and the placement lease and create statement that stand in for it | [docs/signed-documents.md](docs/signed-documents.md#the-placement-grant) |
 | `usage/v1` | A worker's signed state interval for one session attempt | [docs/signed-documents.md](docs/signed-documents.md#the-usage-record) |
+| `delivery/v1` | The part of a reservation a worker delivered to one session | [docs/signed-documents.md](docs/signed-documents.md#the-delivery-record) |
 | `inventory/v1` | What a worker tells its fleet service it holds | [docs/worker-inventory.md](docs/worker-inventory.md) |
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
@@ -41,6 +42,8 @@ These vectors pin bytes for other implementations:
 
 - `usage/v1/testdata/record.json` holds a record, its envelope and the envelope's
   SHA-256. The test key has a seed of 32 bytes of `0x01`.
+- `delivery/v1/testdata/record.json` pins the payload for a helper with
+  749,999,999 nanoseconds of execution in a one-second window.
 - `resources/v1/testdata/vectors.json` pins the subscription, demand line,
   exact sample bytes and signed request.
 - `worker/v1/testdata/vectors.json`: every message as JSON and as its

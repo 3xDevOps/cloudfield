@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { coarsePointer } from '@/lib/hooks'
 import { allowed } from '@/lib/permissions'
 import { useCanResume } from '@/lib/resume'
 import { sendToAgent } from '@/lib/send-to-agent'
@@ -42,6 +43,15 @@ export function useAgentSend(run: RunRecord, agent: AgentTerminal) {
       return sendToAgent(run, body, lease)
     },
   }
+}
+
+/**
+ * Shows the session's Chat, where what was just sent is. `focus` has a panel expanded or lying over Chat give way, which
+ * naming the view alone does not: Chat is already the main view behind it. A touch screen gets no keyboard it did not ask for.
+ */
+export function openChat(runID: string) {
+  const touch = window.matchMedia?.(coarsePointer).matches
+  useStore.getState().navigate('run', { runId: runID, view: 'session', focus: touch ? 'view' : 'composer' })
 }
 
 export function refusal(sent: RoomMessage): string {

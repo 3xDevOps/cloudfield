@@ -331,7 +331,7 @@ if [ "$vm_server" = yes ]; then
 fi
 if [ -n "$BIN_DIR" ]; then
 	# An explicit --bin-dir or CLOUDFIELD_BIN_DIR wins over the role.
-	if [ ! -w "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && command -v sudo >/dev/null 2>&1; then
+	if [ "${CLOUDFIELD_APP_INSTALL:-}" != 1 ] && [ ! -w "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && command -v sudo >/dev/null 2>&1; then
 		sudo="sudo"
 	fi
 elif [ "$ROLE" = client ]; then
@@ -948,6 +948,9 @@ for pair in cloudfield:cfd cloudfield-server:cfd-server; do
 	if [ ! -e "${BIN_DIR}/${target}" ]; then
 		continue
 	fi
+	if [ "$target" = cloudfield ] && [ ! -e "$link" ] && [ "$(readlink "$link" 2>/dev/null)" = aether ]; then
+		$sudo rm "$link"
+	fi
 	if [ -e "$link" ] || [ -L "$link" ]; then
 		[ -L "$link" ] && [ "$link" -ef "${BIN_DIR}/${target}" ] || taken="${taken} ${pair#*:}"
 		continue
@@ -1176,6 +1179,16 @@ server)
 	;;
 client)
 	run_gui_build && gui_built=yes || true
+	if [ "${CLOUDFIELD_APP_INSTALL:-}" = 1 ]; then
+		[ "$gui_built" = yes ] || die "$gui_failure"
+		if open_app; then
+			echo "Cloudfield installed and opened. Sign in to connect."
+		else
+			[ -z "$open_failure" ] || say "warning: the desktop app is installed but did not open: $open_failure"
+			echo "Cloudfield installed. Open it from your applications to sign in."
+		fi
+		exit 0
+	fi
 	check_path
 	[ "$gui_built" = no ] || open_app || true
 	;;

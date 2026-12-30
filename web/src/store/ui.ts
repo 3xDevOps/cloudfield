@@ -1,3 +1,4 @@
+import { showPopOut } from '@/lib/pop-out'
 import { clampDockHeight } from '@/components/dock'
 import { defaultLayout, type BenchLayout } from '@/components/workbench/layout'
 import { clampTerminalFontSize, defaultTerminalFontSize } from '@/lib/term-font'
@@ -203,6 +204,8 @@ export interface UiSlice {
   /** The viewport preset each run's Browser was given; without one it follows
    * its pane. Never persisted. */
   browserPresets: Record<string, string>
+  /** The runs whose Browser the member moved to the server browser on the desktop. Never persisted. */
+  browserOnServer: Record<string, true>
   /** The address each run's Browser was asked to open and has not taken yet,
    * or '' to only put the keyboard in its address bar. Never persisted. */
   browserRequests: Record<string, string>
@@ -269,6 +272,7 @@ export interface UiSlice {
   setDetailsFolded: (section: string, folded: boolean) => void
   setWorkflowOpen: (open: boolean) => void
   setBrowserPreset: (runID: string, preset: string | null) => void
+  setBrowserOnServer: (runID: string, on: boolean) => void
   requestBrowser: (runID: string, address: string | null) => void
 }
 
@@ -319,6 +323,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   detailsFolded: {},
   workflowOpen: false,
   browserPresets: {},
+  browserOnServer: {},
   browserRequests: {},
   dismissedUpdates: { cli: '', server: '', shell: '' },
   sysboxNudgeDismissed: false,
@@ -406,6 +411,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   rememberRunView: (runId, view) => set((s) => rememberedView(s, runId, view)),
   navigate: (name, params = {}, options) => {
     const s = get()
+    // A link into a view that is in a window of its own leads there; Back and Forward stay in this one.
+    if (name === 'run' && params.runId && isRunView(params.view) && !options?.restore && showPopOut(params.runId, params.view, { params })) return
     const ctx = viewContext(s)
     const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId], options?.restore)) : undefined
     const route = { name, params: tiles ? withMain(tiles.tiles, params, ctx) : params }
@@ -447,5 +454,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   setDetailsFolded: (section, folded) => set((s) => ({ detailsFolded: withEntry(s.detailsFolded, section, folded ? true : null) })),
   setWorkflowOpen: (workflowOpen) => set({ workflowOpen }),
   setBrowserPreset: (runID, preset) => set((s) => ({ browserPresets: withEntry(s.browserPresets, runID, preset) })),
+  setBrowserOnServer: (runID, on) => set((s) => ({ browserOnServer: withEntry(s.browserOnServer, runID, on ? true : null) })),
   requestBrowser: (runID, address) => set((s) => ({ browserRequests: withEntry(s.browserRequests, runID, address) })),
 })

@@ -59,6 +59,11 @@ contextBridge.exposeInMainWorld('cloudfieldDesktop', {
       ipcRenderer.on('window:blur', listener)
       return () => ipcRenderer.removeListener('window:blur', listener)
     },
+    onWindowFocus: (cb) => {
+      const listener = () => cb()
+      ipcRenderer.on('window:focus', listener)
+      return () => ipcRenderer.removeListener('window:focus', listener)
+    },
   },
   // The onboarding wizard's Repository step asks for a folder on this
   // machine, which only the main process can browse.
@@ -81,6 +86,7 @@ contextBridge.exposeInMainWorld('cloudfieldDesktop', {
   saveIgnored: (identity, keys) => {
     if (Array.isArray(keys)) ipcRenderer.send('attention:save-ignored', identity, keys.length > 4096 ? keys.slice(-4096) : keys)
   },
+  raise: () => ipcRenderer.send('window:raise'),
   setNeedsYouCount: (count) => ipcRenderer.send('attention:count', count),
   ...(shellVersion ? { shellVersion } : {}),
   ...(controls ? { controls } : {}),
