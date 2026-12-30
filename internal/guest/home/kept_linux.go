@@ -342,6 +342,9 @@ func (k *kept) admit(op operation, sum uint64, same, release bool, refusal unix.
 		r.reply = &guestpb.HomeErrnoReply{Errno: int32(refusal)}
 		close(r.done)
 		return r, false
+	case op.n < t.below:
+		// A late Release cannot be retried by the guest.
+		return r, true
 	case t.unkeptHigh == 0:
 		t.unkeptLow, t.unkeptHigh = op.n, op.n
 	default:
