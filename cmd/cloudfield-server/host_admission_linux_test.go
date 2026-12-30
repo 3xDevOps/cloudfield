@@ -42,15 +42,15 @@ func TestWorkerAllocation(t *testing.T) {
 	serve := func(body string) {
 		t.Helper()
 		go func() {
-			conn, err := service.Accept()
-			if err != nil {
-				t.Error(err)
+			conn, acceptErr := service.Accept()
+			if acceptErr != nil {
+				t.Error(acceptErr)
 				return
 			}
 			defer func() { _ = conn.Close() }()
-			line, err := bufio.NewReader(conn).ReadString('\n')
-			if err != nil || line != `{"version":1,"operator":"operator","cell_id":"cell","worker_id":"worker"}`+"\n" {
-				t.Errorf("request %q, %v", line, err)
+			line, readErr := bufio.NewReader(conn).ReadString('\n')
+			if readErr != nil || line != `{"version":1,"operator":"operator","cell_id":"cell","worker_id":"worker"}`+"\n" {
+				t.Errorf("request %q, %v", line, readErr)
 				return
 			}
 			_, _ = conn.Write([]byte(body + "\n"))

@@ -72,12 +72,63 @@ func TestSharedSessionSettings(t *testing.T) {
 	}
 	refused(reply)
 	wantUse(t, a, 0, 0, 0, 1)
-	if err := h.settings(h.s, 3); err != nil {
+	if err = h.settings(h.s, 3); err != nil {
 		t.Fatal(err)
 	}
 	if reply, err = h.service.Call(ctx, laterBoot("op-again", 5)); err != nil || reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("wake = %v, %v", reply, err)
 	}
+}
+
+func TestSharedFirstBootRetryDuringSettingsUpdate(t *testing.T) {
+	h := newLot(t, true)
+	a, b := accounted(t, h, teamA)
+	h.service.BindSharedAccounts(a, b.basis.Settings)
+	if err := h.settings(h.s, 1); err != nil {
+		t.Fatal(err)
+	}
+	b.basis.SettingsSeq, b.basis.Settings.SlotFloorMilliCores = 1, 500
+	ctx, _ := h.on(teamA, firstOfA)
+	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatal(reply)
+	}
+
+	// The runner has journaled the boot. It keeps running after the
+	// original caller loses its connection.
+	entered, resume := make(chan struct{}), make(chan struct{})
+	h.entering = func(int) { close(entered); <-resume }
+	original, disconnect := context.WithCancel(ctx)
+	finished := make(chan *hostpb.CallReply, 1)
+	go func() {
+		reply, callErr := h.service.FirstBoot(original, bootCall("op-boot", 3))
+		if callErr != nil {
+			t.Errorf("original boot: %v", callErr)
+		}
+		finished <- reply
+	}()
+	<-entered
+	disconnect()
+	h.machine.settling = make(chan struct{})
+	applied := make(chan error, 1)
+	go func() { applied <- h.settings(h.s, 2) }()
+	<-h.machine.settling
+	retry, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	early, retryErr := h.service.FirstBoot(retry, bootCall("op-boot", 3))
+	cancel()
+	h.machine.settling <- struct{}{}
+	applyErr := <-applied
+	close(resume)
+	first := <-finished
+	if retryErr == nil || early != nil {
+		t.Fatalf("retry while the boot is running = %v, %v", early, retryErr)
+	}
+	if applyErr != nil || first.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("settings update = %v, original boot = %v", applyErr, first)
+	}
+	if reply := h.boot(ctx, bootCall("op-boot", 3)); !reply.GetRepeat() || reply.GetStatus() != hostcall.StatusDone || h.starts(teamA) != 1 {
+		t.Fatalf("retry after completion = %v, starts = %d", reply, h.starts(teamA))
+	}
+	wantUse(t, a, 1, 0, 0, 0)
 }
 
 type sliceUnits struct {

@@ -516,8 +516,8 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		defer release()
 	}
 	if e.floor() {
-		d, err := a.pool.Acquire(wakepool.Ask{Hold: hold, Kind: ask.Kind, Unattended: ask.Unattended, Now: ask.Now})
-		return Answer{Decision: d, Hold: hold}, err
+		d, acquireErr := a.pool.Acquire(wakepool.Ask{Hold: hold, Kind: ask.Kind, Unattended: ask.Unattended, Now: ask.Now})
+		return Answer{Decision: d, Hold: hold}, acquireErr
 	}
 	settings, err := poolSettings(basis, census)
 	if err != nil {
