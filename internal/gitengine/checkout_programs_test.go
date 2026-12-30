@@ -677,6 +677,14 @@ func TestAFolderSwappedBeforeStagingRunsNothing(t *testing.T) {
 // attribute, and nothing, and checks that staging records each as plain
 // git add -A does on a copy of the checkout.
 func TestStagingAGitlinkPathMatchesGitAdd(t *testing.T) {
+	stageGitlinkReplacements(t, false)
+	t.Run("without attribute source", func(t *testing.T) {
+		stageGitlinkReplacements(t, true)
+	})
+}
+
+func stageGitlinkReplacements(t *testing.T, legacy bool) {
+	t.Helper()
 	e := newUnitEngine(t)
 	seedEvidenceWorkspace(t, e, "ws-replaced")
 	repo, err := e.existingRepoPath("ws-replaced")
@@ -686,8 +694,9 @@ func TestStagingAGitlinkPathMatchesGitAdd(t *testing.T) {
 	src := t.TempDir()
 	gitOutput(t, src, "clone", "-q", repo, ".")
 	putFile(t, filepath.Join(src, ".gitattributes"), "text.txt text eol=crlf\n")
-	gitOutput(t, src, "add", ".gitattributes")
-	paths := []string{"link", "exec", "text.txt", "gone"}
+	putFile(t, filepath.Join(src, "sub", ".gitattributes"), "nested.txt text eol=crlf\n")
+	gitOutput(t, src, "add", ".gitattributes", "sub/.gitattributes")
+	paths := []string{"link", "exec", "text.txt", "sub/nested.txt", "gone"}
 	for _, name := range paths {
 		gitOutput(t, src, "update-index", "--add", "--cacheinfo", "160000,"+gitOutput(t, src, "rev-parse", "HEAD")+","+name)
 	}
@@ -711,11 +720,19 @@ func TestStagingAGitlinkPathMatchesGitAdd(t *testing.T) {
 		t.Fatal(err)
 	}
 	putFile(t, filepath.Join(checkout, "text.txt"), "a\r\nb\r\n")
+	putFile(t, filepath.Join(checkout, "sub", "nested.txt"), "a\r\nb\r\n")
 	copied := filepath.Join(t.TempDir(), "copy")
 	if out, cpErr := exec.Command("cp", "-a", checkout, copied).CombinedOutput(); cpErr != nil {
 		t.Fatalf("cp: %v\n%s", cpErr, out)
 	}
 	gitOutput(t, copied, "add", "-A")
+	if legacy {
+		putFile(t, filepath.Join(checkout, ".gitattributes"), "* -text\n")
+		putFile(t, filepath.Join(checkout, "sub", ".gitattributes"), "* -text\n")
+		gitOutput(t, checkout, "add", ".gitattributes", "sub/.gitattributes")
+		useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), `unset GIT_ATTR_SOURCE
+case "$*" in *--attr-source=*) exit 129;; esac`)
+	}
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	tree, err := e.writeSnapshotTreeLocked(t.Context(), run, checkout)

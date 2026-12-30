@@ -292,6 +292,20 @@ func removalRecord(gitlink indexGitlink) string {
 // hashBlob writes the content of input as a blob of the object database
 // git runs with, as git add would, and returns its id.
 func (e *Engine) hashBlob(ctx context.Context, call gitCall, input io.Reader, option string) (string, error) {
+	if name, filtered := strings.CutPrefix(option, "--path="); filtered {
+		if _, _, probeErr := e.runGitWith(ctx, call, nil, 0, "--attr-source="+call.attributes, "--version"); probeErr != nil {
+			dir, err := os.MkdirTemp(call.gitDir, "attributes-")
+			if err != nil {
+				return "", fmt.Errorf("gitengine: prepare attribute directory: %w", err)
+			}
+			defer func() { _ = os.RemoveAll(dir) }()
+			call.argv = append(call.argv, "-C", dir, "--work-tree", dir)
+			call.env = append(call.env, "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
+			if err = e.writeHashAttributes(ctx, call, dir, name); err != nil {
+				return "", err
+			}
+		}
+	}
 	cmd := e.gitCommand(ctx, call.view, slices.Concat(call.argv, []string{"hash-object", "-w", "--stdin", option})...)
 	cmd.Env = call.env
 	cmd.Stdin = input
@@ -306,6 +320,56 @@ func (e *Engine) hashBlob(ctx context.Context, call gitCall, input io.Reader, op
 		return "", fmt.Errorf("gitengine: git hash-object returned %q", id)
 	}
 	return id, nil
+}
+
+// Git 2.39 hash-object reads attributes relative to its current directory
+// and ignores GIT_ATTR_SOURCE. Supply only regular fork-point rule files
+// on the path to the blob, without checking out links or running filters.
+func (e *Engine) writeHashAttributes(ctx context.Context, call gitCall, dir, name string) error {
+	if !canonicalPath(name) {
+		return fmt.Errorf("gitengine: invalid blob path %q", name)
+	}
+	args := []string{"--literal-pathspecs", "ls-tree", "-z", call.attributes, "--"}
+	for parent := path.Dir(name); ; parent = path.Dir(parent) {
+		args = append(args, path.Join(parent, ".gitattributes"))
+		if parent == "." {
+			break
+		}
+	}
+	listing, over, err := e.runGitWith(ctx, call, nil, maxRestoreListing, args...)
+	if err != nil {
+		return err
+	}
+	if over {
+		return fmt.Errorf("gitengine: attribute listing exceeds %d bytes", maxRestoreListing)
+	}
+	remaining := maxRuleBytes
+	for line := range strings.SplitSeq(listing, "\x00") {
+		meta, rule, _ := strings.Cut(line, "\t")
+		fields := strings.Fields(meta)
+		if len(fields) != 3 || (fields[0] != "100644" && fields[0] != "100755") {
+			continue
+		}
+		if !canonicalPath(rule) || path.Base(rule) != ".gitattributes" {
+			return fmt.Errorf("gitengine: invalid attribute path %q", rule)
+		}
+		data, truncated, readErr := e.runGitWith(ctx, call, nil, remaining, "cat-file", "blob", fields[2])
+		if readErr != nil {
+			return readErr
+		}
+		if truncated {
+			return fmt.Errorf("gitengine: attribute files exceed %d bytes", maxRuleBytes)
+		}
+		remaining -= len(data)
+		dest := filepath.Join(dir, rule)
+		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return fmt.Errorf("gitengine: prepare %q: %w", rule, err)
+		}
+		if err = os.WriteFile(dest, []byte(data), 0600); err != nil {
+			return fmt.Errorf("gitengine: write %q: %w", rule, err)
+		}
+	}
+	return nil
 }
 
 // canonicalPath reports whether name is a clean relative path, as git
