@@ -461,7 +461,9 @@ proto:
 	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,wire/helper/v1)' wire/helper/v1
 
 fmt-check:
-	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
+	@set -e; root=$$(GOTOOLCHAIN=$(GO_TOOLCHAIN) go env GOROOT); \
+	out=$$("$$root/bin/gofmt" -l .); \
+	if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
 
 public-audit:
 	sh scripts/public-audit.sh

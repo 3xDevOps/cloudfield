@@ -201,9 +201,7 @@ where you can:
 | `make public-audit` | Private data, obsolete product names and missing guide links |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
-`make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
-pinned toolchain can flag files CI accepts. Check with the pinned one:
-`"$(GOTOOLCHAIN=go1.26.11 go env GOROOT)/bin/gofmt" -l .`
+`make fmt-check` uses the `gofmt` from the Go toolchain pinned in `go.mod`.
 
 The merge queue runs the integration and dashboard end-to-end suites, so
 you need not run them before you open a pull request. Run one locally to
