@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -165,13 +166,18 @@ cloudfield_edge_refusals_total{reason="cloudfield_edge_x"} 2
 // and leaves relays list and healthcheck --ready working. /metrics
 // exports their gauges, and only while the edge lists some.
 func TestRelaysList(t *testing.T) {
-	gone := httptest.NewServer(nil)
-	gone.Close()
 	hostile := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"fingerprint":"`+strings.Repeat("<", 65000)+`"}`)
 	}))
 	defer hostile.Close()
-	for _, listed := range [][]string{{gone.URL, hostile.URL}, nil} {
+	// The client port refuses connections and cannot be reused by a listener.
+	client, dialErr := net.Dial("tcp", hostile.Listener.Addr().String())
+	if dialErr != nil {
+		t.Fatal(dialErr)
+	}
+	defer client.Close()
+	gone := "http://" + client.LocalAddr().String()
+	for _, listed := range [][]string{{gone, hostile.URL}, nil} {
 		svc, err := edge.New(edge.Config{
 			DataDir: t.TempDir(), SigninOrigin: "http://localhost:8080", RelayOrigin: "http://127.0.0.1:8080",
 			GitHub: &edge.OAuthApp{ClientID: "fake-client-id", ClientSecret: fakeSecret},
@@ -230,12 +236,12 @@ func TestRelaysList(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSpace(list()), "\n")
 		if len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "REGIONAL RELAY STATE SERVERS CONNECTIONS REASON" ||
-			!slices.Equal(strings.Fields(lines[1])[:4], []string{gone.URL, relay.RegionalDown, "0", "0"}) ||
+			!slices.Equal(strings.Fields(lines[1])[:4], []string{gone, relay.RegionalDown, "0", "0"}) ||
 			!slices.Equal(strings.Fields(lines[2])[:4], []string{hostile.URL, relay.RegionalDown, "0", "0"}) {
 			t.Errorf("relays list:\n%s", strings.Join(lines, "\n"))
 		}
 		var got []relay.Regional
-		if err := json.Unmarshal([]byte(list("--json")), &got); err != nil || len(got) != 2 || got[0].Origin != gone.URL ||
+		if err := json.Unmarshal([]byte(list("--json")), &got); err != nil || len(got) != 2 || got[0].Origin != gone ||
 			got[0].State != relay.RegionalDown || !strings.Contains(got[0].Reason, "connection refused") ||
 			!strings.HasPrefix(got[1].Reason, `other edge key: the relay holds "<<<`) || !strings.HasSuffix(got[1].Reason, "<...") {
 			t.Errorf("relays list --json: %+v %v", got, err)
@@ -244,9 +250,9 @@ func TestRelaysList(t *testing.T) {
 			t.Errorf("healthcheck --ready --json: %v", err)
 		}
 		for _, line := range []string{
-			`cloudfield_edge_regional_relay_up{relay="` + gone.URL + `"} 0`,
+			`cloudfield_edge_regional_relay_up{relay="` + gone + `"} 0`,
 			`cloudfield_edge_servers_by_regional_relay{relay="edge"} 0`,
-			`cloudfield_edge_servers_by_regional_relay{relay="` + gone.URL + `"} 0`,
+			`cloudfield_edge_servers_by_regional_relay{relay="` + gone + `"} 0`,
 		} {
 			if !strings.Contains(string(metrics), line+"\n") {
 				t.Errorf("metrics lack %s:\n%s", line, metrics)
