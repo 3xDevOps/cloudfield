@@ -29,7 +29,9 @@ RUN for attempt in 1 2 3 4 5 6 7 8; do \
         jq \
         openssh-client \
         pkg-config \
+        python-is-python3 \
         python3 \
+        python3-pip \
         python3-venv \
         ripgrep \
         sudo \
