@@ -412,6 +412,9 @@ as agents commit. On catch-up and branch changes, it updates
 `refs/remotes/<remote>/` and uses `--prune` to remove stale tracking refs,
 including old branch names. Local branches and working files stay intact.
 
+The daemon probes the SSH connection every 30 seconds. If a probe goes
+unanswered for 30 seconds, the daemon closes the connection and retries.
+
 **It also pushes your local base branch** on first connection and when
 it changes. The default is `main`. Use `--base <branch>` to change it.
 A [source mirror](teams.md#source-mirror) rejects pushes to the mirrored
