@@ -55,7 +55,10 @@ func (e *Engine) snapshotCheckout(ctx context.Context, key domain.RunID) (events
 	if err != nil {
 		return events.RunDiffPayload{}, err
 	}
-	base := e.effectiveBase(ctx, key, checkout, head, meta.Base, meta.BaseBranch)
+	base, err := e.effectiveBase(ctx, key, checkout, head, meta.Base, meta.BaseBranch)
+	if err != nil {
+		return events.RunDiffPayload{}, err
+	}
 	files, truncated, err := e.diffStats(ctx, key, checkout, base)
 	if err != nil {
 		return events.RunDiffPayload{}, err

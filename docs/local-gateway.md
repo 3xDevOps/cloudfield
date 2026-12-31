@@ -2958,6 +2958,10 @@ own changes, as in a GitHub pull request. The base never moves behind the
 fork point (the `cloudfield.base` commit its identity record pins): when the
 tracking ref is missing, unreadable, or not a descendant of the fork point,
 or the checkout predates the recorded base branch, the fork point is the base.
+If Git cannot read a commit while finding the merge base, the diff reports
+Git’s error. A shallow checkout can still fall back to the fork point.
+A session can still launch or wake. The watcher reports the diff as
+not current and retries until it can read the base.
 The server reads the tracking ref as plain data and never runs Git against the
 checkout's own repository. Rendering leaves the checkout alone: the
 worktree is staged into a scratch index with its own scratch object directory,
