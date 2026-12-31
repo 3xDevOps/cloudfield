@@ -74,7 +74,7 @@ func TestParkRestoresOnlyTheRecordedCheckout(t *testing.T) {
 	if err = stream.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(store.path(sha256.Sum256(data[BlockSize : 2*BlockSize]))); err != nil {
+	if err = os.Remove(store.path(sha256.Sum256(data[BlockSize:2*BlockSize])) + packedExt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.RestorePark(ctx, p, dir); err == nil {
@@ -151,7 +151,7 @@ func TestARestoredCheckoutIsOfItsBlocks(t *testing.T) {
 	if _, ok := ParseBlocksName(hex.EncodeToString(want[:])); ok {
 		t.Fatal("a SHA-256 was read as a digest of blocks")
 	}
-	if err = os.Remove(store.path(sha256.Sum256(data[BlockSize : 2*BlockSize]))); err != nil {
+	if err = os.Remove(store.path(sha256.Sum256(data[BlockSize:2*BlockSize])) + packedExt); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err = store.RestoreParkBlocks(t.Context(), p, dir); err == nil {

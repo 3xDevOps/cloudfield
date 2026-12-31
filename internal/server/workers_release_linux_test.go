@@ -287,7 +287,7 @@ func releaseOverLink(t *testing.T, paused bool) {
 		if err != nil || got != pending {
 			t.Fatalf("pending release did not match the live request: %v", err)
 		}
-		for _, path := range []string{"workers/reservations/*.json", fmt.Sprintf("artifacts/*/%x", sha256.Sum256([]byte(state))), fmt.Sprintf("artifacts/*/%x", sha256.Sum256([]byte(checkout)))} {
+		for _, path := range []string{"workers/reservations/*.json", fmt.Sprintf("artifacts/*/%x*", sha256.Sum256([]byte(state))), fmt.Sprintf("artifacts/*/%x*", sha256.Sum256([]byte(checkout)))} {
 			files, globErr := filepath.Glob(filepath.Join(c.e.dir, path))
 			if strings.HasPrefix(path, "workers/") {
 				var matched []string

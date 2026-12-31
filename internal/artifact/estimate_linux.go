@@ -2,7 +2,6 @@ package artifact
 
 import (
 	"context"
-	"os"
 	"syscall"
 )
 
@@ -21,7 +20,7 @@ func (s *Folder) RecoverySizes(ctx context.Context, manifest Digest) (map[Digest
 		if _, seen := sizes[id]; seen {
 			continue
 		}
-		info, err := os.Lstat(s.path(id))
+		info, err := s.stat(id)
 		if err != nil {
 			return nil, err
 		}

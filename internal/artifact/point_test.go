@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -178,5 +179,63 @@ func TestStateRecoveryDiskReserve(t *testing.T) {
 	c.At = c.At.Add(time.Minute)
 	if err = capture("stopped"); !errors.As(err, &short) {
 		t.Errorf("new manifest at reserve: %v", err)
+	}
+}
+
+func TestBlocksAreKeptCompressed(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(t.TempDir(), "one", [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A state disk's block: a few database pages and empty space.
+	sparse, noise := make([]byte, BlockSize), make([]byte, BlockSize)
+	for _, b := range [][]byte{sparse[:32<<10], noise} {
+		if _, err = rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		block []byte
+		limit int64
+	}{
+		{"mostly empty", sparse, 64 << 10},
+		{"does not shrink", noise, BlockSize + int64(store.aead.Overhead())},
+	} {
+		id := Digest(sha256.Sum256(c.block))
+		if err = store.Put(ctx, id, c.block); err != nil {
+			t.Fatal(err)
+		}
+		if got, getErr := store.Get(ctx, id); getErr != nil || !bytes.Equal(got, c.block) {
+			t.Errorf("%s: read back %d bytes, %v", c.name, len(got), getErr)
+		}
+		if info, statErr := store.stat(id); statErr != nil || info.Size() > c.limit {
+			t.Errorf("%s: stored as %v, %v; want at most %d bytes", c.name, info, statErr, c.limit)
+		}
+	}
+}
+
+// A block an older server wrote uncompressed is read and used again as it is.
+func TestAnUncompressedBlockStaysInUse(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(t.TempDir(), "one", [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, BlockSize)
+	id := Digest(sha256.Sum256(data))
+	old := store.aead.Seal(nil, nil, data, append([]byte("one"), id[:]...))
+	if err = os.WriteFile(store.path(id), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Put(ctx, id, data); err != nil {
+		t.Fatal(err)
+	}
+	if got, getErr := store.Get(ctx, id); getErr != nil || !bytes.Equal(got, data) {
+		t.Fatalf("read back %d bytes, %v", len(got), getErr)
+	}
+	if entries, _ := os.ReadDir(store.dir); len(entries) != 1 {
+		t.Fatalf("stored again beside the old block: %v", entries)
 	}
 }
