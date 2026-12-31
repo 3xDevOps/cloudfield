@@ -1098,9 +1098,10 @@ type supervised struct {
 	// moveFrom is the container it replaces. replacing is set once the
 	// replacement is the entry's container, which on the VM runtime has the
 	// replaced one's id.
-	moving    bool
-	moveFrom  runtime.ID
-	replacing bool
+	moving     bool
+	rechecking bool // A revoke check holds the claim without replacing the agent.
+	moveFrom   runtime.ID
+	replacing  bool
 	// captureRetry backs off the periodic tries at the evidence capture this
 	// session's sandbox is kept for, and ends them once spent. captureWaived
 	// is set once the sandbox may go without that capture: it was given up,

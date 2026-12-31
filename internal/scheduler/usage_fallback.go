@@ -148,7 +148,7 @@ func (s *Scheduler) recordLiveLimit(entry *supervised, terminal bool, message st
 	// would refuse the stop; it follows the limit once it lets go.
 	s.mu.Lock()
 	reclaimed := entry.moving
-	if reclaimed {
+	if reclaimed && entry.usageLimit == message && entry.usageHeld == nil {
 		entry.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
 	}
 	s.mu.Unlock()
@@ -175,6 +175,7 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	held := entry.moving
 	var limit *agentstatus.Report
 	if held {
+		entry.rechecking = false
 		entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
 		limit, entry.usageHeld = entry.usageHeld, nil
 		// A release that holds nothing leaves another release's replay.
@@ -320,7 +321,7 @@ func (s *Scheduler) UsageLimited(run domain.RunID) bool {
 func (s *Scheduler) markUsageLimit(run domain.RunID, limit events.RunUsageLimitPayload) {
 	s.mu.Lock()
 	entry := s.runs[run]
-	live := entry != nil && entry.launchMode == domain.LaunchHeadless && !entry.acp && !entry.moving &&
+	live := entry != nil && entry.launchMode == domain.LaunchHeadless && !entry.acp && (!entry.moving || entry.rechecking) &&
 		(limit.Account == "" || (domain.Account{Member: limit.Account, Login: limit.Login}) == entry.account)
 	newSession := live && domain.ValidAgentSessionID(limit.SessionID) && entry.agentSessionID != limit.SessionID
 	if live {
@@ -353,16 +354,34 @@ func (s *Scheduler) reportStandardLimit(entry *supervised, message string) {
 	case usageSkipped:
 		return
 	}
-	s.clearUsageLimit(entry)
-	report := agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
-	switch outcome {
-	case usageEnded:
+	if outcome == usageEnded {
+		s.clearUsageLimit(entry)
 		return
-	case usageStopped:
+	}
+	s.applyStandardLimit(entry, message, stopped)
+}
+
+func (s *Scheduler) applyStandardLimit(entry *supervised, message, stopped string) {
+	report := agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
+	if stopped != "" {
 		report.Reason = stopped
 	}
-	// Apply directly rather than re-entering the hook.
-	if _, err := s.applyAgentReport(context.Background(), entry.runID, report); err != nil {
+	// A new turn can arrive during the exit probe. Check the mark and
+	// transfer it to a new claim under the same lock as the idle report.
+	current := func(e *supervised) bool {
+		if e != entry || e.usageLimit != message {
+			return false
+		}
+		if e.moving {
+			if e.usageHeld == nil && !e.replacing {
+				e.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: message, UsageLimit: true}
+			}
+			return false
+		}
+		s.setUsageLimitLocked(e, "")
+		return true
+	}
+	if _, err := s.applyAgentReportIf(context.Background(), entry.runID, report, current); err != nil {
 		slog.Warn("scheduler: report the exhausted account", "run", entry.runID, "error", err)
 	}
 }
