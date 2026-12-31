@@ -344,6 +344,7 @@ A server whose release is newer than the CLI behind `cfd gui` refuses
 that CLI with `-32005` (upgrade required). The gateway passes the refusal
 through as HTTP 426, with `data` set to
 `{"client_version":"v0.7.0","server_version":"v0.8.0","min_client_version":"v0.8.0","command":"cloudfield update"}`.
+The CLI prints `cfd update` when `cfd` on PATH runs this client.
 A WebSocket gets the same code and `data` in its ack frame, then close
 1008. The gateway never redials or retries on `-32005`, because only an
 update fixes it. `server.info` and `server.update_status` still answer,

@@ -563,3 +563,18 @@ func TestAutoUpdateOffPrintsOnlyTheRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestUpgradeRefusalNamesLocalCommand(t *testing.T) {
+	o := newOutdated(t, releasedAsset)
+	t.Setenv(cli.NoAutoUpdateEnv, "1")
+	dir := filepath.Dir(o.bin)
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	o.bin = filepath.Join(dir, "cfd")
+	_, stderr, code := o.run(t, "", "workspace", "list")
+	if code != 1 || !strings.Contains(stderr, "run `cfd update`") {
+		t.Fatalf("exit %d, stderr %q, want a refusal naming cfd update", code, stderr)
+	}
+}
