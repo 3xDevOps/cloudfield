@@ -60,8 +60,10 @@ func TestASessionKeepsItsVMWhileALaunchHoldsAPlaceBesideIt(t *testing.T) {
 func TestALaunchBesideAClaimedSessionTakesAVMOfItsOwn(t *testing.T) {
 	t.Parallel()
 	for name, claim := range map[string]func(*supervised){
-		"a move":        func(e *supervised) { e.finalizing, e.moving = true, true },
-		"a mode switch": func(e *supervised) { e.switching = domain.LaunchTUI },
+		"a move":          func(e *supervised) { e.finalizing, e.moving = true, true },
+		"an account swap": func(e *supervised) { e.accountSwap = &accountSwap{} },
+		"a replacement":   func(e *supervised) { e.replacing = true },
+		"a mode switch":   func(e *supervised) { e.switching = domain.LaunchTUI },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -120,24 +122,26 @@ func TestTheSecondLaunchForAVMsLastPlaceTakesAVMOfItsOwn(t *testing.T) {
 }
 
 // A session that changed what a helper shares with it between the
-// launch's decision and the place refuses the subsession there, and
-// nothing of the launch stays held.
+// launch's decision and the place sends the subsession to its own VM.
 func TestALaunchBesideASessionThatChangedLoginTakesNoPlace(t *testing.T) {
 	t.Parallel()
-	e, _, vms := newHelperEnv(t)
+	e, rt, vms := newHelperEnv(t)
 	parent := e.launchACP(t, "lead the work")
 	if _, err := e.db.SetRunAccount(t.Context(), parent.ID, domain.Account{Member: e.member.ID, Login: "another"}, false, "", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
-	if err == nil || !strings.Contains(err.Error(), "another login than the parent's") {
-		t.Fatalf("launch = %v, want the refusal that names the login", err)
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.byName(string(child.ID)) == nil {
+		t.Fatal("child did not get its own sandbox")
 	}
 	if got := vms.guest.made(); len(got) != 0 {
 		t.Fatalf("guest calls = %v, want none", got)
 	}
 	if helpers, held := e.holds(parent.ID); helpers != 0 || held != 0 {
-		t.Fatalf("the session has %d helpers and %d held places after the refusal, want none", helpers, held)
+		t.Fatalf("the session has %d helpers and %d held places after the launch, want none", helpers, held)
 	}
 }
 

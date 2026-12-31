@@ -316,7 +316,7 @@ func (s *Scheduler) holdHelperPlace(host domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.runs[host]
-	if e == nil || !e.runsHelpersLocked() || e.finalizing || e.moving || e.switching != "" || len(e.helpers)+e.helperHolds >= s.cfg.HelperRoom {
+	if e == nil || !e.runsHelpersLocked() || e.accountSwap != nil || e.replacing || e.finalizing || e.moving || e.switching != "" || len(e.helpers)+e.helperHolds >= s.cfg.HelperRoom {
 		return false
 	}
 	e.helperHolds++

@@ -470,3 +470,26 @@ func TestRestartAtEachStepOfALoginMove(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountReservationRechecksHelperHolds(t *testing.T) {
+	t.Parallel()
+	e, _, notes, usage, second := newLoginMoveEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+	e.sched.UseSubscriptionServices(SubscriptionServices{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	startScheduler(t, e.sched)
+	<-e.sched.RecoveryReady()
+	run := e.launchOwn(t)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	// A launch took a place after tryMove checked the VM.
+	entry.helperHolds++
+	e.sched.mu.Unlock()
+	move := accountMove{actor: e.member.ID, target: second}
+	_, err := e.sched.chooseMove(t.Context(), entry, e.sched.subscriptionServices(), move, run.ID, run.Account())
+	e.sched.mu.Lock()
+	e.sched.dropHelperHoldLocked(run.ID)
+	reserved := entry.accountSwap != nil
+	e.sched.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "shares its VM") || reserved {
+		t.Fatalf("move with a helper hold: reserved=%v, error=%v", reserved, err)
+	}
+}

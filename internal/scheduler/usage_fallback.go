@@ -708,6 +708,10 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *Subscr
 		s.mu.Unlock()
 		return nil, errors.New("the session is being killed")
 	}
+	if shared := entry.sharedVMRefusalLocked("change account"); shared != "" {
+		s.mu.Unlock()
+		return nil, errors.New(shared)
+	}
 	entry.accountSwap = swap
 	err = s.writeSidecar(entry.sidecar())
 	if err != nil {
