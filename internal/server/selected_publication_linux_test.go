@@ -84,7 +84,7 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	site := newWorkerSite(t)
 	spec, err := workerplacement.SpecSum(&hostpb.HostSpec{Image: launch.Image, ImageDigest: launch.ImageDigest, CpuLimit: 1, MemoryLimitBytes: 1 << 30})
 	must(err)
-	chosen := workerplacement.Reservation{Operator: workersOperator, Worker: "w1", Seq: 5, OrderRef: workersRef, Spec: spec,
+	chosen := workerplacement.Reservation{Operator: workersOperator, Worker: "w1", Seq: 5, OrderRef: workersRef, Spec: spec, ImageDigest: launch.ImageDigest,
 		Held: true, HoldID: sum("hold"), Admit: 1, Create: workerplacement.Call{ID: "create0000000001", Seq: 2}, Boot: workerplacement.Call{ID: "boot000000000001", Seq: 3},
 		Request: workerplacement.Request{Version: placementv1.Version, Cell: workersCell, Team: owner.Team, Controller: site.placing.Controller, Epoch: site.cfg.Epoch,
 			Session: pin.Session, Generation: 7, Kind: "session", Class: "standard", CreateID: "selected00000001", EndBy: signed.At(expires.Add(2 * time.Hour)),
@@ -210,6 +210,13 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		t.Fatal("wrong environment selection")
 	}
 	must(got.Check(ctx))
+	capture := recoveryCapture(chosen)
+	saved, err := s.RecoverySession(ctx, capture, chosen)
+	must(err)
+	if saved.Edit != edit.Operation || saved.Publication.Operation != pin.Operation || saved.Publication.Digest != launch.ImageDigest ||
+		saved.Program != disk || saved.Capture.Challenge != ([32]byte{}) {
+		t.Fatal("unexpected saved selection")
+	}
 	for want, stream := range map[string]io.Reader{raw: got.Image, program: got.Program} {
 		data, readErr := io.ReadAll(stream)
 		must(readErr)
@@ -220,6 +227,9 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	must(workers.CheckEnvironment(ctx, chosen))
 	live.Worker = "w2"
 	save()
+	if _, err = s.RecoverySession(ctx, recoveryCapture(live), live); err == nil {
+		t.Fatal("saved a different destination")
+	}
 	if got.Check(ctx) == nil {
 		t.Fatal("kept staging after the reservation moved")
 	}
@@ -275,6 +285,9 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	}
 	if got.Check(ctx) == nil || workers.CheckEnvironment(ctx, chosen) == nil {
 		t.Fatal("kept staging after grant revocation")
+	}
+	if _, err = s.RecoverySession(ctx, capture, chosen); err == nil {
+		t.Fatal("recorded a new selection after revocation")
 	}
 	deny("revoked grant", launch.Image, digest)
 }
