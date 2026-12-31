@@ -1098,24 +1098,24 @@ func TestNotifyFlushEndsTheQuietWaitButKeepsTheRecheck(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	run := h.run(h.ada, "Task", domain.LaunchACP)
+	// With the clock frozen only a flush can end the quiet wait.
+	h.clock.freeze()
 	h.svc.Active(h.ada.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), testWait)
+	defer cancel()
 	flush := make(chan struct{})
 	done := make(chan error, 2)
-	go func() { done <- h.svc.Notify(h.ctx, h.ada.ID, "kept", "b", run.ID, true, flush, nil) }()
+	go func() { done <- h.svc.Notify(ctx, h.ada.ID, "kept", "b", run.ID, true, flush, nil) }()
 	go func() {
-		done <- h.svc.Notify(h.ctx, h.ada.ID, "dropped", "b", run.ID, true, flush, func(context.Context) bool { return false })
+		done <- h.svc.Notify(ctx, h.ada.ID, "dropped", "b", run.ID, true, flush, func(context.Context) bool { return false })
 	}()
 	phone.expectNone(t, testQuiet/3)
-	start := time.Now()
 	close(flush)
 	phone.expect(t, notification{Title: "kept", Body: "b", Run: string(run.ID), Notice: true})
 	for range 2 {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-	}
-	if time.Since(start) > testQuiet {
-		t.Fatalf("flush took %v, want it to skip the %v quiet window", time.Since(start), testQuiet)
 	}
 	phone.expectNone(t, testQuiet/3)
 }
