@@ -24,19 +24,20 @@ const watchRunOwned = `EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = watches
 // HoldWatch marks watch id as kept by a grant until ReleaseWatch:
 // ErrNotOwned when its member does not own its session now, adopted.
 func (d *DB) HoldWatch(ctx context.Context, id string) error {
-	res, err := d.db.ExecContext(ctx, `UPDATE watches SET held = 1, version = version + 1 WHERE id = ? AND held = 0 AND `+watchRunOwned, id)
+	res, err := d.db.ExecContext(ctx, `UPDATE watches SET held = 1, version = version + 1 WHERE id = ? AND held = 0 AND state NOT IN ('done', 'expired') AND `+watchRunOwned, id)
 	if err != nil {
 		return fmt.Errorf("store: hold watch %s: %w", id, err)
 	}
 	if n, rerr := res.RowsAffected(); rerr != nil || n == 1 {
 		return rerr
 	}
-	var held bool
-	err = d.db.QueryRowContext(ctx, `SELECT held FROM watches WHERE id = ?`, id).Scan(&held)
+	// A follow can finish after the evaluation that released the watch.
+	var heldOrEnded bool
+	err = d.db.QueryRowContext(ctx, `SELECT held OR (state IN ('done', 'expired') AND `+watchRunOwned+`) FROM watches WHERE id = ?`, id).Scan(&heldOrEnded)
 	switch {
 	case err != nil:
 		return fmt.Errorf("store: hold watch %s: %w", id, mapNoRows(err))
-	case !held:
+	case !heldOrEnded:
 		return fmt.Errorf("store: hold watch %s: %w", id, ErrNotOwned)
 	}
 	return nil
