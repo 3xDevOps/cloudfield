@@ -206,7 +206,7 @@ func hostFleetServe(ctx context.Context, dir string) error {
 	}
 	opts := fleetOptions(dir)
 	if workerSessions() {
-		return hostWorkerServe(ctx, dir, opts, freezer, workerParts{})
+		return hostSharedWorkerServe(ctx, dir, opts, freezer)
 	}
 	return fleetlink.Serve(ctx, dir, opts)
 }

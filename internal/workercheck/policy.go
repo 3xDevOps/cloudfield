@@ -182,6 +182,17 @@ func (w *Worker) enforceSettings(ctx context.Context, doc *SettingsDocument) err
 	return nil
 }
 
+// SettingsSequence is the newest settings number stored, even if applying
+// those settings failed. An earlier number can never replace it.
+func (w *Worker) SettingsSequence() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state.Settings == nil {
+		return 0
+	}
+	return w.state.Settings.Seq
+}
+
 // Reconcile puts every stored limits and settings document in force
 // again. A worker calls it when it starts, before it takes anything new:
 // what was stored before a restart may not have reached the machine.

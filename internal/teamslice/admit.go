@@ -51,7 +51,8 @@ type Settings struct {
 	DiskPlaceStop int64
 }
 
-func (s Settings) check() error {
+// Check validates the operator settings independently of machine occupancy.
+func (s Settings) Check() error {
 	for _, v := range []struct {
 		name  string
 		value int64
@@ -182,7 +183,7 @@ func (r *Refused) Error() string { return "no room: " + string(r.Class) }
 // It is for placements only: a wake of a session already here is never
 // refused for CPU.
 func Admit(m Machine, teams []Team, s Settings) error {
-	if err := s.check(); err != nil {
+	if err := s.Check(); err != nil {
 		return err
 	}
 	if m.PhysicalCores < 0 || m.MemoryBytes < 0 || m.DiskBytes < 0 || m.DiskUsedBytes < 0 || m.Inodes < 0 || m.InodesUsed < 0 {

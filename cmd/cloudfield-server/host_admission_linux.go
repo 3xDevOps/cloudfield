@@ -10,6 +10,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -64,8 +66,7 @@ type admissionShare struct {
 	Revision string      `json:"revision"`
 }
 
-func (p *workerParts) bindAdmission(ctx context.Context, joined *fleetlink.Joined) error {
-	source := *p.Admission
+func (p *workerParts) bindAdmission(ctx context.Context, joined *fleetlink.Joined, source localAdmission) error {
 	scope := admissionScope{1, joined.Operator, joined.CellID, joined.WorkerID}
 	if p.Own || p.Basis != nil || p.Share != nil || p.Project != nil || source.Measure == nil || !filepath.IsAbs(source.Socket) ||
 		scope.Operator == "" || scope.Cell == "" || scope.Worker == "" {
@@ -80,11 +81,14 @@ func (p *workerParts) bindAdmission(ctx context.Context, joined *fleetlink.Joine
 		if err != nil {
 			return fleetsession.Basis{}, fmt.Errorf("host serve: read team allocations: %w", err)
 		}
+		if p.shared != nil {
+			if pin := p.shared.pin; pin != nil && (reply.Revision != pin.Revision || reply.Seq != pin.Seq ||
+				reply.Settings != pin.Settings || !slices.Equal(reply.Shares, pin.Shares)) {
+				return fleetsession.Basis{}, fleetsession.ErrShareRevision
+			}
+		}
 		latest := make(map[teamkey.Key]fleetsession.Share, len(reply.Shares))
 		for _, row := range reply.Shares {
-			if !row.Team.Valid() || row.Team == teamkey.Local || row.Part < 0 || row.Revision != reply.Revision || latest[row.Team].Revision != "" {
-				return fleetsession.Basis{}, errors.New("host serve: invalid team allocation for this revision")
-			}
 			latest[row.Team] = fleetsession.Share{PartMilli: row.Part, Revision: row.Revision}
 		}
 		machine, err := source.Measure()
@@ -152,6 +156,13 @@ func (s admissionScope) read(ctx context.Context, path string) (admissionReply, 
 	}
 	if reply.admissionScope != s || reply.Revision == "" || reply.Seq == 0 || reply.Shares == nil {
 		return reply, errors.New("incomplete allocation or wrong machine")
+	}
+	slices.SortFunc(reply.Shares, func(a, b admissionShare) int { return strings.Compare(string(a.Team), string(b.Team)) })
+	for n, row := range reply.Shares {
+		if !row.Team.Valid() || row.Team == teamkey.Local || row.Part < 0 || row.Revision != reply.Revision ||
+			n > 0 && reply.Shares[n-1].Team == row.Team {
+			return reply, errors.New("host serve: invalid team allocation for this revision")
+		}
 	}
 	return reply, ctx.Err()
 }
