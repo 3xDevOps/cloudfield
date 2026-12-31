@@ -1517,6 +1517,9 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// The keeper's replay can end a turn before setRun, and turnState needs
 	// the published session to forward a child run's last message.
 	published := make(chan struct{})
+	// Set before published closes. The session queues its idle state before
+	// its conversation opens, which must not replace a failed open's error.
+	openFailed := false
 	logPath := d.s.cfg.PTY.ItemLogPath(runID)
 	var syncImage func(*os.File) error
 	if d.s.cfg.DurableHistory {
@@ -1547,7 +1550,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// Closing the session ourselves is not a turn interruption.
-			if d.stopping(r) {
+			if openFailed || d.stopping(r) {
 				return
 			}
 			if message, ok := acphost.UsageLimit(st.Failed); ok {
@@ -1711,6 +1714,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		}
 	}
 	if err != nil {
+		openFailed = true
 		close(published)
 		// watch starts only after the conversation opens. An exit frame
 		// can also be what ended initialize, session/new or resume.

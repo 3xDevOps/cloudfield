@@ -229,6 +229,26 @@ func TestAFailedRestoreKeepsTheRecordedConversation(t *testing.T) {
 	}
 }
 
+// The agent whose restore fails held no conversation, so the session's status
+// goes from the turn it was in to the failure with no idle state between.
+func TestAFailedRestoreReportsNoTurnState(t *testing.T) {
+	t.Parallel()
+	e, rt, lose := newLosingEnv(t)
+	run := e.launchACP(t, acpmock.PromptWait).ID
+	e.waitAgentWorking(t, run)
+	conversation := e.sched.acp.session(run).SessionID()
+	lose.Store(true)
+	sub := e.subscribe(t)
+	s := e.restartAfter(t, func() { rt.dropAdapters(t) })
+	trail := e.statusTrail(t, sub, run, func(trail []events.RunStatusPayload) bool {
+		return len(trail) > 0 && strings.Contains(trail[len(trail)-1].Reason, "restore conversation "+conversation)
+	})
+	if len(trail) != 1 {
+		t.Fatalf("the session's status went through %+v, want the failed restore alone", trail)
+	}
+	waitsForAPerson(t, e, rt, s, run, conversation)
+}
+
 // A Background session has no person to ask, so one whose agent does not
 // restore its conversation ends with the agent's own error. Its task is not
 // run again in a new conversation.
