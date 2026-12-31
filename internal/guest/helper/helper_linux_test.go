@@ -9,9 +9,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -21,14 +21,27 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// testProcs is the one table of the test binary: its reaper collects every
-// child, so two tables would steal each other's exits. The reaper starts
-// with the first test that needs it, so TestKVMHelper, run alone, keeps
-// os/exec's own waits for the VM monitor and the disk tools.
-var (
-	testProcs   = newProcesses(nil)
-	startReaper sync.Once
-)
+var testProcs = newProcesses(nil)
+
+// Wait4(-1) also collects children started by os/exec. Stop the reaper
+// before another test runs Git or the VM monitor.
+func startReaper(t *testing.T) {
+	t.Helper()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, unix.SIGCHLD)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range signals {
+			testProcs.reap()
+		}
+	}()
+	t.Cleanup(func() {
+		signal.Stop(signals)
+		close(signals)
+		<-done
+	})
+}
 
 func TestMain(m *testing.M) {
 	// A process spawned with NoNewPrivileges starts as this binary.
@@ -80,7 +93,7 @@ func (l hybridVsock) Accept() (net.Conn, error) {
 // and a client of it.
 func startHelper(t *testing.T) (string, *guest.Client) {
 	t.Helper()
-	startReaper.Do(func() { go reapForever(testProcs) })
+	startReaper(t)
 	socket := filepath.Join(t.TempDir(), "vsock.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -114,7 +127,7 @@ var self = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 
 func spawn(t *testing.T, client *guest.Client, spec guest.ProcessSpec) *guest.Process {
 	t.Helper()
-	spec.ID = t.Name() + "/" + spec.ID
+	spec.ID = commandID(t, spec.ID)
 	spec.User = self
 	spec.Env = append(spec.Env, "PATH="+os.Getenv("PATH"))
 	p, err := client.Spawn(testContext(t), spec)
@@ -492,7 +505,7 @@ func TestSpawnFailures(t *testing.T) {
 // The git service logs to the helper's own stderr: a start that closed its
 // log would hand PID 1's descriptor 2 to whatever the helper opens next.
 func TestSpawnLeavesTheLogOpen(t *testing.T) {
-	startReaper.Do(func() { go reapForever(testProcs) })
+	startReaper(t)
 	log, err := os.Create(filepath.Join(t.TempDir(), "log"))
 	if err != nil {
 		t.Fatal(err)

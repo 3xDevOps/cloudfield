@@ -69,7 +69,7 @@ func commandID(t *testing.T, name string) string {
 // the PID is written.
 func startCommand(t *testing.T, id string, owner *slot, script string) (*process, string) {
 	t.Helper()
-	startReaper.Do(func() { go reapForever(testProcs) })
+	startReaper(t)
 	dir := t.TempDir()
 	spec := spawnSpec{ProcessSpec: guest.ProcessSpec{
 		ID: commandID(t, id), User: self, Dir: dir, Argv: []string{"sh", "-c", "echo $$ > pid; " + script}, Env: []string{"PATH=" + os.Getenv("PATH")},
@@ -215,7 +215,7 @@ func TestASpawnWhoseCallerLeftStartsNothing(t *testing.T) {
 // the child: the spawn fails and nothing of the program runs. The start is
 // held as slowStart holds one.
 func TestAStopDuringASpawnEndsIt(t *testing.T) {
-	startReaper.Do(func() { go reapForever(testProcs) })
+	startReaper(t)
 	owner, id, dir := &slot{}, commandID(t, "held"), t.TempDir()
 	if err := unix.Mkfifo(filepath.Join(dir, startGate), 0o600); err != nil {
 		t.Fatal(err)
