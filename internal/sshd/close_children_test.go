@@ -383,3 +383,24 @@ func TestCloseChecksShareABaseBranchFetch(t *testing.T) {
 		t.Errorf("%d fetches, want one", got)
 	}
 }
+
+func TestCloseChecksKeepWarningsOfUnsuccessfulSubsessions(t *testing.T) {
+	for _, status := range []domain.RunStatus{domain.RunFailed, domain.RunInterrupted, domain.RunAbandoned} {
+		t.Run(string(status), func(t *testing.T) {
+			e := newTestEnv(t, nil)
+			parent := finishedLead(t, e, "lead", "aaaa")
+			child := endedSubsession(t, e, parent, "child", "saved", func(r *domain.Run) { r.Status = status })
+			e.runs.mu.Lock()
+			e.runs.refusals = map[domain.RunID][]protocol.PublishRefusal{child.ID: {{Branch: child.Branch, Outcome: string(domain.PublishCommitFailed), Kept: true, Error: "hook failed"}}}
+			e.runs.mu.Unlock()
+			want := []string{"subsessions", "child unmerged_work", "child unpublished"}
+			check := closeCheckOf(t, e, parent)
+			if got := warningsOf(check, child); !reflect.DeepEqual(got, want) || check.Warnings[0].Count != 0 {
+				t.Errorf("close check = %v, want %v with no live child", got, want)
+			}
+			if got := finishedWarningsOf(t, e, parent, child); !reflect.DeepEqual(got, want) {
+				t.Errorf("review = %v, want %v", got, want)
+			}
+		})
+	}
+}
