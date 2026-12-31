@@ -170,6 +170,7 @@ type handlerEvidenceService struct {
 	capture     protocol.EvidencePacket
 	captureErr  error
 	captureSeen bool
+	onCapture   func()
 }
 
 func (f *handlerEvidenceService) List(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, _ string, _ int, shows func(domain.RunID) bool) (protocol.EvidencePacketListResult, error) {
@@ -191,6 +192,9 @@ func (f *handlerEvidenceService) ReadTranscript(context.Context, domain.Workspac
 }
 func (f *handlerEvidenceService) Capture(context.Context, evidence.Request) (protocol.EvidencePacket, error) {
 	f.captureSeen = true
+	if f.onCapture != nil {
+		f.onCapture()
+	}
 	return f.capture, f.captureErr
 }
 
@@ -498,6 +502,13 @@ func TestHandoffPostsImmediateEvidenceContext(t *testing.T) {
 	_, recipient := addMember(t, e, "Grace", domain.RoleCollaborator, false)
 	rooms := &handlerRoomService{postResult: collab.Result{Message: handlerRoomMessage("handoff-context", e.ws.ID, e.run.ID, e.member.ID)}}
 	capture := &handlerEvidenceService{capture: protocol.EvidencePacket{ID: "handoff-packet"}}
+	capture.onCapture = func() {
+		if !e.srv.authorizationMu.TryLock() {
+			t.Error("handoff holds the authorization lock during evidence capture")
+			return
+		}
+		e.srv.authorizationMu.Unlock()
+	}
 	e.srv.cfg.Services.Rooms = rooms
 	e.srv.cfg.Services.Evidence = capture
 	if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunHandoff, protocol.RunHandoffParams{
