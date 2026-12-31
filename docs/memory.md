@@ -57,7 +57,7 @@ Writing requires [collaborator access](teams.md#roles) or higher.
 | --- | --- |
 | Workspace | Collaborators and workspace admins can pin, unpin, replace and remove. Only the author or a workspace admin may convert it to a personal pin with `pin --me`. |
 | Member | The pinning member owns it. While unpinned the author or merged successor owns it. The owner and workspace admins can change or remove it. Even admins cannot take someone else's member pin for themselves. |
-| Agent | An agent can replace only an unpinned agent note. For a member note, the same session must have written it. Agents cannot pin, unpin or delete. |
+| Agent | An agent can replace only an unpinned agent note. For a member note, the same session must have written it. Isolated sessions cannot add notes. Agents cannot pin, unpin or delete. |
 
 ## What a note holds
 
@@ -76,7 +76,7 @@ then the notes that replaced it.
 | When | What reaches the session |
 | --- | --- |
 | Launch | Workspace and owner pin titles and counts. No recent tasks. No notes means no launch brief. Failure to build the brief fails launch. |
-| `cloudfield memory brief` on your computer | Previews the launch brief without recent sessions. |
+| `cloudfield memory brief` on your computer | Previews the launch brief without recent sessions. Only workspace admins can preview another member’s brief. |
 | `cloudfield-internal memory brief` in a session | Adds up to five other sessions finished in 48 hours, including member, agent, result, branch, PR and up to 80 task bytes where visible. The 3,072-byte brief drops oldest recent entries first. |
 | Knowledge enabled | A [context pack](knowledge.md#the-context-pack) replaces the launch brief on start and reopen. Check the actual pack. |
 | Search | Read full notes, including unpinned decisions and outcome summaries. |

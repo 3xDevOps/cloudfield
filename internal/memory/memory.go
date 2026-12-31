@@ -317,7 +317,7 @@ func mayPin(method, scope string, actor *domain.Member) func(*store.Memory) erro
 		}
 		switch {
 		case n.Scope == store.MemoryScopeMember && n.Owner() != actor.ID:
-			return denyOwner(method, "pin", n)
+			return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: permission denied: only the owner of member note %s can pin it for themselves", method, n.ID)}
 		case n.Scope == store.MemoryScopeWorkspace && n.AuthorNow != actor.ID && !adminIn(actor, n.WorkspaceID):
 			return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 				"%s: permission denied: %s is a workspace note by %s; only they or an admin may pin it for themselves",

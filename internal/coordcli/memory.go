@@ -18,8 +18,8 @@ import (
 var memoryUsages = map[string]string{
 	"memory": `usage: cloudfield-internal memory <add|search|show|brief> [options]
 
-Team memory holds short, attributed notes that every session in this workspace
-can search and write. ` + coordhooks.MemoryRule + `
+Every session can search team memory. Only non-isolated sessions can
+add notes. ` + coordhooks.MemoryRule + `
 Search it before debugging a failure or re-deciding a convention:
   cloudfield-internal memory search <words>
   cloudfield-internal memory search --file <path>

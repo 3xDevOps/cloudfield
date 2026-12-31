@@ -227,6 +227,7 @@ func TestMemoryMemberNotesStayTheirOwners(t *testing.T) {
 	rule := func(method, verb string) string {
 		return method + ": permission denied: " + note + " is a member note of Alice; only they or an admin may " + verb + " it"
 	}
+	denied("bob personal pin", bobC.Call(protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: ws, ID: note}, nil), "memory.pin: permission denied: only the owner of member note "+note+" can pin it for themselves")
 	denied("bob memory.pin", bobC.Call(protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: ws, ID: note, Scope: protocol.MemoryScopeWorkspace}, nil),
 		rule(protocol.MethodMemoryPin, "pin"))
 	denied("bob memory.unpin", bobC.Call(protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: note}, nil),
@@ -254,13 +255,13 @@ func TestMemoryMemberNotesStayTheirOwners(t *testing.T) {
 		t.Fatalf("admin memory.unpin = %+v, %v", unpinned.Item, err)
 	}
 	denied("bob memory.pin of alice's unpinned note", bobC.Call(protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: ws, ID: note}, nil),
-		rule(protocol.MethodMemoryPin, "pin"))
+		"memory.pin: permission denied: only the owner of member note "+note+" can pin it for themselves")
 	if err := aliceC.Call(protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: ws, ID: note}, nil); err != nil {
 		t.Fatalf("alice memory.pin: %v", err)
 	}
 	for _, scope := range []string{"", protocol.MemoryScopeMember} {
 		denied("admin memory.pin --me of alice's member note", adminC.Call(protocol.MethodMemoryPin,
-			protocol.MemoryPinParams{WorkspaceID: ws, ID: note, Scope: scope}, nil), rule(protocol.MethodMemoryPin, "pin"))
+			protocol.MemoryPinParams{WorkspaceID: ws, ID: note, Scope: scope}, nil), "memory.pin: permission denied: only the owner of member note "+note+" can pin it for themselves")
 	}
 	if err := adminC.Call(protocol.MethodMemoryRm, protocol.MemoryRmParams{WorkspaceID: ws, ID: note}, nil); err != nil {
 		t.Fatalf("admin memory.rm: %v", err)
