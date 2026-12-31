@@ -1479,7 +1479,7 @@ removal. The server logs a warning and retries at startup. For a renewed
 Claude Code login, the server moves the active directory to the surviving
 member and removes the old generations. If you sign in again before the
 move retries, the server keeps your new sign-in and removes the former
-member’s copy.
+member’s copy, even if you merge again before the retry.
 
 ## Dictation
 

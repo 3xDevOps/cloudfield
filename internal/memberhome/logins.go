@@ -306,11 +306,12 @@ func (l *Logins) removeRel(rel string) error {
 }
 
 // Move gives login id of agent from one member to another; it is a no-op
-// when from has no such directory.
+// when from has no such directory. Later lists members absorbed after
+// from into the same survivor, in merge order.
 // Publish only the current directory, in one rename to the new owner's
 // base name. A retry after that rename finds a dangling source pointer,
 // never a directory to publish over a later sign-in.
-func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID) error {
+func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID, later ...domain.MemberID) error {
 	src, err := l.rel(from, agent, id)
 	if err != nil {
 		return err
@@ -345,14 +346,21 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	if err := ensureDir(root, path.Dir(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
-	dest, err := current(root, dst)
-	if err != nil {
-		return err
-	}
-	if dest != dst {
-		// A renewal at the survivor supersedes the source. Leaving it
-		// behind lets a later merge publish the older sign-in first.
+	// A later owner may have renewed before either move ran. Check
+	// their copy and the final owner before publishing an older one.
+	for _, member := range append(later, to) {
+		base, err := l.rel(member, agent, id)
+		if err != nil {
+			return err
+		}
+		dest, err := current(root, base)
+		if err != nil {
+			return err
+		}
 		dir, err := rootfs.OpenRoot(root, dest)
+		if errors.Is(err, fs.ErrNotExist) && (dest == base || member != to) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("memberhome: move login %s: %w", id, err)
 		}

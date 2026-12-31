@@ -142,4 +142,15 @@ func TestMovePreservesSourceWhenDestinationGenerationIsMissing(t *testing.T) {
 	if cred, err := l.ReadCredential("mem-ada", "claude", work, 1024); err != nil || string(cred) != "original" {
 		t.Fatalf("source after failed move = %s, %v", cred, err)
 	}
+	// The same dangling pointer is no evidence of a newer copy when
+	// both members have since merged into a third.
+	if err := l.Move("mem-ada", "mem-cy", "claude", work, "mem-bo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Move("mem-bo", "mem-cy", "claude", work); err != nil {
+		t.Fatal(err)
+	}
+	if cred, err := l.ReadCredential("mem-cy", "claude", work, 1024); err != nil || string(cred) != "original" {
+		t.Fatalf("survivor got %s, %v", cred, err)
+	}
 }
