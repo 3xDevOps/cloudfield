@@ -669,7 +669,7 @@ func (s *Scheduler) wakeWaiting() {
 		s.yieldAwake(1, true)
 	}
 	for _, ask := range turn {
-		go s.wakeWaited(ask)
+		s.goMove(func() { s.wakeWaited(ask) })
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
@@ -120,6 +121,49 @@ func TestAnUnattendedStartWaitsForRoom(t *testing.T) {
 	e.sched.noteAwake("observed")
 	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxAwake || sandbox.Error != "" || e.sched.returnWaits(run.ID) {
 		t.Fatalf("sandbox once there is room = %+v; want it awake and nothing waiting", sandbox)
+	}
+}
+
+// Close waits for the try of a sandbox that waited for room, so none builds
+// on past it.
+func TestCloseWaitsForAReturnBeingTried(t *testing.T) {
+	t.Parallel()
+	e, run := openWithNoSandbox(t)
+	var hold atomic.Bool
+	trying, release := make(chan struct{}, 1), make(chan struct{})
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		if hold.Load() {
+			select {
+			case trying <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		return disk.Usage{TotalBytes: 100 << 30}, nil
+	}
+	if err := e.sched.WakeRun(t.Context(), run.ID, ""); !IsCapacityRefusal(err) {
+		t.Fatalf("the start with no room = %v; want it refused for room", err)
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].returnRefused = time.Now().UTC().Add(-2 * returnRetryGap)
+	e.sched.mu.Unlock()
+	e.sched.awake.mu.Lock()
+	delete(e.sched.awake.waiting, run.ID)
+	e.sched.awake.mu.Unlock()
+	hold.Store(true)
+	e.sched.noteAwake("observed")
+	<-trying
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.Close() }()
+	select {
+	case err := <-closed:
+		t.Errorf("Close returned %v while the sandbox was being tried", err)
+		close(release)
+	case <-time.After(300 * time.Millisecond):
+		close(release)
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
