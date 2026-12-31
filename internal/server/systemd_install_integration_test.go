@@ -50,11 +50,11 @@ systemctl start cloudfield-server`)
 	}
 }
 
-// guideBlock is the one sh block of docs/install.md that holds text, less
+// guideBlock is the one sh block of docs/server-recovery.md that holds text, less
 // its sudo.
 func guideBlock(t *testing.T, text string) string {
 	t.Helper()
-	guide, err := os.ReadFile("../../docs/install.md")
+	guide, err := os.ReadFile("../../docs/server-recovery.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func guideBlock(t *testing.T, text string) string {
 		}
 	}
 	if len(found) != 1 {
-		t.Fatalf("docs/install.md has %d sh blocks holding %q, want 1", len(found), text)
+		t.Fatalf("docs/server-recovery.md has %d sh blocks holding %q, want 1", len(found), text)
 	}
 	return found[0]
 }
@@ -102,6 +102,7 @@ rm /var/lib/cloudfield/ssh/host_ed25519_key`, "/var/lib/cloudfield.before-restor
 			"/var/lib/cloudfield/.before-restore holds ssh/host_ed25519_key and no database"},
 	} {
 		h.must("systemctl stop cloudfield-server\n" + step.setAside)
+		h.must("systemctl reset-failed cloudfield-server")
 		h.startFails("cloudfield-server", 1)
 		refusal := h.journalLine("cloudfield-server", "refusing to start: a start would make a new host key in /var/lib/cloudfield, and every member's client would report a host key change"+
 			". Found: data-dir /var/lib/cloudfield holds cloudfield.db (modified ")

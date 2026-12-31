@@ -233,6 +233,49 @@ Substitute your target throughout.
 | Open session | Resume in a new sandbox. Sessions you paused stay paused. Saved branches and carried Git work use the restored workspace's objects, so the original tree can stay offline. |
 | `the backup was taken before checkout finished. Start a new session.` | A checkout lacked a branch. Start a new session. A Background session without a resumable conversation also returns interrupted. |
 
+### Recover a host key set aside during restore
+
+If startup says `refusing to start: a start would make a new host key`,
+stop the server. Check `systemctl cat cloudfield-server` for the active
+`--config` and `--data-dir` and check the configuration file it uses.
+Keep the original backup and both trees intact.
+
+Use the block below only for a complete database restore to
+`/var/lib/cloudfield` missing just `ssh/host_ed25519_key`. Confirm the
+restored database belongs to this server. Compare the original key's
+fingerprint with a trusted record from before the restore. If both
+set-aside directories exist, neither their order in the error nor file
+times identify the right key. Check each candidate with
+`sudo ssh-keygen -lf /var/lib/cloudfield.before-restore/ssh/host_ed25519_key`,
+substituting `/var/lib/cloudfield/.before-restore` for the other directory.
+
+If the database is absent, extraction stopped early, a directory is a
+dangling link, or other state such as `edge/`, `push/` or `slack/` is
+missing, leave the server stopped. [Restore a complete backup](#restore-into-a-new-directory).
+Copying only the key could let startup create an empty database.
+
+Use the verified set-aside directory as the first path after `sh` on
+the copy line. The second is the active data directory.
+
+```sh
+unit=$(systemctl show -p Id --value cloudfield-server) &&
+sudo systemctl stop "$unit" &&
+  sudo sh -ec '
+    test -s "$2/cloudfield.db"
+    test ! -L "$2/ssh"
+    test ! -e "$2/ssh/host_ed25519_key"
+    test ! -L "$2/ssh/host_ed25519_key"
+    test -s "$1/ssh/host_ed25519_key"
+    test ! -L "$1/ssh/host_ed25519_key"
+    mkdir -p -m 700 "$2/ssh"
+    cp -a "$1/ssh/host_ed25519_key" "$2/ssh/"
+  ' sh /var/lib/cloudfield.before-restore /var/lib/cloudfield &&
+  sudo systemctl start "$unit"
+```
+
+Check `systemctl is-active cloudfield-server` for `active` and verify a
+known workspace from an already linked client. Stop on a key mismatch.
+
 ### If files are missing
 
 | Missing or local state | Consequence and recovery |
