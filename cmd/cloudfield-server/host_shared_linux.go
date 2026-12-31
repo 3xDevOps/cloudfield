@@ -183,8 +183,8 @@ func (in sharedWorkerInput) protected(ctx context.Context) (func() ([]netip.Addr
 		return nil, errors.New("host serve: need an inventory IP address and valid port")
 	}
 	read := func() ([]netip.Addr, error) {
-		list, err := in.Addresses(ctx)
-		if err != nil {
+		list, readErr := in.Addresses(ctx)
+		if readErr != nil {
 			return nil, errors.New("host serve: cannot verify shared worker addresses")
 		}
 		list = slices.Clone(list)
@@ -253,7 +253,7 @@ func sharedMachine(store string) (teamslice.Machine, error) {
 	}
 	return teamslice.Machine{
 		PhysicalCores: int64(cores), MemoryBytes: int64(memory),
-		DiskBytes: int64(fs.Blocks) * int64(unit), DiskUsedBytes: int64(fs.Blocks-fs.Bavail) * int64(unit),
+		DiskBytes: int64(fs.Blocks * uint64(unit)), DiskUsedBytes: int64((fs.Blocks - fs.Bavail) * uint64(unit)),
 		Inodes: int64(fs.Files), InodesUsed: int64(fs.Files - fs.Ffree),
 	}, nil
 }

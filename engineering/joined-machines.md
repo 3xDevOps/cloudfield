@@ -230,11 +230,19 @@ The three sections below describe them.
 
 A second switch, `CLOUDFIELD_WORKER_SESSIONS=1`, asks `host serve` on a
 machine that joined a fleet to make session VMs for the teams the fleet
-assigns it. It counts only together with `CLOUDFIELD_WORKER_PREVIEW=1`. In
-this release it cannot serve: with both set, `host serve` names the parts
-it lacks and exits, and the machine reports nothing to its fleet. Leave it
-unset. Without it `host serve` tests and reports the machine as described
-below and takes no team's order.
+assigns it. It counts only together with `CLOUDFIELD_WORKER_PREVIEW=1`.
+Leave it unset. The default build has no shared worker profile loader.
+With both switches set it names the parts it lacks and exits. With the
+second switch unset it tests and reports the machine as described below
+and takes no team's order.
+
+A build that supplies a loader must verify the current profile for the
+enrolled worker. The worker reads settings and team shares together from
+a private local socket and measures capacity on the machine. While the
+session VMs are frozen, the fleet link can deliver missing signed settings.
+Before lifting the parent freeze, the worker checks the enrolment,
+allocation, settings, protected addresses, inventory client certificate
+and installed sandbox image again. Each team stays held for its controller.
 
 Leave `CLOUDFIELD_WORKER_RESOURCES` unset too. Only a running session
 worker with all three switches set to `1` can subscribe to resource
@@ -317,9 +325,9 @@ again.
 A **fleet service** admits machines to a pool of **workers**, machines
 that run session VMs for more than one Cloudfield server. This repository
 holds the worker's side only: the commands below and the calls they make.
-A worker dials out to the service over HTTPS and listens on nothing. In
-this release a worker joins, tests itself, reports and drains; it runs no
-session VM yet.
+A worker dials out to the service over HTTPS and listens on nothing.
+In the default build a worker joins, tests itself, reports and drains.
+It runs no session VM.
 
 A machine joins one server or one fleet, never both; each join refuses a
 data directory the other wrote. One join of a data directory runs at a
