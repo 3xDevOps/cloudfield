@@ -950,3 +950,26 @@ func TestRunListCountsEachOwnersSessions(t *testing.T) {
 		t.Errorf("history _mine counts = %+v, want the caller's owners entry %+v", mine, own)
 	}
 }
+
+func TestRunListIncludesReportsOnRequest(t *testing.T) {
+	e := newTestEnv(t, nil)
+	c := controlClient(t, e)
+	list := func(include bool) *protocol.RunReportSummary {
+		t.Helper()
+		var res protocol.RunListResult
+		if err := c.Call(protocol.MethodRunList, protocol.RunListParams{IDs: []string{string(e.run.ID)}, IncludeReports: include}, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Runs[0].LatestReport
+	}
+	if got := list(true); got == nil || got.Outcome != "" {
+		t.Fatalf("without a report: %+v", got)
+	}
+	want := addReport(t, e, e.ws.ID, e.run.ID, "own", "body")
+	if got := list(false); got != nil {
+		t.Fatal(got)
+	}
+	if got := list(true); got == nil || got.Outcome != "blocked" || got.Summary != want.Summary {
+		t.Fatalf("report: %+v", got)
+	}
+}

@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -72,6 +73,7 @@ func (s *Server) runList(ctx context.Context, member domain.MemberID, params jso
 		return nil, rpcError(err)
 	}
 	out := make([]protocol.Run, 0, len(runs))
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	listed := make([]*domain.Run, 0, len(runs))
 	// A finished session that is still current is also on its page.
 	seen := make(map[domain.RunID]struct{}, len(runs))
@@ -81,6 +83,14 @@ func (s *Server) runList(ctx context.Context, member domain.MemberID, params jso
 		}
 		seen[r.ID] = struct{}{}
 		row := s.runSnapshot(ctx, member, r)
+		if p.IncludeReports {
+			report, err := s.cfg.Store.LatestReportOfAnyOutcome(ctx, r.ID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, rpcError(err)
+			}
+			summary, redacted := reads.Text(ctx, r.ID, report.Summary)
+			row.LatestReport = &protocol.RunReportSummary{Outcome: report.Outcome, Summary: summary, SummaryRedacted: redacted}
+		}
 		if len(row.Task) > protocol.RunListTaskBytes {
 			row.TaskBytes = len(row.Task)
 			row.Task = strings.ToValidUTF8(row.Task[:protocol.RunListTaskBytes], "")
