@@ -14,8 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  suite:
-    uses: ./.github/workflows/ci-suite.yml
-    with:
-      full: false
-      vm: false
+  install-test:
+    name: install-test (${{ matrix.shell }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Installer regression scenarios
+        run: ./scripts/install-test.ps1
