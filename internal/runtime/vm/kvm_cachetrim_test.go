@@ -127,7 +127,7 @@ now=$(date +%s) && touch -d @$((now - 14400)) go-build/cd/big* && find go-build/
 	if err := e.trimCache(t.Context(), key, 0); err != nil {
 		t.Fatal(err)
 	}
-	if out := run(key, "ls go-build/ab go-build/cd bun | grep -v :"); strings.Join(strings.Fields(out), " ") != "warm1-d warm2-d new-a pkg" {
+	if out := run(key, "ls go-build/ab go-build/cd bun | grep -v :"); strings.Join(strings.Fields(out), " ") != "pkg warm1-d warm2-d new-a" {
 		t.Errorf("after a trim to nothing the cache holds %q, want the inherited entries, the one in use and bun's file", out)
 	}
 	deadline := time.Now().Add(30 * time.Second)
