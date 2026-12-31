@@ -344,7 +344,7 @@ func (e *Engine) RunBranch(ctx context.Context, run domain.RunID) (string, error
 // branch. It returns the branch each session's identity names after,
 // spares left out, for the store to follow.
 func (e *Engine) SettleRenames(ctx context.Context) map[domain.RunID]string {
-	paths, err := filepath.Glob(filepath.Join(e.cfg.CheckoutsDir, "*.json"))
+	paths, err := filesIn(e.cfg.CheckoutsDir, func(name string) bool { return strings.HasSuffix(name, ".json") })
 	if err != nil {
 		slog.Warn("gitengine: list sessions to settle their renames", "error", err)
 		return nil

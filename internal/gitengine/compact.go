@@ -65,7 +65,7 @@ func (e *Engine) CompactWorkspaceRepos(ctx context.Context, workspaces []domain.
 		slog.Warn("gitengine: compaction skipped", "error", err)
 		return
 	}
-	if scratches, globErr := filepath.Glob(filepath.Join(reposDir, compactScratch+"*")); globErr == nil {
+	if scratches, listErr := filesIn(reposDir, func(name string) bool { return strings.HasPrefix(name, compactScratch) }); listErr == nil {
 		for _, scratch := range scratches {
 			if finishErr := finishCompactScratch(scratch); finishErr != nil {
 				slog.Warn("gitengine: remove what an earlier compaction left", "path", scratch, "error", finishErr)

@@ -607,3 +607,23 @@ func TestStartupCompactionLeavesLooseFilesWithOtherLinks(t *testing.T) {
 			linked, compactLoose, n, made, linked)
 	}
 }
+
+func TestCompactionCleansOnlyTheLiteralDataDirectory(t *testing.T) {
+	root := t.TempDir()
+	repos := filepath.Join(root, "data[1]")
+	stale := filepath.Join(repos, compactScratch+"old")
+	other := filepath.Join(root, "data1", compactScratch+"old")
+	for _, path := range []string{stale, other} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &Engine{cfg: Config{ReposDir: repos}}
+	e.CompactWorkspaceRepos(t.Context(), nil)
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("unrelated scratch: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale scratch: %v", err)
+	}
+}

@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,7 +69,7 @@ func (e *Engine) readSentPack(ctx context.Context, store, dir string, content ui
 	if format == "sha256" {
 		p.hashSize = sha256.Size
 	}
-	indexes, err := filepath.Glob(filepath.Join(dir, "*.idx"))
+	indexes, err := filesIn(dir, func(name string) bool { return strings.HasSuffix(name, ".idx") })
 	if err != nil {
 		return nil, err
 	}

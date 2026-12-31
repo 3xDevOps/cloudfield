@@ -459,7 +459,10 @@ func ownObjects(ctx context.Context, gitPath, objects string, ids []string, held
 	if !slices.ContainsFunc(ids, func(id string) bool { return !held[id] }) {
 		return nil
 	}
-	indexes, err := filepath.Glob(filepath.Join(objects, "pack", "*.idx"))
+	indexes, err := filesIn(filepath.Join(objects, "pack"), func(name string) bool { return strings.HasSuffix(name, ".idx") })
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
