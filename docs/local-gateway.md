@@ -2633,6 +2633,7 @@ revision. File reads, diffs, and editor writes carry complete content up to 64
 MiB. Binary or oversized content is read-only; an oversized response sets
 `truncated:true` and omits its `revision`. The `truncated` field remains in
 the wire shape for compatibility.
+`files.diff` shows only the requested file, even when it replaced a folder.
 
 `files.write` without `run_id` requires **Push** and creates a one-file commit
 on the workspace base branch; it does not push upstream, and it is refused

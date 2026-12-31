@@ -369,7 +369,10 @@ func TestFileDiffTakesThePathLiterally(t *testing.T) {
 	gitFileTest(t, source, "init", "-q", "-b", "main")
 	gitFileTest(t, source, "config", "user.name", "Files Test")
 	gitFileTest(t, source, "config", "user.email", "files@example.test")
-	if err = os.WriteFile(filepath.Join(source, "README.md"), []byte("seed\n"), 0o644); err != nil {
+	if err = os.Mkdir(filepath.Join(source, "big file[1].bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(source, "big file[1].bin", "old"), []byte("seed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitFileTest(t, source, "add", "-A")
@@ -378,6 +381,9 @@ func TestFileDiffTakesThePathLiterally(t *testing.T) {
 	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "diff files", "")
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
+	}
+	if err = os.RemoveAll(filepath.Join(checkout, "big file[1].bin")); err != nil {
+		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"big file1.bin": "plain one\n", "big file[1].bin": "bracket two\n"} {
 		if err = os.WriteFile(filepath.Join(checkout, name), []byte(body), 0o644); err != nil {
@@ -388,7 +394,7 @@ func TestFileDiffTakesThePathLiterally(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FileDiff: %v", err)
 	}
-	if !strings.Contains(patch.Text, "+bracket two") || strings.Contains(patch.Text, "plain one") {
+	if !strings.Contains(patch.Text, "+bracket two") || strings.Contains(patch.Text, "plain one") || strings.Contains(patch.Text, "-seed") {
 		t.Fatalf("FileDiff of big file[1].bin = %q, want that file's diff alone", patch.Text)
 	}
 }
