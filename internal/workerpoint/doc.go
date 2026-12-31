@@ -3,7 +3,8 @@
 // the session's state disk and stores it through workerrecovery, where the
 // newest two good points are kept.
 //
-// Nothing calls it yet, and nothing starts its Trigger. Its caller
+// The controller starts a Trigger for scheduled recovery points only
+// when running sessions on joined machines. The caller
 // authenticates the worker, binds the link to the session's team and
 // controller, and holds whatever excludes every start, move, release and
 // other capture of the session while a point is taken. A caller that

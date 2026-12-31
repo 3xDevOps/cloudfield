@@ -63,8 +63,8 @@ type Worker struct {
 
 // Snapshot is the payload of a controller-snapshot: everything one
 // controller may know of its team's workers at one committed state. Its
-// restrictions are whole: what it does not name is not denied by it, and
-// a reader keeps no denial from an earlier snapshot beside it.
+// restrictions are cumulative. The reference controller rejects a snapshot
+// that omits a prior denial and keeps both old and new denials.
 type Snapshot struct {
 	Scope Scope `json:"scope"`
 	// Generation is the generation of whoever issued the snapshot, and

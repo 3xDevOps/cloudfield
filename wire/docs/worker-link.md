@@ -7,7 +7,10 @@ link. Package `link/v1` holds the link's messages and names, and package
 
 ## The connection
 
-The worker opens the control SSH connection as `host` with its join key.
+On first setup the worker creates a key and derives the SSH username and
+server ID from the join code. The controller registers the key during SSH
+authentication. On later connections the worker signs in as `host` with
+that key.
 It checks the controller host key against the pinned server ID. The first
 two channels below run gRPC over HTTP/2 on the control connection.
 

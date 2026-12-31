@@ -32,8 +32,8 @@ message HelloReply {
   int32 protocol = 3;
   int32 min_protocol = 4;
   string release = 5;
-  // joined | named | on | off. The controller calls a worker only in on
-  // and off.
+  // joined | named | on | off. The controller can call the worker in
+  // named, on and off.
   string mode = 6;
   // How long without an answered heartbeat the link counts as up.
   int32 grace_seconds = 7;
