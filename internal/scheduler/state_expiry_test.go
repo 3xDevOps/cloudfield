@@ -324,6 +324,7 @@ func TestAnExpiryCutShortLosesNothingAndIsFinished(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.sched.sweepScratch(t.Context())
+		e.sched.cfg.StateExpireAfter = 0
 		expiredOnce(t, e, run, notes)
 	})
 	t.Run("after the note", func(t *testing.T) {
@@ -358,6 +359,14 @@ func TestAnExpiryCutShortLosesNothingAndIsFinished(t *testing.T) {
 		}
 		if said := notes(); !slices.ContainsFunc(said, func(n string) bool { return strings.Contains(n, "c1") }) {
 			t.Fatalf("the timeline says %q, want a note that names c1", said)
+		}
+		waitBuilt(t, e.sched, run)
+		live := e.makeStateDisk(t, run)
+		if err := e.sched.expireStates(t.Context()); err != nil || !gone(t, e.sched.expiredDir(run)) {
+			t.Fatalf("the expired disk is left while the session is open: %v", err)
+		}
+		if gone(t, filepath.Join(live, "disk.img")) {
+			t.Fatal("the pass removed the open session's disk")
 		}
 	})
 }

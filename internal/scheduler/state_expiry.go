@@ -115,15 +115,17 @@ func (s *Scheduler) expireStates(ctx context.Context) error {
 	return err
 }
 
+// finishExpiry settles run's expiry, unless something holds the session,
+// and removes what a settled one left, which no open session uses either.
 func (s *Scheduler) finishExpiry(ctx context.Context, run domain.RunID) error {
 	s.mu.Lock()
-	held := s.runs[run] != nil || s.pending[run] != nil
-	var err error
-	if !held {
+	settled, err := noEntry(filepath.Join(s.expiredDir(run), expiredFile))
+	if err == nil && !settled && s.runs[run] == nil && s.pending[run] == nil {
 		err = s.settleExpiredLocked(ctx, run)
+		settled = err == nil
 	}
 	s.mu.Unlock()
-	if held || err != nil {
+	if !settled {
 		return err
 	}
 	return os.RemoveAll(s.expiredDir(run))
