@@ -393,17 +393,17 @@ func (e *Engine) borrowedRepo(dir string) (string, error) {
 
 // reserveShare reserves, against the receive floor, a bound on what
 // shareHistory writes: the full size of the objects the store's refs reach
-// beyond the tree borrowed, the whole history with borrowed "". An object
-// stored as a delta against one the pack leaves out is written whole.
-func (e *Engine) reserveShare(ctx context.Context, store, borrowed string) (func(), error) {
-	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/cloudfield/")
+// beyond the tree borrowed from repo, the whole history with both "". An
+// object stored as a delta against one the pack leaves out is written whole.
+func (e *Engine) reserveShare(ctx context.Context, store, repo, borrowed string) (func(), error) {
+	_, roots, _, err := e.shareRoots(ctx, store, repo)
 	if err != nil {
 		return nil, err
 	}
 	if borrowed != "" {
-		roots += "^" + borrowed + "\n"
+		roots = append(roots, "^"+borrowed)
 	}
-	objects, err := e.gitInput(ctx, store, e.gitEnv(), []byte(roots), "rev-list", "--objects", "--no-object-names", "--stdin")
+	objects, err := e.gitInput(ctx, store, e.gitEnv(), []byte(strings.Join(roots, "\n")+"\n"), "rev-list", "--objects", "--no-object-names", "--stdin")
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +479,7 @@ func (e *Engine) unshareStore(ctx context.Context, key domain.RunID, repo string
 	if borrowed, borrowErr := e.borrowedRepo(store); borrowErr != nil || borrowed != filepath.Clean(repo) {
 		return borrowErr
 	}
-	release, err := e.reserveShare(ctx, store, "")
+	release, err := e.reserveShare(ctx, store, "", "")
 	if err != nil {
 		return err
 	}
@@ -492,6 +492,8 @@ func (e *Engine) unshareStore(ctx context.Context, key domain.RunID, repo string
 // ShareDetachedHistory shares the fork point of each removed checkout's store
 // that still holds its own copy, as servers before shareHistory left them,
 // with the repository of the workspace workspaceOf names for it, "" for none.
+// It shares again a store whose pack holds the project's history, as servers
+// that packed a snapshot's commit left them (shareRoots).
 // It works one store at a time and skips a store whose repack could take the
 // disk below the receive floor.
 func (e *Engine) ShareDetachedHistory(ctx context.Context, workspaceOf func(context.Context, domain.RunID) (domain.WorkspaceID, error)) error {
@@ -541,12 +543,12 @@ func (e *Engine) shareDetachedStore(ctx context.Context, key domain.RunID, works
 	if err != nil {
 		return err
 	}
-	base, err := e.shareableStore(ctx, store, checkout, repo)
+	base, err := e.shareableStore(ctx, key, store, checkout, repo)
 	unlock()
 	if err != nil || base == "" {
 		return err
 	}
-	reserved, err := e.reserveShare(ctx, store, base)
+	reserved, err := e.reserveShare(ctx, store, repo, base)
 	if err != nil {
 		return err
 	}
@@ -558,15 +560,26 @@ func (e *Engine) shareDetachedStore(ctx context.Context, key domain.RunID, works
 
 // shareableStore is the fork-point tree of store, a history that holds its
 // own copy, when it can borrow repo's objects, else "": its checkout is
-// gone, it borrows nothing, it has recorded a snapshot, and repo holds that
-// tree.
-func (e *Engine) shareableStore(ctx context.Context, store, checkout, repo string) (string, error) {
-	for _, path := range []string{checkout, filepath.Join(store, "objects", "info", "alternates")} {
-		if _, statErr := os.Stat(path); statErr == nil {
-			return "", nil
-		} else if !errors.Is(statErr, fs.ErrNotExist) {
-			return "", statErr
+// gone, it borrows nothing or was shared with repo and still names a commit
+// repo holds, it has recorded a snapshot, and repo holds that tree.
+func (e *Engine) shareableStore(ctx context.Context, key domain.RunID, store, checkout, repo string) (string, error) {
+	if _, statErr := os.Stat(checkout); statErr == nil {
+		return "", nil
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		return "", statErr
+	}
+	if _, statErr := os.Stat(filepath.Join(store, "objects", "info", "alternates")); statErr == nil {
+		if borrowed, err := e.borrowedRepo(store); err != nil || borrowed != filepath.Clean(repo) {
+			return "", err
 		}
+		if shared, err := e.refExists(ctx, repo, historyPinRoot+string(key)); err != nil || !shared {
+			return "", err
+		}
+		if _, _, left, err := e.shareRoots(ctx, store, repo); err != nil || left == "" {
+			return "", err
+		}
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		return "", statErr
 	}
 	// A first snapshot refused before staging leaves a store with no HEAD.
 	if _, err := os.Stat(filepath.Join(store, "HEAD")); errors.Is(err, fs.ErrNotExist) {

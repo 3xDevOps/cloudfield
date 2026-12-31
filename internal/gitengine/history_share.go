@@ -98,6 +98,9 @@ type historyShare struct {
 	scratch string
 	// refs are the store's refs/cloudfield/ refs the build read, base among them.
 	refs string
+	// left are the update-ref lines that delete the commit refs the pack
+	// leaves out.
+	left string
 	// keep is what keep returned for the build.
 	keep []string
 	base string
@@ -141,7 +144,7 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 
 func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, checkout string, keep func() ([]string, error)) (share *historyShare, err error) {
 	shareStep(key, "build")
-	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/cloudfield/")
+	refs, roots, left, err := e.shareRoots(ctx, store, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +157,7 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 	if err != nil {
 		return nil, err
 	}
-	share = &historyShare{scratch: scratch, refs: refs}
+	share = &historyShare{scratch: scratch, refs: refs, left: left}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, os.RemoveAll(scratch))
@@ -165,14 +168,10 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 			return nil, err
 		}
 	}
-	roots := slices.Clone(share.keep)
-	for line := range strings.SplitSeq(strings.TrimSpace(refs), "\n") {
-		id, ref, _ := strings.Cut(line, " ")
-		if ref == "refs/cloudfield/base" {
+	roots = append(roots, share.keep...)
+	for line := range strings.SplitSeq(refs, "\n") {
+		if id, ok := strings.CutSuffix(line, " refs/cloudfield/base"); ok {
 			share.base = id
-		}
-		if id != "" {
-			roots = append(roots, id)
 		}
 	}
 	var exclude []string
@@ -207,6 +206,31 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 		return nil, err
 	}
 	return share, nil
+}
+
+// shareRoots reads store's refs/cloudfield/ refs for a share with repo, "" for
+// none, and returns them, the ids the share packs and the update-ref lines
+// that delete the refs it leaves out: those that name the commit of a
+// snapshot, from which the whole history of the project is reachable. Only
+// the recovery of a session with a checkout reads them. One repo lacks stays
+// in the pack, which may hold its only copy.
+func (e *Engine) shareRoots(ctx context.Context, store, repo string) (refs string, roots []string, left string, err error) {
+	refs, _, err = e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/cloudfield/")
+	if err != nil {
+		return "", nil, "", err
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(refs), "\n") {
+		id, ref, _ := strings.Cut(line, " ")
+		if id == "" {
+			continue
+		}
+		if (ref == snapshotPublishedHeadRef || ref == snapshotInflightHeadRef) && (repo == "" || e.holdsCommit(ctx, repo, id)) {
+			left += "delete " + ref + " " + id + "\n"
+			continue
+		}
+		roots = append(roots, id)
+	}
+	return refs, roots, left, nil
 }
 
 // listHistory lists the objects roots reach in dir, but for what exclude
@@ -369,7 +393,11 @@ func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string,
 			}
 		}
 	}
-	_, _, err = e.gitBareBounded(ctx, store, 0, "prune-packed")
+	if _, _, err = e.gitBareBounded(ctx, store, 0, "prune-packed"); err != nil || share.left == "" {
+		return err
+	}
+	// Last, so a share cut short before here is found and done again at start.
+	_, err = e.gitInput(ctx, store, e.gitEnv(), []byte("start\n"+share.left+"prepare\ncommit\n"), "update-ref", "--stdin")
 	return err
 }
 
@@ -406,5 +434,12 @@ func movePack(pack, dir string) error {
 // holdsTree reports whether repo has every object of tree.
 func (e *Engine) holdsTree(ctx context.Context, repo, tree string) bool {
 	_, _, err := e.gitBareBounded(ctx, repo, 0, "rev-list", "--objects", "--quiet", tree)
+	return err == nil
+}
+
+// holdsCommit reports whether repo has commit and all it reaches. What the
+// refs of repo reach counts as held.
+func (e *Engine) holdsCommit(ctx context.Context, repo, commit string) bool {
+	_, _, err := e.gitBareBounded(ctx, repo, 0, "rev-list", "--objects", "--quiet", commit, "--not", "--all")
 	return err == nil
 }

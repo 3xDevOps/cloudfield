@@ -905,3 +905,117 @@ func TestAVMDetachKeepsAFinalTreeRecordedWhileItBuilds(t *testing.T) {
 		t.Fatalf("the final tree's file reads %q", got)
 	}
 }
+
+// snapshotAt records a snapshot that names commit as the checkout's HEAD.
+func (c *historyCase) snapshotAt(t *testing.T, commit string) {
+	t.Helper()
+	if _, err := c.e.writeWatchSnapshot(t.Context(), c.run, c.checkout, "", commit, publishNothing); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if got := runCheckoutGit(t, c.store, "--git-dir", c.store, "rev-parse", snapshotPublishedHeadRef); got != commit {
+		t.Fatalf("the snapshot names commit %s, want %s", got, commit)
+	}
+}
+
+// owns reports whether the store holds id itself, not through what it borrows.
+func (c *historyCase) owns(t *testing.T, id string) bool {
+	t.Helper()
+	held := make(map[string]bool)
+	if err := ownObjects(t.Context(), "git", filepath.Join(c.store, "objects"), []string{id}, held); err != nil {
+		t.Fatal(err)
+	}
+	return held[id]
+}
+
+func (c *historyCase) namesACommit(t *testing.T) bool {
+	t.Helper()
+	named, err := c.e.refExists(t.Context(), c.store, snapshotPublishedHeadRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return named
+}
+
+func TestRemovingACheckoutLeavesOutTheProjectsHistory(t *testing.T) {
+	c := newHistoryCase(t)
+	tip := runCheckoutGit(t, c.checkout, "rev-parse", "HEAD")
+	c.snapshotAt(t, tip)
+	c.removed(t)
+	c.reads(t)
+	if c.borrows(t) != c.repo || c.owns(t, tip) || c.namesACommit(t) {
+		t.Fatalf("the history borrows %q, holds the project's commit %v, names it %v", c.borrows(t), c.owns(t, tip), c.namesACommit(t))
+	}
+}
+
+// Discarding a checkout publishes nothing first, so its history can name a
+// commit the workspace never got.
+func TestDiscardingACheckoutKeepsACommitTheWorkspaceLacks(t *testing.T) {
+	c := newHistoryCase(t)
+	runCheckoutGit(t, c.checkout, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "--allow-empty", "-m", "unpublished")
+	tip := runCheckoutGit(t, c.checkout, "rev-parse", "HEAD")
+	c.snapshotAt(t, tip)
+	if err := c.e.DiscardRunCheckout(t.Context(), c.run); err != nil {
+		t.Fatal(err)
+	}
+	c.reads(t)
+	if !c.owns(t, tip) || !c.namesACommit(t) {
+		t.Fatalf("the only copy of a commit: held %v, named %v", c.owns(t, tip), c.namesACommit(t))
+	}
+}
+
+// TestSharingAPackedProjectHistoryAtStart shares again a removed checkout's
+// history that already borrows the workspace's repository but holds the
+// project's history too, as servers that packed a snapshot's commit left it.
+func TestSharingAPackedProjectHistoryAtStart(t *testing.T) {
+	packed := func(t *testing.T) (*historyCase, string) {
+		c := newHistoryCase(t)
+		tip := runCheckoutGit(t, c.checkout, "rev-parse", "HEAD")
+		c.snapshotAt(t, tip)
+		c.removed(t)
+		runCheckoutGit(t, c.store, "--git-dir", c.store, "update-ref", snapshotPublishedHeadRef, tip)
+		if _, err := c.e.gitInput(t.Context(), c.store, c.e.gitEnv(), []byte(tip+"\nrefs/cloudfield/latest\n"), "pack-objects", "-q", "--revs", filepath.Join(c.store, "objects", "pack", "pack")); err != nil {
+			t.Fatal(err)
+		}
+		if !c.owns(t, tip) {
+			t.Fatal("the store does not hold the project's history to begin with")
+		}
+		return c, tip
+	}
+	t.Run("shrinks", func(t *testing.T) {
+		c, tip := packed(t)
+		// Cut short before the refs go, the next start does it again.
+		ctx, cancel := context.WithCancel(t.Context())
+		onStep(t, func(step string) {
+			if step == "drop" {
+				cancel()
+			}
+		})
+		_ = c.e.ShareDetachedHistory(ctx, func(context.Context, domain.RunID) (domain.WorkspaceID, error) { return c.ws, nil })
+		historyShareStep = nil
+		c.reads(t)
+		if !c.namesACommit(t) {
+			t.Fatal("a share cut short left nothing to find it by")
+		}
+		if err := c.shareAtStart(t); err != nil {
+			t.Fatal(err)
+		}
+		c.reads(t)
+		if c.owns(t, tip) || c.namesACommit(t) || c.borrows(t) != c.repo || !c.pinned(t) {
+			t.Fatalf("after the share: holds the commit %v, names it %v, borrows %q, pinned %v", c.owns(t, tip), c.namesACommit(t), c.borrows(t), c.pinned(t))
+		}
+		shared := c.packs(t)
+		onStep(t, func(step string) { t.Errorf("a shared history was shared again: %s", step) })
+		if err := c.shareAtStart(t); err != nil || !slices.Equal(c.packs(t), shared) {
+			t.Fatalf("a second start: %v, packs %v, were %v", err, c.packs(t), shared)
+		}
+	})
+	t.Run("live checkout", func(t *testing.T) {
+		c, tip := packed(t)
+		if err := os.Mkdir(c.checkout, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.shareAtStart(t); err != nil || !c.owns(t, tip) || !c.namesACommit(t) {
+			t.Fatalf("a session with a checkout: %v, holds the commit %v, names it %v", err, c.owns(t, tip), c.namesACommit(t))
+		}
+	})
+}
