@@ -563,8 +563,8 @@ func TestAutoAllowChoicesSurviveReopen(t *testing.T) {
 	if err = db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, settingsAt); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := db.LaunchPrompts(ctx, m.ID); err != nil || got != "" {
-		t.Fatalf("launch choice tied with settings = %q, %v, want empty", got, err)
+	if got, readErr := db.LaunchPrompts(ctx, m.ID); readErr != nil || got != "" {
+		t.Fatalf("launch choice tied with settings = %q, %v, want empty", got, readErr)
 	}
 	if err = db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, settingsAt.Add(time.Nanosecond)); err != nil {
 		t.Fatal(err)
