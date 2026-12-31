@@ -404,3 +404,40 @@ func writeTestFile(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestSnapshotClearsInterruptedObjectsBeforeBounds(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws-temp")
+	const run = "run-temp"
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-temp", run, "main", "capture", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.initSnapshotStore(t.Context(), run, checkout, store); err != nil {
+		t.Fatal(err)
+	}
+	objects := filepath.Join(store, "objects")
+	for _, name := range []string{"ab/tmp_obj_123456", "pack/tmp_pack_123456", "pack/keep.pack", "ab/keep"} {
+		writeTestFile(t, filepath.Join(objects, name))
+	}
+	writeTestFile(t, filepath.Join(checkout, "new"))
+	gitOutput(t, checkout, "add", "new")
+	_, _, _, err = e.stageSnapshotTreeLocked(t.Context(), run, checkout, 0, ErrSnapshotStorageLimit)
+	if !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("expected storage refusal, got %v", err)
+	}
+	for _, name := range []string{"ab/tmp_obj_123456", "pack/tmp_pack_123456"} {
+		if _, err = os.Stat(filepath.Join(objects, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s remains: %v", name, err)
+		}
+	}
+	for _, name := range []string{"ab/keep", "pack/keep.pack"} {
+		if _, err = os.Stat(filepath.Join(objects, name)); err != nil {
+			t.Error(err)
+		}
+	}
+}
