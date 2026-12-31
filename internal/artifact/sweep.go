@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -23,8 +24,9 @@ type scan struct {
 	Unused map[Digest]bool
 }
 
-// Sweep removes only old objects absent from two complete scans at least
-// one day apart. Snapshot archives contain their own copies of all blocks.
+// Sweep removes only objects absent from two complete scans at least one
+// day apart.
+// Snapshot archives contain their own copies of all blocks.
 func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Context) ([]Digest, error)) error {
 	if !s.transfers.TryLock() {
 		return nil
@@ -69,14 +71,14 @@ func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Co
 			return ctxErr
 		}
 		var id Digest
-		if id.UnmarshalText([]byte(entry.Name())) != nil || live[id] {
+		if id.UnmarshalText([]byte(strings.TrimSuffix(entry.Name(), packedExt))) != nil || live[id] {
 			continue
 		}
 		info, statErr := entry.Info()
 		if statErr != nil {
 			return statErr
 		}
-		if !info.Mode().IsRegular() || now.Sub(info.ModTime()) <= 30*24*time.Hour {
+		if !info.Mode().IsRegular() {
 			continue
 		}
 		if !last.Unused[id] {

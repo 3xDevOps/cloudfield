@@ -221,10 +221,7 @@ func TestStatePointSweep(t *testing.T) {
 	const day = 24 * time.Hour
 	now := time.Now()
 	sweep(now)
-	sweep(now.Add(2 * day))
-	check(first.Manifest, true)
-	sweep(now.Add(31 * day))
-	sweep(now.Add(32*day - time.Second))
+	sweep(now.Add(day - time.Second))
 	check(first.Manifest, true)
 	// The second pass must remember the first across a controller restart.
 	objects, err = artifact.OpenLocal(dir)
@@ -232,19 +229,19 @@ func TestStatePointSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := objects.Hold()
-	sweep(now.Add(32 * day))
+	sweep(now.Add(day))
 	release()
 	check(first.Manifest, true)
-	sweep(now.Add(32 * day))
+	sweep(now.Add(day))
 	check(first.Manifest, false)
 	check(other.Manifest, true)
 	check(first.Disk, true)
 	if err := db.DeleteRun(ctx, other.Run); err != nil {
 		t.Fatal(err)
 	}
-	sweep(now.Add(33 * day))
+	sweep(now.Add(2 * day))
 	check(other.Disk, true)
-	sweep(now.Add(34 * day))
+	sweep(now.Add(3 * day))
 	check(other.Disk, false)
 	check(other.Manifest, false)
 }

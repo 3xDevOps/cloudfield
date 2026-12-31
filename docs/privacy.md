@@ -1568,8 +1568,8 @@ and third-party services.
 ### What can remain
 
 - With `carry-git-work` and `durable-commits` enabled, deleting a
-  session drops its VM recovery records. Blocks must be over 30 days
-  old and unused in two scans at least 24 hours apart before removal.
+  session drops its VM recovery records. Blocks must be unused in two
+  scans at least 24 hours apart before removal.
   Other sessions can share blocks. Backups have their own copies.
   Anyone with both `artifacts/` and `artifact.key` from the data
   directory or a backup can read the copies.

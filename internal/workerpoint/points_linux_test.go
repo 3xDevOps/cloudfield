@@ -209,7 +209,7 @@ func (f *trial) lose(t *testing.T, id artifact.Digest) {
 
 func (f *trial) objectPath(t *testing.T, id artifact.Digest) string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(id[:])))
+	files, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(id[:])+"*"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("the stored object: %v, %v", files, err)
 	}
@@ -460,7 +460,7 @@ func TestALostBlockIsPutBackUnderTheKeptPoint(t *testing.T) {
 // its place, not the older good point.
 func TestADamagedPointIsStoredAnew(t *testing.T) {
 	f, p, paused, live := pausedOverLive(t)
-	files, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(paused.Manifest[:])))
+	files, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(paused.Manifest[:])+"*"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("the stored manifest: %v, %v", files, err)
 	}

@@ -5301,6 +5301,10 @@ CREATE TABLE worker_captures (
 	capture    BLOB NOT NULL
 );
 `,
+	// v232: nothing changes here. Recovery points can name compressed objects
+	// (internal/artifact), which an older server takes for lost, so it must
+	// not open this database.
+	`SELECT 1;`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

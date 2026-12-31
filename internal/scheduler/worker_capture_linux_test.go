@@ -292,7 +292,7 @@ func TestWorkerCaptureRechecksEvidenceOnReplay(t *testing.T) {
 				if change == "checkout" {
 					id = park.Disk
 				}
-				paths, err := filepath.Glob(filepath.Join(f.data, "artifacts", "*", hex.EncodeToString(id[:])))
+				paths, err := filepath.Glob(filepath.Join(f.data, "artifacts", "*", hex.EncodeToString(id[:])+"*"))
 				if err != nil || len(paths) != 1 {
 					t.Fatalf("find %s block: %v", change, err)
 				}

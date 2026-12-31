@@ -110,7 +110,7 @@ Removing a carried sandbox discards its separate scratch disk.
 | `artifact: restore artifact.key with the artifacts directory` | Restore the matching key. A replacement can't decrypt existing files. |
 | No local session state directory | Cloudfield tries the newest recovery point, then the preceding one. If neither verifies, the session stays stopped. Check for `scheduler: restore session state disk`. |
 | `scheduler: missing disk.img in <path>` | Stop the server, move the named directory aside intact, start the server and retry the session. Confirm the conversation opens. |
-| Disk use persists after session deletion | Deletion drops recovery records. Shared blocks stay. An unused block must be over 30 days old and unused in two scans at least 24 hours apart. Existing backups retain their copies. |
+| Disk use persists after session deletion | Deletion drops recovery records. Shared blocks stay. An unused block is removed once two scans at least 24 hours apart find it unused. Existing backups retain their copies. |
 
 #### Back up saved Docker images
 

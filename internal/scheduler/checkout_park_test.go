@@ -145,7 +145,7 @@ func TestParkedReleaseWaitsForEveryCheckoutAndRestoresOnlyMissingDisks(t *testin
 	if err != nil || len(points) != 2 || points[1].Manifest != prior.Manifest || points[0].Disk == prior.Disk {
 		t.Fatalf("retry did not retain the distinct fallback: %v, %v", points, err)
 	}
-	blocks, err := filepath.Glob(filepath.Join(data, "artifacts", "*", hex.EncodeToString(points[0].Disk[:])))
+	blocks, err := filepath.Glob(filepath.Join(data, "artifacts", "*", hex.EncodeToString(points[0].Disk[:])+"*"))
 	if err != nil || len(blocks) != 1 {
 		t.Fatalf("newest disk block: %v, %v", blocks, err)
 	}
