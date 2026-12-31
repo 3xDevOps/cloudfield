@@ -283,7 +283,7 @@ decide whether the agent needs a message, a decision or recovery.
 | the summary of an `answered` report | `answered` | The agent replied with nothing pending. It never needs you |
 | `turn cancelled` | `waiting` | You or the agent cancelled the turn |
 | `turn interrupted` | `waiting` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
-| `turn ended: <stop reason>` | `needs-you` | Check `max_tokens` or `refusal`. A known exact refusal from Codex with no tool use also counts. |
+| `turn ended: <stop reason>` | `needs-you` | Check `max_tokens` or `refusal`. A known exact refusal from Codex with no tool use also counts. The reason survives a server restart while the session stays idle. |
 | `The model provider refused <n> turns in a row` | `needs-you` | 3 or more prompt turns in a row ended with `refusal`. Mail starts no turn. Start a new conversation or change the model ([below](#a-conversation-the-provider-keeps-refusing)) |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
 | `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
