@@ -35,6 +35,7 @@ for it. It never takes either from the document.
 | A certified controller | `lease-create` |
 | A worker's own key | `worker-join`, `worker-report`, [`worker-resource-subscribe` and `worker-resource-sample`](resources.md) |
 | A certified worker | [`usage-record`](#the-usage-record), [`delivery-record`](#the-delivery-record), [`worker-inventory`, `worker-inventory-request`](worker-inventory.md) |
+| A trusted issuer for the specific observation or commit | [`provider-enrolment`, `provider-disk`, `provider-attachment`, `provider-fence`, `provider-cutover`](#provider-evidence) |
 
 Each kind has its own signature context. The payloads covered below
 include `placement-grant`, [`placement-lease`](#the-placement-lease),
@@ -61,6 +62,38 @@ clock rules. `signed.ClockTolerance` is 30 seconds where used. Snapshot
 admission, for example, requires an unexpired view.
 
 `signed.Open` does steps 1 to 3 and `signed.Decode` step 4.
+
+## Provider evidence
+
+[`provider/v1`](../provider/v1/provider.go) defines the field order.
+Choose the issuer for each kind independently of the request. Supply
+`Open` with the expected operator, operation ID and SHA-256 of the
+authorizing document. Compare the result to the enrolled machine and
+the authorized volume and writer. No record grants a launch, access to
+a disk or permission to remove a copy.
+
+Provider times use UTC RFC 3339 with a final `Z` and up to nine fractional
+digits, omitting trailing zeros. Keep exact Unix nanoseconds. References
+to signed records hash the whole envelope in lowercase SHA-256 hex.
+The worker image digest includes the `sha256:` prefix.
+
+For each live observation send a new challenge of 32 random bytes encoded
+as unpadded base64url. Check the nonce and the 30-second clock tolerance.
+Enrolment identifies the host through its current boot and certificate.
+Check a retained disk against its creation record. The attachment observer
+checks both the host and the disk for a single attachment. The worker
+checks the local device separately.
+
+The fence observer must be independent of the party requesting takeover.
+It confirms continuous power-off, prevention of restart and detachment
+of the previous writer. Automatic transfer requires 900 full seconds
+on both the observer's and the reader's clocks.
+
+The cutover records a committed change of writer for one team and retained
+volume within one site. Check both writers with `OpenCutover`. Keep the
+same operation ID and commit time across retries. The recovery digest
+binds immutable session state, excluding per-delivery challenges. The
+usage digest binds both writers to their accounting identities.
 
 ## The placement grant
 
