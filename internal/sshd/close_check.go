@@ -143,8 +143,8 @@ type closeAsk struct {
 	// reads whether its work is merged.
 	own bool
 	// proven counts a subsession's commits as merged only when the
-	// repository shows it, not by when its pull request merged
-	// (mergedAfterCommit).
+	// repository shows it, without using the pull request head
+	// (mergedAtHead).
 	proven bool
 }
 
@@ -299,26 +299,20 @@ type fetchlessKey struct{}
 
 // workMerged reports that run's base branch, or one that work moves on to
 // (onwardBranches), holds its last commit's changes, however they got there,
-// or that a pull request for the session's own branch merged after that
+// or that a pull request for the session's own branch merged at that
 // commit. With refresh, branches that do not hold them are fetched and read
 // again. A repository that cannot be read, or not to the end in time, leaves
 // the work not merged, in doubt.
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged bool, doubt mergeDoubt) {
-	if mergedAfterCommit(run, prs) {
+	if mergedAtHead(run, prs) {
 		return true, ""
 	}
 	return s.workLanded(ctx, run, prs, refresh)
 }
 
-// mergedAfterCommit reports whether a pull request for run's own branch
-// merged after its last commit. That commit can still be missing from it, as
-// when it was made after the last push.
-func mergedAfterCommit(run *domain.Run, prs []*store.RunPullRequest) bool {
-	// On a shared branch someone else can merge the PR while the session's
-	// latest commit exists only on its backup. The recorded PR has no head
-	// SHA, so only a base branch is evidence there.
-	return run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
-		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
+func mergedAtHead(run *domain.Run, prs []*store.RunPullRequest) bool {
+	return run.StartPR == nil && run.WorkingBranch == "" && run.LastCommit != "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		return pr.RepoWorkspace == "" && pr.State == "merged" && pr.HeadSHA == run.LastCommit
 	})
 }
 

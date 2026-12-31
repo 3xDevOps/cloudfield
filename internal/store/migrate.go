@@ -5306,6 +5306,8 @@ CREATE TABLE worker_captures (
 INSERT INTO memory_fts (memory_fts, rank) VALUES ('secure-delete', 1);
 INSERT INTO memory_fts (memory_fts) VALUES ('rebuild');
 `,
+	// v232: only a head seen merged can establish which commit landed.
+	`ALTER TABLE run_pull_requests ADD COLUMN merged_head TEXT NOT NULL DEFAULT '';`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

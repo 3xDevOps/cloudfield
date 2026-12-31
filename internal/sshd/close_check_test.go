@@ -157,6 +157,9 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	mergedAfter := committed.Add(time.Hour)
 	shipped := newRun("shipped", pushed)
 	pr(shipped, 10, "merged", &mergedAfter)
+	if err := db.ObserveRunPullRequest(ctx, &store.RunPullRequest{RunID: shipped.ID, Repository: "acme/api", Number: 10, State: "merged", HeadSHA: shipped.LastCommit, ObservedAt: observed}); err != nil {
+		t.Fatal(err)
+	}
 	// No pull request is recorded: the base branch holds the commit.
 	squashed := newRun("squashed", func(r *domain.Run) {
 		r.BaseBranch, r.BaseCommit, r.LastCommit, r.LastCommitAt = "main", "aaaa", "cccc", committed
@@ -493,6 +496,24 @@ func TestWorkMergedKeepsToItsTimeAndItsFetches(t *testing.T) {
 	s.landedRefreshed["ws-1"] = time.Now().Add(-landedRefreshEvery)
 	if !s.claimLandedRefresh("ws-1") {
 		t.Fatal("no fetch once the last one is old")
+	}
+}
+
+func TestCloseCheckNeedsTheMergedHead(t *testing.T) {
+	e := newTestEnv(t, nil)
+	run := &domain.Run{WorkspaceID: e.ws.ID, BaseBranch: "main", BaseCommit: "base", LastCommit: "saved", LastCommitAt: time.Now().Add(-time.Hour)}
+	merged := time.Now()
+	pr := &store.RunPullRequest{State: "merged", MergedAt: &merged}
+	if landed, _ := e.srv.workMerged(t.Context(), run, []*store.RunPullRequest{pr}, false); landed {
+		t.Fatal("merge time alone covered a commit saved after the last push")
+	}
+	pr.HeadSHA = "pushed"
+	if landed, _ := e.srv.workMerged(t.Context(), run, []*store.RunPullRequest{pr}, false); landed {
+		t.Fatal("a different merged head covered a workspace-only commit")
+	}
+	pr.HeadSHA = run.LastCommit
+	if landed, _ := e.srv.workMerged(t.Context(), run, []*store.RunPullRequest{pr}, false); !landed {
+		t.Fatal("matching merged head did not cover the commit")
 	}
 }
 

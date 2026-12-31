@@ -352,7 +352,7 @@ func TestPullRequestReadsItsTitleBranchesAndDraftState(t *testing.T) {
 			`"head":{"ref":"fix-login","sha":"0123456789abcdef0123456789abcdef01234567"},"base":{"ref":"main"}}`), nil
 	})
 	_, pr, err := s.PullRequest(context.Background(), "member-1", "acme/app", 7)
-	want := PullRequest{URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", Draft: true, HeadRef: "fix-login", BaseRef: "main"}
+	want := PullRequest{URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", Draft: true, HeadRef: "fix-login", HeadSHA: "0123456789abcdef0123456789abcdef01234567", BaseRef: "main"}
 	if err != nil || !reflect.DeepEqual(pr, want) {
 		t.Fatalf("pull request = %+v, %v; want %+v", pr, err, want)
 	}

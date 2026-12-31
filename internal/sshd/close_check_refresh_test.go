@@ -52,6 +52,7 @@ func (f *prAnswers) PullRequest(ctx context.Context, member domain.MemberID, rep
 	if state == "merged" {
 		now := time.Now()
 		pr.MergedAt = &now
+		pr.HeadSHA = "c1"
 	}
 	return f.account, pr, nil
 }

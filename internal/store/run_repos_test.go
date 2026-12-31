@@ -74,3 +74,31 @@ func TestRunPullRequestsKeepTheirTitleBranchesAndDraftOverEmptyReads(t *testing.
 		t.Fatalf("after a full observation = %+v, want the observed title, branches and draft", got)
 	}
 }
+
+func TestRunPullRequestKeepsOnlyTheHeadSeenMerged(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	run := mustCreateRun(t, db, mustCreateWorkspace(t, db).ID, mustCreateMember(t, db).ID, domain.RunRunning)
+	pr := &RunPullRequest{RunID: run.ID, Repository: "acme/app", Number: 7, URL: "u", State: "open", HeadSHA: "before", ObservedAt: time.Now()}
+	if err := db.RecordRunPullRequest(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	pr.State, pr.HeadSHA = "merged", ""
+	if err := db.ObserveRunPullRequest(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := db.RunPullRequests(ctx, run.ID); err != nil || len(rows) != 1 || rows[0].HeadSHA != "" {
+		t.Fatalf("open head carried into merge: %+v, %v", rows, err)
+	}
+	pr.HeadSHA = "merged-head"
+	if err := db.RecordRunPullRequest(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	pr.State, pr.HeadSHA = "open", "late"
+	if err := db.ObserveRunPullRequest(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := db.RunPullRequests(ctx, run.ID); err != nil || len(rows) != 1 || rows[0].HeadSHA != "merged-head" {
+		t.Fatalf("merged head lost: %+v, %v", rows, err)
+	}
+}

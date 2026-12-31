@@ -179,12 +179,15 @@ func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID) error 
 		found := &store.RunPullRequest{RunID: id, RepoWorkspace: owner, Repository: pr.Repository, Number: pr.Number,
 			URL: pr.URL, State: pr.State, Title: pr.Title, MergedAt: pr.MergedAt, ObservedAt: time.Now().UTC(), CreatedAt: pr.CreatedAt}
 		if branchReads < prBranchReadsPerSearch && !slices.ContainsFunc(recorded, func(r *store.RunPullRequest) bool {
-			return r.Repository == pr.Repository && r.Number == pr.Number && r.HeadBranch != ""
+			return r.Repository == pr.Repository && r.Number == pr.Number && r.HeadBranch != "" && (pr.State != "merged" || r.HeadSHA != "")
 		}) {
 			branchReads++
 			if _, read, readErr := s.cfg.Services.GitHub.PullRequest(ctx, home, pr.Repository, pr.Number); readErr != nil {
 				errs = append(errs, fmt.Errorf("read %s#%d with the login of %s: %w", pr.Repository, pr.Number, home, readErr))
 			} else {
+				if read.State == "merged" {
+					found.HeadSHA = read.HeadSHA
+				}
 				found.HeadBranch, found.BaseBranch, found.Draft = read.HeadRef, read.BaseRef, &read.Draft
 			}
 		}
@@ -323,6 +326,7 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 // setObserved puts what GitHub answers now in the recorded pull request pr.
 func setObserved(pr *store.RunPullRequest, observed githubservice.PullRequest) {
 	pr.URL, pr.State, pr.MergedAt, pr.ObservedAt = observed.URL, observed.State, observed.MergedAt, time.Now().UTC()
+	pr.HeadSHA = observed.HeadSHA
 	pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft = observed.Title, observed.HeadRef, observed.BaseRef, &observed.Draft
 }
 

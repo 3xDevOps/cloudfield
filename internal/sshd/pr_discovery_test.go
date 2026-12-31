@@ -202,6 +202,7 @@ func TestAgentPullRequestsAreRecordedForTheirSession(t *testing.T) {
 	merged := time.Now().UTC().Truncate(time.Second)
 	gh.mu.Lock()
 	gh.session[0].State, gh.session[0].MergedAt = "merged", &merged
+	gh.pr.State, gh.pr.HeadSHA = "merged", run.LastCommit
 	gh.mu.Unlock()
 	forgetPRSearch(e, run)
 	closeCheckOf(t, e, run)
@@ -212,8 +213,8 @@ func TestAgentPullRequestsAreRecordedForTheirSession(t *testing.T) {
 	if check := closeCheckOf(t, e, run); !check.MergedPullRequest || len(check.Warnings) != 1 || check.Warnings[0].URL != "https://github.com/acme/lib/pull/2" {
 		t.Errorf("run.close_check after the merge = %+v, want merged with only the extra repository's open pull request", check)
 	}
-	if got, want := gh.searches(), append(slices.Clone(searched), searched[0]); !reflect.DeepEqual(got, want) {
-		t.Errorf("GitHub reads = %q, want a second search once the minute passed and no second read of the branches %q", got, want)
+	if got, want := gh.searches(), append(slices.Clone(searched), searched[0], searched[1]); !reflect.DeepEqual(got, want) {
+		t.Errorf("GitHub reads = %q, want a second search once the minute passed and a read of the merged head %q", got, want)
 	}
 }
 

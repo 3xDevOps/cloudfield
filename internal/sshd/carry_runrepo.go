@@ -541,7 +541,7 @@ func (s *Server) carrySnapshot(ctx context.Context, method string, run, repo dom
 	}
 	draft := snap.Draft
 	s.recordRunPR(ctx, run, &store.RunPullRequest{RunID: run.ID, RepoWorkspace: pr.RepoWorkspace, Repository: pr.Repository, Number: pr.Number,
-		URL: cmp.Or(snap.URL, pr.URL), State: snap.State, Title: snap.Title, HeadBranch: snap.HeadRef, BaseBranch: snap.BaseRef, Draft: &draft,
+		URL: cmp.Or(snap.URL, pr.URL), State: snap.State, Title: snap.Title, HeadSHA: snap.HeadSHA, HeadBranch: snap.HeadRef, BaseBranch: snap.BaseRef, Draft: &draft,
 		MergedAt: snap.MergedAt, ObservedAt: time.Now().UTC()}, false)
 	return pr, account, snap, nil
 }
@@ -549,7 +549,7 @@ func (s *Server) carrySnapshot(ctx context.Context, method string, run, repo dom
 func (s *Server) recordCarryPR(ctx context.Context, run, repo domain.Run, repository string, pr forgewrite.PR, opened bool) {
 	draft := pr.Draft
 	record := &store.RunPullRequest{RunID: run.ID, RepoWorkspace: carryRepoOwner(run, repo), Repository: repository, Number: pr.Number,
-		URL: pr.URL, State: pr.State, Title: pr.Title, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Draft: &draft, ObservedAt: time.Now().UTC()}
+		URL: pr.URL, State: pr.State, Title: pr.Title, HeadSHA: pr.HeadOID, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, Draft: &draft, ObservedAt: time.Now().UTC()}
 	if pr.State == "merged" {
 		record.MergedAt = &record.ObservedAt
 	}
