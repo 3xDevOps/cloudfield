@@ -176,3 +176,26 @@ func TestACacheDiskCopiedForAStartMayUseTheSaveBandAndNotTheReserve(t *testing.T
 		t.Fatalf("the copy left %d bytes booked", booked)
 	}
 }
+
+// A person asked for the save, so it has a launch's line and not that of the
+// work the server can skip.
+func TestSavingAnEnvironmentStopsAtTheLineOfALaunch(t *testing.T) {
+	s, free := bandStore(t)
+	root := Disk{Path: filepath.Join(t.TempDir(), "root.raw"), Format: FormatRaw}
+	if err := os.WriteFile(root.Path, []byte(strings.Repeat("r", 1<<20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	free.Store(17 << 30)
+	release, err := s.BookSave(root, Base{})
+	if err != nil {
+		t.Fatalf("a save with the room a launch needs: %v", err)
+	}
+	release()
+
+	free.Store(15 << 30)
+	var short *disk.Shortage
+	if _, err = s.BookSave(root, Base{}); !errors.As(err, &short) || short.Class != disk.Growth {
+		t.Fatalf("a save into the room kept for memory saves = %v, want it refused", err)
+	}
+}

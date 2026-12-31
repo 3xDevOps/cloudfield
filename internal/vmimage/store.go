@@ -320,7 +320,7 @@ func (s *Store) BookSave(root Disk, base Base) (release func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("vmimage: save %s: %w", root.Path, err)
 	}
-	return s.ledger.Book(disk.Optional, need, "saving an environment")
+	return s.ledger.Book(disk.Growth, need, "saving an environment")
 }
 
 // SaveBase saves disk, a copy no VM uses of a root disk made from base, as

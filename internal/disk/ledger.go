@@ -14,8 +14,8 @@ const (
 	// Optional is a write the server can skip or make later. It leaves
 	// Lines.Reclaim free, so it never starts disk reclaim.
 	Optional Class = iota
-	// Growth is a new session and what it builds. It leaves Lines.Growth
-	// free.
+	// Growth is a new session and what it builds, or a save of an
+	// environment a person asked for. It leaves Lines.Growth free.
 	Growth
 	// Save is a save of VM memory, or what a session that exists must
 	// write to start. It leaves Lines.Reserve free.
