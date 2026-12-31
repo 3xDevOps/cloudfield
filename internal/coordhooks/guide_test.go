@@ -86,8 +86,8 @@ func TestRoleCardContextBudget(t *testing.T) {
 		g     Guide
 		limit int
 	}{
-		{Guide{Role: RoleInteractive, Wake: true, Questions: true, DiskLimit: true}, 3072},
-		{Guide{Role: RoleInteractive}, 2816},
+		{Guide{Role: RoleInteractive, Wake: true, Questions: true, DiskLimit: true}, 3200},
+		{Guide{Role: RoleInteractive}, 2944},
 		{Guide{Role: RoleBackground, Background: true}, 2496},
 		{Guide{Role: RoleInteractive, Wake: true, Parent: "run-parent"}, 3328},
 	} {
@@ -123,15 +123,15 @@ func TestAskOwnerLineNeedsQuestionsAndWake(t *testing.T) {
 func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
 	all := []string{protocol.MethodDevTerminalStart, protocol.MethodDevTerminalScreenshot, protocol.MethodDevBrowserOpen, protocol.MethodChildOptions, protocol.MethodChildStart,
 		protocol.MethodCoordSend, protocol.MethodCoordInbox, protocol.MethodMemorySearch}
-	every := []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine}
-	noSubsession := slices.DeleteFunc(slices.Clone(every), func(line string) bool { return line == SubsessionLine })
+	every := []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, CloseRule, PeerLine, InboxLine, MemoryLine}
+	noSubsession := slices.DeleteFunc(slices.Clone(every), func(line string) bool { return line == SubsessionLine || line == CloseRule })
 	for _, tc := range []struct {
 		name string
 		g    Guide
 		want []string
 	}{
 		{"unknown", Guide{Role: RoleInteractive}, every},
-		{"unknown without reports", Guide{}, []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, MemoryLine}},
+		{"unknown without reports", Guide{}, []string{TerminalCaptureLine, BrowserLine, GitLine, SubsessionLine, CloseRule, MemoryLine}},
 		{"all known", Guide{Role: RoleInteractive, Capabilities: all}, every},
 		{"browser and inbox", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevBrowserOpen, protocol.MethodCoordInbox}}, []string{BrowserLine, InboxLine}},
 		{"captures", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevTerminalStart, protocol.MethodDevTerminalScreenshot}}, []string{TerminalCaptureLine, GitLine}},
