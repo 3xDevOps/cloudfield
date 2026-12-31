@@ -9,11 +9,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -232,51 +230,4 @@ func join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		return nil, spent(err)
 	}
 	return j, nil
-}
-
-// AWSMetadata is where an AWS instance reads its own metadata.
-const AWSMetadata = "http://169.254.169.254"
-
-// AWSIdentity reads this instance's identity document and the RSA
-// signature over it (PKCS #1 v1.5 with SHA-256) from the instance metadata
-// service at base, with a session token (version 2 of the service). The
-// service gives the signature in base64, in lines.
-func AWSIdentity(ctx context.Context, base string) (Credential, error) {
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
-	fetch := func(method, path, header, value string) ([]byte, error) {
-		req, err := http.NewRequestWithContext(ctx, method, base+path, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set(header, value)
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("read the instance metadata at %s: %w", path, err)
-		}
-		defer resp.Body.Close() //nolint:errcheck // read below
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("read the instance metadata at %s: HTTP %d", path, resp.StatusCode)
-		}
-		b, err := io.ReadAll(io.LimitReader(resp.Body, fleet.MaxRequest))
-		if err != nil {
-			return nil, fmt.Errorf("read the instance metadata at %s: %w", path, err)
-		}
-		return b, nil
-	}
-	session, err := fetch(http.MethodPut, "/latest/api/token", "X-aws-ec2-metadata-token-ttl-seconds", "60")
-	if err != nil {
-		return Credential{}, err
-	}
-	var cred Credential
-	if cred.IdentityDocument, err = fetch(http.MethodGet, "/latest/dynamic/instance-identity/document", "X-aws-ec2-metadata-token", string(session)); err != nil {
-		return Credential{}, err
-	}
-	encoded, err := fetch(http.MethodGet, "/latest/dynamic/instance-identity/signature", "X-aws-ec2-metadata-token", string(session))
-	if err != nil {
-		return Credential{}, err
-	}
-	if cred.IdentitySignature, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(encoded)), "")); err != nil {
-		return Credential{}, fmt.Errorf("the instance metadata's identity signature is not base64: %w", err)
-	}
-	return cred, nil
 }

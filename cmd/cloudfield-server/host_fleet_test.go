@@ -51,6 +51,52 @@ func fleetWorker(t *testing.T) string {
 	return dir
 }
 
+type fixtureIdentity struct {
+	reads int
+	err   error
+}
+
+func (*fixtureIdentity) Name() string { return "fixture" }
+
+func (f *fixtureIdentity) Read(context.Context) ([]byte, []byte, error) {
+	f.reads++
+	return []byte("host-a\n"), []byte{0, 1, 2}, f.err
+}
+
+func TestFleetJoinCredential(t *testing.T) {
+	source := &fixtureIdentity{}
+	cfg := fleetConfig{Identity: source.Name()}
+	stdin := strings.NewReader("  sample\n")
+	cred, err := cfg.credential(t.Context(), stdin, "fleet.json", "", source)
+	if err != nil || cred.Token != "" || string(cred.IdentityDocument) != "host-a\n" || !bytes.Equal(cred.IdentitySignature, []byte{0, 1, 2}) {
+		t.Fatalf("read identity: %v", err)
+	}
+	source.err = errors.New("identity unavailable")
+	cred, err = cfg.credential(t.Context(), stdin, "fleet.json", "", source)
+	if !errors.Is(err, source.err) || cred.Token != "" || cred.IdentityDocument != nil || cred.IdentitySignature != nil {
+		t.Fatalf("failed read: %v", err)
+	}
+	if _, err = cfg.credential(t.Context(), stdin, "fleet.json", "token-file", source); err == nil {
+		t.Fatal("accepted identity with a token file")
+	}
+	if _, err = cfg.credential(t.Context(), stdin, "fleet.json", "", fleetlink.AWSIdentity{}); err == nil || !strings.Contains(err.Error(), `want identity "aws"`) {
+		t.Fatalf("unconfigured identity: %v", err)
+	}
+	cfg.Identity = ""
+	file := filepath.Join(t.TempDir(), "join")
+	if err = os.WriteFile(file, []byte("  from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cred, err = cfg.credential(t.Context(), stdin, "fleet.json", file, source)
+	if err != nil || cred.Token != "from-file" {
+		t.Fatalf("file token: %v", err)
+	}
+	cred, err = cfg.credential(t.Context(), stdin, "fleet.json", "", source)
+	if err != nil || cred.Token != "sample" || source.reads != 2 {
+		t.Fatalf("stdin token: %v after %d identity reads", err, source.reads)
+	}
+}
+
 func TestFleetStatus(t *testing.T) {
 	t.Parallel()
 	now := time.Now()

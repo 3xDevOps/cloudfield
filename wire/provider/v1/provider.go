@@ -193,13 +193,18 @@ func (f Fence) CheckAutomatic(nonce string, now time.Time) error {
 	return nil
 }
 
-func (c Cutover) valid() bool {
-	a, b := c.Prior, c.Destination
-	return a.valid() && b.valid() && a.TeamID == c.TeamID && b.TeamID == c.TeamID &&
+// Follows reports whether b is a later writer on a different machine
+// for the same team's retained disk within the same site.
+func (b Writer) Follows(a Writer) bool {
+	return a.valid() && b.valid() && a.TeamID == b.TeamID &&
 		a.VolumeID == b.VolumeID && a.WriterEpoch < b.WriterEpoch &&
 		a.Host.Provider == b.Host.Provider && a.Host.Account == b.Host.Account &&
 		a.Host.SiteID == b.Host.SiteID && a.Host.CellID == b.Host.CellID &&
-		a.Host.InstanceID != b.Host.InstanceID && a.Host.WorkerID != b.Host.WorkerID &&
+		a.Host.InstanceID != b.Host.InstanceID && a.Host.WorkerID != b.Host.WorkerID
+}
+
+func (c Cutover) valid() bool {
+	return c.Destination.Follows(c.Prior) && c.TeamID == c.Prior.TeamID &&
 		digest(c.FenceDigest) && digest(c.AttachmentDigest) && digest(c.RecoveryManifestDigest) &&
 		digest(c.UsageMappingSHA256) && instant(c.CommittedAt)
 }

@@ -83,24 +83,9 @@ func hostFleetJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, c
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
 	}
-	var cred fleetlink.Credential
-	switch {
-	case cfg.Identity == "aws" && tokenFile == "":
-		if cred, err = fleetlink.AWSIdentity(ctx, fleetlink.AWSMetadata); err != nil {
-			return err
-		}
-	case cfg.Identity != "":
-		return fmt.Errorf("%s: identity %q with --token-file %q: want identity \"aws\" and no token file, or no identity", configPath, cfg.Identity, tokenFile)
-	case tokenFile != "":
-		var b []byte
-		if b, err = os.ReadFile(tokenFile); err != nil {
-			return fmt.Errorf("read the join token: %w", err)
-		}
-		cred.Token = strings.TrimSpace(string(b))
-	default:
-		if cred.Token, err = readSecretLine(stdin, "join token for "+cfg.URL+", input hidden: "); err != nil {
-			return fmt.Errorf("read the join token: %w", err)
-		}
+	cred, err := cfg.credential(ctx, stdin, configPath, tokenFile, fleetlink.AWSIdentity{})
+	if err != nil {
+		return err
 	}
 	joined, err := fleetlink.Join(ctx, dataDir, cfg.Endpoint, cred, time.Now())
 	if err != nil {
@@ -116,6 +101,37 @@ func hostFleetJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, c
 	}
 	_, _ = fmt.Fprintf(w, "it tests itself and reports now; see the result with:\n  sudo %s host status --data-dir %s\n", selfupdate.ServerCommand(), dataDir)
 	return nil
+}
+
+type fleetIdentity interface {
+	Name() string
+	Read(context.Context) (document, signature []byte, err error)
+}
+
+func (cfg fleetConfig) credential(ctx context.Context, stdin io.Reader, configPath, tokenFile string, source fleetIdentity) (fleetlink.Credential, error) {
+	var cred fleetlink.Credential
+	var err error
+	switch {
+	case cfg.Identity != "":
+		if cfg.Identity != source.Name() || tokenFile != "" {
+			return cred, fmt.Errorf("%s: identity %q with --token-file %q: want identity %q and no token file, or no identity", configPath, cfg.Identity, tokenFile, source.Name())
+		}
+		cred.IdentityDocument, cred.IdentitySignature, err = source.Read(ctx)
+		if err != nil {
+			return fleetlink.Credential{}, err
+		}
+	case tokenFile != "":
+		var b []byte
+		if b, err = os.ReadFile(tokenFile); err != nil {
+			return fleetlink.Credential{}, fmt.Errorf("read the join token: %w", err)
+		}
+		cred.Token = strings.TrimSpace(string(b))
+	default:
+		if cred.Token, err = readSecretLine(stdin, "join token for "+cfg.URL+", input hidden: "); err != nil {
+			return fleetlink.Credential{}, fmt.Errorf("read the join token: %w", err)
+		}
+	}
+	return cred, nil
 }
 
 // readSecretLine reads one line from stdin: from a terminal with input

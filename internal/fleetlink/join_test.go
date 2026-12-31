@@ -59,7 +59,9 @@ func TestJoinWithATokenAlone(t *testing.T) {
 }
 
 func TestJoinWithASignedIdentity(t *testing.T) {
+	shortJoinRetry(t, 10*time.Second)
 	f := newFakeFleet(t)
+	f.dropJoins = 1
 	// As the metadata service gives them: the document with its line
 	// breaks, and the supplier's RSA signature over those bytes in base64,
 	// wrapped in lines.
@@ -90,19 +92,25 @@ func TestJoinWithASignedIdentity(t *testing.T) {
 		}
 	}))
 	defer metadata.Close()
-	cred, err := AWSIdentity(context.Background(), metadata.URL)
+	var cred Credential
+	cred.IdentityDocument, cred.IdentitySignature, err = (AWSIdentity{metadata: metadata.URL}).Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = Join(context.Background(), t.TempDir(), f.endpoint(), cred, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	got := f.joins[0]
+	if len(f.joins) != 2 || f.joins[0].PublicKey != f.joins[1].PublicKey {
+		t.Fatalf("got %d joins, want two with the same worker key", len(f.joins))
+	}
 	enc := base64.RawURLEncoding.EncodeToString
-	if got.Token != "" || got.IdentityDocument != enc(document) || got.IdentitySignature != enc(signature) {
-		t.Errorf("join = %+v, want the document and signature byte for byte and no token", got)
+	for _, got := range f.joins {
+		if got.Token != "" || got.IdentityDocument != enc(document) || got.IdentitySignature != enc(signature) {
+			t.Error("want the document and signature byte for byte and no token on each attempt")
+		}
 	}
 	// What a fleet service does with them.
+	got := f.joins[1]
 	sentDocument, _ := base64.RawURLEncoding.DecodeString(got.IdentityDocument)
 	sentSignature, _ := base64.RawURLEncoding.DecodeString(got.IdentitySignature)
 	sent := sha256.Sum256(sentDocument)
@@ -321,7 +329,7 @@ func TestAnIdentityTheMetadataServiceDoesNotHave(t *testing.T) {
 		_, _ = w.Write([]byte("body-the-service-sent"))
 	}))
 	defer metadata.Close()
-	_, err := AWSIdentity(context.Background(), metadata.URL)
+	_, _, err := (AWSIdentity{metadata: metadata.URL}).Read(t.Context())
 	if err == nil {
 		t.Fatal("AWSIdentity passed with no identity document")
 	}
