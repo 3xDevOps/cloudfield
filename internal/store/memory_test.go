@@ -992,10 +992,10 @@ func TestDeletedMemoryLeavesNoIndexedToken(t *testing.T) {
 	w := mustCreateWorkspace(t, db)
 	const token = "canaryvioletquartz"
 	note := mustAddNote(t, db, &Memory{WorkspaceID: w.ID, Body: token})
-	if err := db.DeleteMemory(t.Context(), w.ID, note.ID, "", nil); err != nil {
+	if err = db.DeleteMemory(t.Context(), w.ID, note.ID, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CheckpointWAL(t.Context()); err != nil {
+	if err = db.CheckpointWAL(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
