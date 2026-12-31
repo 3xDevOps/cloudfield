@@ -739,7 +739,7 @@ var profiles = map[string]Profile{
 		// postinstall puts the binary in place, so scripts run even where the
 		// member's npm configuration sets ignore-scripts.
 		// No --force: npm's refusal keeps an OpenCode 2 that is already there.
-		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --ignore-scripts=false --prefix \"$HOME/.local\" opencode-ai; else echo \"npm is not in this environment's PATH, and opencode installs through npm\" >&2; false; fi",
+		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --ignore-scripts=false --allow-scripts=opencode-ai --prefix \"$HOME/.local\" opencode-ai; else echo \"npm is not in this environment's PATH, and opencode installs through npm\" >&2; false; fi",
 		LoginCommand:  "opencode auth login",
 		// No UpdateScript: an upgrade can cross a major version that the
 		// managed OpenCode launch wrapper refuses.
