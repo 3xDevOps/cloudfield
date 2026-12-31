@@ -593,6 +593,7 @@ type fakeVMM struct {
 	rebootOnResume bool
 	resumeWrites   string
 	resumeHold     chan struct{}
+	infoHold       chan struct{}
 	events         string
 	killed         atomic.Bool
 }
@@ -618,8 +619,11 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 		body, _ := io.ReadAll(r.Body)
 		v.mu.Lock()
 		hold := v.resumeHold
+		if endpoint == "vm.info" {
+			hold = v.infoHold
+		}
 		v.mu.Unlock()
-		if endpoint == "vm.resume" && hold != nil {
+		if (endpoint == "vm.resume" || endpoint == "vm.info") && hold != nil {
 			select {
 			case <-hold:
 			case <-r.Context().Done():

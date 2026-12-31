@@ -121,8 +121,11 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 	}
 	_ = e.thaw(key)
 	api := newCHAPI(e.path(key, apiSocket))
-	if state, stateErr := api.state(ctx); stateErr == nil && state == "Paused" {
-		if err = e.resumeGuest(ctx, rec); err != nil {
+	// A hung monitor need not prevent a responsive guest from stopping.
+	monitor, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	defer cancel()
+	if state, stateErr := api.state(monitor); stateErr == nil && state == "Paused" {
+		if err = e.resumeGuest(monitor, rec); err != nil {
 			return fmt.Errorf("vm runtime: resume before stop: %w", err)
 		}
 	}

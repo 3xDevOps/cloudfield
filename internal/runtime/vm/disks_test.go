@@ -670,3 +670,20 @@ func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
 		t.Fatalf("record after removal: %v, visits %d", err, visits)
 	}
 }
+
+func TestStopWithUnresponsiveMonitor(t *testing.T) {
+	h := newHarness(t)
+	const key = "run-a"
+	h.createStarted(key, sessionSpec(key))
+	vmm := h.units.vmm(key)
+	hold := make(chan struct{})
+	defer close(hold)
+	vmm.mu.Lock()
+	vmm.infoHold = hold
+	vmm.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*helperCallTimeout)
+	defer cancel()
+	if err := h.engine.stop(ctx, key, 0); err != nil || ctx.Err() != nil {
+		t.Fatalf("stop with a hung monitor = %v, context = %v", err, ctx.Err())
+	}
+}
