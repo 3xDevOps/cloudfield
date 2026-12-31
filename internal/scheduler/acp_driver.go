@@ -88,6 +88,7 @@ type acpDriver struct {
 	// from the start of its driver there until a conversation opens.
 	rebuilt   map[domain.RunID]gitengine.Reopened
 	reminders sync.WaitGroup
+	ends      sync.WaitGroup
 }
 
 // opLock and waiter entries live only while someone holds or waits on them.
