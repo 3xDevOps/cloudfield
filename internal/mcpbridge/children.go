@@ -42,7 +42,7 @@ func registerChildTools(ctx context.Context, srv *mcp.Server, socket string) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "cloudfield_subsession_start",
 		Description: "Start a subsession: a separate Cloudfield session with a fresh context and its own sandbox and branch from your last published commit (commit first), on any installed agent and model. It runs on the owner's account and keeps the parent's login for the same agent. An agent does not choose or name a login. " +
-			coordhooks.OneSessionRule + " " + coordhooks.ReviewerRule + " " + coordhooks.SubsessionRule + " " +
+			coordhooks.OneSessionRule + " " + coordhooks.SubsessionRule + " " + coordhooks.CloseRule + " " +
 			"The subsession sees only task: state the goal, the files it owns and must not touch, how to verify and what to report, with repository-relative paths. Its report arrives in cloudfield_inbox and wakes you; follow the receipt's next. A subsession cannot start subsessions. " +
 			"Honor the number of subsessions and the agents the user asks for. A retry with the same idempotency_key returns the first receipt.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in childStartInput) (*mcp.CallToolResult, protocol.ChildReceipt, error) {

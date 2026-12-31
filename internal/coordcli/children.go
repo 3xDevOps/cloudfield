@@ -168,15 +168,9 @@ installed agent and model. Each has a fresh context and its own sandbox, branch
 and setup time, and appears under this session in the dashboard, where people
 can watch and steer it.
 ` + coordhooks.OneSessionRule + `
-` + coordhooks.ReviewerRule + `
-Reserve a subsession for a large, independent stream of work that:
-- needs its own branch or pull request, or would conflict with your changes;
-- would run for hours;
-- or needs another agent, model, or harness, such as a review by another agent.
-Don't use subsessions in excess unless there is a need to use them over
-subagents/singular session workflows. When the user asks for subsessions, a
-number of them or particular agents, do exactly that. A subsession can use its
-own subagents.
+` + coordhooks.SubsessionRule + `
+` + coordhooks.CloseRule + `
+Honor the user's choice of subsessions, count and agents.
 Steps:
 1. Commit what it needs: it starts from your last commit and sees only its task.
 2. cloudfield-internal subsession options --harness <agent>: whether you may start
@@ -193,10 +187,10 @@ Steps:
    One idle or waiting for over an hour, or stopped
    on an error for a minute, is reported to your inbox: check it, then wake it
    with send --to <subsession> or stop it with subsession cancel.
-5. cloudfield-internal subsession fetch --run-id <id>, then merge or cherry-pick
-   refs/remotes/children/<id> and verify, then end it with
-   cloudfield-internal subsession cancel --run-id <id>. A success report is refused
-   while any subsession is open, even one that reported; other outcomes are not.
+5. Fetch any needed commits (cloudfield-internal subsession fetch --run-id <id>),
+   then close immediately: cloudfield-internal subsession cancel --run-id <id>.
+   Merge or cherry-pick fetched work from refs/remotes/children/<id> and verify.
+   Only success is refused while any subsession is open, even one that reported.
    Nothing refuses a subsession you start after your success: end it too.
 6. Cloudfield keeps an ended subsession's checkout while it holds work no
    branch has: leave it if the work matters, since your session's owner is
