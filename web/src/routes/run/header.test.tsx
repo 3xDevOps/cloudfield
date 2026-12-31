@@ -432,6 +432,13 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
     expect(header.result.current.primary?.label).toBe('Resume')
   })
 
+  it('is a plain Retry while the sandbox waits for room, since it starts by itself', () => {
+    seed({ status: 'needs-attention', state: 'waiting', sandbox: { state: 'none', error: 'too little disk', waits_for_room: true } })
+    const header = actions()
+    expect(header.result.current.primary).toBeNull()
+    expect(header.result.current.beside?.label).toBe('Retry')
+  })
+
   it('goes plain while the box of an ended session, or the box docked under Changes, holds a message', () => {
     seed({ status: 'merged', state: 'finished', sandbox: { state: 'none' } })
     act(() => saveComposerDraft('run_1', { body: 'carry on' }))

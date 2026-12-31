@@ -199,7 +199,7 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
       opensUp={opensUp}
       actions={maySteer && (
         <>
-          <Button fold={noticeFold} size="sm" variant="secondary" hint="Starts a new sandbox on the session's branch" onClick={() => void retry()}>
+          <Button fold={noticeFold} size="sm" variant="secondary" hint={waits ? 'Tries to start the sandbox now' : "Starts a new sandbox on the session's branch"} onClick={() => void retry()}>
             <RotateCw aria-hidden />Retry
           </Button>
           <CloseAsBefore run={run} />
@@ -209,8 +209,9 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
       {error && <p className="font-code break-words">{error}</p>}
       <p className="font-code break-words">{failure}</p>
       <p className="mt-1 text-muted">
-        The session is open with no sandbox, so nothing runs in it, and a message sent now waits until one is up.
-        {run.sandbox?.waits_for_room && ' It starts by itself once the server has room.'}
+        {run.sandbox?.waits_for_room
+          ? 'The sandbox starts by itself once the server has room. Until then nothing runs in this session, and a message you send waits.'
+          : 'The session is open with no sandbox, so nothing runs in it, and a message sent now waits until one is up.'}
         {maySteer
           ? `${run.sandbox?.waits_for_room ? ' Retry tries now.' : " Retry starts a new sandbox on the session's branch."}${before ? ` Close session ends it again as ${before}, as it was before it was resumed.` : ''}`
           : ' A member who may steer the session can retry.'}

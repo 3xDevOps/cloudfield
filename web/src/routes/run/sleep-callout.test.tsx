@@ -483,7 +483,7 @@ describe('the sandbox line of an open session with no sandbox', () => {
     render(<Chat run={none({ sandbox: { state: 'none', error: 'too little disk', waits_for_room: true } })} />)
     const row = screen.getByRole('button', { name: 'Waiting for room / too little disk' })
     fireEvent.click(row)
-    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain('It starts by itself once the server has room. Retry tries now.')
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain('The sandbox starts by itself once the server has room. Until then nothing runs in this session, and a message you send waits. Retry tries now.')
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
