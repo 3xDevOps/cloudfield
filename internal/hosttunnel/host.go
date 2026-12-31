@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/time/rate"
 
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 )
@@ -44,7 +43,7 @@ type Router interface {
 
 // Host is a host's end of the tunnel: hostlink.ServeOptions.Tunnel.
 type Host struct {
-	refusals *rate.Limiter
+	refusals refusalLimiter
 	vms      VMs
 
 	mu sync.Mutex
@@ -56,7 +55,7 @@ type Host struct {
 }
 
 func NewHost(vms VMs) *Host {
-	return &Host{refusals: rate.NewLimiter(rate.Every(5*time.Second), 1), vms: vms}
+	return &Host{vms: vms}
 }
 
 // Guest takes a guest stream the primary opened: it connects it to the
@@ -182,7 +181,7 @@ func (h *Host) accept(ln net.Listener, t Target) {
 func (h *Host) carry(conn net.Conn, t Target) {
 	ch, ctx, err := h.stream(t)
 	if err != nil {
-		if h.refusals.Allow() {
+		if h.refusals.allow(t.RunID) {
 			slog.Warn("hosttunnel: cannot open stream to primary", "run", t.RunID, "generation", t.Generation, "port", t.Port, "error", err)
 		}
 		_ = conn.Close()

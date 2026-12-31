@@ -766,25 +766,33 @@ func TestStreamRefusalLogs(t *testing.T) {
 	defer slog.SetDefault(old)
 	p := NewPrimary(nil, nil)
 	h := NewHost(nil)
-	target := Target{RunID: "run-a", Generation: 3, Port: 1025}
-	p.Route(target.RunID, host, 3, map[uint32]string{1025: filepath.Join(shortDir(t), "missing.sock")})
 	h.Linked(t.Context(), func(extra []byte) (ssh.Channel, error) {
 		nc := &rejected{extra: extra}
 		p.Stream(t.Context(), host, nc)
 		return nil, errors.New(nc.text)
 	})
-	for range 10 {
-		a, b := net.Pipe()
-		h.carry(a, target)
-		_ = b.Close()
-	}
-	got := logs.String()
-	for _, field := range []string{"run=run-a", "generation=3", "port=1025", "dial the socket"} {
-		if strings.Count(got, field) != 2 {
-			t.Fatalf("want %q once at each end, got %q", field, got)
+	for _, run := range []string{"run-a", "run-b"} {
+		target := Target{RunID: run, Generation: 3, Port: 1025}
+		p.Route(run, host, 3, map[uint32]string{1025: filepath.Join(shortDir(t), "missing.sock")})
+		for range 10 {
+			a, b := net.Pipe()
+			h.carry(a, target)
+			_ = b.Close()
 		}
-	}
-	if strings.Contains(got, "missing.sock") {
-		t.Fatal("socket path in refusal log")
+		got := logs.String()
+		for _, message := range []string{"cannot open stream to primary", "refused stream from host"} {
+			if strings.Count(got, message) != 1 {
+				t.Fatalf("want one %q, got %q", message, got)
+			}
+		}
+		for _, field := range []string{"run=" + run, "generation=3", "port=1025", "dial the socket"} {
+			if strings.Count(got, field) != 2 {
+				t.Fatalf("want %q once at each end, got %q", field, got)
+			}
+		}
+		if strings.Contains(got, "missing.sock") {
+			t.Fatal("socket path in refusal log")
+		}
+		logs.Reset()
 	}
 }

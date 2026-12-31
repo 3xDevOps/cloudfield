@@ -1339,7 +1339,7 @@ Otherwise `cfd resume <session>` answers one of two lines:
 Check the host log for `hosttunnel: cannot open stream to primary` and the
 primary log for `hosttunnel: refused stream from host`. Match `run`,
 `generation` and `port` across both logs. The `error` field gives the reason.
-Each tunnel endpoint logs at most one refusal every five seconds.
+Each tunnel endpoint logs at most one refusal per run every five seconds.
 
 ## Capture an unresponsive host
 
