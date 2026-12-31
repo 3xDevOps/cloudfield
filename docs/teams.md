@@ -542,7 +542,7 @@ starts billable work under its creator's access.
 | Option | Behavior |
 | --- | --- |
 | `--mode`, `--model`, `--effort`, `--budget` | Mode defaults to `background`. Use [supported options](harnesses.md#choose-an-effort). The USD budget here is advisory. |
-| `{{name}}` | Supply defaults with `--param name=value` for unattended tasks. Use **Templates** to fill parameters or insert a draft. |
+| `{{name}}` | Supply defaults with `--param name=value` for unattended tasks. Use **Automations** to fill parameters or insert a draft. |
 | Cron | Five fields or an `@descriptor`. Prefix with `CRON_TZ=Europe/Berlin ` for local time. Skipped times and downtime miss a run. Repeated times fire once. The dashboard defaults to your browser zone. |
 | Manage | Run once with `cloudfield session --workspace web --template daily-triage`. Use `template list`, `template delete`, `schedule list` and `schedule delete`. Only the creator or workspace admin can replace or delete a schedule. |
 

@@ -23,7 +23,7 @@ test('a toast clears the tab bar on a phone', async ({ page, cloudfield }) => {
   await page.goto(alice.url)
   const tabs = page.getByRole('navigation', { name: 'Main navigation' })
   await tabs.getByRole('button', { name: 'More' }).tap()
-  await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: 'Templates' }).tap()
+  await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: 'Automations' }).tap()
   await page.getByRole('option', { name: 'Template nightly' }).tap()
   await page.getByRole('button', { name: 'More for nightly', exact: true }).tap()
   await page.getByRole('menuitem', { name: 'Delete…', exact: true }).tap()

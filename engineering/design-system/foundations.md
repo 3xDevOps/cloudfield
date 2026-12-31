@@ -317,6 +317,7 @@ two things belong, the smaller the gap.
 | Failed | `CircleX` | Needs you, in a notice | `CircleAlert` |
 | Done | `CircleCheck` | The Assistant | `Sparkles` |
 | Overlap, shared files | `Layers2` | A mention | `AtSign` |
+| Automations | `Zap` | A template | `FileText` |
 
 ## Separators
 

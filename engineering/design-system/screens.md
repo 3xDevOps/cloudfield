@@ -683,11 +683,11 @@ Team memory: the notes agents and people write, and what the next session gets.
 - **Empty:** "No notes yet", Add the first note, and a How it works fold with the CLI command.
 - What the Assistant keeps about you is Assistant memory, in Settings > Memory ([wording.md](wording.md#glossary)).
 
-## Templates
+## Automations
 
-Reusable tasks a person launches by hand or on a schedule.
+Templates: reusable tasks a person launches by hand or on a schedule.
 
-- **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Templates" and
+- **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Automations" and
   holds **New template**. The controls row holds the search, All / Scheduled / By hand as a segmented control with a
   count on each, and "3 of 9" while either narrows the list.
 - **Card:** the templates are cards in a grid of at most three columns. A card holds the agent's logo in colour and the
@@ -708,7 +708,7 @@ Reusable tasks a person launches by hand or on a schedule.
   your own time; **Unschedule** beside **Schedule**. Delete is an alert.
 - **Empty:** "No templates yet", one line, **New template**.
 - **Phone:** the same search and filter over the templates as rows; a template opens as its own page with
-  **Templates** to go back.
+  **Automations** to go back.
 
 ## Members
 

@@ -54,7 +54,7 @@ export function DetailPane({
       <div ref={body} className="flex min-w-0 flex-col gap-4 p-4">
         {onBack && (
           <Button variant="ghost" size="sm" className="-ml-2 self-start" onClick={onBack}>
-            <ChevronLeft />Templates
+            <ChevronLeft />Automations
           </Button>
         )}
         <div className="flex min-w-0 flex-col gap-1">

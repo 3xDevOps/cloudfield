@@ -411,7 +411,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <ViewHeader
-        title="Templates"
+        title="Automations"
         parents={workspaceID ? [{ node: <WorkspaceSwitcher crumb /> }] : undefined}
         actions={templates?.length ? <>{newTemplate}<SidePanelToggle /></> : undefined}
       />
@@ -420,7 +420,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
           <div className="mx-auto flex w-full max-w-260 min-w-0 flex-col gap-4 px-3 py-3 md:px-6 md:pt-12 md:pb-8">
-            <p aria-hidden className="text-page-title text-text max-md:hidden">Templates</p>
+            <p aria-hidden className="text-page-title text-text max-md:hidden">Automations</p>
             {body}
           </div>
         </div>
