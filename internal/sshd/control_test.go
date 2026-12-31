@@ -531,7 +531,7 @@ func TestPendingMemberOversizedLineRefused(t *testing.T) {
 	oversized := `{"jsonrpc":"2.0","id":1,"method":"server.info","params":{"pad":"` +
 		strings.Repeat("A", 1<<20) + `"}}` + "\n"
 	_, werr := pipe.Write([]byte(oversized))
-	rerr := readLineWithin(t, r)
+	rerr := readLineWithin(t, r, 5*time.Second)
 	if werr == nil && rerr == nil {
 		t.Fatal("pending member's oversized line was answered instead of refused")
 	}
@@ -577,7 +577,7 @@ func TestPendingConnectionUnblockedByApproval(t *testing.T) {
 	}
 }
 
-func readLineWithin(t *testing.T, r *bufio.Reader) error {
+func readLineWithin(t *testing.T, r *bufio.Reader, timeout time.Duration) error {
 	t.Helper()
 	ch := make(chan error, 1)
 	go func() {
@@ -587,7 +587,7 @@ func readLineWithin(t *testing.T, r *bufio.Reader) error {
 	select {
 	case err := <-ch:
 		return err
-	case <-time.After(5 * time.Second):
+	case <-time.After(timeout):
 		t.Fatal("timed out waiting for a line")
 		return nil
 	}
