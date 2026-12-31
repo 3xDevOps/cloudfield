@@ -4,6 +4,15 @@ Cloudfield is a self-hosted development environment for coding agents. The
 repository contains a Go server, edge relay and client CLI, an embedded
 dashboard and the guides for running them on your hardware.
 
+## Prohibited: screenshots and GIFs in git
+
+Never commit or push screenshots, GIFs or recordings made to verify or show
+a change, on any branch. That includes side branches such as `assets/...`:
+every full clone downloads every branch. If a reviewer needs the pictures,
+attach them to the pull request body with `gh pr create --attach` or
+`gh pr edit --attach`. Commit an image only when the product or a guide
+uses it.
+
 ## Public documentation
 
 The human quickstart is protected. Sessions must get the owner’s explicit
