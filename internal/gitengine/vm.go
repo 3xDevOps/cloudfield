@@ -550,7 +550,7 @@ func (e *Engine) detachVMStore(ctx context.Context, run domain.RunID) (release f
 		}
 		return []string{meta.FinalTree}, nil
 	}
-	release, err = e.shareHistory(ctx, run, store, repo, "", keep, e.lockHistory)
+	release, err = e.shareHistory(ctx, run, store, repo, "", "", keep, e.lockHistory)
 	if err != nil {
 		return release, fmt.Errorf("gitengine: detach the history of session %s: %w", run, err)
 	}

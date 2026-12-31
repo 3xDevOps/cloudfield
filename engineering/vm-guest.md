@@ -2033,8 +2033,9 @@ session wakes it first; one to an ended session, whose VM was removed,
 fails. Removing the checkout
 deletes its disk and first repacks the session's diff history to what its
 snapshots added beyond the fork point, which it keeps borrowing from the
-workspace repository under the ref `refs/cloudfield/sessions/<run-id>`, so
-`git gc` there never prunes it
+workspace repository under the ref `refs/cloudfield/sessions/<run-id>`. It
+borrows the commits its snapshots name too, under
+`refs/cloudfield/session-heads/<run-id>/`. `git gc` there prunes neither
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
 
 ### Working copies
