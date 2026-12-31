@@ -293,6 +293,12 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(screen.getByRole('button', { name: 'Resume and send' }).className).toContain('bg-action')
   })
 
+  it('says a start that waits for room begins by itself', () => {
+    mount({ ...released, sandbox: { state: 'none', error: 'too little disk', waits_for_room: true } }, every, undefined, { post, errorFromComposer: false } as never)
+    act(() => useStore.getState().acpStream('run_1', 'live'))
+    expect(box().getAttribute('placeholder')).toBe('Starts by itself. Your message waits until then.')
+  })
+
   it('gives a session an older server parked at its disk limit the box of any session with no sandbox, which typing starts', () => {
     mount({ ...released, state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } }, every, undefined, { post, errorFromComposer: false } as never)
     act(() => useStore.getState().acpStream('run_1', 'live'))

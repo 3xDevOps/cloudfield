@@ -263,6 +263,7 @@ function sandboxLine(p: Payload): string | undefined {
     case 'none':
       // Only an older server's stored event carries released_for: it removed the sandbox at its disk limit.
       if (text(sandbox.released_for) === 'disk') return `Sandbox removed at its disk limit: ${bounded(sandbox.error, 160)}`
+      if (sandbox.waits_for_room) return `Sandbox waits for room: ${bounded(sandbox.error, 160)}`
       return text(sandbox.error) ? `Sandbox did not start: ${bounded(sandbox.error, 160)}` : 'Sandbox removed'
     default:
       return undefined

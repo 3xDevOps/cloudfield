@@ -534,10 +534,10 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
-	o.finishedReleaseAfter = fs.Duration("finished-release-after", 0,
+	o.finishedReleaseAfter = fs.Duration("finished-release-after", scheduler.DefaultFinishedReleaseAfter,
 		"how long after its agent reported finished, and after its last use and its last work, a sleeping session's sandbox is released as -run-release-after releases one (0 = never); "+
 			"none is released until the server can prove the work in it is saved and that a new sandbox can start")
-	o.helperReleaseAfter = fs.Duration("helper-release-after", 0,
+	o.helperReleaseAfter = fs.Duration("helper-release-after", scheduler.DefaultHelperReleaseAfter,
 		"the same for a subsession, counted from when its parent's agent read its report (0 = never); one whose report was not read waits -finished-release-after")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")

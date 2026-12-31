@@ -147,7 +147,7 @@ export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentT
   const typed = useDraftTyped(run.id) && (shown.includes('session') || docked)
   // Only Start again helps a session whose machine was removed; in the message box's place, or over the terminal, it is the page's one main button.
   if (run.machine?.state === 'lost') return { primary: (run.acp ? shown.includes('session') || docked : shown.includes('terminal')) ? null : resume.action, beside: null }
-  const plain = Boolean(needed) || typed
+  const plain = Boolean(needed) || typed || run.sandbox?.waits_for_room === true
   return { primary: needed ?? (plain ? null : resume.action), beside: plain ? resume.action : null }
 }
 
@@ -205,11 +205,12 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const since = useRunSince(run, state, 'status')
   const words = stateWords(presentation, since, useClock())
   const name = headerStateName(run, presentation, useParks(run))
+  const afterName = (text?: string) => (text?.startsWith(`${name}: `) ? text.slice(name.length + 2).replace(/^open the agent conversation: /, '') : text)
   const detail = [
     subagents > 0 && !chip && `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running`,
-    words.label !== stateName(presentation) && words.label !== name && words.label,
+    words.label !== stateName(presentation) && words.label !== name && afterName(words.label),
     // Completed already says what Marked complete or Finished would.
-    state !== 'completed' && (words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail),
+    state !== 'completed' && afterName(words.detail),
   ]
     .filter(Boolean)
     .join(' / ')

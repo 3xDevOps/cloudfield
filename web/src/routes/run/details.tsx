@@ -280,6 +280,7 @@ export function container(run: RunRecord, parks?: RunParks): string {
   if (run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing'
   if (!isTerminal(run.status)) {
     if (run.sandbox?.state === 'starting') return 'Starting'
+    if (run.sandbox?.waits_for_room) return 'Waiting for room'
     if (run.sandbox?.state === 'none') return run.sandbox.error ? 'Did not start' : 'None'
   }
   if (run.asleep_since && !isTerminal(run.status)) {

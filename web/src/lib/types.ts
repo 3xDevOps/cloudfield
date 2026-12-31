@@ -714,7 +714,7 @@ export interface Run {
  * another. `ending`: the session's end is saving its work, then removing the sandbox. `releasing`: the same steps for an
  * open session that stays open; a use meanwhile starts a new sandbox once it is done. `step` is set while `starting`,
  * `ending` or `releasing`. `error` is why the last start failed; nothing starts another without a person while it is
- * set. While `ending` or `releasing`, `error` and `retry_at` are the last error of one that waits after a failed boot or
+ * set, unless `waits_for_room`: the server had no room for that start and tries it again by itself. While `ending` or `releasing`, `error` and `retry_at` are the last error of one that waits after a failed boot or
  * removal, and when it tries again. `ended_before` is the status run.resume reopened the session from, kept until a
  * start succeeds: Close then writes it back.
  */
@@ -722,6 +722,7 @@ export interface RunSandbox {
   state: 'awake' | 'asleep' | 'none' | 'starting' | 'ending' | 'releasing'
   step?: string
   error?: string
+  waits_for_room?: boolean
   retry_at?: string
   released_at?: string
   ended_before?: RunStatus

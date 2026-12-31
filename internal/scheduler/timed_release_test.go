@@ -278,7 +278,7 @@ func TestATimedReleaseHoldsWhenAReturnMayNotWork(t *testing.T) {
 	}
 }
 
-func TestTimedReleaseChecksReturnAdmission(t *testing.T) {
+func TestATimedReleaseNeedsNoAwakeLimit(t *testing.T) {
 	t.Parallel()
 	p := &proofs{}
 	e, _ := newACPEnv(t, func(cfg *Config) {
@@ -288,14 +288,6 @@ func TestTimedReleaseChecksReturnAdmission(t *testing.T) {
 		cfg.WorkProof = p
 	})
 	run := e.finishedAsleep(t, 2*time.Hour)
-	e.sched.releaseIdle(t.Context())
-	if hold := e.timedHold(run); !strings.HasPrefix(hold, "F6: ") || p.asked() != 0 {
-		t.Fatalf("held by %q after %d proofs, want a wait for return admission", hold, p.asked())
-	}
-	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
-	e.sched.mu.Lock()
-	e.sched.runs[run].timedCheck = time.Time{}
-	e.sched.mu.Unlock()
 	e.releasePasses(t, run)
 	e.waitReleased(t, run)
 	if p.asked() != 1 {
@@ -332,7 +324,7 @@ func TestATimedReleaseWhoseWorkIsNotProvenKeepsTheSandbox(t *testing.T) {
 	}
 }
 
-func TestBytesOnAForwardedPortHoldATimedReleaseAndAreNoUse(t *testing.T) {
+func TestBytesOnAForwardedPortAreAUse(t *testing.T) {
 	t.Parallel()
 	e := timedEnv(t, &proofs{})
 	run := e.finishedAsleep(t, 2*time.Hour)
@@ -342,8 +334,8 @@ func TestBytesOnAForwardedPortHoldATimedReleaseAndAreNoUse(t *testing.T) {
 	if state := e.sched.Sandbox(run).State; state == protocol.SandboxReleasing || state == protocol.SandboxNone {
 		t.Fatalf("after bytes on a port the sandbox is %s; want it kept", state)
 	}
-	if got := lastUsedOf(e.sched, run); !got.Equal(used) {
-		t.Fatalf("bytes on a port moved the last use from %s to %s", used, got)
+	if got := lastUsedOf(e.sched, run); !got.After(used) {
+		t.Fatalf("bytes on a port left the last use at %s; want it moved", got)
 	}
 	if due := e.entryOf(run).timed.Due; time.Until(due) < 59*time.Minute {
 		t.Fatalf("the release is due at %s; want an hour after the bytes", due)
@@ -663,8 +655,8 @@ func TestAUseAfterTheTimeWasWorkedOutIsWrittenAtOnce(t *testing.T) {
 	if left, err := e.sched.readSidecar(run); err != nil || !left.Timed.Used.Equal(used) || !used.After(first.Timed.Used) {
 		t.Fatalf("record after a use: last use %s, %v; want %s, later than %s", left.Timed.Used, err, used, first.Timed.Used)
 	}
-	e.sched.NoteWork(run)
 	e.sched.mu.Lock()
+	e.sched.noteWorkLocked(e.sched.runs[run], time.Now().UTC())
 	work := e.sched.runs[run].timed.Work
 	e.sched.mu.Unlock()
 	if left, err := e.sched.readSidecar(run); err != nil || work.IsZero() || !left.Timed.Work.Equal(work) {
@@ -742,44 +734,22 @@ func TestATimedReleaseAsksAgainWhetherAReturnWaitsBeforeItRemoves(t *testing.T) 
 }
 
 // A timed release a restart cut short while it saved goes on, on the next
-// server, only where a refused start still waits there.
-func TestARestartedTimedReleaseHoldsWhereAReturnNoLongerWaits(t *testing.T) {
+// server.
+func TestARestartedTimedReleaseGoesOn(t *testing.T) {
 	t.Parallel()
-	for name, waits := range map[string]bool{"no awake limit on the next server": false, "an awake limit on the next server": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p := &proofs{}
-			e := timedEnv(t, p)
-			ctx := t.Context()
-			run := e.finishedAsleep(t, 2*time.Hour)
-			sc := e.interruptedTimed(t, run, protocol.SandboxStepSave)
-			e.cfg.ReturnProof = nil
-			if err := e.sched.writeSidecar(sc); err != nil {
-				t.Fatal(err)
-			}
-			if waits {
-				e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
-			}
-			s2 := e.newScheduler(t, e.cfg.Runtime, newFakePTY())
-			if err := s2.recoverRuns(ctx); err != nil {
-				t.Fatal(err)
-			}
-			s2.drainOne(ctx)
-			if waits {
-				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run).State == protocol.SandboxNone })
-				return
-			}
-			waitFor(t, "the release to be taken back", func() bool {
-				s2.mu.Lock()
-				defer s2.mu.Unlock()
-				entry := s2.runs[run]
-				return entry != nil && entry.end == nil && entry.endDone == nil && strings.HasPrefix(entry.timedHold, "F6: ")
-			})
-			if e.rt.byName(string(run)) == nil || p.asked() != 1 {
-				t.Fatalf("sandbox kept %v, proof asked %d times; want the sandbox kept after its work was proven once", e.rt.byName(string(run)) != nil, p.asked())
-			}
-		})
+	e := timedEnv(t, &proofs{})
+	run := e.finishedAsleep(t, 2*time.Hour)
+	sc := e.interruptedTimed(t, run, protocol.SandboxStepSave)
+	e.cfg.ReturnProof = nil
+	if err := e.sched.writeSidecar(sc); err != nil {
+		t.Fatal(err)
 	}
+	s2 := e.newScheduler(t, e.cfg.Runtime, newFakePTY())
+	if err := s2.recoverRuns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s2.drainOne(t.Context())
+	waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run).State == protocol.SandboxNone })
 }
 
 // F4 for a Standard session asks for the agent's resume command and a

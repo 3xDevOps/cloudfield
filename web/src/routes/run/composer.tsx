@@ -71,7 +71,7 @@ interface ComposerProps {
 
 const endedPlaceholder = 'Write a message to send when it resumes'
 
-const noSandboxPlaceholder = 'Your message waits until the sandbox is up'
+const noSandboxPlaceholder = (run: RunRecord) => (run.sandbox?.waits_for_room ? 'Starts by itself. Your message waits until then.' : 'Your message waits until the sandbox is up')
 
 /** How many people a bare @ lists above the files. */
 const firstPeople = 3
@@ -291,7 +291,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, shelf, tray, 
         onSend={send}
         onEscape={onEscape}
         onQueue={side !== null ? send : undefined}
-        placeholder={ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder : agentNotRunning(run) ? 'Your message waits until the agent runs again' : notFinishedYet(run) ? 'Say what is left to do' : assistant ? 'Message the agent, /btw to ask your Assistant' : sideQuestions ? 'Message the agent, /btw for a side question' : 'Message the agent'}
+        placeholder={ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder(run) : agentNotRunning(run) ? 'Your message waits until the agent runs again' : notFinishedYet(run) ? 'Say what is left to do' : assistant ? 'Message the agent, /btw to ask your Assistant' : sideQuestions ? 'Message the agent, /btw for a side question' : 'Message the agent'}
         describedBy={hintID}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}
@@ -752,7 +752,7 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
           if (hasContent) act(side !== null ? 'ask' : turnRunning ? 'queue' : 'send')
         }}
         onEscape={onEscape}
-        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? (people.length > 0 ? 'Say what is left to do, @ for people and files' : 'Say what is left to do, / for commands, @ for files') : people.length > 0 ? 'Message, / commands, @ people and files' : 'Message the agent, / for commands, @ for files')}
+        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder(run) : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? (people.length > 0 ? 'Say what is left to do, @ for people and files' : 'Say what is left to do, / for commands, @ for files') : people.length > 0 ? 'Message, / commands, @ people and files' : 'Message the agent, / for commands, @ for files')}
         describedBy={hintID}
         combobox={menu.combobox}
         menu={<SuggestionList id={listID} people={matches} items={suggestions} active={menu.active} onPerson={mention} onPick={pick} />}

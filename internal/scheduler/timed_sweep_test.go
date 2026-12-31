@@ -74,52 +74,36 @@ func (e *testEnv) lastWork(run domain.RunID) time.Time {
 }
 
 // Work holds off the timed release and never the release of a session
-// nobody used: a guest busy at every pass, or bytes on a connection before
-// every pass, leave the last use where it was.
+// nobody used: a guest busy at every pass leaves the last use where it was.
 func TestWorkAtEveryPassDoesNotKeepAnUnusedSandbox(t *testing.T) {
 	t.Parallel()
-	for name, bytes := range map[string]bool{"a busy guest": false, "bytes on a connection": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e, mr := countedEnv(t, &proofs{}, 48*time.Hour)
-			cid := e.launchVM(t, mr, "say pong", 1<<30)
-			run := e.runOf(t, cid)
-			at := time.Now().UTC().Add(-49 * time.Hour)
-			// One pass with its work: the guest's CPU, which the pass reads,
-			// or bytes with an idle guest, so that the pass adds no work of
-			// its own.
-			pass := func() (before, noted time.Time) {
-				e.finishedSince(run, at)
-				before = time.Now().UTC()
-				if bytes {
-					e.minute(cid, 1, 0)
-					e.sched.NoteWork(run)
-				} else {
-					e.minute(cid, 20, 20)
-				}
-				noted = e.lastWork(run)
-				e.sched.releaseIdle(t.Context())
-				return before, noted
-			}
-			before, noted := pass()
-			switch work := e.lastWork(run); {
-			case bytes && (noted.Before(before) || !work.Equal(noted)):
-				t.Fatalf("last work %s after the bytes and %s after the pass, want both the bytes', since %s", noted, work, before)
-			case !bytes && (!noted.IsZero() || work.Before(before)):
-				t.Fatalf("last work %s before the pass and %s after it, want none and then the pass's reading, since %s", noted, work, before)
-			}
-			waitFor(t, "the release of the unused session to begin", func() bool {
-				state := e.sched.Sandbox(run).State
-				if state == protocol.SandboxReleasing || state == protocol.SandboxNone {
-					return true
-				}
-				pass()
-				return false
-			})
-			if used := lastUsedOf(e.sched, run); !used.Equal(at) {
-				t.Fatalf("work moved the last use from %s to %s", at, used)
-			}
-		})
+	e, mr := countedEnv(t, &proofs{}, 48*time.Hour)
+	cid := e.launchVM(t, mr, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	at := time.Now().UTC().Add(-49 * time.Hour)
+	// One pass with its work: the guest's CPU, which the pass reads.
+	pass := func() (before, noted time.Time) {
+		e.finishedSince(run, at)
+		before = time.Now().UTC()
+		e.minute(cid, 20, 20)
+		noted = e.lastWork(run)
+		e.sched.releaseIdle(t.Context())
+		return before, noted
+	}
+	before, noted := pass()
+	if work := e.lastWork(run); !noted.IsZero() || work.Before(before) {
+		t.Fatalf("last work %s before the pass and %s after it, want none and then the pass's reading, since %s", noted, work, before)
+	}
+	waitFor(t, "the release of the unused session to begin", func() bool {
+		state := e.sched.Sandbox(run).State
+		if state == protocol.SandboxReleasing || state == protocol.SandboxNone {
+			return true
+		}
+		pass()
+		return false
+	})
+	if used := lastUsedOf(e.sched, run); !used.Equal(at) {
+		t.Fatalf("work moved the last use from %s to %s", at, used)
 	}
 }
 

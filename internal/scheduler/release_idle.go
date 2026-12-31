@@ -16,6 +16,14 @@ import (
 // DefaultRunReleaseAfter is cloudfield-server's --run-release-after default.
 const DefaultRunReleaseAfter = 48 * time.Hour
 
+// DefaultFinishedReleaseAfter and DefaultHelperReleaseAfter are
+// cloudfield-server's --finished-release-after and --helper-release-after
+// defaults.
+const (
+	DefaultFinishedReleaseAfter = 6 * time.Hour
+	DefaultHelperReleaseAfter   = 15 * time.Minute
+)
+
 // endKindReleasing is the kind of an end that saves an open session's work
 // and removes its sandbox, and leaves the session open where it was.
 const endKindReleasing = "releasing"

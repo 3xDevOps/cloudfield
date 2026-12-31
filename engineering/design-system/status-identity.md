@@ -47,7 +47,7 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
   detail line says what it waits on and since when. A wait that broke (`system_fault`) turns the mark `--state-failed`
   and its detail line starts "Wait fault:".
 - The session toolbar may name a sandbox or conversation fault in place of the word (`headerStateName`: "No
-  sandbox", "Conversation not restored").
+  sandbox", "Waiting for room", "Conversation not restored").
 - While the agent works, the session toolbar and Details' Status row say Working alone. The step it runs ("Running
   npm test") shows in the thread's live row, and on surfaces away from the session, never beside the session's own
   badge. Every other reason stays: why the session needs you, failed, waits or stalled.
@@ -107,7 +107,7 @@ Answer or Resume, beside Open to the side ([layout.md](layout.md#session-rows)).
 | Blocked | Open terminal |
 | Failed, not opened by its owner | Review |
 | Any other Needs you item (the model provider keeps refusing, diff not current, checkout kept, ended before it finished) | Open |
-| Not in Needs you, and the session can resume (paused, failed, interrupted, sandbox freed) | Resume, or Retry when its start failed |
+| Not in Needs you, and the session can resume (paused, failed, interrupted, sandbox freed) | Resume, or Retry when its start failed or waits for room |
 | Finished: review | Review |
 | Every other state | Open |
 

@@ -629,6 +629,9 @@ func (s *Scheduler) wakeWaiting() {
 	free := 1
 	if limit := awakeLimit(settings); limit > 0 {
 		free = limit - len(awake)
+	} else if settings.CPUFloor == 0 {
+		// Only memory and disk can refuse these, each on its own.
+		free = len(g.waiting)
 	}
 	members := map[domain.MemberID]int{}
 	holders := make(map[domain.RunID]bool, len(awake))
@@ -666,7 +669,7 @@ func (s *Scheduler) wakeWaiting() {
 		s.yieldAwake(1, true)
 	}
 	for _, ask := range turn {
-		go s.wakeWaited(ask)
+		s.goMove(func() { s.wakeWaited(ask) })
 	}
 }
 

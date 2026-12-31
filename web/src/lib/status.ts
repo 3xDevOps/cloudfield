@@ -135,6 +135,7 @@ function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): O
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
   // The first step, "Starting sandbox", only repeats the state's name.
   if (run.sandbox?.state === 'starting') return { state: 'working', reason: run.sandbox.step && run.sandbox.step !== 'Starting sandbox' ? run.sandbox.step : 'Starting', next: 'A message you send now is delivered once it is up.', cause: 'sandbox-start' }
+  if (run.sandbox?.waits_for_room) return { state: 'waiting', reason: run.sandbox.error?.startsWith('Waiting for ') ? run.sandbox.error : `Waiting for room: ${run.sandbox.error}`, next: 'Its sandbox starts by itself once the server has room.' }
   if (run.sandbox?.state === 'none' && run.sandbox.error) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
@@ -290,6 +291,7 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
 export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'state' | 'review' | 'open_subsessions' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>, parks?: RunParks): string {
   if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing the sandbox'
   if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
+    if (run.sandbox.waits_for_room) return 'Waiting for room'
     if (run.sandbox.error) return 'Sandbox did not start'
     return run.sandbox.released_at ? `No sandbox since ${clockTime(run.sandbox.released_at)}` : 'No sandbox'
   }

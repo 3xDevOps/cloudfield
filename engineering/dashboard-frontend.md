@@ -5729,7 +5729,8 @@ or an admin can resume it." on a protected session, "You can view it but
 not resume it." without the right to steer, and "A Background session
 cannot resume; launch a new session on its branch." on a server without
 `resume-background`. On an open session with no sandbox the
-placeholder reads `Your message waits until the sandbox is up` and the pill
+placeholder reads `Your message waits until the sandbox is up`, or, while the
+sandbox waits for room, `Starts by itself. Your message waits until then.`, and the pill
 is **Resume and send** while the box holds text, which resumes the same way
 and then sends; a refused resume keeps the draft and shows
 the **Resume failed** row above the box. With the box empty the pill is a

@@ -1,5 +1,5 @@
 import { noticeFold } from '@/components/ui/notice-actions'
-import { ChevronRight, X, RotateCw, MessageSquarePlus, Play, TriangleAlert } from '@/components/icons'
+import { ChevronRight, Hourglass, X, RotateCw, MessageSquarePlus, Play, TriangleAlert } from '@/components/icons'
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -162,7 +162,7 @@ function NoSandbox({ run, typing, parks }: { run: RunRecord; typing: boolean; pa
   )
 }
 
-/** The real error of a sandbox start that failed or was refused, Retry, and Close session when a resume reopened the session. */
+/** The real error of a sandbox start that failed, was refused or waits for room, Retry, and Close session when a resume reopened the session. */
 function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; failure: string; maySteer: boolean; opensUp: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -190,15 +190,16 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
     )
   }
   const before = run.sandbox?.ended_before
+  const waits = !error && run.sandbox?.waits_for_room
   return (
-    <CalloutRow mark={<TriangleAlert />}
-      tone="failed"
-      title={error ? 'Retry failed' : 'Sandbox did not start'}
+    <CalloutRow mark={waits ? <Hourglass /> : <TriangleAlert />}
+      tone={waits ? 'waiting' : 'failed'}
+      title={error ? 'Retry failed' : waits ? 'Waiting for room' : 'Sandbox did not start'}
       inline={error ?? failure}
       opensUp={opensUp}
       actions={maySteer && (
         <>
-          <Button fold={noticeFold} size="sm" variant="secondary" hint="Starts a new sandbox on the session's branch" onClick={() => void retry()}>
+          <Button fold={noticeFold} size="sm" variant="secondary" hint={waits ? 'Tries to start the sandbox now' : "Starts a new sandbox on the session's branch"} onClick={() => void retry()}>
             <RotateCw aria-hidden />Retry
           </Button>
           <CloseAsBefore run={run} />
@@ -208,9 +209,11 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
       {error && <p className="font-code break-words">{error}</p>}
       <p className="font-code break-words">{failure}</p>
       <p className="mt-1 text-muted">
-        The session is open with no sandbox, so nothing runs in it, and a message sent now waits until one is up.
+        {run.sandbox?.waits_for_room
+          ? 'The sandbox starts by itself once the server has room. Until then nothing runs in this session, and a message you send waits.'
+          : 'The session is open with no sandbox, so nothing runs in it, and a message sent now waits until one is up.'}
         {maySteer
-          ? ` Retry starts a new sandbox on the session's branch.${before ? ` Close session ends it again as ${before}, as it was before it was resumed.` : ''}`
+          ? `${run.sandbox?.waits_for_room ? ' Retry tries now.' : " Retry starts a new sandbox on the session's branch."}${before ? ` Close session ends it again as ${before}, as it was before it was resumed.` : ''}`
           : ' A member who may steer the session can retry.'}
       </p>
     </CalloutRow>

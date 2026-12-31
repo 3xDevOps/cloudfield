@@ -184,21 +184,10 @@ func (s *Scheduler) timedOn() bool {
 	return s.cfg.FinishedReleaseAfter > 0 || s.cfg.HelperReleaseAfter > 0
 }
 
-// NoteWork records that bytes crossed one of run's connections. They are
-// work, which holds a timed release off and, where one is set, does not
-// count as a use of the session.
-func (s *Scheduler) NoteWork(run domain.RunID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e := s.runs[run]
-	switch now := time.Now().UTC(); {
-	case e == nil:
-	case s.timedOn():
-		s.noteWorkLocked(e, now)
-	default:
-		noteUseLocked(e, now)
-	}
-}
+// NoteWork records that bytes crossed one of run's connections. They are a
+// use of the session: no release takes a server someone reaches through a
+// forwarded port.
+func (s *Scheduler) NoteWork(run domain.RunID) { s.NoteUse(run) }
 
 // noteWorkLocked moves e's last work up to at. The caller holds s.mu.
 func (s *Scheduler) noteWorkLocked(e *supervised, at time.Time) {
@@ -348,6 +337,9 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 			r.after = 0
 		case !r.handed.IsZero():
 			r.after = s.cfg.HelperReleaseAfter
+			// Its parent has the result. An Enhanced agent is started
+			// again on the conversation it recorded, or on a new one.
+			r.resumes = r.resumes || run.Mode == domain.LaunchACP
 		}
 	}
 	if sess := s.acp.session(e.runID); sess != nil {
@@ -527,13 +519,7 @@ func (s *Scheduler) sweepAfter(e *supervised, cid runtime.ID, done <-chan struct
 // returnAfterRelease is ReturnWaits for a session whose release runs, which
 // ReturnWaits refuses as ending: it answers nil only when a refused start
 // of the sandbox that follows the release waits and is tried again.
-func (s *Scheduler) returnAfterRelease(ctx context.Context, run domain.RunID) error {
-	switch on, err := s.returnsWait(ctx); {
-	case err != nil:
-		return err
-	case !on:
-		return errors.New("scheduler: a refused sandbox does not wait on this server: neither max_awake_sessions nor cpu_floor is set")
-	}
+func (s *Scheduler) returnAfterRelease(run domain.RunID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if entry := s.runs[run]; entry == nil || entry.status.Terminal() || !entry.releasingLocked() {
@@ -549,7 +535,7 @@ func (s *Scheduler) returnStill(ctx context.Context, run domain.RunID) error {
 	case proof == nil:
 		return errors.New("this server cannot tell that a refused start waits and is retried")
 	case ok:
-		return own.returnAfterRelease(ctx, run)
+		return own.returnAfterRelease(run)
 	}
 	return proof.ReturnWaits(ctx, run)
 }

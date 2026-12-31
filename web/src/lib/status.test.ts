@@ -193,6 +193,10 @@ describe('run presentation', () => {
     expect(stateLine(failed)).toBe('Agent not running · Sandbox did not start: setup script exited 1')
     expect(failed.next).toBe('Resume the session to try again.')
     expect(groupOf(failed)).toBe('working')
+    const waits = shown({ ...resumed, sandbox: { state: 'none', error: 'too little disk', waits_for_room: true } })
+    expect(stateLine(waits)).toBe('Waiting for room: too little disk')
+    expect(waits.next).toBe('Its sandbox starts by itself once the server has room.')
+    expect(stateLine(shown({ ...resumed, sandbox: { state: 'none', error: 'Waiting for a free session. 2 of 2 awake.', waits_for_room: true } }))).toBe('Waiting for a free session. 2 of 2 awake.')
   })
 
   it('reads a session an older server parked at its disk limit as any session with no sandbox, its reason as written', () => {

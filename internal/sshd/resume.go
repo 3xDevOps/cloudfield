@@ -289,6 +289,8 @@ func (s *Server) startSandbox(run domain.RunID, member domain.MemberID) string {
 	case sandbox.State == protocol.SandboxReleasing:
 	case s.cfg.Runs.Paused(run):
 		return "the session is paused; resume it to start its sandbox"
+	case sandbox.WaitsForRoom:
+		return "the session's sandbox waits for room and starts by itself: " + sandbox.Error
 	case sandbox.Error != "":
 		return "the session's sandbox did not start; resume the session to try again: " + sandbox.Error
 	}

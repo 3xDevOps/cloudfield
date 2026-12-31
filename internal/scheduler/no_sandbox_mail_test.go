@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
+	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
@@ -41,20 +42,15 @@ func forgetStartError(t *testing.T, s *Scheduler, run domain.RunID) {
 	}
 }
 
-// A start nobody asked for is tried once. Whatever refused it, the session
-// keeps the error and nothing starts another until a person resumes it.
+// A start nobody asked for is tried once. Whatever refused it, but for want
+// of room, the session keeps the error and nothing starts another until a
+// person resumes it.
 func TestOneFailedUnattendedStartWaitsForAPerson(t *testing.T) {
 	t.Parallel()
 	for name, refuse := range map[string]func(e *testEnv) (undo func(), want string){
 		"a failed setup script": func(e *testEnv) (func(), string) {
 			e.rt.startErr = errors.New("the setup script failed")
 			return func() { e.rt.startErr = nil }, "the setup script failed"
-		},
-		"no room": func(e *testEnv) (func(), string) {
-			capacity := e.sched.cfg.filesystemCapacity
-			var free atomic.Uint64
-			setFreeBytes(e, &free)
-			return func() { e.sched.cfg.filesystemCapacity = capacity }, "free"
 		},
 		"the session limit": func(e *testEnv) (func(), string) {
 			was := e.sched.cfg.Store
@@ -100,6 +96,103 @@ func TestOneFailedUnattendedStartWaitsForAPerson(t *testing.T) {
 				t.Fatalf("sandbox after the person's Resume = %+v; want it awake", sandbox)
 			}
 		})
+	}
+}
+
+// A start nobody asked for that finds no room waits for it, and no person
+// has to resume the session.
+func TestAnUnattendedStartWaitsForRoom(t *testing.T) {
+	t.Parallel()
+	e, run := openWithNoSandbox(t)
+	ctx := t.Context()
+	capacity := e.sched.cfg.filesystemCapacity
+	var free atomic.Uint64
+	setFreeBytes(e, &free)
+	if err := e.sched.WakeRun(ctx, run.ID, ""); !IsCapacityRefusal(err) || !e.sched.returnWaits(run.ID) {
+		t.Fatalf("the start mail asked for = %v, waits %t; want it refused for room and waiting", err, e.sched.returnWaits(run.ID))
+	}
+	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxNone || !sandbox.WaitsForRoom || sandbox.Error == "" {
+		t.Fatalf("sandbox while it waits = %+v; want none, waiting for room, with what was short", sandbox)
+	}
+	e.sched.cfg.filesystemCapacity = capacity
+	if err := e.sched.WakeRun(ctx, run.ID, ""); err != nil {
+		t.Fatalf("the start once there is room = %v", err)
+	}
+	e.sched.noteAwake("observed")
+	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxAwake || sandbox.Error != "" || e.sched.returnWaits(run.ID) {
+		t.Fatalf("sandbox once there is room = %+v; want it awake and nothing waiting", sandbox)
+	}
+}
+
+// Close waits for the try of a sandbox that waited for room, so none builds
+// on past it.
+func TestCloseWaitsForAReturnBeingTried(t *testing.T) {
+	t.Parallel()
+	e, run := openWithNoSandbox(t)
+	var hold atomic.Bool
+	trying, release := make(chan struct{}, 1), make(chan struct{})
+	e.sched.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
+		if hold.Load() {
+			select {
+			case trying <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		return disk.Usage{TotalBytes: 100 << 30}, nil
+	}
+	if err := e.sched.WakeRun(t.Context(), run.ID, ""); !IsCapacityRefusal(err) {
+		t.Fatalf("the start with no room = %v; want it refused for room", err)
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].returnRefused = time.Now().UTC().Add(-2 * returnRetryGap)
+	e.sched.mu.Unlock()
+	e.sched.awake.mu.Lock()
+	delete(e.sched.awake.waiting, run.ID)
+	e.sched.awake.mu.Unlock()
+	hold.Store(true)
+	e.sched.noteAwake("observed")
+	<-trying
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.Close() }()
+	select {
+	case err := <-closed:
+		t.Errorf("Close returned %v while the sandbox was being tried", err)
+		close(release)
+	case <-time.After(300 * time.Millisecond):
+		close(release)
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A session whose earlier start failed stops saying so once a new one waits
+// for room: the wait asks nothing of a person.
+func TestAWaitForRoomDropsTheEarlierFailure(t *testing.T) {
+	t.Parallel()
+	e, run := openWithNoSandbox(t)
+	ctx := t.Context()
+	reason := func() string {
+		t.Helper()
+		got, err := e.db.GetRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Reason
+	}
+	e.rt.startErr = errors.New("the setup script failed")
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err == nil || !strings.HasPrefix(reason(), domain.SandboxNotStartedReasonPrefix) {
+		t.Fatalf("the failed start = %v, reason %q; want the reason to say so", err, reason())
+	}
+	e.rt.startErr = nil
+	var free atomic.Uint64
+	setFreeBytes(e, &free)
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); !IsCapacityRefusal(err) {
+		t.Fatalf("Resume with no room = %v; want it refused for room", err)
+	}
+	if !e.sched.Sandbox(run.ID).WaitsForRoom || reason() != turnEndedReason {
+		t.Fatalf("while it waits: sandbox %+v, reason %q; want it waiting and the failure gone", e.sched.Sandbox(run.ID), reason())
 	}
 }
 

@@ -552,6 +552,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s).", sb.Step)
 		case sb.State == protocol.SandboxReleasing:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s); the session stays open, and cloudfield_resume_session or a message starts a new sandbox.", sb.Step)
+		case sb.WaitsForRoom:
+			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
+			summary += " It has no sandbox: a new one waits for room on the server (untrusted.sandbox_error) and starts by itself."
 		case sb.Error != "":
 			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
 			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as cloudfield_resume_session does."

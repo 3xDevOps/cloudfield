@@ -414,8 +414,9 @@ func TestRoomTakeBackAnswersTheHeldMessageOrWhyNot(t *testing.T) {
 func TestAnAttachToASessionWithNoSandboxBuildsNothing(t *testing.T) {
 	t.Parallel()
 	for name, sandbox := range map[string]scheduler.SandboxState{
-		"released":  {State: protocol.SandboxNone},
-		"releasing": {State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave},
+		"waiting for room": {State: protocol.SandboxNone, Error: "too little disk", WaitsForRoom: true},
+		"released":         {State: protocol.SandboxNone},
+		"releasing":        {State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

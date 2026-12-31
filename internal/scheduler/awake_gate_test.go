@@ -419,8 +419,7 @@ func TestTheSpareLimitIsSharedByAllMembers(t *testing.T) {
 	})
 }
 
-// On a server with a limit on awake sessions, a released session's new
-// sandbox that memory refuses waits with the message sent to it, and never
+// A released session's new sandbox that memory refuses waits with the message sent to it, and never
 // gives up: past the start wait and across a server restart it keeps the
 // time it was asked for and shows no failed start, and once memory is free
 // the scheduler builds the sandbox and the agent gets the message, with no
@@ -435,9 +434,6 @@ func TestAReturnRefusedForMemoryWaitsPastTheStartWaitAndARestart(t *testing.T) {
 		return e.sched.Release(ctx, run.ID, e.member.ID) == nil
 	})
 	e.waitReleased(t, run.ID)
-	if err := e.sched.ReturnWaits(ctx, run.ID); err == nil {
-		t.Fatal("ReturnWaits with no awake setting = nil; want it to say a refused sandbox does not wait")
-	}
 	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5, StartWait: time.Second})
 
 	mr.setAvailable(100 << 20)
@@ -512,10 +508,9 @@ func TestAReturnRefusedForMemoryWaitsPastTheStartWaitAndARestart(t *testing.T) {
 	}
 }
 
-// With no awake setting a new sandbox that memory refuses fails as it
-// always has: the session shows that its sandbox did not start and waits
-// for a person's Resume.
-func TestWithNoAwakeSettingARefusedReturnDoesNotWait(t *testing.T) {
+// With no awake setting a new sandbox that memory refuses waits too, and
+// starts with no Resume once memory is free.
+func TestWithNoAwakeSettingARefusedReturnWaits(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnv(t)
 	ctx := t.Context()
@@ -530,8 +525,59 @@ func TestWithNoAwakeSettingARefusedReturnDoesNotWait(t *testing.T) {
 		t.Fatal("Resume with 100 MiB available started a sandbox; want the memory refusal")
 	}
 	row, err := e.db.GetRun(ctx, run.ID)
-	if err != nil || e.sched.returnWaits(run.ID) || !strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) {
-		t.Fatalf("after the refusal: row %+v, %v, waits %t; want the failed start shown and no wait", row, err, e.sched.returnWaits(run.ID))
+	if err != nil || !e.sched.returnWaits(run.ID) || strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) {
+		t.Fatalf("after the refusal: row %+v, %v, waits %t; want a wait and no failed start", row, err, e.sched.returnWaits(run.ID))
+	}
+	mr.setAvailable(24 << 30)
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].returnRefused = time.Now().UTC().Add(-2 * returnRetryGap)
+	e.sched.mu.Unlock()
+	e.sched.awake.mu.Lock()
+	delete(e.sched.awake.waiting, run.ID)
+	e.sched.awake.mu.Unlock()
+	waitFor(t, "the scheduler to build the sandbox that waited", func() bool {
+		e.sched.noteAwake("observed")
+		return e.sched.Sandbox(run.ID).State == protocol.SandboxAwake && !e.sched.returnWaits(run.ID)
+	})
+}
+
+// With no awake limit, a refused sandbox that is not due for its next try
+// holds up no other.
+func TestAWaitingReturnHoldsUpNoOther(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	ctx := t.Context()
+	var runs []domain.RunID
+	for range 2 {
+		run := e.launchACP(t, "say pong")
+		e.opened(t, run.ID)
+		waitFor(t, "the release of the idle session", func() bool {
+			return e.sched.Release(ctx, run.ID, e.member.ID) == nil
+		})
+		e.waitReleased(t, run.ID)
+		runs = append(runs, run.ID)
+	}
+	mr.setAvailable(100 << 20)
+	for _, run := range runs {
+		if err := e.sched.Resume(ctx, run, e.member.ID); !IsCapacityRefusal(err) {
+			t.Fatalf("Resume with 100 MiB available = %v; want it refused for room", err)
+		}
+	}
+	mr.setAvailable(24 << 30)
+	older, younger := runs[0], runs[1]
+	e.sched.mu.Lock()
+	e.sched.runs[older].returnRefused = time.Now().UTC().Add(time.Hour)
+	e.sched.runs[younger].returnRefused = time.Now().UTC().Add(-2 * returnRetryGap)
+	e.sched.mu.Unlock()
+	e.sched.awake.mu.Lock()
+	clear(e.sched.awake.waiting)
+	e.sched.awake.mu.Unlock()
+	waitFor(t, "the younger session's sandbox", func() bool {
+		e.sched.noteAwake("observed")
+		return e.sched.Sandbox(younger).State == protocol.SandboxAwake
+	})
+	if sandbox := e.sched.Sandbox(older); !sandbox.WaitsForRoom {
+		t.Fatalf("the older session's sandbox = %+v; want it still waiting", sandbox)
 	}
 }
 
