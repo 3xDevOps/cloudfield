@@ -1692,6 +1692,9 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 				if stopErr := d.stopAdapterLocked(ctx, runID); stopErr != nil {
 					slog.Warn("scheduler: stop the previous ACP server", "run", runID, "error", stopErr)
 				}
+				if starting != nil {
+					d.s.startedPack(ctx, owned, starting, err)
+				}
 				d.s.keepLaunchHold(entry.runID, releaseOwner)
 				releaseOwner, starting = nil, nil
 				return d.open(parent, entry, how)
