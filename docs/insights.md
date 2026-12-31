@@ -111,6 +111,9 @@ figures dim beside the actual error.
 | Sessions by size | Each block is a session, sized by the disk it holds. Hover for details or select it to open the session. The gray block groups sessions too small to select and is not to scale. Select it to list them below the map. |
 | Storage | Inspect data categories, Docker layers, disk limits and kept checkouts. Only super admins see all members' sandbox and storage rows and largest owners. Otherwise you see your own. |
 
+If Docker reports a missing object and the retry times out, **Storage**
+shows the Docker error alongside the timeout.
+
 ### Resource map
 
 The map is off by default. A server administrator can enable it with

@@ -195,16 +195,24 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 		{"negative size every time", []string{negative, negative, negative, measured}, dockerUsageReads, false, true, "unknown category sizes", false},
 		{"negative size then other error", []string{negative, otherFail, measured}, 2, false, true, "database is locked", false},
 		{"other error", []string{otherFail, measured}, 1, false, false, "database is locked", false},
+		{"limit ends during the retry", []string{vanished, "cancel"}, 2, false, false, "rw layer snapshot not found for container 0123abcd", false},
 		{"limit ends during the pause", []string{vanished, measured}, 1, false, false, "rw layer snapshot not found for container 0123abcd", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			var reads atomic.Int32
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/system/df"):
 					answer := tc.answers[reads.Add(1)-1]
+					if answer == "cancel" {
+						cancel()
+						<-r.Context().Done()
+						return
+					}
 					if strings.Contains(answer, `"message"`) {
 						w.WriteHeader(http.StatusInternalServerError)
 					}
@@ -216,8 +224,6 @@ func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
 				}
 			}))
 			defer api.Close()
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
 			// The client closes a response body only after it has decoded the
 			// reading, so the limit ends between the first reading and the pause.
 			transport := cancelOnFirstClose{cancel: cancel, enabled: tc.cancelFirst}
