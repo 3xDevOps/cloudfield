@@ -386,7 +386,7 @@ func TestWorkingDirectory(t *testing.T) {
 		t.Fatalf("a relative program runs from the working directory: %q", out)
 	}
 	var startErr *guest.StartError
-	_, err := client.Spawn(ctx, guest.ProcessSpec{ID: t.Name() + "/nodir", User: self, Argv: []string{"true"}, Env: []string{"PATH=" + os.Getenv("PATH")}, Dir: filepath.Join(dir, "missing")})
+	_, err := client.Spawn(ctx, guest.ProcessSpec{ID: commandID(t, "nodir"), User: self, Argv: []string{"true"}, Env: []string{"PATH=" + os.Getenv("PATH")}, Dir: filepath.Join(dir, "missing")})
 	if !errors.As(err, &startErr) || startErr.Code != 126 || !strings.Contains(err.Error(), "working directory") {
 		t.Fatalf("a missing working directory: %v", err)
 	}
@@ -469,7 +469,7 @@ func TestNoNewPrivileges(t *testing.T) {
 	}
 	for _, nnp := range []bool{false, true} {
 		var startErr *guest.StartError
-		_, err := client.Spawn(testContext(t), guest.ProcessSpec{ID: t.Name() + "/bad-interpreter-" + fmt.Sprint(nnp), User: self, Argv: []string{script}, NoNewPrivileges: nnp})
+		_, err := client.Spawn(testContext(t), guest.ProcessSpec{ID: commandID(t, "bad-interpreter-"+fmt.Sprint(nnp)), User: self, Argv: []string{script}, NoNewPrivileges: nnp})
 		if !errors.As(err, &startErr) || startErr.Code != 127 {
 			t.Errorf("NoNewPrivileges %v, a missing interpreter: %v", nnp, err)
 		}
@@ -480,17 +480,17 @@ func TestSpawnFailures(t *testing.T) {
 	_, client := startHelper(t)
 	ctx := testContext(t)
 	var startErr *guest.StartError
-	if _, err := client.Spawn(ctx, guest.ProcessSpec{ID: t.Name() + "/missing", User: self, Argv: []string{"/no/such/program"}}); !errors.As(err, &startErr) || startErr.Code != 127 {
+	if _, err := client.Spawn(ctx, guest.ProcessSpec{ID: commandID(t, "missing"), User: self, Argv: []string{"/no/such/program"}}); !errors.As(err, &startErr) || startErr.Code != 127 {
 		t.Fatalf("missing program: %v", err)
 	}
-	if _, err := client.Spawn(ctx, guest.ProcessSpec{ID: t.Name() + "/dir", User: self, Argv: []string{"/"}}); !errors.As(err, &startErr) || startErr.Code != 126 {
+	if _, err := client.Spawn(ctx, guest.ProcessSpec{ID: commandID(t, "dir"), User: self, Argv: []string{"/"}}); !errors.As(err, &startErr) || startErr.Code != 126 {
 		t.Fatalf("a directory: %v", err)
 	}
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "noexec"), []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Spawn(ctx, guest.ProcessSpec{ID: t.Name() + "/noexec", User: self, Argv: []string{"noexec"}, Env: []string{"PATH=" + bin}}); !errors.As(err, &startErr) || startErr.Code != 126 {
+	if _, err := client.Spawn(ctx, guest.ProcessSpec{ID: commandID(t, "noexec"), User: self, Argv: []string{"noexec"}, Env: []string{"PATH=" + bin}}); !errors.As(err, &startErr) || startErr.Code != 126 {
 		t.Fatalf("a program on PATH that cannot run: %v", err)
 	}
 	p := spawn(t, client, guest.ProcessSpec{ID: "once", Argv: []string{"true"}})
@@ -512,7 +512,7 @@ func TestSpawnLeavesTheLogOpen(t *testing.T) {
 	}
 	defer func() { _ = log.Close() }()
 	p, err := testProcs.spawn(spawnSpec{
-		ProcessSpec: guest.ProcessSpec{ID: t.Name(), User: self, Argv: []string{"sh", "-c", "echo out; echo err >&2"}, Env: []string{"PATH=" + os.Getenv("PATH")}},
+		ProcessSpec: guest.ProcessSpec{ID: commandID(t, "log"), User: self, Argv: []string{"sh", "-c", "echo out; echo err >&2"}, Env: []string{"PATH=" + os.Getenv("PATH")}},
 		log:         log,
 	})
 	if err != nil {
