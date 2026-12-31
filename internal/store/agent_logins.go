@@ -39,6 +39,7 @@ type AgentLoginStore interface {
 	// AgentLoginOwner returns the member who holds the added login id of
 	// agent; ErrNotFound when none does.
 	AgentLoginOwner(ctx context.Context, agent string, id domain.LoginID) (domain.MemberID, error)
+	LaterMergedMembers(ctx context.Context, from, owner domain.MemberID) ([]domain.MemberID, error)
 }
 
 // NewLoginID returns a new added login's id.
@@ -397,4 +398,29 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// Merges flatten survivor_id, but each absorption inserts a row in the
+// merge transaction. Use insertion order even when clocks tie or go back.
+func (d *DB) LaterMergedMembers(ctx context.Context, from, owner domain.MemberID) ([]domain.MemberID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT absorbed_id FROM member_merges
+		WHERE survivor_id = ?2 AND rowid > (SELECT rowid FROM member_merges
+			WHERE survivor_id = ?2 AND absorbed_id = ?1)
+		ORDER BY rowid`, from, owner)
+	if err != nil {
+		return nil, fmt.Errorf("store: list later merges: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var members []domain.MemberID
+	for rows.Next() {
+		var member domain.MemberID
+		if err := rows.Scan(&member); err != nil {
+			return nil, fmt.Errorf("store: scan later merge: %w", err)
+		}
+		members = append(members, member)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate later merges: %w", err)
+	}
+	return members, nil
 }

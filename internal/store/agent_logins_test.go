@@ -372,3 +372,20 @@ func TestAddBeforeARemovedLoginGoesLast(t *testing.T) {
 		t.Fatalf("added = %+v, %v; want it after work", l, err)
 	}
 }
+
+func TestLoginLaterMergedMembers(t *testing.T) {
+	db := openTestDB(t)
+	// The final merge rewrites earlier survivors. The clock can go
+	// backwards between commits.
+	mustExec(t, db, `INSERT INTO member_merges VALUES
+		('first','cy','ada','','','','','','{}','{}','','',3),
+		('other','dee','eve','','','','','','{}','{}','','',2),
+		('last','cy','bo','','','','','','{}','{}','','',1)`)
+	later, err := db.LaterMergedMembers(t.Context(), "ada", "cy")
+	if err != nil || !slices.Equal(later, []domain.MemberID{"bo"}) {
+		t.Fatalf("later than ada = %v, %v", later, err)
+	}
+	if later, err := db.LaterMergedMembers(t.Context(), "bo", "cy"); err != nil || len(later) != 0 {
+		t.Fatalf("later than bo = %v, %v", later, err)
+	}
+}

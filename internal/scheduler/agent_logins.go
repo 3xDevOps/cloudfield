@@ -959,7 +959,11 @@ func (s *Scheduler) reconcileLogin(ctx context.Context, l memberhome.StoredLogin
 		if err := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); err != nil {
 			return err
 		}
-		return s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID)
+		later, err := s.cfg.Store.LaterMergedMembers(ctx, l.Member, owner)
+		if err != nil {
+			return err
+		}
+		return s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID, later...)
 	default:
 		return s.dropKept(ctx, l.Member, l.Agent, l.ID)
 	}

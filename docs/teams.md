@@ -181,8 +181,8 @@ Before merging, check both sign-ins.
 Cloudfield copies [conversation files](privacy.md#agents-conversation-files)
 without overwriting existing ones. Added logins follow the survivor's own,
 keeping automatic switching. Name collisions get `-2`, `-3` and so on within
-32 characters. If a [VM login's files stay behind](https://github.com/cloudfield-ai/cloudfield/issues/1945),
-remove and add the login again. On the server protect
+32 characters. Renewed Claude Code logins keep their active credentials.
+On the server protect
 `<data-dir>/merged/<merge id>/home` and the adjacent `signing-key`.
 Both can hold credentials. Remove the archive only after checking recovery.
 
