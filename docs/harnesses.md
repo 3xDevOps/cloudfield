@@ -70,7 +70,8 @@ Idle sleep below covers containers. [VM sleep](failure-handling.md#sessions-in-v
 also applies to other agents. **Reopens after release** says whether an
 Enhanced agent goes on with its conversation in a new sandbox, which
 [release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)
-requires.
+requires. Carried and Isolated sessions keep their conversation only in the
+sandbox, so that release leaves theirs alone.
 
 | `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Reopens after release | Side questions | Unwind | Set up suggests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

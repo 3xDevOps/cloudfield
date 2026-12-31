@@ -144,8 +144,18 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 	modelServer := &httptest.Server{Listener: ln, Config: &http.Server{Handler: model}}
 	modelServer.Start()
 	t.Cleanup(modelServer.Close)
+	e.signInAgents(t, modelServer.URL)
+	boCtrl, boSSH := srv.control(t, e.bo.key)
+
+	return &realAgents{e: e, srv: srv, ctrl: ctrl, sshClient: sshClient, boCtrl: boCtrl, boSSH: boSSH, model: model, docker: docker, senderSocket: senderSocket}
+}
+
+// signInAgents points Claude Code, Codex and OpenCode 1 in Ada's home, and
+// OpenCode 2 in Bo's, at the mock model at modelURL.
+func (e *coordEnv) signInAgents(t *testing.T, modelURL string) {
+	t.Helper()
 	t.Setenv("ANTHROPIC_API_KEY", realAgentKey)
-	t.Setenv("ANTHROPIC_BASE_URL", modelServer.URL)
+	t.Setenv("ANTHROPIC_BASE_URL", modelURL)
 
 	claudeState, err := json.Marshal(map[string]any{
 		"hasCompletedOnboarding": true,
@@ -161,15 +171,15 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 			".claude/settings.json": `{"skipDangerousModePermissionPrompt": true}`,
 			".codex/auth.json":      `{"auth_mode": "apikey", "OPENAI_API_KEY": "` + realAgentKey + `"}`,
 			".codex/config.toml": fmt.Sprintf("openai_base_url = %q\nmodel = \"mock-model\"\ndeveloper_instructions = \"Keep the member's coding rules.\"\ncheck_for_update_on_startup = false\nmodel_auto_compact_token_limit = %d\n\n[projects.%q]\ntrust_level = \"trusted\"\n",
-				modelServer.URL+"/v1", codexCompactLimit, domain.PrimaryRepoPath),
-			".config/opencode/opencode.json": openCodeConfig(t, modelServer.URL, nil),
+				modelURL+"/v1", codexCompactLimit, domain.PrimaryRepoPath),
+			".config/opencode/opencode.json": openCodeConfig(t, modelURL, nil),
 		},
 		e.bo.id: {
 			// OpenCode 2 summarizes in the background by default, so the
 			// request after a compacting step could still miss the summary, and
 			// it keeps recent turns out of the summary, which would then name
 			// the turn before the compacting one.
-			".config/opencode/opencode.json": openCodeConfig(t, modelServer.URL, map[string]any{"compaction": map[string]any{"background": false, "keep": map[string]int{"tokens": 0}}}),
+			".config/opencode/opencode.json": openCodeConfig(t, modelURL, map[string]any{"compaction": map[string]any{"background": false, "keep": map[string]int{"tokens": 0}}}),
 		},
 	} {
 		for name, body := range files {
@@ -189,9 +199,6 @@ func startRealAgentsWith(ctx context.Context, t *testing.T, tune func(*Config), 
 	if err := os.Symlink(openCode2, link); err != nil {
 		t.Fatal(err)
 	}
-	boCtrl, boSSH := srv.control(t, e.bo.key)
-
-	return &realAgents{e: e, srv: srv, ctrl: ctrl, sshClient: sshClient, boCtrl: boCtrl, boSSH: boSSH, model: model, docker: docker, senderSocket: senderSocket}
 }
 
 // openCodeConfig points OpenCode's Anthropic provider at the mock, with a

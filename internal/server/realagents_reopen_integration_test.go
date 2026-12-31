@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -35,10 +36,7 @@ func TestIntegrationReleasedAgentsReopenTheirConversation(t *testing.T) {
 	r.useVMStateDirs(ctx, t)
 	r.configureMoreAgents(t)
 
-	agents := r.agents()
-	for _, name := range []string{"pi", "omp", "copilot", "gemini"} {
-		agents = append(agents, realAgent{name: name, harness: name, ctrl: r.ctrl, ssh: r.sshClient})
-	}
+	agents := r.reopenAgents()
 	for _, p := range harness.Profiles() {
 		if p.EnhancedSupport() == harness.EnhancedNone {
 			continue
@@ -68,6 +66,16 @@ func TestIntegrationReleasedAgentsReopenTheirConversation(t *testing.T) {
 	})
 }
 
+// reopenAgents are the agents a released session must come back with: the
+// suite's, and the ones configureMoreAgents sets up.
+func (r *realAgents) reopenAgents() []realAgent {
+	agents := r.agents()
+	for _, name := range []string{"pi", "omp", "copilot", "gemini"} {
+		agents = append(agents, realAgent{name: name, harness: name, ctrl: r.ctrl, ssh: r.sshClient})
+	}
+	return agents
+}
+
 // conversation is the conversation id a's session has recorded, which the
 // timed release asks for.
 func (r *realAgents) conversation(ctx context.Context, t *testing.T, a *realAgentRun) string {
@@ -82,6 +90,10 @@ func (r *realAgents) conversation(ctx context.Context, t *testing.T, a *realAgen
 	return row.HarnessSessionID
 }
 
+// copilotModelEnv makes Copilot ask the provider in its environment for the
+// mock model. Cloudfield passes only the provider's address and key.
+var copilotModelEnv = map[string]string{"COPILOT_PROVIDER_TYPE": "anthropic", "COPILOT_MODEL": "mock-model"}
+
 // useVMStateDirs lays the agents' databases out as a session VM does
 // (scheduler.vmStateMounts and ompBrokerMount), in the home.
 func (r *realAgents) useVMStateDirs(ctx context.Context, t *testing.T) {
@@ -89,9 +101,8 @@ func (r *realAgents) useVMStateDirs(ctx context.Context, t *testing.T) {
 	const home = "/root"
 	env := map[string]string{
 		"XDG_DATA_HOME": path.Join(home, ".local/share"), "XDG_STATE_HOME": path.Join(home, ".local/state"),
-		// Copilot's provider has no file or flag for these two.
-		"COPILOT_PROVIDER_TYPE": "anthropic", "COPILOT_MODEL": "mock-model",
 	}
+	maps.Copy(env, copilotModelEnv)
 	for _, p := range harness.Profiles() {
 		for _, state := range p.VMState {
 			for _, member := range []domain.MemberID{r.e.ada.id, r.e.bo.id} {

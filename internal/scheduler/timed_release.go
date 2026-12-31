@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -98,7 +99,8 @@ type timedFacts struct {
 	change  string
 	request bool
 
-	reopens, conversation, isolated bool
+	// goes says the only copy of the conversation goes with the sandbox.
+	reopens, conversation, goes bool
 
 	// remote says the sandbox is on another machine, whose saved work this
 	// server has no proof of.
@@ -138,8 +140,8 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 		hold = "F4: the agent is not known to reopen its conversation in a new sandbox"
 	case !f.conversation:
 		hold = "F4: no recorded conversation the agent can reopen"
-	case f.isolated:
-		hold = "F4: an Isolated session's conversation goes with its sandbox"
+	case f.goes:
+		hold = "F4: the only copy of the session's conversation goes with its sandbox"
 	case !f.proof:
 		hold = "F5: this server cannot prove that the work is saved"
 	case f.remote:
@@ -297,6 +299,7 @@ type timedRead struct {
 	session            string
 	reopens            bool
 	isolated           bool
+	profile            harness.Profile
 	remote             bool
 	machine            string
 	generation         int64
@@ -319,13 +322,13 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 		session: run.HarnessSessionID, reopens: s.reopens(run.Harness), isolated: run.Permission == domain.PermissionIsolated,
 		remote: elsewhere(run), machine: run.Machine, generation: run.VMGeneration, single: !run.Spare && len(run.Extras) == 0,
 	}
+	r.profile, _ = harness.Lookup(run.Harness)
 	if run.Mode == domain.LaunchTUI {
 		// A Standard session's agent comes back by its resume command.
-		profile, _, profileErr := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
-		if profileErr != nil {
-			return timedRead{}, fmt.Errorf("read the agent's resume command: %w", profileErr)
+		if r.profile, _, err = s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness); err != nil {
+			return timedRead{}, fmt.Errorf("read the agent's resume command: %w", err)
 		}
-		r.reopens = len(profile.ResumeArgs) > 0
+		r.reopens = len(r.profile.ResumeArgs) > 0
 	}
 	if run.OutcomeHeld() {
 		r.rule = timedHelper
@@ -340,7 +343,8 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 		case !r.handed.IsZero():
 			r.after = s.cfg.HelperReleaseAfter
 			// Its parent has the result. An Enhanced agent is started
-			// again on the conversation it recorded, or on a new one.
+			// again on the conversation it recorded, or on a new one. One
+			// whose conversation is known to go with the sandbox is held.
 			r.reopens = r.reopens || run.Mode == domain.LaunchACP
 		}
 	}
@@ -367,7 +371,7 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 		request:      holdsCardLocked(e) || r.card || len(e.pendingInputs) > 0 || len(e.sudo) > 0,
 		reopens:      r.reopens,
 		conversation: e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
-		isolated:     r.isolated,
+		goes:         r.isolated || onlyInSandbox(r.profile, e.confined.Confined, e.scoped),
 		proof:        s.cfg.WorkProof != nil,
 		remote:       r.remote,
 		returns:      s.cfg.ReturnProof != nil,

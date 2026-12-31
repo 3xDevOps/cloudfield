@@ -741,7 +741,10 @@ The model's next request must carry the command's output, which only the
 agent's own conversation holds, and the recorded conversation id must not
 change. The agents keep their databases in the directories a session VM
 mounts from the session's state disk, here part of the home.
-`TestKVMStateDiskCarriesASessionAcrossItsVMs` shows that disk outlive a VM.
+`TestKVMTimedReleaseReopensRealAgents` (`internal/server/kvm_realagents_test.go`)
+runs the same agents in session VMs, where the timed release works: each
+session reports `success`, sleeps and loses its VM to
+`--finished-release-after`, then must answer from before in its next VM.
 `Capabilities.Reopens` lets the timed release take an agent's sandbox. The
 test fails when it differs from the list of agents with a case, or when an
 agent has neither a case nor a reason in `unprovenReopen`. Cursor CLI has a
@@ -1912,7 +1915,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_SHARD` | none | One shard of the table below; it sets the three above |
 | `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 
-CI's `kvm` job runs the tests in twelve shards, each on a runner of its own
+CI's `kvm` job runs the tests in thirteen shards, each on a runner of its own
 and one package at a time there. A shard is the tests it names, so
 `make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
 
@@ -1929,6 +1932,7 @@ and one package at a time there. A shard is the tests it names, so
 | `scheduler` | `internal/scheduler` | Every test no `scheduler-` row names, which is where a test with a new name lands |
 | `workerdisks-export` | `internal/workerdisks` | `WorkerDisksExportAFinishedSessionThroughItsMachine` |
 | `workerdisks` | `internal/workerdisks` | Every test no `workerdisks-` row names, which is where a test with a new name lands |
+| `agents` | `internal/server` | `TimedReleaseReopensRealAgents`, built with the `integration` tag too. Run `make agents-image` first, and set `TMPDIR` outside `/tmp`, which the unit of omp's auth broker hides |
 | `packages` | Every other package | All of them, which is where a new package lands |
 
 The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
@@ -2220,7 +2224,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [twelve shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [thirteen shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a

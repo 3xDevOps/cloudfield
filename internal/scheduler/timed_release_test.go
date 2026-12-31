@@ -48,7 +48,7 @@ func TestATimedReleaseNeedsAllSixConditionsAtOneCheck(t *testing.T) {
 		"F3: a request waits for a person":      func(f *timedFacts) { f.request = true },
 		"F4: the agent is not known to reopen":  func(f *timedFacts) { f.reopens = false },
 		"F4: no recorded conversation":          func(f *timedFacts) { f.conversation = false },
-		"F4: an Isolated session":               func(f *timedFacts) { f.isolated = true },
+		"F4: the only copy":                     func(f *timedFacts) { f.goes = true },
 		"F5: this server cannot prove":          func(f *timedFacts) { f.proof = false },
 		"F5: the sandbox is on another machine": func(f *timedFacts) { f.remote = true },
 		"F6: the sandbox's last wake failed":    func(f *timedFacts) { f.latch = "the sandbox's last wake failed" },

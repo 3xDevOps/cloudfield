@@ -393,6 +393,7 @@ vet:
 	go vet ./...
 	go vet -tags edgeupgrade ./internal/edge/edgetest/
 	go vet -tags kvm $(KVM_PKGS)
+	go vet -tags kvm,integration $(KVM_AGENTS_PKG)
 	cd wire && go vet ./...
 
 # golangci-lint cannot decode export data produced by a Go newer than the one
@@ -414,6 +415,7 @@ lint:
 	$(GOLANGCI_LINT) run --build-tags integration
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	$(GOLANGCI_LINT) run --build-tags kvm,integration $(KVM_AGENTS_PKG)
 	cd wire && $(GOLANGCI_LINT) run
 	$(MAKE) vet-client
 
