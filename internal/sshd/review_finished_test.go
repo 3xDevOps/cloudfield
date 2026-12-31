@@ -431,3 +431,32 @@ func TestRunReviewFinishedAuditsEachSession(t *testing.T) {
 		t.Fatalf("audit = %v (%d entries), want %v", got, len(entries), want)
 	}
 }
+
+func TestProtectedReviewDenial(t *testing.T) {
+	e := newTestEnv(t, nil)
+	_, teammate := addMember(t, e, "teammate", domain.RoleCollaborator, false)
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	check := func(action, want string) {
+		t.Helper()
+		params, err := json.Marshal(protocol.RunReviewParams{RunID: string(e.run.ID), Action: action})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := e.srv.Local(teammate.ID).Call(t.Context(), protocol.MethodRunReview, params)
+		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, want) {
+			t.Fatalf("review %s refusal = %v, want %q", action, perr, want)
+		}
+	}
+	for _, action := range []string{protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet} {
+		check(action, "may change its review status")
+	}
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetWorkspaceSteerOthers(t.Context(), e.ws.ID, domain.SteerOthersAdminsOnly); err != nil {
+		t.Fatal(err)
+	}
+	check(protocol.RunReviewLater, "workspace restricts review of others' sessions to their owner and admins")
+}
