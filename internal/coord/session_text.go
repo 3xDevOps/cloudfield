@@ -42,6 +42,7 @@ var socketMethods = map[string]sessionText{
 	protocol.MethodRunTerminal:      {none: "returns nothing"},
 	protocol.MethodRunBranchName:    {none: "names the caller's own branch"},
 	protocol.MethodRunSize:          {none: "the caller's own size, available sizes and limit episodes"},
+	protocol.MethodRunSizeSet:       {none: "the session's own request and what would stop in its sandbox"},
 	protocol.MethodRunCopyAdd:       {none: "the caller's own working copy"},
 	protocol.MethodRunCopyList:      {none: "the caller's own working copies"},
 	protocol.MethodRunCopyRemove:    {none: "the branches the caller's own checkout kept"},

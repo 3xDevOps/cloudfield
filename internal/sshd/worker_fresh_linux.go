@@ -31,7 +31,7 @@ const packDigestPrefix = "sha256:"
 // the session's base commit, where only the create of exactly Run,
 // Generation and Create finds it. A session that returns after its
 // release is staged from its saved disks under the same binding. Every
-// field but Blocks is set, except that a repeated discard needs no pack.
+// field but Blocks is set, except that discard and environment need no pack.
 type FirstCheckout struct {
 	Links *workeradmission.Links[*HostConn]
 	Scope workeradmission.Scope
@@ -63,7 +63,8 @@ type FirstCheckout struct {
 func (f FirstCheckout) step(op string) (linkwire.Header, *replacementWorker, error) {
 	c := f.Checkout
 	switch {
-	case f.Links == nil || f.Order.Worker == "" || f.Run == "" || f.Generation < 1 || f.Create == "" || c == nil || (op != linkwire.OpDiscard && f.Pack == nil) || f.Check == nil:
+	case f.Links == nil || f.Order.Worker == "" || f.Run == "" || f.Generation < 1 || f.Create == "" || c == nil || f.Check == nil ||
+		(op != linkwire.OpDiscard && op != linkwire.OpEnvironment && f.Pack == nil):
 		return linkwire.Header{}, nil, errors.New("sshd: a first checkout names its links and order, its session, generation and create, its checkout with the pack, and its check")
 	case c.GetBranch() == "" || c.GetBaseBranch() == "" || c.GetBranch() == c.GetBaseBranch() || !filepath.IsAbs(c.GetTarget()):
 		return linkwire.Header{}, nil, errors.New("sshd: a first checkout names its branch, another base branch and its place in the VM")
@@ -88,6 +89,23 @@ func (f FirstCheckout) Send(ctx context.Context) error {
 	}
 	defer func() { _ = pack.Close() }()
 	return w.exchange(ctx, h, stageBody{data: pack, size: f.PackSize})
+}
+
+// SendEnvironment stages a member's selected base and program after the
+// checkout of this create. With bulk copy, each source also supplies ReadAt.
+func (f FirstCheckout) SendEnvironment(ctx context.Context, member string, version uint64, base, program *linkwire.Image, baseData, programData io.Reader) error {
+	h, w, err := f.step(linkwire.OpEnvironment)
+	if err != nil {
+		return err
+	}
+	if f.Blocks || baseData == nil || programData == nil {
+		return errors.New("sshd: a worker environment needs both raw disks on a certified worker link")
+	}
+	h.Member, h.Version, h.Base, h.Program = member, version, base, program
+	if err = h.Check(); err != nil {
+		return err
+	}
+	return w.exchange(ctx, h, stageBody{data: baseData, size: base.Size}, stageBody{data: programData, size: program.Size})
 }
 
 // pack names the pack in h by the checkout's digest and opens it.

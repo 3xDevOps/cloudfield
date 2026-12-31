@@ -2,7 +2,7 @@
 
 ## Review the history
 
-Start at the root of a full clone. Record the revision, license history,
+Start at the root of a clean, full clone. Record the revision, license history,
 authors, committers, co-authors and merged pull requests from forks.
 Keep the results out of Git.
 
@@ -25,14 +25,16 @@ gh api graphql --paginate -f query='
            [.number,.author.login,.mergeCommit.oid] | @tsv'
 ```
 
-On Linux, count surviving Go lines for server packages, excluding packages
-the client also uses. Review protocol sources separately.
+On Linux, count tracked Go and proto lines in directories used by the
+server or edge but not the CLI. The script groups `internal/protocol/`,
+`internal/hostproto/`, `internal/guest/guestpb/` and `wire/` separately,
+including shared files. It needs Go, git and Python 3.
 
 ```sh
 python3 scripts/contribution-lines.py
 ```
 
-Each row records the group, file, originating commit, author and line count.
+Each row records the group, file, commit assigned by git blame, author and line count.
 Check renames, copies, generated sources and joint work by hand before
 drawing conclusions. Git attributes each line to one commit.
 

@@ -191,6 +191,11 @@ type Stats struct {
 	OOMKills         uint64
 }
 
+// SessionMemory reports the session's memory.max and Linux's MemTotal.
+type SessionMemory struct {
+	LimitBytes, OnlineBytes uint64
+}
+
 // Client talks to the helper of one VM. Calls wait for the helper while the
 // VM boots or is restored; bound them with a context.
 type Client struct {
@@ -463,6 +468,20 @@ func (c *Client) Stats(ctx context.Context) (Stats, error) {
 	}, nil
 }
 
+// SessionMemory reads the current limit with two zeroes or raises a matching
+// limit to target bytes. The host must reserve and add the RAM first.
+func (c *Client) SessionMemory(ctx context.Context, from, target uint64) (SessionMemory, error) {
+	req := &guestpb.SessionMemoryRequest{FromBytes: from, TargetBytes: target}
+	r, err := retry(ctx, func() (*guestpb.SessionMemoryReply, error) { return c.api.SessionMemory(ctx, req) })
+	if err != nil {
+		return SessionMemory{}, fmt.Errorf("guest: session memory: %w", err)
+	}
+	if r.GetLimitBytes() == 0 || r.GetOnlineBytes() < r.GetLimitBytes() || target != 0 && r.GetLimitBytes() != target {
+		return SessionMemory{}, fmt.Errorf("guest: session memory: unexpected limit %d bytes with %d bytes online", r.GetLimitBytes(), r.GetOnlineBytes())
+	}
+	return SessionMemory{LimitBytes: r.GetLimitBytes(), OnlineBytes: r.GetOnlineBytes()}, nil
+}
+
 // SyncClock sets the VM's clock to now, which a restored VM needs: its clock
 // stopped while it was saved.
 func (c *Client) SyncClock(ctx context.Context, now time.Time) error {
@@ -566,6 +585,14 @@ func (c *Client) DiskBudget(ctx context.Context, limit, used int64) error {
 func (c *Client) PowerOff(ctx context.Context) error {
 	if _, err := c.api.PowerOff(ctx, &guestpb.PowerOffRequest{}); err != nil {
 		return fmt.Errorf("guest: power off: %w", err)
+	}
+	return nil
+}
+
+// PowerOffWithState leaves the state filesystem frozen until the VM stops.
+func (c *Client) PowerOffWithState(ctx context.Context) error {
+	if _, err := c.api.PowerOffWithState(ctx, &guestpb.PowerOffRequest{}); err != nil {
+		return fmt.Errorf("guest: power off with a frozen state disk: %w", err)
 	}
 	return nil
 }

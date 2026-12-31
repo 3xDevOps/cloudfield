@@ -576,6 +576,7 @@ func (u *fakeUnits) last() startCall {
 // fakeVMM is Cloud Hypervisor's REST API with the state transitions the
 // engine relies on.
 type fakeVMM struct {
+	memory     *fakeMemory
 	mu         sync.Mutex
 	failResume bool
 	state      string
@@ -628,6 +629,9 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.calls = append(v.calls, endpoint)
+		if v.memory != nil && v.memory.reply(v.state, endpoint, body, w, r) {
+			return
+		}
 		switch endpoint {
 		case "vm.info":
 			_ = json.NewEncoder(w).Encode(map[string]string{"state": v.state})
@@ -736,10 +740,11 @@ type fakeHelper struct {
 	clock    time.Time
 	clockErr error
 	// bootHangs makes Boot wait for its context, as a dead guest does.
-	bootHangs bool
-	syncErr   error
-	syncs     int
-	flushes   int
+	bootHangs      bool
+	syncErr        error
+	stateFreezeErr error
+	syncs          int
+	flushes        int
 	// onSync, when set, runs during each Sync.
 	onSync func()
 	// free is what a Sync asked for the free frames returns, and asked the
@@ -759,6 +764,7 @@ type fakeHelper struct {
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
+	memory       func(context.Context, uint64, uint64) (guest.SessionMemory, error)
 	// sockets makes Connect reach the control sockets of running
 	// supervisors, as a helper that has the call does.
 	sockets bool
@@ -1012,6 +1018,13 @@ func (g *fakeHelper) PowerOff(ctx context.Context) error {
 		return errors.New("fake: the guest is off")
 	}
 	return g.units.Stop(ctx, unitName(g.key))
+}
+
+func (g *fakeHelper) PowerOffWithState(ctx context.Context) error {
+	if g.stateFreezeErr != nil {
+		return g.stateFreezeErr
+	}
+	return g.PowerOff(ctx)
 }
 
 // Sync returns the free frames the test set, when asked for them.

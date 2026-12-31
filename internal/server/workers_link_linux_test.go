@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -59,6 +60,7 @@ type linkEnd struct {
 	mu sync.Mutex
 	// calls is each call taken: "create", "boot" or its op.
 	calls      []string
+	replies    map[string]string
 	loseAnswer string
 	failPause  bool
 	// stages is the header of each stage stream that was committed, and
@@ -73,6 +75,7 @@ type linkEnd struct {
 	admitted   map[string]workercheck.Admission
 	incomplete bool
 	export     func(ssh.NewChannel, linkwire.ExportAsk)
+	release    func(ssh.NewChannel)
 }
 
 // set changes what the worker's end answers from now on.
@@ -98,6 +101,10 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if call == "" && l.replies != nil {
+		state, ok := l.replies[req.GetOpId()]
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: state, Repeat: ok}, nil
+	}
 	l.calls = append(l.calls, call)
 	if l.loseAnswer == call {
 		l.loseAnswer = ""
@@ -162,6 +169,15 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 	if l.admission(nc) {
 		return
 	}
+	if string(nc.ExtraData()) == linkwire.ReleaseStream {
+		l.mu.Lock()
+		release := l.release
+		l.mu.Unlock()
+		if release != nil {
+			release(nc)
+			return
+		}
+	}
 	var ask linkwire.ExportAsk
 	if json.Unmarshal(nc.ExtraData(), &ask) == nil && ask.Export == 1 {
 		l.mu.Lock()
@@ -187,7 +203,10 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
+	if (h.Op == linkwire.OpEnvironment || h.Op == linkwire.OpDraft) && linkwire.WriteLine(ch, linkwire.Ready) != nil {
+		return
+	}
+	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack, h.Base, h.Program} {
 		if image == nil {
 			continue
 		}
@@ -195,7 +214,11 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		if h.Blocks != 0 && i < 2 {
 			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
 		}
-		if _, err = io.CopyN(io.Discard, body, image.Size); err != nil {
+		hash := sha256.New()
+		if _, err = io.CopyN(hash, body, image.Size); err != nil {
+			return
+		}
+		if h.Blocks == 0 && image.Digest != hex.EncodeToString(hash.Sum(nil)) {
 			return
 		}
 	}
@@ -246,6 +269,11 @@ type linkBed struct {
 func newLinkBed(t *testing.T) *linkBed {
 	t.Helper()
 	e, _ := newEvidenceSite(t)
+	return linkBedFor(t, e)
+}
+
+func linkBedFor(t *testing.T, e *evidenceSite) *linkBed {
+	t.Helper()
 	bus, err := events.NewInProc(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)

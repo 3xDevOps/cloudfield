@@ -26,6 +26,7 @@ type CopyStream struct {
 	Worker   artifact.Digest
 	Channel  string
 	OnWorker bool
+	disk     artifact.Digest // whole image named on the admitted stream
 
 	// Abort must interrupt local I/O on this copy transport, even when
 	// the peer cannot acknowledge an SSH channel close. Bind it to the
@@ -61,7 +62,7 @@ type copyRequest struct {
 var errCopyStream = errors.New("blockcopy: unexpected stream record")
 
 func (s CopyStream) check(p CopyPin, sending bool) (BlockRecord, error) {
-	r := BlockRecord{Version: int(p.Version), Scope: p.Scope, Base: p.Base, Root: p.Root, Size: p.Size}
+	r := BlockRecord{Version: int(p.Version), Scope: p.Scope, Base: p.Base, Root: p.Root, Size: p.Size, disk: s.disk}
 	if s.Channel != hostproto.ChannelCopy || s.Worker != p.Worker || p.Worker == (artifact.Digest{}) ||
 		p.Operation == (artifact.Digest{}) || p.Generation == 0 || !r.matches(r) || p.Size > ExportMaxCheckout ||
 		(p.Direction != StageBlocks && p.Direction != ExportBlocks) || (p.Direction == ExportBlocks) != (sending == s.OnWorker) {

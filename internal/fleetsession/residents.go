@@ -65,6 +65,8 @@ type Residents struct {
 	creating map[string]chan struct{}
 	// removals is set by BindRemovals.
 	removals *workerrelease.Removals
+	// frozen is set by BindFrozenRelease.
+	frozen *Exports
 	// stages is set by BindStages.
 	stages *stages
 	// unstarted is set by DiscardUnstarted.
@@ -110,8 +112,18 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		return nil, refused(err)
 	}
 	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
-	if req.GetOp() == "destroy" && vmkind.IsSignIn(req.GetRunId()) {
-		return r.removeSignIn(ctx, l, req)
+	kind, sandbox := vmkind.WorkerSandbox(req.GetRunId())
+	if sandbox && !r.teams.WorkerSandboxes() {
+		reply.Error = "worker sandboxes are disabled"
+		return reply, nil
+	}
+	if req.GetOp() == "destroy" {
+		if kind == vmkind.Terminal {
+			return r.removeTerminal(ctx, l, req)
+		}
+		if vmkind.WorkerAttempt(req.GetRunId()) != "" {
+			return r.removeAttempt(ctx, l, req)
+		}
 	}
 	// A call with no operation asks for the answer to an earlier one.
 	if op := req.GetOp(); req.GetOpId() == "" || !taken[op] && op != "" {
@@ -122,7 +134,7 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	// none reads or removes the VM while it starts. Where the machine
 	// keeps accounts, every call that wakes a VM or puts it to sleep
 	// takes it, so the accounts are told of each in the order it happened.
-	if op := req.GetOp(); op == "boot" || op != "" && r.accounted() != nil {
+	if op := req.GetOp(); op == "boot" || op != "" && (sandbox || r.accounted() != nil) {
 		leave, turnErr := r.turn(ctx, l.Team.String()+"/"+req.GetRunId())
 		if turnErr != nil {
 			return nil, status.FromContextError(turnErr).Err()
@@ -137,8 +149,12 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	if err != nil {
 		return nil, refused(err)
 	}
-	if record.Kind == string(vmkind.SignIn) && req.GetOp() != "" {
-		reply.Error = "a sign-in's VM is started once and removed, and takes no other call"
+	if sandbox && (!r.authorizedSandbox(l, record) || req.GetOp() == "boot") {
+		reply.Error = "this sandbox cannot take that call"
+		return reply, nil
+	}
+	if vmkind.WorkerAttempt(record.Session) != "" && req.GetOp() != "" {
+		reply.Error = "this VM is started once and removed, and takes no other call"
 		return reply, nil
 	}
 	// A VM this machine cannot read now may be one whose call it took: the
@@ -355,6 +371,8 @@ func (r *Residents) own(ctx context.Context, run string, generation int64) (stri
 		return "", fmt.Errorf("this link speaks for no team: %w", err)
 	case generation != record.Generation:
 		return "", fmt.Errorf("the session is at generation %d here, not %d", record.Generation, generation)
+	case record.Kind == string(vmkind.Terminal) || !r.authorizedSandbox(l, record):
+		return "", errors.New("no such sandbox")
 	}
 	key, err := r.teams.VMKey(ctx, run, generation)
 	if err != nil {

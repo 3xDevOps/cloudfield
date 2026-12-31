@@ -182,7 +182,7 @@ class PreviewPage {
     guest.on('render-process-gone', invalidate)
     guest.on('console-message', (_event, level, message) => {
       // The policy this shell adds refuses a connection before any request is made; the site's own may too, anywhere.
-      const refused = level === 3 && /^Refused to connect to '([^']{1,2048})' because it violates [^"]*"connect-src 'self' https?:\/\/localhost:\d+ wss?:/.exec(message)
+      const refused = level === 3 && /^Connecting to '([^']{1,2048})' violates [^"]*"connect-src 'self' https?:\/\/localhost:\d+ wss?:/.exec(message)
       if (refused) this.block(refused[1])
       if (level >= 2) this.log('console', { level: level === 2 ? 'warning' : 'error', text: message.slice(0, 2048) })
     })

@@ -105,6 +105,12 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 		e.retireCache(rec)
 		return errors.Join(e.releasePrograms(rec), e.store(rec))
 	}
+	if rec.Kind == vmkind.Terminal && rec.Instance != "" && !rec.DraftInterrupted {
+		rec.DraftInterrupted = true
+		if err = e.store(rec); err != nil {
+			return err
+		}
+	}
 	// Up, a saved VM is a guest a wake resumed, which runs past its saved
 	// state and is mapped from its memory file until it is down.
 	if rec.Saved {
@@ -191,8 +197,8 @@ func endMain(ctx context.Context, main process, grace time.Duration) (int, bool)
 // finish records Main's exit and powers the VM off; it holds the key's
 // lock. A VM with checkouts on its disks lingers instead, with only the
 // helper and its git service up, which the server still needs for the
-// session's checkout, until Destroy, a new Start or lingerTimeout: the
-// helper ends every session process when Main exits.
+// session's checkout, until Destroy, a resize, a new Start or lingerTimeout.
+// The helper ends every session process when Main exits.
 func (e *engine) finish(ctx context.Context, rec *record, code int) error {
 	rec.Exited, rec.ExitCode, rec.ExitedAt = true, code, time.Now()
 	if err := e.store(rec); err != nil {
@@ -323,7 +329,11 @@ func (e *engine) powerOff(ctx context.Context, rec *record) (bool, error) {
 		if rec.Cache.Path != "" {
 			rec.CacheUse = e.cacheUse(offCtx, rec.Key)
 		}
-		err = h.PowerOff(offCtx)
+		if rec.Kind == vmkind.Terminal && rec.Instance != "" {
+			err = h.PowerOffWithState(offCtx)
+		} else {
+			err = h.PowerOff(offCtx)
+		}
 		offCancel()
 	}
 	e.forgetHelper(rec.Key)
@@ -721,8 +731,8 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 // pause freezes the session's processes, as Docker's pause freezes a
 // container's, when the VM's checkouts live on its own disks: the git
 // service outside the session keeps serving them, so a close can commit a
-// paused session. Any other VM's vCPUs stop. The guest keeps its memory
-// either way.
+// paused session. A worker terminal also keeps its helper up to flush the
+// frozen draft. Other VMs stop their vCPUs.
 func (e *engine) pause(ctx context.Context, key string) error {
 	unlock, err := e.lockCtx(ctx, key)
 	if err != nil {
@@ -733,7 +743,7 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if len(rec.CheckoutDisks) == 0 {
+	if len(rec.CheckoutDisks) == 0 && (rec.Kind != vmkind.Terminal || rec.Instance == "") {
 		e.syncState(ctx, rec)
 		// As in save: a pause that lands is not left behind an error.
 		err = newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx))

@@ -352,7 +352,7 @@ func cardOf(row store.AssistantCard) (Card, error) {
 }
 
 // openCards are the cards of the member's conversation still listed:
-// pending, approved or running.
+// pending, approved or running, plus the newest completed install.
 func (s *Service) openCards(ctx context.Context, id domain.MemberID) ([]protocol.AssistantConfirmation, error) {
 	conv, err := s.stored(ctx, id)
 	if err != nil {
@@ -375,6 +375,17 @@ func (s *Service) openCards(ctx context.Context, id domain.MemberID) ([]protocol
 		s.fillAskedBy(ctx, id, &c.AssistantConfirmation)
 		out = append(out, c.AssistantConfirmation)
 	}
+	if s.cfg.Sandbox && s.cfg.Installs != nil {
+		cards, err := s.cfg.Installs.Cards(ctx, id)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			slog.Warn("assistant: environment install cards unavailable", "member", id)
+			return out, nil
+		}
+		out = append(out, cards...)
+	}
 	return out, nil
 }
 
@@ -395,6 +406,9 @@ func (s *Service) Card(ctx context.Context, member domain.MemberID, id string) (
 // conversation, gets ErrNoConfirmation.
 func (s *Service) Confirm(ctx context.Context, member domain.MemberID, id string, approve bool) error {
 	m := s.member(member)
+	if s.cfg.Sandbox && s.cfg.Installs != nil && strings.HasPrefix(id, InstallCardPrefix) {
+		return s.confirmInstall(ctx, m, id, approve)
+	}
 	row, err := s.cfg.Store.AssistantCard(ctx, member, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("%w: %s", ErrNoConfirmation, id)
@@ -914,4 +928,14 @@ func (s *Service) spawn(f func()) bool {
 	}
 	s.wg.Go(f)
 	return true
+}
+
+// A member's next turn or reset retires the displayed result. The durable
+// receipt remains available to the editor for delivery retries.
+func (s *Service) clearRecentInstall(ctx context.Context, id domain.MemberID) {
+	if s.cfg.Sandbox && s.cfg.Installs != nil {
+		if err := s.cfg.Installs.clearRecent(ctx, id); err != nil {
+			slog.Warn("assistant: could not retire the previous install result", "member", id)
+		}
+	}
 }

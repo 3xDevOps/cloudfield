@@ -92,8 +92,13 @@ type Config struct {
 	// file the helper makes on the data disk. 0 leaves either out.
 	MemoryLimit uint64
 	Swap        uint64
+	// MemoryCeiling bounds increases the host may request at this boot.
+	// Zero disables them.
+	MemoryCeiling uint64
 	// Helpers lets the guest run its session's helpers beside it.
 	Helpers bool
+	// RequireProgram makes the selected program disk mandatory at boot.
+	RequireProgram bool
 	// Bare marks a bare VM: its helper keeps the record of every process
 	// id it was given for the VM's life, and takes MaxBareProcesses of them.
 	Bare bool
@@ -211,8 +216,14 @@ func (c Config) KernelArgs(base string) (string, error) {
 	if c.MemoryLimit > 0 || c.Swap > 0 {
 		args = append(args, "cloudfield.memory="+strconv.FormatUint(c.MemoryLimit, 10)+","+strconv.FormatUint(c.Swap, 10))
 	}
+	if c.MemoryCeiling > 0 {
+		args = append(args, "cloudfield.memory_ceiling="+strconv.FormatUint(c.MemoryCeiling, 10))
+	}
 	if c.Helpers {
 		args = append(args, "cloudfield.helpers=1")
+	}
+	if c.RequireProgram {
+		args = append(args, "cloudfield.require_program=1")
 	}
 	if c.Bare {
 		args = append(args, "cloudfield.bare=1")
@@ -367,11 +378,25 @@ func (c *Config) parseArg(key, value string) error {
 			return err
 		}
 		c.MemoryLimit, c.Swap = limit, swap
+	case "cloudfield.memory_ceiling":
+		ceiling, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return err
+		}
+		if ceiling == 0 || c.MemoryCeiling != 0 {
+			return errors.New("want one positive memory ceiling")
+		}
+		c.MemoryCeiling = ceiling
 	case "cloudfield.helpers":
 		if len(fields) != 1 || fields[0] != "1" {
 			return errors.New("want 1")
 		}
 		c.Helpers = true
+	case "cloudfield.require_program":
+		if value != "1" {
+			return errors.New("want 1")
+		}
+		c.RequireProgram = true
 	case "cloudfield.bare":
 		if value != "1" {
 			return errors.New("want 1")
@@ -393,6 +418,9 @@ func (c *Config) network() *Network {
 // Validate reports every problem that would make the helper refuse c.
 func (c Config) Validate() error {
 	var errs []error
+	if c.MemoryCeiling > 0 && (c.Bare || c.MemoryLimit == 0 || c.MemoryCeiling <= c.MemoryLimit || c.MemoryLimit%(1<<20) != 0 || c.MemoryCeiling%(1<<20) != 0) {
+		errs = append(errs, errors.New("memory growth needs a session limit and a higher ceiling, both in whole MiB"))
+	}
 	if c.Hostname != "" && !validHostname(c.Hostname) {
 		errs = append(errs, fmt.Errorf("hostname %q is not a valid host name", c.Hostname))
 	}
@@ -411,7 +439,14 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	programs := 0
 	for i, m := range c.Mounts {
+		if m.Volume == VolumeProgram {
+			programs++
+			if c.RequireProgram && !m.ReadOnly {
+				errs = append(errs, errors.New("the required program disk must be read-only"))
+			}
+		}
 		switch m.Volume {
 		case VolumeShare, VolumeData, VolumeState:
 		case VolumeHome, VolumeProgram:
@@ -442,6 +477,9 @@ func (c Config) Validate() error {
 		if !cleanAbs(m.Target) || m.Target == "/" {
 			errs = append(errs, fmt.Errorf("mount %d: target %q must be a clean absolute path below /", i, m.Target))
 		}
+	}
+	if c.RequireProgram && programs != 1 {
+		errs = append(errs, errors.New("expected one required program disk"))
 	}
 	for i, m := range c.Checkouts {
 		if !ValidCheckoutKey(m.Serial) || len(m.Serial) > 20 {

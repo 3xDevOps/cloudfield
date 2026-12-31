@@ -178,6 +178,7 @@ the server runs a root process in the guest that writes it.
 | `cloudfield.serve=<port>,<path>` | Listen on vsock port `<port>` for the host and relay each connection to `<path>` (below). |
 | `cloudfield.loopback=<port>,<path>` | Listen on `127.0.0.1:<port>` and relay each connection to the socket at `<path>` in the VM, for a program that reaches a server only by an HTTP address, such as omp's auth broker. |
 | `cloudfield.memory=<limit>,<swap>` | The session cgroup's memory limit and the swap file's size, in bytes. |
+| `cloudfield.memory_ceiling=<bytes>` | Upper bound for live memory increases on a test boot. Ordinary boots omit it. |
 | `cloudfield.helpers=1` | Run the session's helpers beside it ([Helpers](#helpers)). |
 | `cloudfield.seed=<target>,<file>` | Follows the state mount at `<target>`: at every boot, before binding it, copy `<target>/<file>` as the home shows it into the mount's directory, or remove the copy when the home has none. |
 
@@ -1297,6 +1298,15 @@ helper, as PID 1, is never the kernel's OOM victim. The file service holds
 at most 8 MiB of requests at once and the kernel queues the rest; what it
 keeps per file the kernel caches, about 1 KiB, is not bounded, and the
 kernel frees it under memory pressure.
+
+On a boot with a memory ceiling, PID 1 must be able to give the session
+its full initial limit. It reserves the difference between that limit
+and the guest's initial `MemTotal`. The host calls `SessionMemory` with
+both limits zero to read the current limit and online RAM. To raise the
+limit it supplies the current and target sizes in bytes. The target must
+fit below the ceiling or equal it, with the boot reserve still available.
+PID 1 checks `memory.max` after the write before reporting the new limit.
+The swap file keeps its original size.
 Every process the helper starts begins in its leaf `/sys/fs/cgroup/session/procs`,
 and dockerd puts nested containers beside it, so they count too. The helper
 itself stays outside.
@@ -1739,6 +1749,12 @@ deadline the request names, at most 10 minutes, so a server that dies
 mid-save never leaves the VM unwritable, and a copy that outlasted the
 deadline can tell. A second `Freeze` moves the deadline. `PowerOff` thaws
 first, since its sync would wait on a frozen filesystem.
+
+For a paused worker export or an editor draft, `PowerOffWithState`
+syncs the disks, checks each state mount against the state device and
+freezes that filesystem until shutdown. The worker waits for the reply
+and for the VM to stop before reporting a clean disk. An older guest
+cannot confirm this operation.
 
 ## Checkouts
 

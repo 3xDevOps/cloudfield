@@ -18,6 +18,12 @@ type Exporter interface {
 
 var _ Exporter = (*vm.Host)(nil)
 
+type quiescedExporter interface {
+	ExportQuiesced(context.Context, string, uint64, func(vm.Held) error, func(vm.Exported) error) error
+}
+
+var _ quiescedExporter = (*vm.Host)(nil)
+
 // Exported is one session VM as an export reads it.
 type Exported struct {
 	Held
@@ -68,17 +74,36 @@ func (t *Teams) ExportStopped(ctx context.Context, run string, generation int64,
 // another generation or another wake, or one that is being made, is
 // touched.
 func (t *Teams) ExportFinished(ctx context.Context, run string, generation int64, wake uint64, allow func(Exported) error, visit func(Exported) error) error {
+	return t.finishExport(ctx, run, generation, wake, false, allow, visit)
+}
+
+// ExportQuiesced requires the caller's acknowledged pause and completed
+// checkout at this wake. Only an engine that can stop the paused session
+// without resuming it may serve this request.
+func (t *Teams) ExportQuiesced(ctx context.Context, run string, generation int64, wake uint64, allow func(Exported) error, visit func(Exported) error) error {
+	return t.finishExport(ctx, run, generation, wake, true, allow, visit)
+}
+
+func (t *Teams) finishExport(ctx context.Context, run string, generation int64, wake uint64, paused bool, allow func(Exported) error, visit func(Exported) error) error {
 	s, sc, engine, err := t.exporting(ctx, run, generation)
 	if err != nil {
 		return err
 	}
-	if allow == nil || wake == 0 {
+	if allow == nil || wake == 0 || (paused && visit == nil) {
 		return errors.New("a finished export names the wake the session's work was done at, and is allowed by its caller")
+	}
+	export := engine.ExportFinished
+	if paused {
+		q, ok := engine.(quiescedExporter)
+		if !ok {
+			return errors.New("this machine's engine exports no paused session")
+		}
+		export = q.ExportQuiesced
 	}
 	if err = s.standing(run, generation); err != nil {
 		return err
 	}
-	return engine.ExportFinished(ctx, sc.key(run), wake, func(h vm.Held) error {
+	return export(ctx, sc.key(run), wake, func(h vm.Held) error {
 		if left := s.standing(run, generation); left != nil {
 			return left
 		}

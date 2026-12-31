@@ -23,12 +23,13 @@ func TestKernelArgsRoundTrip(t *testing.T) {
 			{Volume: VolumeData, Source: "tmp", Target: "/tmp"},
 			{Volume: VolumeHome, Source: "1", Target: "/root/.claude/.credentials.json", Pinned: true},
 			{Volume: VolumeState, Source: "0", Target: "/root/.copilot", Seed: []string{"config.json", "cache/on boarding.json"}},
+			{Volume: VolumeProgram, Source: "0", Target: "/root/bin/agent", ReadOnly: true},
 		},
 		Checkouts:   []CheckoutMount{{Serial: "repo0", Key: "run-abc", Target: "/workspace"}, {Serial: "repo1", Key: "run-abc-r1", Target: "/repos/my repo"}},
 		Sockets:     []Socket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}},
 		Serves:      []Socket{{Port: 2000, Path: "/run/dictation/engine.sock"}},
 		Loopbacks:   []Loopback{{Port: 47630, Path: "/run/cloudfield-omp/broker.sock"}},
-		MemoryLimit: 8 << 30, Swap: 2 << 30, Helpers: true, Bare: true,
+		MemoryLimit: 8 << 30, Swap: 2 << 30, Helpers: true, Bare: true, RequireProgram: true,
 	}
 	line, err := cfg.KernelArgs("console=ttyS0 root=/dev/vda")
 	if err != nil {
@@ -46,6 +47,48 @@ func TestKernelArgsRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, cfg) {
 		t.Fatalf("round trip:\n got %+v\nwant %+v", got, cfg)
+	}
+}
+
+func TestRequiredProgramMount(t *testing.T) {
+	cfg := Config{Hostname: "run-abc", RequireProgram: true}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("accepted no disk")
+	}
+	cfg.Mounts = []Mount{{Volume: VolumeProgram, Source: "0", Target: "/root/bin/agent"}}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("accepted a writable disk")
+	}
+	cfg.Mounts[0].ReadOnly = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionMemoryCeiling(t *testing.T) {
+	cfg := Config{MemoryLimit: 16 << 30, Swap: 4 << 30}
+	line, err := cfg.KernelArgs("")
+	if err != nil || line != "cloudfield.memory=17179869184,4294967296 -- guest" {
+		t.Fatalf("ordinary boot: %q, %v", line, err)
+	}
+	cfg.MemoryCeiling = 24 << 30
+	line, err = cfg.KernelArgs("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, parseErr := ParseCmdline(line); parseErr != nil || !reflect.DeepEqual(got, cfg) {
+		t.Fatalf("memory ceiling round trip: %+v, %v", got, parseErr)
+	}
+	for _, invalid := range []string{
+		"cloudfield.memory_ceiling=25769803776",
+		"cloudfield.memory=17179869184,0 cloudfield.memory_ceiling=17179869184",
+		"cloudfield.memory=17179869184,0 cloudfield.memory_ceiling=25769803777",
+		"cloudfield.memory=17179869184,0 cloudfield.memory_ceiling=25769803776 cloudfield.bare=1",
+		"cloudfield.memory_ceiling=34359738368 " + line,
+	} {
+		if _, err = ParseCmdline(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
 	}
 }
 

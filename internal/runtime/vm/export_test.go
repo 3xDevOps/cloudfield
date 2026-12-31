@@ -460,3 +460,169 @@ func TestExportFinishedLeavesEveryVMThatHasNotExited(t *testing.T) {
 		t.Fatalf("a finished export of a VM whose guest does not answer = %+v, %v", seen, err)
 	}
 }
+
+type quiescedLinkCut struct {
+	helper
+	cut context.CancelFunc
+}
+
+func (g quiescedLinkCut) PowerOffWithState(ctx context.Context) error {
+	// The guest accepted power-off and finishes it even if the link stops
+	// waiting for the reply while the disks sync.
+	g.cut()
+	if err := g.helper.PowerOffWithState(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func TestExportQuiesced(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	ctx := t.Context()
+	const key = "run-a"
+	dir := t.TempDir()
+	h.createWithCheckoutDisk(key, runtime.Mount{HostPath: dir, Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState})
+	h.onOwnDisks(key)
+	g := h.guest(key)
+	rec, err := h.engine.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.CheckoutDisks[0].Checkout.Key = key
+	rec.CheckoutDisks[0].Disk.Path = filepath.Join(dir, "repo")
+	if err = os.WriteFile(rec.CheckoutDisks[0].Disk.Path, []byte("checkout"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	denied := errors.New("keep")
+	never := func(Exported) error { t.Fatal("unexpected visit"); return nil }
+	allow := func(Held) error { return nil }
+	refuse := func(wake uint64) {
+		t.Helper()
+		if refuseErr := host.ExportQuiesced(ctx, key, wake, allow, never); refuseErr == nil || h.units.vmm(key) == nil {
+			t.Fatalf("quiesce at %d: %v", wake, refuseErr)
+		}
+	}
+	refuse(1)
+	if err = host.Pause(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	refuse(0)
+	refuse(2)
+	if err = host.ExportFinished(ctx, key, 1, allow, never); err == nil {
+		t.Fatal("finished a paused session")
+	}
+	if err = host.ExportQuiesced(ctx, key, 1, func(Held) error { return denied }, never); !errors.Is(err, denied) || g.flushes != 0 {
+		t.Fatal(err)
+	}
+	rec, err = h.engine.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*record){
+		func(r *record) { r.Saved = true },
+		func(r *record) { r.CaptureMain = true },
+		func(r *record) { r.Lost = true },
+		func(r *record) { r.Mounts = []runtime.Mount{{Kind: runtime.MountSeed}} },
+		func(r *record) { r.CheckoutDisks = []checkoutDisk{{}} },
+	} {
+		bad := *rec
+		change(&bad)
+		if err = h.engine.store(&bad); err != nil {
+			t.Fatal(err)
+		}
+		refuse(1)
+	}
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	if g.flushes != 0 || !g.isSessionFrozen() {
+		t.Fatal("guest changed")
+	}
+	g.syncErr = denied
+	refuse(1)
+	g.syncErr = nil
+	g.stateFreezeErr = errors.ErrUnsupported
+	refuse(1)
+	g.stateFreezeErr = nil
+	h.units.mu.Lock()
+	h.units.stopHangs = true
+	h.units.mu.Unlock()
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	err = host.ExportQuiesced(short, key, 1, allow, never)
+	cancel()
+	h.units.mu.Lock()
+	h.units.stopHangs = false
+	h.units.mu.Unlock()
+	if !errors.Is(err, context.DeadlineExceeded) || h.units.vmm(key) == nil {
+		t.Fatal(err)
+	}
+	if kept, readErr := h.engine.load(key); readErr != nil || !kept.Frozen || kept.Quiesced != "" || kept.Exited {
+		t.Fatal(readErr)
+	}
+	flushed := g.flushes
+	var instance string
+	allowed := func(read Held) error {
+		if read.Wake != 1 || read.State != nil || !h.locked() {
+			t.Fatal(read)
+		}
+		if instance == "" {
+			instance = read.Instance
+		}
+		if instance != read.Instance {
+			t.Fatal("different VM")
+		}
+		return nil
+	}
+	visits := 0
+	visit := func(e Exported) error {
+		if !h.locked() || h.units.vmm(key) != nil || e.Wake != 1 || e.Instance != instance || e.State == nil || !e.Clean || !e.Stopped || e.Frozen {
+			t.Fatal(e)
+		}
+		visits++
+		if visits == 1 {
+			return context.Canceled
+		}
+		return nil
+	}
+	link, cut := context.WithCancel(ctx)
+	defer cut()
+	h.engine.mu.Lock()
+	h.engine.helpers[key] = quiescedLinkCut{helper: g, cut: cut}
+	h.engine.mu.Unlock()
+	if err = host.ExportQuiesced(link, key, 1, allowed, visit); !errors.Is(err, context.Canceled) || link.Err() == nil || visits != 1 {
+		t.Fatal(err, visits)
+	}
+	if err = host.ExportQuiesced(ctx, key, 1, allowed, visit); err != nil || visits != 2 {
+		t.Fatal(err, visits)
+	}
+	if !g.isSessionFrozen() || g.flushes != flushed+1 {
+		t.Fatal("unexpected guest calls")
+	}
+	rec, err = h.engine.load(key)
+	if err != nil || rec.Quiesced != instance || rec.Frozen || rec.WakeCount != 1 {
+		t.Fatal(err)
+	}
+	path := rec.CheckoutDisks[0].Disk.Path
+	if err = os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, []byte("checkout"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = host.ExportQuiesced(ctx, key, 1, allow, never); err == nil {
+		t.Fatal("unexpected disk")
+	}
+	if err = os.Rename(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.engine.reserveWake(rec); err != nil || rec.Quiesced != "" {
+		t.Fatal(err)
+	}
+	if err = host.ExportQuiesced(ctx, key, 2, allow, never); err == nil {
+		t.Fatal("unexpected retry")
+	}
+}

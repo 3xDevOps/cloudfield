@@ -73,6 +73,10 @@ func programTarget(p runtime.Program, unit string) (string, bool) {
 // releasePrograms lets go of the program disks of a VM that is down, so the
 // sweep can delete a version no VM uses.
 func (e *engine) releasePrograms(rec *record) error {
+	if rec.RequireProgram {
+		// The selected environment stays pinned until the VM is removed.
+		return nil
+	}
 	links, err := filepath.Glob(e.path(rec.Key, "program-*.img"))
 	if err != nil {
 		return err

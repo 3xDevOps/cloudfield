@@ -66,7 +66,7 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// A session's login is mounted by what its files hold now, which must
 	// still be what it signed in as: a session could plant another kind of
 	// sign-in in a directory it could write.
-	console := false
+	console, subscription := false, false
 	if purpose != EnvironmentPurposeLogin {
 		recorded, idErr := s.cfg.Logins.Identity(run.AccountMemberID, profile.Name, run.AccountLogin)
 		if idErr != nil {
@@ -89,13 +89,21 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		if payer := s.payer(env, launcher, profile.Name, run.Mode); payer != "" {
 			return nil, EnvironmentPays(run.AccountLogin, payer)
 		}
+		if shape.Kind == memberhome.LoginAPIKey {
+			key, keyErr := s.cfg.Logins.APIKey(run.AccountMemberID, run.AccountLogin)
+			if keyErr != nil {
+				return nil, fmt.Errorf("scheduler: %w", keyErr)
+			}
+			env[claudeAPIKey] = key
+			profile = approvingAPIKey(profile, key)
+		}
 		// Empty, not absent: an image's own ENV would fill an absent one.
 		for _, key := range append(slices.Clone(profile.EnvPassthrough), SignInKeys(profile.Name, run.Mode)...) {
 			if _, set := env[key]; !set {
 				env[key] = ""
 			}
 		}
-		console = shape.Kind == memberhome.LoginConsole
+		console, subscription = shape.Kind == memberhome.LoginConsole, shape.Kind == memberhome.LoginSubscription
 		if isolated && console {
 			return nil, errors.New("scheduler: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login")
 		}
@@ -113,11 +121,11 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// Subpath mounts: the runtime checks each one's inode in the container
 	// before the agent starts, so a dropped mount fails the launch instead of
 	// signing the agent in with the default login under this one's name.
-	// The store the login does not use is read-only, so nothing can plant
+	// A store the login does not use is read-only, so nothing can plant
 	// a sign-in of the other kind there.
 	sign := purpose == EnvironmentPurposeLogin
 	mounts := []runtime.Mount{
-		s.pinned(runtime.Mount{HostPath: dir, Subpath: memberhome.LoginCredentials, ContainerPath: path.Join(home, paths[0]), ReadOnly: !sign && console}),
+		s.pinned(runtime.Mount{HostPath: dir, Subpath: memberhome.LoginCredentials, ContainerPath: path.Join(home, paths[0]), ReadOnly: !sign && !subscription}),
 		{HostPath: dir, Subpath: memberhome.LoginAnthropic, ContainerPath: path.Join(home, memberhome.AnthropicProfileDir), ReadOnly: !sign && !console},
 	}
 	configDir := filepath.Join(s.accountConfigRoot(), string(run.ID))
@@ -153,6 +161,29 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// none. Claude Code reads an empty one as unset.
 	env["ANTHROPIC_PROFILE"] = ""
 	return append(mounts, config...), nil
+}
+
+// claudeAPIKey is the variable a session on an API key login gets the key
+// in: Claude Code writes a key it is given in its configuration to that
+// file's backups in the home, and one from the environment to no file.
+const claudeAPIKey = "ANTHROPIC_API_KEY"
+
+// approvingAPIKey is profile with key approved in the session's copy of the
+// configuration: Claude Code asks before it uses a key from the environment,
+// and knows an approved one by its last 20 characters.
+func approvingAPIKey(profile harness.Profile, key string) harness.Profile {
+	file := profile.AccountConfig.File
+	state := maps.Clone(profile.BorrowedState[file])
+	if state == nil {
+		state = map[string]any{}
+	}
+	state["customApiKeyResponses"] = map[string][]string{"approved": {key[max(0, len(key)-20):]}}
+	profile.BorrowedState = maps.Clone(profile.BorrowedState)
+	if profile.BorrowedState == nil {
+		profile.BorrowedState = map[string]map[string]any{}
+	}
+	profile.BorrowedState[file] = state
+	return profile
 }
 
 // addedLoginPath reports whether host is where an added login's subpath
@@ -198,12 +229,9 @@ func AddedLoginProblem(logins *memberhome.Logins, account domain.Account, agent 
 		if identity != recorded {
 			return "the named Codex login changed account or billing method", nil
 		}
-		if identity.Kind == memberhome.LoginAPIKey {
-			return "", nil
-		}
 	}
 	switch identity.Kind {
-	case memberhome.LoginConsole:
+	case memberhome.LoginConsole, memberhome.LoginAPIKey:
 		return "", nil
 	case memberhome.LoginSubscription:
 		data, err := logins.ReadCredential(account.Member, agent, account.Login, 1<<20)

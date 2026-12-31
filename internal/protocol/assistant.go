@@ -92,6 +92,11 @@ type AssistantAccount struct {
 	Error string `json:"error,omitempty"`
 }
 
+type AssistantEnvironmentResult struct {
+	Status  string `json:"status"`
+	Failure string `json:"failure,omitempty"`
+}
+
 type AssistantConfirmation struct {
 	ID        string          `json:"id"`
 	Method    string          `json:"method"`
@@ -126,9 +131,13 @@ type AssistantConfirmation struct {
 	// stores the rule id only; the words are read when it is served.
 	AskedBy *AssistantAskedBy `json:"asked_by,omitempty"`
 	// State is one of the AssistantCard states; a card is listed while it
-	// is pending, approved or running. DecidedAt is when it left pending.
+	// is pending, approved or running. The latest Environment result also
+	// stays until the member's next prompt or reset. DecidedAt is when
+	// the card left pending.
 	State     string    `json:"state,omitempty"`
 	DecidedAt time.Time `json:"decided_at,omitzero"`
+	// EnvironmentResult records a refused edit or a completed install job.
+	EnvironmentResult *AssistantEnvironmentResult `json:"environment_result,omitempty"`
 	// Origin is where the prompt of the turn that raised the card came from.
 	Origin AssistantOrigin `json:"origin,omitzero"`
 	// Private means the card saves, forgets or sends a saved preference, so

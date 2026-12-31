@@ -20,7 +20,7 @@ Commands: engineering/testing.md, "Pictures for a pull request". A CLI change: a
 
 ## Found on the way
 
-<!-- Faults outside the goal that are the same on main: one line and the issue number each. Not fixed here. Delete if none. -->
+<!-- Report security issues privately per SECURITY.md. Other faults outside the goal that are the same on main: one line and the issue number each. Not fixed here. Delete if none. -->
 
 ## Reviews
 

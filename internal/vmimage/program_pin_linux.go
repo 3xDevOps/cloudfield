@@ -30,8 +30,7 @@ func PinProgramDisk(ctx context.Context, dir, source string, selected, validated
 		selected.Version != 1 || selected.Generation == 0 || !ValidDigest(selected.Digest) {
 		return Disk{}, errors.New("vmimage: expected a matching program version")
 	}
-	scope := sha256.Sum256([]byte(fmt.Sprintf("%q/%q", selected.Team, selected.Member)))
-	name := fmt.Sprintf("v1-%x-%d-%s.raw", scope, selected.Generation, selected.Digest)
+	name := selected.name()
 	path := filepath.Join(dir, name)
 	if info, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
 		tmp, err := os.MkdirTemp(filepath.Dir(dir), ".program-")
@@ -65,20 +64,76 @@ func PinProgramDisk(ctx context.Context, dir, source string, selected, validated
 	return Disk{Path: path, Format: FormatRaw}, nil
 }
 
+func (v ProgramVersion) name() string {
+	scope := sha256.Sum256([]byte(fmt.Sprintf("%q/%q", v.Team, v.Member)))
+	return fmt.Sprintf("v1-%x-%d-%s.raw", scope, v.Generation, v.Digest)
+}
+
+// OpenPinnedProgram opens only the disk already pinned for this session.
+func OpenPinnedProgram(ctx context.Context, dir string, v ProgramVersion) (*os.File, error) {
+	if !ValidDigest(v.Digest) {
+		return nil, errors.New("vmimage: invalid program digest")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("vmimage: expected a program directory")
+	}
+	return v.open(ctx, filepath.Join(dir, v.name()))
+}
+
 func (v ProgramVersion) verify(ctx context.Context, path string) error {
-	info, err := os.Lstat(path)
+	f, err := v.open(ctx, path)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() != v.Size || info.Mode().Perm() != 0400 {
-		return errors.New("vmimage: expected a read-only program disk")
-	}
-	digest, err := fileDigest(ctx, path)
+	return f.Close()
+}
+
+func (v ProgramVersion) open(ctx context.Context, path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if digest != v.Digest {
-		return errors.New("vmimage: program disk digest does not match")
+	info, err := f.Stat()
+	if err == nil && (!info.Mode().IsRegular() || info.Size() != v.Size || info.Mode().Perm() != 0400) {
+		err = errors.New("vmimage: expected a read-only program disk")
 	}
-	return nil
+	if err == nil {
+		_, err = CheckRawDisk(ctx, f, v.Digest)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// CheckRawDisk verifies a read-only file and leaves it at byte zero.
+func CheckRawDisk(ctx context.Context, f *os.File, want string) (int64, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFL, 0)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || flags&unix.O_ACCMODE != unix.O_RDONLY {
+		return 0, errors.New("vmimage: expected a read-only disk")
+	}
+	if _, err = f.Seek(0, 0); err != nil {
+		return 0, err
+	}
+	digest, err := diskDigest(ctx, f)
+	if err != nil {
+		return 0, err
+	}
+	if digest != want {
+		return 0, errors.New("vmimage: disk digest does not match")
+	}
+	_, err = f.Seek(0, 0)
+	return info.Size(), err
 }

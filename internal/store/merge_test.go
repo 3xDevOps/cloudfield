@@ -124,6 +124,8 @@ var memberRefs = map[string]bool{
 	"run_cost_deletions.member_id":             false,
 	"run_launch_receipts.member_id":            true,
 	"run_costs.member_id":                      false,
+	"run_size_consents.member_id":              false,
+	"run_size_ops.asked_by":                    false,
 	"server_update_state.pending_requested_by": false,
 	"workspace_budgets.updated_by":             false,
 	"workspace_mirrors.github_member_id":       false,

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
@@ -178,5 +180,73 @@ func TestJournalRecovery(t *testing.T) {
 	exec("UPDATE drafts SET generation=2")
 	if journal.Claim(ctx, latest) == nil {
 		t.Fatal("different generation")
+	}
+}
+
+func TestJournalSweep(t *testing.T) {
+	ctx := t.Context()
+	db, openErr := store.OpenDurable(filepath.Join(t.TempDir(), "state.db"))
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.RecoveryManifests(ctx); err != nil {
+		t.Fatal("before journal creation", err)
+	}
+	owner := draft.Owner{Cluster: "cluster", Team: "team", Member: "member"}
+	objects, folderErr := artifact.Open(t.TempDir(), owner.Team, [32]byte{1})
+	if folderErr != nil {
+		t.Fatal(folderErr)
+	}
+	route := workerrecovery.Target{Source: workerrecovery.Session{Team: owner.Team, Run: "terminal", Worker: "worker", Generation: 1}}
+	var sequence int64
+	current := func(ctx context.Context, _ *sql.Tx, _ draft.Request, _ Transfer) (int64, workerrecovery.Target, error) {
+		sweepErr := objects.Sweep(ctx, time.Now(), func(context.Context) ([]artifact.Digest, error) {
+			return nil, errors.New("sweep started before the draft point committed")
+		})
+		return sequence, route, sweepErr
+	}
+	var journal *SQLiteJournal
+	setupErr := db.AttachDraftJournal(ctx, func(conn *sql.DB) error {
+		if _, err := conn.ExecContext(ctx, "CREATE TABLE edits(cluster,team,member,draft,operation TEXT PRIMARY KEY,generation,session)"); err != nil {
+			return err
+		}
+		edits, err := draft.New(ctx, conn, &fixture{})
+		if err != nil {
+			return err
+		}
+		if _, err = edits.Apply(ctx, draft.Request{Owner: owner, Version: 1, ControllerRevision: 1, MembershipRevision: 1, AuthorizationRevision: 1,
+			Session: "terminal", Draft: "draft", Operation: "edit", Scope: "edit", Action: "edit", ArgumentDigest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}); err != nil {
+			return err
+		}
+		journal, err = NewJournal(ctx, conn, owner, objects, current)
+		return err
+	})
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	a := Adapter{Owner: owner, Objects: objects, Journal: journal}
+	save := func(data string) artifact.Point {
+		t.Helper()
+		sequence++
+		x := Transfer{Version: 1, Edit: Edit{owner, "draft", "edit", 1}, Target: route,
+			Point: artifact.Point{Capture: artifact.Capture{Run: route.Source.Run, Generation: 1, At: time.Now()}, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}}
+		saved, err := a.Retain(ctx, x, strings.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.Point
+	}
+	old, latest := save("first"), save("second")
+	for _, days := range []time.Duration{31, 33} {
+		if err := objects.Sweep(ctx, time.Now().Add(days*24*time.Hour), db.RecoveryManifests); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := objects.CheckState(ctx, latest); err != nil {
+		t.Fatal("retained draft", err)
+	}
+	if _, err := objects.Get(ctx, old.Manifest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("superseded draft", err)
 	}
 }

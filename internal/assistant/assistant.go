@@ -105,6 +105,8 @@ type Config struct {
 	// assistant-wake options.
 	Sandbox bool
 	Wake    bool
+	// Installs enables one-time Environment proposals for isolated turns.
+	Installs *EnvironmentInstalls
 	// BriefCounts adds to the brief's counts by name: handled, prepared
 	// or at_limit.
 	BriefCounts map[string][]BriefCount
@@ -309,6 +311,7 @@ type member struct {
 
 type session struct {
 	agent      string
+	tools      *tools.Server
 	generation int64
 	identity   string
 	acp        *acphost.Session
@@ -671,6 +674,11 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		return nil, err
 	}
 	srv := s.toolServer(m)
+	var installAdapter string
+	if s.cfg.Sandbox && s.cfg.Installs != nil && agent == "claude" {
+		installAdapter = rand.Text()
+		s.bindInstallTool(m, srv, installAdapter)
+	}
 	if err = s.openContext(ctx, srv, m.id, agent, row); err != nil {
 		cancel()
 		_ = ln.Close()
@@ -681,12 +689,12 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 			slog.Warn("assistant: tool socket stopped", "member", m.id, "error", serveErr)
 		}
 	})
-	live, err := s.openSession(ctx, m, agent, launch, row)
+	live, err := s.openSession(ctx, m, agent, launch, row, installAdapter)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	live.cancel, live.memory = cancel, memory
+	live.cancel, live.memory, live.tools = cancel, memory, srv
 	// Each prompt applies the choice again, and refuses what must refuse.
 	_ = s.applyModel(ctx, m, live)
 	s.wg.Go(func() { s.watch(m, live) })
@@ -749,7 +757,7 @@ func pictures(m *member) bool {
 	return profile.Capabilities.Pictures
 }
 
-func (s *Service) openSession(ctx context.Context, m *member, agent string, launch scheduler.AssistantLaunch, row *store.AssistantSession) (*session, error) {
+func (s *Service) openSession(ctx context.Context, m *member, agent string, launch scheduler.AssistantLaunch, row *store.AssistantSession, installAdapter string) (*session, error) {
 	argv, mode := launch.Argv, launch.Mode
 	if err := s.stopStale(ctx, m, row); err != nil {
 		return nil, err
@@ -813,6 +821,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		mcpArgs = append(mcpArgs, "--screens")
 	}
 	env := []acp.EnvVariable{}
+	if installAdapter != "" {
+		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantInstallEnv, Value: installAdapter})
+	}
 	if s.cfg.Access {
 		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantAccessEnv, Value: "1"})
 		if profile.Capabilities.Pictures {
@@ -1253,6 +1264,7 @@ func (s *Service) reset(ctx context.Context, id domain.MemberID, unreadableOnly 
 	if err != nil {
 		return protocol.AssistantStatus{}, false, err
 	}
+	s.clearRecentInstall(ctx, id)
 	// The new conversation is committed: what fails from here is the
 	// server's to log, not the person's to retry.
 	if err = s.cfg.Host.MeasureAssistantDisk(id); err != nil {

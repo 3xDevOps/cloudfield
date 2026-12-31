@@ -674,6 +674,9 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		if err := s.removeInterruption(run); err != nil {
 			return fmt.Errorf("scheduler: delete session diagnostics: %w", err)
 		}
+		if err := s.removeNativeProfiles(run); err != nil {
+			return fmt.Errorf("scheduler: delete the session's native profiles: %w", err)
+		}
 		if err := s.removeVMDatabases(run); err != nil {
 			return err
 		}

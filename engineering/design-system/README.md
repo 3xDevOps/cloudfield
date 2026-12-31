@@ -1,6 +1,6 @@
 # Dashboard design system
 
-The Cloudfield dashboard runs in a browser, in the desktop app (Electron 33, Chromium 130) and in a phone layout, and
+The Cloudfield dashboard runs in a browser, in the desktop app (Electron 45, Chromium 156) and in a phone layout, and
 one design system draws all three. These pages hold its tokens, rules, components and words. Read them before you
 build or change any UI, and build only from what they describe. They are the one guide to the dashboard's look: no
 other guide restates them.

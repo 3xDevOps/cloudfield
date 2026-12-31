@@ -229,7 +229,11 @@ func serve() error {
 	record("mount volumes", mountVolumes(cfg.Mounts))
 	at = boot.end("volumes", at)
 	if programsErr := bindPrograms(cfg.Mounts); programsErr != nil {
-		slog.Warn("guest: load the agent programs from their disks; the home serves them", "error", programsErr)
+		if cfg.RequireProgram {
+			record("mount the required agent program", programsErr)
+		} else {
+			slog.Warn("guest: load the agent programs from their disks; the home serves them", "error", programsErr)
+		}
 	}
 	at = boot.end("programs", at)
 	record("mount checkouts", mountCheckouts(cfg.Checkouts))
@@ -239,7 +243,7 @@ func serve() error {
 	at = boot.end("checkouts", at)
 	record("configure the network", configureNetwork(cfg))
 	at = boot.end("network", at)
-	cgroup, err := newSessionCgroup("/sys/fs/cgroup", len(cfg.Checkouts) > 0, cfg.MemoryLimit, cfg.Helpers)
+	cgroup, err := newSessionCgroup("/sys/fs/cgroup", "/proc/meminfo", cfg)
 	record("create the session cgroup", err)
 	var procsDir *os.File
 	if cgroup != nil {

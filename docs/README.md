@@ -59,8 +59,8 @@ A **session** gives one agent a task, a sandbox and a Git branch.
 - [Check import previews and limits](import-reference.md).
 - [Review isolation and permissions](security.md), [see what is stored and sent](privacy.md)
   and [check open source notices](notices.md).
-- [Run sessions on more machines](machines.md) or
-  [add a machine with a coding agent](onboarding/add-machine.md).
+- Add a machine from the [dashboard](add-machine.md) or the
+  [command line](machines.md), or [work with a coding agent](onboarding/add-machine.md).
 - [Stop an idle server and start it again on a connection](server-sleep.md).
 
 ## Extend Cloudfield

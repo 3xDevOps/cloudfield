@@ -82,8 +82,12 @@ expect caches true android/gradle/libs.versions.toml
 
 expect vm true internal/runtime/vm/engine.go
 expect vm true internal/guest/helper/main_linux.go
+expect vm true internal/draftinstall/command.go
 expect vm true internal/vmimage/store.go
 expect vm true internal/workersample/reserve_linux.go
+expect vm true internal/workercapture/capture_linux.go
+expect vm true internal/workercheck/create.go
+expect vm true internal/workerrelease/binding.go
 expect vm true images/kernel/config-x86_64
 expect vm true internal/scheduler/vm_sessions.go
 expect vm true internal/scheduler/acp_end.go

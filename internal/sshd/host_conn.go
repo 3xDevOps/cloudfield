@@ -90,6 +90,10 @@ func (h *HostConn) OpenGuest(ctx context.Context, extra []byte) (ssh.Channel, er
 
 // openGuest opens a guest stream on conn within ctx's time.
 func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, error) {
+	return openGuestStream(ctx, conn, extra, nil)
+}
+
+func openGuestStream(ctx context.Context, conn ssh.Conn, extra []byte, closed chan struct{}) (ssh.Channel, error) {
 	type opened struct {
 		ch  ssh.Channel
 		err error
@@ -101,7 +105,14 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 		var refused *ssh.OpenChannelError
 		switch {
 		case err == nil:
-			go ssh.DiscardRequests(reqs)
+			// SSH closes the request queue with the channel. Observe
+			// that end without taking any of the caller's reply bytes.
+			go func() {
+				ssh.DiscardRequests(reqs)
+				if closed != nil {
+					close(closed)
+				}
+			}()
 		case !errors.As(err, &refused):
 			// The connection ended before the machine said yes or no.
 			err = fmt.Errorf("%w: it does not answer, its connection was cut: %w", ErrHostNotLinked, err)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cloudfield-ai/cloudfield/internal/assistant/tools"
 	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/ops"
 )
@@ -32,4 +33,16 @@ func registerAssistantTools(srv *mcp.Server, socket string, methods []string, me
 		return
 	}
 	ops.RegisterAssistant(srv, call, access, os.Getenv(coordtransport.AssistantActionsEnv) == "1", on)
+	if adapter := os.Getenv(coordtransport.AssistantInstallEnv); adapter != "" {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name:        "cloudfield_environment_install",
+			Description: "Propose a package for future sessions. Set persistent to true. The member must approve the pending card.",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, in tools.InstallRequest) (*mcp.CallToolResult, tools.InstallReply, error) {
+			var out tools.InstallReply
+			if err := call(ctx, tools.MethodInstall, tools.InstallProposal{InstallRequest: in, Adapter: adapter}, &out); err != nil {
+				return failed(err), out, nil
+			}
+			return nil, out, nil
+		})
+	}
 }

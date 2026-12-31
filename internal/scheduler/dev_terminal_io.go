@@ -142,6 +142,9 @@ func (s *Scheduler) developmentTerminalInput(ctx context.Context, run domain.Run
 	}
 	err = s.cfg.PTY.(DevelopmentPTYHost).WriteSessionInput(ctx, ptyhost.RunShellSession(run, params.TerminalID), admission, data)
 	result.Accepted = err == nil
+	if result.Accepted && principal.Kind == control.PrincipalMember && len(data) > 0 {
+		s.NoteShellInput(run, params.TerminalID, principal.MemberID)
+	}
 	return result, err
 }
 

@@ -1,13 +1,42 @@
 package artifact
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 )
+
+// InspectLocal verifies both recovery images without initializing a store
+// or opening any path outside the caller's snapshot.
+func InspectLocal(ctx context.Context, open func(string) (*os.File, error), state Point, park Park) error {
+	f, err := open("artifact.key")
+	if err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 33))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if len(raw) != 32 {
+		return errors.New("artifact: invalid controller key")
+	}
+	s, err := newFolder("artifacts", "local", [32]byte(raw), open)
+	if err != nil {
+		return err
+	}
+	if err := s.CheckState(ctx, state); err != nil {
+		return fmt.Errorf("artifact: inspect state image: %w", err)
+	}
+	if err := s.CheckPark(ctx, park); err != nil {
+		return fmt.Errorf("artifact: inspect parked checkout: %w", err)
+	}
+	return nil
+}
 
 // OpenLocal opens one controller's private artifact directory. A restore
 // missing its key must never silently replace the key of an existing store.

@@ -1,6 +1,7 @@
 import { createContext, useContext, useState } from 'react'
 import { toast } from 'sonner'
 import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, DriveStop, dailyAction, driveStoppable, slashed } from '@/components/assistant/daily-card'
+import { EnvironmentConfirmationCard } from '@/components/assistant/environment-confirmation'
 import { originLabel } from '@/components/assistant/labels'
 import { launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
 import { AssistantSettingsLink } from '@/components/assistant/suggestion'
@@ -13,6 +14,7 @@ import { RequestCard, RequestTimeBar } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RequestRows, RequestSection } from '@/components/ui/request-section'
 import { api } from '@/lib/api'
+import { environmentInstallMethod } from '@/lib/assistant-install'
 import type { AssistantConfirmation, AssistantQueueEntry } from '@/lib/assistant-types'
 import { message } from '@/lib/format'
 import { useSecondsUntil } from '@/lib/hooks'
@@ -73,9 +75,9 @@ export function paramRows(params: unknown): [string, string][] {
 /** How many cards the dock holds and what each waits on. */
 export function cardsHeading(confirmations: AssistantConfirmation[]): string {
   const waiting = confirmations.filter(cardPending).length
-  const running = confirmations.length - waiting
+  const running = confirmations.filter((c) => c.state === 'running' || (c.state === 'approved' && c.method !== environmentInstallMethod)).length
   const parts = [waiting && `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for you`, running && `${running} running`].filter(Boolean)
-  return `${confirmations.length} ${confirmations.length === 1 ? 'card' : 'cards'}: ${parts.join(', ')}`
+  return `${confirmations.length} ${confirmations.length === 1 ? 'card' : 'cards'}${parts.length ? ': ' + parts.join(', ') : ''}`
 }
 
 /**
@@ -138,7 +140,22 @@ const skippable = new Set(['run.launch', 'run.inject', 'run.kill', 'env.save'])
 export const NewConversation = createContext<(() => void) | null>(null)
 
 export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmation }) {
-  const { busy, error, run } = useAction()
+  const action = useAction()
+  if (confirmation.method === environmentInstallMethod) {
+    return (
+      <EnvironmentConfirmationCard
+        confirmation={confirmation}
+        busy={action.busy !== null}
+        error={action.error}
+        onDecide={(approve) => void action.run(approve ? 'approve' : 'decline', () => api.assistantConfirm(confirmation.id, approve))}
+      />
+    )
+  }
+  return <ActionConfirmationCard confirmation={confirmation} action={action} />
+}
+
+function ActionConfirmationCard({ confirmation, action }: { confirmation: AssistantConfirmation; action: ReturnType<typeof useAction> }) {
+  const { busy, error, run } = action
   const startFresh = useContext(NewConversation)
   const { harness } = useAssistantAgent()
   const stopInView = useStore((s) => s.driveStopsInView.includes(confirmation.id))

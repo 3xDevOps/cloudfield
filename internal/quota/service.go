@@ -346,8 +346,8 @@ func (s *Service) loginCredentials(account domain.Account) credentials {
 	if err != nil {
 		return credentials{claude: credential{status: "unavailable", err: "credential file unavailable", fingerprint: fingerprint("claude-read-error")}, codex: codex}
 	}
-	if identity.Kind == memberhome.LoginConsole {
-		return credentials{claude: credential{status: "unsupported", err: "an Anthropic Console sign-in is billed by the API and has no usage windows", fingerprint: fingerprint("claude-console-login")}, codex: codex}
+	if identity.PerUse() {
+		return credentials{claude: credential{status: "unsupported", err: "an Anthropic Console sign-in or API key is billed by the API and has no usage windows", fingerprint: fingerprint("claude-console-login")}, codex: codex}
 	}
 	data, readErr := s.logins.ReadCredential(account.Member, "claude", account.Login, maxCredentialBytes)
 	return credentials{claude: parseClaudeCredential(data, readErr, s.now()), codex: codex}

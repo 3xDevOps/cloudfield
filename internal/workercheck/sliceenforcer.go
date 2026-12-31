@@ -7,11 +7,13 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/teamlimit"
 	"github.com/cloudfield-ai/cloudfield/internal/teamslice"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 // SliceEnforcer is the Enforcer of a machine that keeps each team in a
@@ -51,14 +53,36 @@ type SliceEnforcer struct {
 	limits map[teamkey.Key]operator.Limits
 }
 
-func (s *SliceEnforcer) apply(ctx context.Context, team teamkey.Key, l operator.Limits, set Settings) error {
-	base := s.Base
+func (set Settings) slices(base teamslice.Settings) teamslice.Settings {
 	if set.CPUFloorMillicores != nil {
 		base.SlotFloorMilliCores = *set.CPUFloorMillicores
 	}
 	if set.WakeAllowanceMilli != nil {
 		base.WakeAllowance = *set.WakeAllowanceMilli
 	}
+	return base
+}
+
+// HoldSettings keeps a floor reservation on the settings in force on the
+// slices until the caller releases it. The accounts already hold their
+// turn here. A policy update can be waiting to read those same accounts,
+// so a reservation must never wait for the update.
+func (w *Worker) HoldSettings(now time.Time, seq uint64, base, resolved teamslice.Settings) (release func(), ok bool) {
+	if !w.policy.TryLock() {
+		return nil, false
+	}
+	doc := w.appliedSettings
+	if doc == nil || seq == 0 || doc.Seq != seq || doc.Version != Version || w.here("settings", doc.Operator, doc.CellID) != nil ||
+		now.Before(doc.IssuedAt.Add(-signed.ClockTolerance)) || !now.Before(doc.NotAfter.Time) ||
+		resolved.SlotFloorMilliCores <= 0 || doc.Settings.slices(base) != resolved {
+		w.policy.Unlock()
+		return nil, false
+	}
+	return w.policy.Unlock, true
+}
+
+func (s *SliceEnforcer) apply(ctx context.Context, team teamkey.Key, l operator.Limits, set Settings) error {
+	base := set.slices(s.Base)
 	cpu, err := teamlimit.MilliCores(int64(l.VCPUs))
 	if err != nil {
 		return err

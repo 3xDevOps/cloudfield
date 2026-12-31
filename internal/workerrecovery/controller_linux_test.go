@@ -399,8 +399,16 @@ func TestInterruptedInstall(t *testing.T) {
 				if r.Point != current {
 					t.Fatal("fell back after starting install")
 				}
+				extent := r.State.(io.ReaderAt)
+				tail := make([]byte, 3)
+				if _, err := extent.ReadAt(tail, 3); !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatal("extent before EOF", err)
+				}
 				if tc != "skip state" {
 					readDisk(t, r.State, "latest")
+					if _, err := extent.ReadAt(tail, 3); err != nil || string(tail) != "est" {
+						t.Fatal("extent after EOF", err)
+					}
 				}
 				if tc == "short checkout" {
 					_, err := io.CopyN(io.Discard, r.Checkout, 1)

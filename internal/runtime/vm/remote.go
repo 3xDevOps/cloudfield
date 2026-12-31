@@ -10,10 +10,12 @@ import (
 	"maps"
 	"net"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -22,8 +24,10 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // Hosts is the primary's reach to the machines that run session VMs for
@@ -80,12 +84,21 @@ type StateDirStager interface {
 	StateDirs() bool
 }
 
+// EmptyStateStager keeps a recovery disk at the machine's fixed target
+// even for a selected environment with no agent state directories.
+type EmptyStateStager interface {
+	EmptyStateDisk() bool
+}
+
 // EnvironmentStager is a SessionStager whose machines hold copies of saved
 // environments, which no registry has.
 type EnvironmentStager interface {
 	// Environment names image by the digest run's machine holds, or refuses
 	// a saved image that has not reached that machine.
 	Environment(ctx context.Context, run, image string) (string, error)
+	// EnvironmentDefaults supplies configuration that the raw disk
+	// cannot carry. Joined machines read it from their local image.
+	EnvironmentDefaults(ctx context.Context, run, image, digest string) ([]string, string, error)
 }
 
 // SessionSleeper pauses a worker session and keeps its state disk before
@@ -767,6 +780,24 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		if hs.ImageDigest, err = e.Environment(ctx, run, spec.Image); err != nil {
 			return nil, nil, nil, fmt.Errorf("vm runtime: %w", err)
 		}
+		env, dir, defaultsErr := e.EnvironmentDefaults(ctx, run, spec.Image, hs.ImageDigest)
+		if defaultsErr != nil {
+			return nil, nil, nil, fmt.Errorf("vm runtime: saved image defaults: %w", defaultsErr)
+		}
+		if dir != "" && (!path.IsAbs(dir) || strings.ContainsRune(dir, 0) || !utf8.ValidString(dir)) {
+			return refuse("an invalid image working directory")
+		}
+		for _, entry := range env {
+			if strings.IndexByte(entry, '=') < 1 || strings.ContainsRune(entry, 0) || !utf8.ValidString(entry) {
+				return refuse("an invalid image environment entry")
+			}
+		}
+		if len(env) != 0 {
+			hs.Env = overrideEnv(env, hs.Env)
+		}
+		if hs.WorkingDir == "" {
+			hs.WorkingDir = dir
+		}
 	}
 	lister, listed := stager.(StateDirStager)
 	listed = listed && lister.StateDirs()
@@ -780,12 +811,19 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			}
 		}
 		target := stager.StateTarget()
+		empty, ok := stager.(EmptyStateStager)
+		recoveryOnly := !listed && len(state) == 0 && target == hostproto.StateTarget &&
+			ok && empty.EmptyStateDisk() && vmimage.ValidDigest(hs.GetImageDigest())
 		switch {
-		case !listed && (len(state) != 1 || state[0].Subpath != "0"):
+		case !listed && !recoveryOnly && (len(state) != 1 || state[0].Subpath != "0"):
 			return refuse("a checkout and not exactly one state directory")
 		case target == "":
 			return refuse("a state directory, which its machine is not known to keep anywhere")
-		case listed:
+		case recoveryOnly && (OverlapsWorkerState(spec.WorktreeMountPath) || slices.ContainsFunc(spec.Mounts, func(m runtime.Mount) bool {
+			return m.Kind == runtime.MountSeed || OverlapsWorkerState(m.ContainerPath)
+		})):
+			return refuse("a checkout, mount or seed conflicting with its recovery disk")
+		case listed || recoveryOnly:
 			hs.StateDisk = true
 		case state[0].ContainerPath != target:
 			return refuse("a state directory at " + state[0].ContainerPath + ", where its machine keeps none")

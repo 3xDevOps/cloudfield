@@ -24,6 +24,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/hoststage"
 	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
 	"github.com/cloudfield-ai/cloudfield/internal/teamkey"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerdisks"
@@ -31,6 +32,7 @@ import (
 
 // Disks is the part of *workerdisks.Provider a stage stream ends in.
 type Disks interface {
+	hostvm.Disks
 	StageState(ctx context.Context, b hostvm.Binding, dirs []string, state workerdisks.Image) error
 	StageCheckout(ctx context.Context, b hostvm.Binding, image workerdisks.Image) error
 	Prepare(ctx context.Context, b hostvm.Binding) error
@@ -39,7 +41,7 @@ type Disks interface {
 }
 
 // Stage is this machine's end of the stage streams of its teams'
-// controllers. Every field but Blocks is set.
+// controllers. Every field but Blocks and Environment is set.
 type Stage struct {
 	Sessions *fleetsession.Sessions
 	Disks    Disks
@@ -56,8 +58,8 @@ type Stage struct {
 	// machine and no other create recorded at b's generation. A discard
 	// is only of what was staged and never bound or made into a VM:
 	// anything bound, made or uncertain is refused before a disk goes.
-	// ctx names the whole request (fleetsession.StageRequest): a step that
-	// was kept and is asked again as it was is answered nil without keep.
+	// ctx names the whole request (fleetsession.StageRequest). Only a stage
+	// or fresh checkout can be answered from a previous request.
 	Turn func(ctx context.Context, link *workercheck.Link, b hostvm.Binding, op string, keep func() error) error
 	// Room books the n bytes a stream is about to bring, named what in a
 	// refusal, on the ledger of the machine's disks, until release: its
@@ -66,6 +68,10 @@ type Stage struct {
 	// Blocks takes disks that come in blocks. It is set on a machine that
 	// runs its own team's sessions alone.
 	Blocks bool
+	// Environment verifies and keeps a selected base and program together
+	// for a staged checkout. A nil hook refuses this step before its bytes.
+	Environment func(context.Context, hostvm.Binding, string, uint64, workerdisks.Image, workerdisks.Image) error
+	Draft       func(context.Context, hostvm.Binding, *workerdisks.Image) error
 }
 
 // serve takes one stage stream of link's connection. The team is the
@@ -73,7 +79,7 @@ type Stage struct {
 // refused, since the reason may name this machine's paths, or, to a server
 // that sends blocks, as no room where that is the reason. A stream that
 // admit refuses is answered so before any of its images' bytes are read.
-func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel) {
+func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel, dial copyDial) {
 	ch, reqs, err := nc.Accept()
 	if err != nil {
 		return
@@ -102,6 +108,15 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		return
 	}
 	h = named
+	var copies *linkwire.Copies
+	noTransfer := h.Op == linkwire.OpDiscard || h.Op == linkwire.OpDraft && h.State == nil
+	if !noTransfer && (h.Copy != (dial != nil) || h.Copy && h.Blocks != 0) {
+		answer(h.Op, errors.New("unexpected stage transport"))
+		return
+	}
+	if h.Copy && dial != nil {
+		copies = dial(ch)
+	}
 	booked, err := s.admit(ctx, link, h, b)
 	if err != nil {
 		answer(h.Op, err)
@@ -109,7 +124,10 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	}
 	// Return any bookings still held if the transfer ends early.
 	defer booked.release()
-	held, err := s.receive(ctx, ch, h, b, booked)
+	if (h.Op == linkwire.OpEnvironment || h.Op == linkwire.OpDraft) && linkwire.WriteLine(ch, linkwire.Ready) != nil {
+		return
+	}
+	held, err := s.receive(ctx, ch, h, b, booked, copies)
 	defer func() {
 		for _, path := range held {
 			_ = os.Remove(path)
@@ -212,6 +230,16 @@ func (r *room) release() {
 // other and nothing is written down. A step that brings no bytes passes
 // with nothing checked or booked: its turn at the commit checks it.
 func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding) (*room, error) {
+	maxState := int64(linkwire.ExportMaxState)
+	if h.Op == linkwire.OpDraft {
+		if s.Draft == nil || s.Blocks || h.State != nil && h.State.Size != vm.DraftDiskBytes {
+			return nil, errors.New("invalid draft transfer")
+		}
+		maxState = vm.DraftDiskBytes
+	}
+	if h.Op == linkwire.OpEnvironment && (s.Environment == nil || s.Blocks) {
+		return nil, errors.New("environment transfer is disabled")
+	}
 	var need uint64
 	brings := false
 	for _, image := range []struct {
@@ -220,9 +248,11 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 		most   int64
 		copies uint64
 	}{
-		{"state", h.State, linkwire.ExportMaxState, 2},
+		{"state", h.State, maxState, 2},
 		{"park", h.Park, linkwire.ExportMaxCheckout, 2},
 		{"pack", h.Pack, linkwire.ExportMaxCheckout, 1},
+		{"base", h.Base, linkwire.EnvironmentMaxImage, 2},
+		{"program", h.Program, linkwire.EnvironmentMaxImage, 2},
 	} {
 		if image.of == nil {
 			continue
@@ -233,6 +263,11 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 		brings = true
 		if h.Blocks == 0 || image.of == h.Pack {
 			need += image.copies * uint64(image.of.Size)
+			if h.Copy {
+				// The encrypted cache and the ordinary staged image coexist.
+				const overhead = 12 + 16 // AES-GCM nonce and tag per block.
+				need += uint64(image.of.Size) + overhead*uint64(1+(image.of.Size-1)/artifact.BlockSize)
+			}
 		}
 	}
 	if !brings {
@@ -241,7 +276,15 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 	if s.Room == nil {
 		return nil, errors.New("this machine books no room for a stage stream's bytes")
 	}
-	switch err := s.Turn(ctx, link, b, h.Op, func() error { return errChecked }); {
+	check := func() error {
+		if h.Op == linkwire.OpEnvironment {
+			if _, err := s.Disks.Bound(ctx, b); err != nil {
+				return err
+			}
+		}
+		return errChecked
+	}
+	switch err := s.Turn(ctx, link, b, h.Op, check); {
 	case err == nil:
 		return nil, errors.New("the step's turn checked nothing")
 	case !errors.Is(err, errChecked):
@@ -262,6 +305,7 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 // and create, the checkout it names, and the size and digest of each image
 // it brings. The team is the link's.
 func requestDigest(h linkwire.Header) (string, error) {
+	h.Copy = false // Transport does not change a retry of the same request.
 	raw, err := json.Marshal(h)
 	if err != nil {
 		return "", err
@@ -283,6 +327,9 @@ func (s *Stage) header(ctx context.Context, ch io.Reader) (linkwire.Header, host
 	}
 	if h.Blocks != 0 && (!s.Blocks || h.Blocks != artifact.BlockSize) {
 		return linkwire.Header{}, hostvm.Binding{}, fmt.Errorf("the disks come in blocks of %d bytes, which this machine does not take", h.Blocks)
+	}
+	if h.Op == linkwire.OpDraft {
+		return h, hostvm.Binding{Team: team, Run: h.Run, Generation: h.Generation, Create: h.Create}, nil
 	}
 	checkout := &hostpb.CheckoutStage{}
 	if err = proto.Unmarshal(h.Checkout, checkout); err != nil {
@@ -316,17 +363,27 @@ func (w holes) Write(p []byte) (int, error) {
 // team's staged packs, which a checkout names by commit and digest, and
 // each disk image into a file under Scratch, returned by its name in the
 // header, where no create finds it.
-func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b hostvm.Binding, booked *room) (map[string]string, error) {
+func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b hostvm.Binding, booked *room, copies *linkwire.Copies) (map[string]string, error) {
 	held := map[string]string{}
 	// The images come in this order.
-	for _, name := range []string{"state", "park"} {
-		image := map[string]*linkwire.Image{"state": h.State, "park": h.Park}[name]
+	for _, part := range []struct {
+		name string
+		of   *linkwire.Image
+	}{{"state", h.State}, {"park", h.Park}, {"base", h.Base}, {"program", h.Program}} {
+		name, image := part.name, part.of
 		if image == nil {
 			continue
 		}
 		digest, err := image.Sum()
 		if err != nil {
 			return held, err
+		}
+		body := ch
+		if copies != nil {
+			body, err = copies.Receive(ctx, h.StageImage(name))
+			if err != nil {
+				return held, err
+			}
 		}
 		tmp, err := os.CreateTemp(s.Scratch, "received-*")
 		if err != nil {
@@ -347,7 +404,7 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 			}
 			continue
 		}
-		body, file := ch, holes{f: tmp}
+		file := holes{f: tmp}
 		if h.Blocks != 0 {
 			file.take = booked.take
 			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
@@ -371,6 +428,12 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 			return held, err
 		}
 		body := io.LimitReader(ch, h.Pack.Size)
+		if copies != nil {
+			body, err = copies.Receive(ctx, h.StageImage("pack"))
+			if err != nil {
+				return held, err
+			}
+		}
 		err = packs.Receive(ctx)(hoststage.Header{
 			Kind: hoststage.KindPack, Digest: "sha256:" + h.Pack.Digest, Size: h.Pack.Size, Commit: b.Checkout.GetCommit(),
 		}, body)
@@ -404,10 +467,35 @@ func (s *Stage) keep(ctx context.Context, h linkwire.Header, b hostvm.Binding, h
 		return given, func() { _ = f.Close() }, nil
 	}
 	switch h.Op {
+	case linkwire.OpDraft:
+		if h.State == nil {
+			return s.Draft(ctx, b, nil)
+		}
+		state, done, err := image("state", h.State)
+		if err != nil {
+			return err
+		}
+		defer done()
+		return s.Draft(ctx, b, &state)
 	case linkwire.OpFresh:
 		return s.Disks.Prepare(ctx, b)
 	case linkwire.OpDiscard:
 		return s.Disks.Discard(ctx, b)
+	case linkwire.OpEnvironment:
+		if _, err := s.Disks.Bound(ctx, b); err != nil {
+			return err
+		}
+		base, closeBase, err := image("base", h.Base)
+		if err != nil {
+			return err
+		}
+		defer closeBase()
+		program, closeProgram, err := image("program", h.Program)
+		if err != nil {
+			return err
+		}
+		defer closeProgram()
+		return s.Environment(ctx, b, h.Member, h.Version, base, program)
 	}
 	state, closeState, err := image("state", h.State)
 	if err != nil {

@@ -23,6 +23,17 @@ func (r *Residents) BindAccounts(a *Accounts) {
 	r.accounts = a
 }
 
+var errSettings = errors.New("fleet sessions: the machine's figures do not have the cell settings in force")
+
+// BindSharedAccounts also requires every start and wake to reserve its
+// floor under the signed settings applied to the team's slice.
+func (r *Residents) BindSharedAccounts(a *Accounts, base teamslice.Settings) {
+	a.holdSettings = func(b Basis) (func(), bool) {
+		return r.sessions.worker.HoldSettings(r.now(), b.SettingsSeq, base, b.Settings)
+	}
+	r.BindAccounts(a)
+}
+
 // BindClaims gives the listing of sessions whose disks are on the machine
 // that the accounts' census counts with: a create of one of them adds no
 // sandbox to the count. It is called before a link opens.
@@ -97,7 +108,7 @@ func (r *Residents) floor(team teamkey.Key, run string, generation int64, kind w
 		return nil, &errNoFloor{class: hostcall.Class(over.Class)}
 	case errors.As(err, &waits):
 		return nil, &errNoFloor{class: hostcall.ClassCPU}
-	case errors.Is(err, ErrNoShare), errors.Is(err, ErrShareRevision), errors.Is(err, ErrNoPart):
+	case errors.Is(err, ErrNoShare), errors.Is(err, ErrShareRevision), errors.Is(err, ErrNoPart), errors.Is(err, errSettings):
 		return nil, &errNoFloor{class: hostcall.ClassTeam}
 	case errors.Is(err, wakepool.ErrStale), errors.Is(err, wakepool.ErrBusy):
 		// A definite answer: its caller makes a new start under a new

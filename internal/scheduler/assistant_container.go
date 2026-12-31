@@ -243,7 +243,10 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	}
 	env := map[string]string{"HOME": home, "PATH": strings.Join(append(bins, assistantPath), ":")}
 	policy := runtime.MountPolicy{OwnedRoots: []string{s.cfg.AssistantDir}, AllowedNestings: map[string]string{}}
-	if s.sessionVMs() {
+	if s.workerAssistants() != nil {
+		// Each Assistant has a fresh guest. SQLite needs a local filesystem.
+		env["CODEX_SQLITE_HOME"] = "/tmp"
+	} else if s.sessionVMs() {
 		state, stateErr := assistantVMStateMounts(hostHome, home, assistantVMStateDir(s.cfg.AssistantDir, member, key), env)
 		if stateErr != nil {
 			return runtime.Spec{}, stateErr
@@ -318,6 +321,22 @@ func assistantVMStateMounts(hostHome, home, dir string, env map[string]string) (
 	return mounts, nil
 }
 
+// WorkerAssistants places a single isolated Assistant for each member.
+// The scheduler holds the member's Assistant lock during start and removal.
+type WorkerAssistants interface {
+	WorkerAssistantsEnabled() bool
+	StartWorkerAssistant(context.Context, domain.MemberID, runtime.Spec) (runtime.ID, error)
+	RemoveWorkerAssistant(context.Context, domain.MemberID, runtime.ID) error
+}
+
+func (s *Scheduler) workerAssistants() WorkerAssistants {
+	workers, _ := s.cfg.WorkerSessions.(WorkerAssistants)
+	if !s.cfg.AssistantSandbox || workers == nil || !workers.WorkerAssistantsEnabled() {
+		return nil
+	}
+	return workers
+}
+
 // createAssistantContainer creates and starts a container for the member's
 // assistant under key, on an empty database disk. Callers hold
 // assistantLock and removed any container under key.
@@ -328,6 +347,10 @@ func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.
 	spec, err := s.assistantContainerPlan(ctx, member, key)
 	if err != nil {
 		return "", runtime.Spec{}, err
+	}
+	if workers := s.workerAssistants(); workers != nil {
+		cid, startErr := workers.StartWorkerAssistant(ctx, member, spec)
+		return cid, spec, startErr
 	}
 	cid, err := s.createContainer(ctx, spec)
 	if err != nil {
@@ -346,6 +369,9 @@ func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.
 func (s *Scheduler) removeAssistantContainer(ctx context.Context, member domain.MemberID) error {
 	ready := s.readyAssistant(member)
 	errs := []error{s.closeAssistantNetwork(member)}
+	if workers := s.workerAssistants(); workers != nil {
+		errs = append(errs, workers.RemoveWorkerAssistant(ctx, member, ""))
+	}
 	for _, key := range assistantKeys(member) {
 		if ready == nil || ready.key != key {
 			errs = append(errs, s.removeByCreationKey(ctx, key))

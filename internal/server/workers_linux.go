@@ -29,7 +29,9 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -44,6 +46,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
 
 const (
@@ -147,9 +150,10 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
 		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Path: cfg.Path,
 		Certificate: cfg.Certificate, GetClientCertificate: cfg.GetClientCertificate,
-		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath, Selector: cfg.Selector, Holder: cfg.Holder,
+		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath, ReleaseHoldPath: cfg.ReleaseHoldPath,
+		Selector: cfg.Selector, Holder: cfg.Holder,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
-		Limits: limits, Unused: unused, Called: called, Now: time.Now,
+		Limits: limits, Unused: unused, Called: called, Now: time.Now, Check: cfg.environmentDispatch(),
 	}); err != nil {
 		return nil, err
 	}
@@ -490,17 +494,24 @@ type workerSessions struct {
 	// basePack writes the pack of base in ws's repository.
 	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
 	// saveFiles copies the checkout of a session on a joined machine.
-	saveFiles func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
-	recovery  *workerrecovery.Controller
-	kept      *workerrelease.Deliveries
-	streams   sessionStreams
-	packs     *checkoutPacks
-	state     workerpoint.Mapping
-	class     string
-	lifetime  time.Duration
-	joined    bool
+	saveFiles    func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
+	recovery     *workerrecovery.Controller
+	kept         *workerrelease.Deliveries
+	streams      sessionStreams
+	packs        *checkoutPacks
+	state        workerpoint.Mapping
+	class        string
+	sandboxImage string
+	lifetime     time.Duration
+	joined       bool
+	timedRelease bool
+	native       *scheduler.Scheduler
+	// confirmRelease runs for both ordinary and timed releases.
+	confirmRelease releasev1.Confirm
 	// environment is Config.Workers.Environment.
-	environment func(ctx context.Context, run, image string) (string, error)
+	environment         func(ctx context.Context, run, image string) (string, error)
+	launchEnvironment   func(context.Context, workerplacement.Reservation, string, string) (WorkerEnvironment, error)
+	environmentDefaults func(context.Context, string, string, string) ([]string, string, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
 	// of the binary this process was started from; nil where none was
 	// given.
@@ -533,12 +544,27 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	if cfg.Joined != (cfg.Fleet != nil) {
 		return nil, errors.New("sessions on joined machines need what assigns those machines, and no other sessions take it")
 	}
+	if cfg.TimedRelease && cfg.ConfirmRelease == nil {
+		return nil, errors.New("timed release on workers requires confirmation of recovery copies")
+	}
+	if cfg.SandboxImage != "" && (cfg.Joined || cfg.Build == nil || cfg.Holder == nil && (cfg.HoldPath == "" || cfg.FinalizePath == "")) {
+		return nil, errors.New("worker sandboxes require a shared worker, a verified build and held selection")
+	}
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
 		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
 	}
 	if cfg.SignIns && (cfg.HoldPath == "" || cfg.FinalizePath == "") {
 		return nil, errors.New("sign-ins on workers need the selection service's hold and finalize paths")
+	}
+	if cfg.LaunchEnvironment != nil || cfg.CheckEnvironment != nil || cfg.EnvironmentDefaults != nil {
+		held := cfg.HoldPath != "" && cfg.FinalizePath != ""
+		if cfg.Selector != nil {
+			held = cfg.Holder != nil
+		}
+		if cfg.Joined || !held || cfg.Environment == nil || cfg.LaunchEnvironment == nil || cfg.CheckEnvironment == nil || cfg.EnvironmentDefaults == nil {
+			return nil, errors.New("shared worker environments need a held selection, a verified image with defaults and launch checks")
+		}
 	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -582,6 +608,8 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	}
 	s := &workerSessions{
 		workers: w, db: db, recovery: recovery, kept: kept, packs: &checkoutPacks{dir: packs}, git: git,
+		launchEnvironment:   cfg.LaunchEnvironment,
+		environmentDefaults: cfg.EnvironmentDefaults,
 		// The git engine starts after this does.
 		basePack: func(ctx context.Context, ws domain.WorkspaceID, base string, out io.Writer) error {
 			engine := git()
@@ -599,11 +627,15 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 				return db.KeepStatePoints(ctx, run.ID, points...)
 			}})
 		},
-		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, environment: cfg.Environment, fleet: cfg.Fleet,
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, timedRelease: cfg.TimedRelease, sandboxImage: cfg.SandboxImage,
+		environment: cfg.Environment, fleet: cfg.Fleet, confirmRelease: cfg.ConfirmRelease,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
 			r, madeErr := w.made(session, generation)
+			if kind, _ := vmkind.WorkerSandbox(session); kind == vmkind.Assistant && madeErr == nil {
+				madeErr = s.assistantRoute(r)
+			}
 			return r.Worker, madeErr
 		},
 		s.servedSpec, s.handed); err != nil {
@@ -620,6 +652,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport, Blocks: cfg.Joined}, residentOnly, nil
 		},
 		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
+		StageEnvironment: func(ctx context.Context, r workerplacement.Reservation, spec *hostpb.HostSpec) error {
+			return s.stageEnvironment(ctx, r, spec, nil)
+		},
 		Made: func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
 			if r.Request.Session != string(run) {
 				return workerplacement.ErrReserved
@@ -643,7 +678,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return a, admitErr
 		},
-		DB: db, Objects: objects, Kept: kept,
+		DB: db, Objects: objects, Kept: kept, BeforeRelease: s.beforeRelease,
 		Lost: s.lost, Replacement: s.replacement,
 		Now: time.Now,
 	}); err != nil {
@@ -684,8 +719,10 @@ func (s *workerSessions) servedSpec(ctx context.Context, session string, generat
 	if err != nil {
 		return "", err
 	}
-	// A sign-in has no row and never moves: its one create is all there is
-	// of it.
+	// These attempts each have one create and no session row.
+	if kind, _ := vmkind.WorkerSandbox(session); kind == vmkind.Assistant {
+		return r.Spec, s.assistantRoute(r)
+	}
 	if vmkind.IsSignIn(session) {
 		return r.Spec, nil
 	}

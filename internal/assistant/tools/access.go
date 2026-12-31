@@ -268,6 +268,9 @@ type terminalWaitParams struct {
 // accessTiers only with Access, and those of dailyMethods and dailyReads
 // only with Actions as well.
 func (s *Server) tier(method string) (string, bool) {
+	if method == MethodInstall {
+		return tierConfirmed, s.ProposeInstall != nil
+	}
 	if tier, ok := tiers[method]; ok {
 		return tier, true
 	}
@@ -287,6 +290,9 @@ func (s *Server) Reachable(method string, params json.RawMessage) *protocol.Erro
 
 func (s *Server) allowedMethods() []string {
 	names := slices.Collect(maps.Keys(tiers))
+	if s.ProposeInstall != nil {
+		names = append(names, MethodInstall)
+	}
 	for method := range accessTiers {
 		if _, ok := s.tier(method); ok {
 			names = append(names, method)

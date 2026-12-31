@@ -152,7 +152,7 @@ func (d *Deliveries) Deliver(ctx context.Context, op Operation, inventory Invent
 	op.Request.Receipts = slices.Clone(op.Request.Receipts)
 	want, intent, result, err := records(op)
 	if err == nil {
-		err = covered(op, inventory)
+		err = VerifyInventory(op, inventory)
 	}
 	if err == nil && send == nil {
 		err = errors.New("no way to send")
@@ -287,12 +287,12 @@ func records(op Operation) (want Confirmation, intent, result []byte, err error)
 	return want, intent, w.b, nil
 }
 
-// covered refuses an operation and an inventory that are not of one
+// VerifyInventory refuses an operation and an inventory that are not of one
 // stopped sandbox as workercapture.Capture stores it.
-func covered(op Operation, inv Inventory) error {
+func VerifyInventory(op Operation, inv Inventory) error {
 	r := op.Request
 	a := r.Admission
-	bound, err := InventoryDigest(inv)
+	bound, err := op.BindInventory(inv)
 	switch {
 	case err != nil:
 		return err

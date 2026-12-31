@@ -31,6 +31,9 @@ type Projection func(team teamslice.Team, use wakepool.TeamUse) (admission, weig
 type Basis struct {
 	Revision string
 	Machine  teamslice.Machine
+	// SettingsSeq names the signed cell settings applied to the machine's
+	// base. It changes independently of the revision the shares name.
+	SettingsSeq uint64
 	// Settings carry the wake allowance as the operator resolved it: the
 	// pool sizes its headroom with it, and a placement's lines are drawn
 	// with none.
@@ -119,6 +122,7 @@ type attempt struct {
 	Slept      uint64    `json:"slept,omitempty"`
 	Unattended bool      `json:"unattended,omitempty"`
 	Since      time.Time `json:"since"`
+	Requested  time.Time `json:"requested,omitzero"`
 	Order      uint64    `json:"order"`
 }
 
@@ -129,8 +133,9 @@ func (e *attempt) hold() wakepool.Hold {
 func (e *attempt) floor() bool { return e != nil && (e.State == stateHeld || e.State == stateAwake) }
 
 type accountFile struct {
-	Order    uint64    `json:"order"`
-	Attempts []attempt `json:"attempts"`
+	Order    uint64        `json:"order"`
+	Attempts []attempt     `json:"attempts"`
+	Receipts []WakeReceipt `json:"wake_receipts,omitempty"`
 }
 
 // Accounts is one machine's account of the floors its teams' sessions
@@ -142,12 +147,14 @@ type accountFile struct {
 // What the file says never holds less than the pool does. A write that
 // fails leaves the floor held, or the attempt refused.
 type Accounts struct {
-	parts AccountParts
+	parts        AccountParts
+	holdSettings func(Basis) (release func(), ok bool)
 
 	mu       sync.Mutex
 	pool     *wakepool.Pool
 	attempts map[wakepool.ID]*attempt
 	order    uint64
+	receipts []WakeReceipt
 	// unsettled is the attempts a restart found admitted and not known to
 	// be up.
 	unsettled map[wakepool.ID]bool
@@ -173,6 +180,7 @@ func OpenAccounts(parts AccountParts) (*Accounts, error) {
 			return nil, fmt.Errorf("fleet sessions: attempts %s: %w", parts.Path, err)
 		}
 		a.order = f.Order
+		a.receipts = f.Receipts
 		for _, e := range f.Attempts {
 			id := e.hold().ID
 			if a.attempts[id] != nil {
@@ -267,7 +275,7 @@ func OpenAccounts(parts AccountParts) (*Accounts, error) {
 }
 
 func (a *Accounts) save() error {
-	f := accountFile{Order: a.order}
+	f := accountFile{Order: a.order, Receipts: a.receipts}
 	for _, e := range a.attempts {
 		f.Attempts = append(f.Attempts, *e)
 	}
@@ -284,14 +292,22 @@ func (a *Accounts) save() error {
 	return nil
 }
 
-// read is the machine's figures and what the teams have on it.
-func (a *Accounts) read() (Basis, Census, error) {
+func (a *Accounts) figures() (Basis, error) {
 	basis, err := a.parts.Basis()
 	if err != nil {
-		return Basis{}, Census{}, fmt.Errorf("fleet sessions: this machine's figures are not known: %w", err)
+		return Basis{}, fmt.Errorf("fleet sessions: this machine's figures are not known: %w", err)
 	}
 	if basis.Revision == "" {
-		return Basis{}, Census{}, errors.New("fleet sessions: this machine's figures name no revision")
+		return Basis{}, errors.New("fleet sessions: this machine's figures name no revision")
+	}
+	return basis, nil
+}
+
+// read is the machine's figures and what the teams have on it.
+func (a *Accounts) read() (Basis, Census, error) {
+	basis, err := a.figures()
+	if err != nil {
+		return Basis{}, Census{}, err
 	}
 	ctx, cancel := fleetlink.WithCensusTimeout(context.Background())
 	defer cancel()
@@ -411,7 +427,10 @@ type Ask struct {
 	// the census counts: 0 where its disks are on the machine already.
 	Sandboxes  int64
 	Unattended bool
-	Now        time.Time
+	// Requested is the team's first request time for a queued wake. A
+	// retry keeps the original time, independently of the worker's Now.
+	Requested time.Time
+	Now       time.Time
 }
 
 // Answer is the answer to an Ask, and the attempt the ask is: every
@@ -456,10 +475,6 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		if e.State == stateEnded {
 			return Answer{Hold: hold}, wakepool.ErrStale
 		}
-		if e.floor() {
-			d, err := a.pool.Acquire(wakepool.Ask{Hold: hold, Kind: ask.Kind, Unattended: ask.Unattended, Now: ask.Now})
-			return Answer{Decision: d, Hold: hold}, err
-		}
 	case e.floor():
 		return Answer{}, wakepool.ErrBusy
 	default:
@@ -476,9 +491,33 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		e = nil
 	}
 
-	basis, census, err := a.read()
+	var (
+		basis  Basis
+		census Census
+		err    error
+	)
+	// An awake attempt only repeats a result. A floor held for a VM
+	// still awaiting first boot must use the settings in force now.
+	checkSettings := a.holdSettings != nil && (e == nil || e.State != stateAwake)
+	switch {
+	case !e.floor():
+		basis, census, err = a.read()
+	case checkSettings:
+		basis, err = a.figures()
+	}
 	if err != nil {
 		return Answer{}, err
+	}
+	if checkSettings {
+		release, ok := a.holdSettings(basis)
+		if !ok {
+			return Answer{}, errSettings
+		}
+		defer release()
+	}
+	if e.floor() {
+		d, acquireErr := a.pool.Acquire(wakepool.Ask{Hold: hold, Kind: ask.Kind, Unattended: ask.Unattended, Now: ask.Now})
+		return Answer{Decision: d, Hold: hold}, acquireErr
 	}
 	settings, err := poolSettings(basis, census)
 	if err != nil {
@@ -513,7 +552,7 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		prior := a.attempts[ask.ID]
 		e = &attempt{
 			Team: ask.ID.Team, Session: ask.ID.Session, Generation: ask.Generation, Attempt: hold.Attempt, Key: ask.Key,
-			Kind: ask.Kind, State: stateWaiting, Slept: slept, Unattended: ask.Unattended, Since: ask.Now, Order: a.order + 1,
+			Kind: ask.Kind, State: stateWaiting, Slept: slept, Unattended: ask.Unattended, Since: ask.Now, Requested: ask.Requested.UTC(), Order: a.order + 1,
 		}
 		a.attempts[ask.ID] = e
 		a.order++

@@ -20,7 +20,7 @@ under `docs/`. Put new contributor guides here and add them to this index.
 - [Add an agent or an adapter](adapters.md).
 - [Work on the dashboard](dashboard-frontend.md) and
   [follow the design system](design-system/README.md).
-- [Build the VM helper](vm-guest.md).
+- [Understand the VM helper](vm-guest.md).
 - [Set and measure team limits on one machine](team-limits.md).
 
 ## Shared user and contributor guides
@@ -35,8 +35,7 @@ Keep these references in the user guides. Contributors use the same pages.
 
 - [Prepare the ChatGPT plugin](chatgpt-plugin.md) or
   [the Claude connector listing](claude-connector.md).
-- [Record the README demo](media/README.md).
-- [Connector policy drafts](legal/) are for review only.
+- [Review the archived README demo](media/README.md).
 
 ## Read design records
 

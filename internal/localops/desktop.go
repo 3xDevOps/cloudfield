@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -217,9 +218,7 @@ func BuildDesktop(ctx context.Context, src fs.FS, buildDir, cliVersion, cliPath 
 		cmd.Stderr = stderr
 		// A local build never has a certificate to find; electron-builder.yml
 		// signs ad hoc instead. Skipping discovery keeps macOS builds quiet.
-		// npm's electron postinstall would download the runtime zip once
-		// more than electron-builder does for itself, so skip it.
-		cmd.Env = append(cmd.Environ(), "CSC_IDENTITY_AUTO_DISCOVERY=false", "ELECTRON_SKIP_BINARY_DOWNLOAD=1")
+		cmd.Env = append(cmd.Environ(), "CSC_IDENTITY_AUTO_DISCOVERY=false")
 		// npm lifecycle scripts and electron-builder's children must find
 		// the private Node without changing the caller's environment.
 		if tools.pathDir != "" {
@@ -369,6 +368,18 @@ func DesktopFrom(built string) DesktopSource {
 // from process.resourcesPath.
 const cliBindingFile = "resources/cloudfield-cli.json"
 
+func checkDesktopMacOS(version string) error {
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return fmt.Errorf("localops: parse macOS version %q: %w", version, err)
+	}
+	if n < 13 {
+		return errors.New("localops: the desktop app requires macOS 13 or newer. Run cloudfield gui to open the dashboard in a browser")
+	}
+	return nil
+}
+
 // InstallDesktop puts the app src provides into the application directory
 // desktopLayout picks for goos, records cliPath as the CLI it launches, and
 // registers a launcher so the desktop environment lists it. home is the
@@ -380,6 +391,15 @@ const cliBindingFile = "resources/cloudfield-cli.json"
 // install at app.Superseded is removed after the new app is in place, so a
 // failed copy never costs the last working install.
 func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon []byte) (DesktopApp, error) {
+	if runtime.GOOS == "darwin" && goos == "darwin" {
+		version, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output()
+		if err != nil {
+			return DesktopApp{}, fmt.Errorf("localops: read macOS version: %w", err)
+		}
+		if err := checkDesktopMacOS(strings.TrimSpace(string(version))); err != nil {
+			return DesktopApp{}, err
+		}
+	}
 	app, err := desktopLayout(goos, home)
 	if err != nil {
 		return DesktopApp{}, err
@@ -406,10 +426,23 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 	// the directory the rename publishes is already complete. A darwin
 	// bundle is left alone: a file added after signing breaks its seal, and
 	// the source build stamped the CLI path into package.json before that.
-	if goos != "darwin" {
-		if err := writeCLIBinding(staged, cliPath); err != nil {
+	var publishBinding func() error
+	binding := filepath.Join(staged, filepath.FromSlash(cliBindingFile))
+	if goos == "darwin" {
+		dir := filepath.Join(home, "Library", "Application Support", "Cloudfield")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return DesktopApp{}, err
 		}
+		tmp, err := os.MkdirTemp(dir, ".binding-*")
+		if err != nil {
+			return DesktopApp{}, err
+		}
+		defer func() { _ = os.RemoveAll(tmp) }()
+		binding = filepath.Join(tmp, "cloudfield-cli.json")
+		publishBinding = func() error { return os.Rename(binding, filepath.Join(dir, "cloudfield-cli.json")) }
+	}
+	if err := writeCLIBinding(binding, cliPath); err != nil {
+		return DesktopApp{}, err
 	}
 	if goos == "linux" {
 		if err := os.WriteFile(filepath.Join(staged, desktopIcon), icon, 0o644); err != nil {
@@ -419,7 +452,7 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 			return DesktopApp{}, err
 		}
 	}
-	if err := swapInstalled(goos, staged, app.App); err != nil {
+	if err := swapInstalled(goos, staged, app.App, publishBinding); err != nil {
 		return DesktopApp{}, err
 	}
 	switch goos {
@@ -459,14 +492,13 @@ func InstallDesktop(goos, home string, src DesktopSource, cliPath string, icon [
 	return app, nil
 }
 
-func writeCLIBinding(staged, cliPath string) error {
+func writeCLIBinding(path, cliPath string) error {
 	data, err := json.Marshal(struct {
 		Path string `json:"path"`
 	}{cliPath})
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(staged, filepath.FromSlash(cliBindingFile))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("localops: record the CLI for the app: %w", err)
 	}
@@ -484,7 +516,7 @@ func writeCLIBinding(staged, cliPath string) error {
 // A removal that fails - Windows holds a running program's files open -
 // leaves a dot-prefixed directory beside the app that the next install
 // sweeps up. A failed second rename puts the working install back.
-func swapInstalled(goos, staged, target string) error {
+func swapInstalled(goos, staged, target string, publishBinding func() error) error {
 	parent := filepath.Dir(target)
 	old := ""
 	if _, err := os.Lstat(target); err == nil {
@@ -498,9 +530,17 @@ func swapInstalled(goos, staged, target string) error {
 			return fmt.Errorf("localops: move the installed %s aside%s: %w", target, removeHint(goos, target, err), err)
 		}
 	}
-	if err := os.Rename(staged, target); err != nil {
+	err := os.Rename(staged, target)
+	if err == nil && publishBinding != nil {
+		if err = publishBinding(); err != nil {
+			err = errors.Join(err, os.Rename(target, staged))
+		}
+	}
+	if err != nil {
 		if old != "" {
-			_ = os.Rename(old, target)
+			if restoreErr := os.Rename(old, target); restoreErr != nil {
+				return errors.Join(err, restoreErr)
+			}
 			_ = os.RemoveAll(filepath.Dir(old))
 		}
 		return fmt.Errorf("localops: install %s: %w", target, err)
@@ -687,21 +727,23 @@ func writableDir(dir string) bool {
 	return true
 }
 
-// Electron 33 chooses its display backend before loading main.js. Let it
-// render at native scale instead of having the compositor upscale XWayland.
-// Check at launch, not install: the session can change, and a forwarded X11
-// display may have no local Wayland socket. Explicit Ozone settings win.
 const linuxLauncher = `#!/bin/sh
-if [ "$XDG_SESSION_TYPE" = wayland ] && [ -z "$ELECTRON_OZONE_PLATFORM_HINT" ]; then
+platform=$ELECTRON_OZONE_PLATFORM_HINT
+if [ "$XDG_SESSION_TYPE" = wayland ] && [ "${platform:-auto}" = auto ]; then
     socket=${WAYLAND_DISPLAY:-wayland-0}
     case "$socket" in
         /*) ;;
         *) socket=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/$socket} ;;
     esac
     if [ -S "$socket" ]; then
-        set -- --ozone-platform-hint=auto "$@"
+        platform=wayland
+    else
+        platform=x11
     fi
 fi
+case "$platform" in
+    wayland|x11) set -- "--ozone-platform=$platform" "$@" ;;
+esac
 exec "${0%.sh}" "$@"
 `
 

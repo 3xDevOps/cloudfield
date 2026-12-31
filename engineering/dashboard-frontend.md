@@ -8,7 +8,7 @@ templates, members and settings.
 
 It is one static bundle served through either dashboard gateway: `cfd gui`
 on the user's machine, or `cloudfield-server --web-port` over HTTPS on the
-server's tailnet addresses. Next.js 16.3.4 produces the static export, React
+server's tailnet addresses. Next.js 16.5.3 produces the static export, React
 19 + TypeScript render the client runtime, Tailwind v4 and the Radix-based
 primitives in `src/components/ui/` provide the components, and Zustand holds
 the state. Both gateways use the shared `internal/webgate` API and WebSocket
@@ -466,12 +466,14 @@ top to bottom:
    theirs (`ownedBy` in `src/store/selectors.ts`), and once `member.list`
    has loaded, an ID that names no member reads as Everyone
    (`ownerFilterOf` in `src/store/hooks.ts`).
-4. **Sessions** (`sidebar-runs.tsx`), a `region` with three groups, **Needs you**,
-   **Working** and **Finished** (see [Session state](#session-state)), each an `h2`
+4. **Sessions** (`sidebar-runs.tsx`), a `region` with five groups, **Needs you**,
+   **Turn ended**, **Finished: review**, **Working** and **Finished** (see
+   [Session groups](design-system/layout.md#session-groups)), each an `h2`
    holding an `aria-expanded` disclosure button, a chevron that turns a
    quarter and the count in a `CountBadge`; the count stays in the button's
-   name. Every group starts expanded and lists all
-   of its sessions; a group
+   name. Every group starts expanded. Turn ended and
+   Finished: review show three sessions, plus any on screen, and offer the rest; the others list
+   all of theirs. A group
    closes only when its header is pressed, and the list fades back in when
    the viewer reopens it (rows never glide their height, and a group that
    mounts with hydration does not fade). Until the first sessions arrive, six
@@ -640,7 +642,7 @@ the failed ones first and then the newest, and **Show older (n)** under it
 reads the next 100; a failed one moves up among the listed subsessions once
 read.
 Under **Finished**, whose badge counts every finished row of the workspace
-(the chosen person's under the owner filter), **Show older (n)** reads the
+outside Turn ended (the chosen person's under the owner filter), **Show older (n)** reads the
 next 100 rows. The group stays while rows are left to read, even when the
 owner filter hides every row held.
 The parent's count and its Details (**Subsessions**) still include them. One that failed, was interrupted or
@@ -2818,10 +2820,10 @@ running"; beside the chip, the chip's own count stands.
 | Waiting for agents | Hourglass | `waiting-agents`: held background subagents or workflows, ACP Task agents, a session with live subsessions, or a `waiting --for agents` report | Working |
 | Waiting for CI | Hourglass | `waiting-ci`: a `waiting --for ci` report | Working |
 | Waiting for process | Hourglass | `waiting-tools`: a background task the agent holds, such as Claude's Monitor, or a `waiting --for process` report | Working |
-| Turn ended | Reply arrow | `waiting`, legacy `idle`, or a parked session with no `state`: the turn ended without a verified reason. Asks nothing | Finished → Turn ended, unless stalled or still waiting |
+| Turn ended | Reply arrow | `waiting`, legacy `idle`, or a parked session with no `state`: the turn ended without a verified reason. Asks nothing | Turn ended; on the board, Finished → Turn ended, unless stalled or still waiting |
 | Stale wait | Fading pulse | `waiting` with `cause` `wait-expired`: a waiting report went stale. Asks nothing | Working |
 | Waiting | Hourglass | a session whose request waits on another member, read "Waiting for *name*" | Working |
-| Answered | Reply arrow | `answered`: an `answered` report, the agent replied with nothing pending. Its reason is the summary, with no call to action. Also a live `finished` session a member answered **Not yet** (no `review`, with a `review_changed_at`), read "Not finished yet" | Finished → Turn ended |
+| Answered | Reply arrow | `answered`: an `answered` report, the agent replied with nothing pending. Its reason is the summary, with no call to action. Also a live `finished` session a member answered **Not yet** (no `review`, with a `review_changed_at`), read "Not finished yet" | Turn ended; on the board, Finished → Turn ended |
 | Needs you | Question mark, nodding | `needs-you`: a reported question or blocker, a pending permission, an unanswered question | Needs you, for the member a condition below names |
 | Finished: review | Finish line | `finished` (a reported success on a live session) unless answered **Not yet**, or a `completed` run whose `review` is `ready` or `later` | Finished: review, never Needs you |
 | Completed / Merged | Check in a ring / Joining streams | `completed`, `merged` | Finished |
@@ -9732,28 +9734,27 @@ assert one string.
 
 ### Agent config files
 
-`src/components/agents/config-prompt.tsx` fills the **Agent config files**
-disclosure on Agents and in onboarding's Agent step whenever `config.roots`
-and `config.import` are advertised, on both gateways, without a workspace.
-There is no separate route: typing "config files" in the command palette
-finds **Agents**, through the `keywords` its entry in `src/lib/surfaces.ts`
-carries.
+Both gateways show **Agent config files** when they advertise
+`config.roots` and `config.import`. By default, **Agents** and the **Agent**
+step use the same disclosure and self-contained prompt in
+`src/components/agents/config-prompt.tsx`.
 
-The browser reads and uploads nothing. The section gives the member a prompt
-to paste into a coding agent on the computer that has their configuration;
-that agent picks the files, asks the member, and uploads them with
-`cloudfield config ls` and `cloudfield config push`, so that computer needs the
-`cloudfield` CLI linked to this server. The two sentences above the prompt say so and link
-the quickstart's install and link steps.
+To preview the linked guides, set `NEXT_PUBLIC_CLOUDFIELD_AGENT_GUIDES=1`
+when building the dashboard. This is a build setting. Leave it unset
+until the guides are published and tested. In the preview the **Agent**
+step shows the optional transfer directly after the agent list.
+**Copy setup prompt** stays visible on every onboarding step and copies
+a different task for the user's coding agent.
 
-The prompt is `configPrompt` in `src/lib/config-prompt.ts`, a plain module
-so the Playwright spec can import it; the user docs print the same text byte
-for byte. It shows in a read-only, focusable monospace block that keeps its
-line breaks, wraps long lines and scrolls past 18rem. **Copy prompt** goes
-through `copyText` (`src/lib/clipboard.ts`): it toasts **Copied**, or, when
-the clipboard refuses, selects the whole prompt and toasts **Selected. Press
-Ctrl+C to copy.** **Open remote files** navigates to the `files` route with
-`home: 'open'`, which picks [My files](#my-files), where the uploads are. Agent
+Both preview settings prompts use `settingsPrompt` in `src/lib/agent-guides.ts`.
+**Copy settings prompt** in onboarding and **Copy prompt** in Agents
+copy the same link and instructions. The button confirms the copy in
+place. If clipboard access fails, the prompt is selected for manual copying.
+
+The browser reads and uploads nothing. The coding agent on the user's
+computer follows the [settings guide](../docs/onboarding/agent-settings.md)
+using a linked CLI. **Open remote files** navigates to the `files` route
+with `home: 'open'`, which picks [My files](#my-files). Agent
 logins are separate. See
 [Agent configuration](../docs/harnesses.md#agent-configuration-import-and-files) for
 the user workflow and [the
@@ -10781,8 +10782,11 @@ Categories:
     A failed change shows the server's error under its control.
   - **More machines** (`add-machine.tsx`), for a super admin when the server
     answers `host.join_code`, also with no machine: **Add machine…** opens a
-    dialog that asks for this server's address, makes a code and shows the
-    one command to run and the code. While a setting is missing
+    dialog that takes an optional address and shows the command and code
+    after **Make a join code**. In the [linked guide preview](#agent-config-files),
+    the dialog also offers an agent prompt and five written steps. Copying
+    creates no code. Making a code replaces the prompt with steps 4 and 5,
+    the command, the code and the fingerprint check. While a setting is missing
     (`machines_off`), that comes first, with every command and the restart as
     one block to copy. Closing it drops the code.
   - **Where a session is** (`components/machine-label.tsx`): on a server

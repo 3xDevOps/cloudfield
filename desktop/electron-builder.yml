@@ -50,7 +50,7 @@ mac:
   # Ad-hoc signature: Apple Silicon refuses to launch an unsigned binary,
   # and `cloudfield gui build` runs without a certificate. Gatekeeper never
   # sees a locally built app (no quarantine flag), so this is enough for a
-  # local install. A release build overrides identity with a real one.
+  # local install.
   identity: "-"
   hardenedRuntime: false
   target:
