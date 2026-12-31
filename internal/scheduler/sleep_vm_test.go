@@ -28,7 +28,8 @@ import (
 type saveRuntime struct {
 	*acpRuntime
 
-	saveMu sync.Mutex
+	saveMu      sync.Mutex
+	saveBounded bool
 	// saved holds the state each saved container was saved from.
 	saved   map[runtime.ID]string
 	saveErr error
@@ -128,6 +129,7 @@ func (r *saveRuntime) Save(ctx context.Context, id runtime.ID) error {
 		return err
 	}
 	r.saveMu.Lock()
+	_, r.saveBounded = ctx.Deadline()
 	saving, release, saveErr := r.saving, r.release, r.saveErr
 	r.saveMu.Unlock()
 	if saving != nil {

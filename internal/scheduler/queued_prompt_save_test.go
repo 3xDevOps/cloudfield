@@ -198,6 +198,12 @@ func TestAPromptQueuedBehindATurnSurvivesTheSaveAfterAFailedWake(t *testing.T) {
 	if held.Load() != 1 || !e.asleep(run.ID) || !mr.isSaved(cid) {
 		t.Fatalf("after a wake that failed once the agent reopened with %d prompts queued: asleep %v, saved %v; want the prompt queued, then the VM saved again", held.Load(), e.asleep(run.ID), mr.isSaved(cid))
 	}
+	mr.saveMu.Lock()
+	bounded := mr.saveBounded
+	mr.saveMu.Unlock()
+	if !bounded {
+		t.Fatal("saving after failed wake had no deadline")
+	}
 	if err := os.RemoveAll(sidecar); err != nil {
 		t.Fatal(err)
 	}

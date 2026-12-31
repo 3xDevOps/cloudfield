@@ -714,6 +714,8 @@ func (s *Scheduler) recordSaved(entry *supervised, state sleepingVMState, staged
 // reattached part of it. A VM that cannot be saved stays up, for the next
 // wake to take up. Caller holds entry.lifecycleMu.
 func (s *Scheduler) resaveAsleep(ctx context.Context, entry *supervised, saver runtime.SaveRuntime) error {
+	ctx, cancel := context.WithTimeout(ctx, wakeTimeout)
+	defer cancel()
 	s.mu.Lock()
 	cid := entry.containerID
 	entry.paused = true
