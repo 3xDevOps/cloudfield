@@ -48,14 +48,26 @@ func (j *SQLiteJournal) Retain(ctx context.Context, t Transfer) error {
 	if t.Target.Worker != "" || t.Target.Generation != 0 {
 		return errMismatch
 	}
-	return j.record(ctx, t, retain)
+	return j.record(ctx, t, retain, nil)
 }
 
 func (j *SQLiteJournal) Claim(ctx context.Context, t Transfer) error {
 	if t.Target.Worker == "" || t.Target.Generation <= t.Target.Source.Generation {
 		return errMismatch
 	}
-	return j.record(ctx, t, claimDestination)
+	return j.record(ctx, t, claimDestination, nil)
+}
+
+// PendingStage resumes only an identical, unacknowledged upload. Its
+// caller serializes uploads and fences the acknowledged destination in
+// Current. The worker must bind repeated transfers to one immutable disk.
+type PendingStage struct{ *SQLiteJournal }
+
+func (p PendingStage) Claim(ctx context.Context, t Transfer) error {
+	if t.Target.Worker == "" || t.Target.Generation <= t.Target.Source.Generation {
+		return errMismatch
+	}
+	return p.record(ctx, t, resumeDestination, nil)
 }
 
 type journalAction int
@@ -63,11 +75,27 @@ type journalAction int
 const (
 	retain journalAction = iota
 	claimDestination
+	resumeDestination
 	readLatest
 )
 
 // Latest returns the verified source only. Claim rechecks the reservation.
 func (j *SQLiteJournal) Latest(ctx context.Context, e Edit) (Transfer, error) {
+	return j.latest(ctx, e, nil)
+}
+
+// Publishable returns a clean point for an active editor. It runs check
+// against the original edit in the same transaction as the writer fence.
+func (j *SQLiteJournal) Publishable(ctx context.Context, e Edit, check func(context.Context, *sql.Tx, draft.Request) error) (Transfer, error) {
+	if check == nil {
+		return Transfer{}, errMismatch
+	}
+	return j.latest(ctx, e, check)
+}
+
+type checkFinish func(context.Context, *sql.Tx, draft.Request) error
+
+func (j *SQLiteJournal) latest(ctx context.Context, e Edit, check checkFinish) (Transfer, error) {
 	if e.Owner != j.owner {
 		return Transfer{}, errMismatch
 	}
@@ -80,13 +108,13 @@ func (j *SQLiteJournal) Latest(ctx context.Context, e Edit) (Transfer, error) {
 	if json.Unmarshal(raw, &t) != nil || t.Edit != e || t.Target.Worker != "" || t.Target.Generation != 0 {
 		return Transfer{}, errMismatch
 	}
-	if err := j.record(ctx, t, readLatest); err != nil {
+	if err := j.record(ctx, t, readLatest, check); err != nil {
 		return Transfer{}, err
 	}
 	return t, nil
 }
 
-func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAction) error {
+func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAction, check checkFinish) error {
 	a := Adapter{Owner: j.owner, Objects: j.objects, Journal: j}
 	if err := a.check(t); err != nil {
 		return err
@@ -106,9 +134,17 @@ func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAc
 	if _, err = tx.ExecContext(ctx, "UPDATE draft_points SET sequence=sequence WHERE cluster=? AND 0", t.Cluster); err != nil {
 		return err
 	}
+	if err = j.recordTx(ctx, tx, t, action, check); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// The caller holds the SQLite writer lock and has checked the immutable point.
+func (j *SQLiteJournal) recordTx(ctx context.Context, tx *sql.Tx, t Transfer, action journalAction, check checkFinish) error {
 	var request, result []byte
 	var editor string
-	err = tx.QueryRowContext(ctx, `SELECT o.request,o.result,d.editor FROM drafts d JOIN draft_operations o ON o.operation=?
+	err := tx.QueryRowContext(ctx, `SELECT o.request,o.result,d.editor FROM drafts d JOIN draft_operations o ON o.operation=?
  WHERE d.cluster=? AND d.team=? AND d.member=? AND d.draft=? AND d.generation=? AND d.published<d.generation`,
 		t.Operation, t.Cluster, t.Team, t.Member, t.Draft, t.Generation).Scan(&request, &result, &editor)
 	if err != nil {
@@ -122,14 +158,22 @@ func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAc
 		r.Expected != t.Generation-1 || r.Session != string(t.Target.Source.Run) || (editor != r.Session && (action == retain || editor != "")) {
 		return errMismatch
 	}
+	if check != nil {
+		if editor == "" || !t.Point.Clean {
+			return errMismatch
+		}
+		if err = check(ctx, tx, r); err != nil {
+			return err
+		}
+	}
 	if editor == "" {
-		var interrupted int
+		var retained int
 		err = tx.QueryRowContext(ctx, `SELECT 1 FROM (SELECT CAST(result AS TEXT) AS receipt, operation FROM draft_operations)
  WHERE json_extract(receipt,'$.Version')=1 AND json_extract(receipt,'$.Cluster')=?
  AND json_extract(receipt,'$.Team')=? AND json_extract(receipt,'$.Member')=?
  AND json_extract(receipt,'$.Draft')=? AND json_extract(receipt,'$.Generation')=?
  AND json_extract(receipt,'$.Operation')=operation AND json_extract(receipt,'$.Status')='failed'
- AND json_extract(receipt,'$.Failure')='interrupted' LIMIT 1`, t.Cluster, t.Team, t.Member, t.Draft, t.Generation).Scan(&interrupted)
+ AND json_extract(receipt,'$.Failure') IN ('interrupted','oversize') LIMIT 1`, t.Cluster, t.Team, t.Member, t.Draft, t.Generation).Scan(&retained)
 		if err != nil {
 			return err
 		}
@@ -166,12 +210,25 @@ func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAc
 		return err
 	}
 	if action == readLatest {
-		return tx.Commit()
+		return nil
 	}
-	if action == claimDestination {
+	if action == claimDestination || action == resumeDestination {
 		full, marshalErr := json.Marshal(t)
 		if marshalErr != nil {
 			return marshalErr
+		}
+		if action == resumeDestination {
+			var saved []byte
+			err = tx.QueryRowContext(ctx, "SELECT transfer FROM draft_claims WHERE cluster=? AND team=? AND run=? AND generation=?", t.Cluster, t.Team, r.Session, t.Target.Generation).Scan(&saved)
+			if err == nil {
+				if !bytes.Equal(saved, full) {
+					return errMismatch
+				}
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO draft_claims(cluster,team,run,generation,transfer) VALUES(?,?,?,?,?)", t.Cluster, t.Team, r.Session, t.Target.Generation, full); err != nil {
 			return err
@@ -183,5 +240,5 @@ func (j *SQLiteJournal) record(ctx context.Context, t Transfer, action journalAc
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }

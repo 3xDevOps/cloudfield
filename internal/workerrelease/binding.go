@@ -19,6 +19,8 @@ import (
 const (
 	operationDomain = "cloudfield/workerrelease/operation/v1\x00"
 	inventoryDomain = "cloudfield/workerrelease/inventory/v1\x00"
+	frozenOperation = "cloudfield/workerrelease/operation/v2\x00"
+	frozenInventory = "cloudfield/workerrelease/inventory/v2\x00"
 )
 
 // Operation is one request to remove one stopped sandbox, as the
@@ -37,6 +39,32 @@ type Operation struct {
 	// in Request were made for.
 	InventoryDigest artifact.Digest
 	Request         Request
+	Frozen          *Frozen `json:",omitempty"`
+}
+
+// Frozen identifies the stopped VM and the checkout image used to
+// capture its work. A worker reads both again under the removal lock.
+type Frozen struct {
+	Instance string
+	Checkout artifact.Digest
+}
+
+// BindInventory keeps the original digest for ordinary releases. Even
+// a reader that drops an unknown field cannot accept a frozen release
+// against the original inventory alone.
+func (op Operation) BindInventory(inv Inventory) (artifact.Digest, error) {
+	base, err := InventoryDigest(inv)
+	if err != nil || op.Frozen == nil {
+		return base, err
+	}
+	if op.Frozen.Instance == "" || op.Frozen.Checkout == (artifact.Digest{}) {
+		return artifact.Digest{}, errors.New("workerrelease: incomplete stopped checkout")
+	}
+	w := binder{b: []byte(frozenInventory)}
+	w.digest(base)
+	w.str(op.Frozen.Instance)
+	w.digest(op.Frozen.Checkout)
+	return artifact.Digest(sha256.Sum256(w.b)), nil
 }
 
 // Confirmation is the worker's answer that it carried out the operation
@@ -86,6 +114,9 @@ func operationBytes(op Operation) ([]byte, error) {
 		return nil, errors.New("workerrelease: the operation is incomplete")
 	}
 	w := binder{b: []byte(operationDomain)}
+	if op.Frozen != nil {
+		w.b = []byte(frozenOperation)
+	}
 	w.str(op.ID)
 	w.i64(op.Epoch)
 	w.u64(op.Wake)
@@ -120,6 +151,13 @@ func operationBytes(op Operation) ([]byte, error) {
 		w.time(c.At)
 		w.flag(c.Clean)
 		w.digest(c.Disk)
+	}
+	if op.Frozen != nil {
+		if op.Frozen.Instance == "" || op.Frozen.Checkout == (artifact.Digest{}) {
+			return nil, errors.New("workerrelease: incomplete stopped checkout")
+		}
+		w.str(op.Frozen.Instance)
+		w.digest(op.Frozen.Checkout)
 	}
 	return w.b, nil
 }
@@ -156,6 +194,10 @@ func (w *binder) time(t time.Time) {
 // operationBytes would not write for what they read as are an error.
 func operationOf(b []byte) (Operation, error) {
 	p := parser{b: bytes.TrimPrefix(b, []byte(operationDomain))}
+	frozen := bytes.HasPrefix(b, []byte(frozenOperation))
+	if frozen {
+		p.b = b[len(frozenOperation):]
+	}
 	op := Operation{ID: p.str(), Epoch: p.i64(), Wake: p.u64(), InventoryDigest: p.digest()}
 
 	r := &op.Request
@@ -173,6 +215,9 @@ func operationOf(b []byte) (Operation, error) {
 		c := artifact.Receipt{Run: domain.RunID(p.str()), Generation: p.i64(), Wake: p.u64(), Checkout: domain.RunID(p.str()), Kind: p.str()}
 		c.Manifest, c.Size, c.At, c.Clean, c.Disk = p.digest(), p.i64(), p.time(), p.flag(), p.digest()
 		r.Receipts = append(r.Receipts, c)
+	}
+	if frozen {
+		op.Frozen = &Frozen{Instance: p.str(), Checkout: p.digest()}
 	}
 	if again, err := operationBytes(op); p.bad || len(p.b) != 0 || err != nil || !bytes.Equal(again, b) {
 		return Operation{}, errors.New("workerrelease: the stored operation cannot be read")

@@ -197,6 +197,10 @@ func (l *Lifecycle) ResumeFrom(ctx context.Context, run domain.RunID, held Pause
 // observedPause is whether p's worker shows run's guest up and paused, and
 // an error where it does not show one that is up.
 func (l *Lifecycle) observedPause(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (bool, error) {
+	return l.pauseAt(ctx, run, p, 0)
+}
+
+func (l *Lifecycle) pauseAt(ctx context.Context, run domain.RunID, p store.WorkerPlacement, wake uint64) (bool, error) {
 	w, err := l.reach(ctx, p.Worker)
 	if err != nil {
 		return false, err
@@ -209,7 +213,7 @@ func (l *Lifecycle) observedPause(ctx context.Context, run domain.RunID, p store
 		if st.GetRunId() != string(run) || st.GetGeneration() != p.Generation {
 			continue
 		}
-		if list.GetGroupFrozen() || st.GetFrozen() || len(st.GetHolds()) != 0 || st.GetPartial() || !st.GetBooted() || !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
+		if wake != 0 && st.GetWake() != wake || list.GetGroupFrozen() || st.GetFrozen() || len(st.GetHolds()) != 0 || st.GetPartial() || !st.GetBooted() || !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
 			break
 		}
 		return st.GetPaused(), nil

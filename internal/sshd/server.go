@@ -221,6 +221,8 @@ type Config struct {
 	// server: the key of no such host, or of one removed or lost, signs in
 	// as no worker.
 	WorkersAreHosts bool
+	// WorkerCopies enables separate image transfers for certified workers.
+	WorkerCopies *linkwire.CopyConfig
 	// WorkerStreams takes each tunnel stream an admitted certified worker
 	// opens from a VM: it accepts or rejects nc. Nil refuses them.
 	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
@@ -273,8 +275,10 @@ type Config struct {
 }
 
 type Server struct {
-	connectionTabs map[string]connectionTab
-	cfg            Config
+	workerCopies    sync.Map        // copyMatch to *pendingCopy
+	cleanupPreviews cleanupPreviews // under mu
+	connectionTabs  map[string]connectionTab
+	cfg             Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
 	carryAsks       carryAskLocks

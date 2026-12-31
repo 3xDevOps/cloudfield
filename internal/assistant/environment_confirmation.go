@@ -19,23 +19,28 @@ func (r environmentRecords) memberCard(ctx context.Context, db *sql.DB, actor do
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	return r.memberCardTx(ctx, tx, actor, id)
+}
+
+func (r environmentRecords) memberCardTx(ctx context.Context, tx *sql.Tx, actor domain.MemberID, id string) (*protocol.AssistantConfirmation, error) {
 	var raw []byte
 	var created int64
 	var decision sql.NullBool
 	var claimed bool
-	var failure string
-	err = tx.QueryRowContext(ctx, "SELECT terms,created_ns,decision,claimed,failure FROM install_cards WHERE id=? AND revoked=0", id).Scan(&raw, &created, &decision, &claimed, &failure)
+	var failure, door string
+	err := tx.QueryRowContext(ctx, "SELECT terms,created_ns,decision,claimed,failure,door FROM install_cards WHERE id=? AND revoked=0", id).Scan(&raw, &created, &decision, &claimed, &failure, &door)
 	if err != nil {
 		return nil, err
 	}
 	var op environmentOperation
 	if json.Unmarshal(raw, &op) != nil || op.ID != id || actor != op.Member {
-		return nil, errEnvironmentDenied
+		return nil, ErrInstallDenied
 	}
 	card, err := op.confirmation(true, time.Unix(0, created).UTC())
-	if err != nil || string(card.Params) != string(raw) {
-		return nil, errEnvironmentDenied
+	if err != nil || string(card.Params) != string(raw) || Door(door).Door != door {
+		return nil, ErrInstallDenied
 	}
+	card.Origin = Door(door).AssistantOrigin
 	if claimed {
 		out, readErr := r.outcome(ctx, tx, actor, op)
 		if errors.Is(readErr, errEnvironmentPending) {
@@ -44,6 +49,10 @@ func (r environmentRecords) memberCard(ctx context.Context, db *sql.DB, actor do
 		}
 		if readErr != nil {
 			return nil, readErr
+		}
+		if out.Status == "expired" {
+			card.State = protocol.AssistantCardExpired
+			return card, nil
 		}
 		card.State = protocol.AssistantCardFailed
 		if out.Status == "published" {
@@ -56,13 +65,13 @@ func (r environmentRecords) memberCard(ctx context.Context, db *sql.DB, actor do
 	if err != nil {
 		return nil, err
 	}
-	if !live.Granted || live.environmentAuthority != op.environmentAuthority || live.OutsideRead {
-		return nil, errEnvironmentDenied
+	if !live.Granted || live.InstallAuthority != op.InstallAuthority || live.OutsideRead {
+		return nil, ErrInstallDenied
 	}
 	switch {
 	case failure != "":
 		if !decision.Bool || (failure != "busy" && failure != "missing" && failure != "stale") {
-			return nil, errEnvironmentDenied
+			return nil, ErrInstallDenied
 		}
 		card.State = protocol.AssistantCardFailed
 		card.EnvironmentResult = &protocol.AssistantEnvironmentResult{Status: "failed", Failure: failure}

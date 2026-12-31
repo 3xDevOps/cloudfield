@@ -3,11 +3,11 @@ import { useShallow } from 'zustand/react/shallow'
 import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
 import { needsYou, sessionContext, type StateContext } from '@/lib/needs-you'
-import { isAdminRole } from '@/lib/permissions'
+import { allowed, isAdminRole } from '@/lib/permissions'
 import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
 import { presentRun, type PresentationState, type RunPresentation, type StateCause, type StateSurface } from '@/lib/status'
-import { sandboxFeature, type Member, type Run, type RunWait, type ServerInfo } from '@/lib/types'
+import { sandboxFeature, sessionCleanupFeature, sessionCleanupPreviewFeature, type Member, type Run, type RunWait, type ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
 import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
@@ -181,6 +181,19 @@ export function useCapability(): Capability {
   // A painted snapshot may be out of date about the switch; only live state offers the page.
   const knowledgeOn = useStore((s) => s.hydrated && s.staleSince === null && Object.values(s.workspaces).some((w) => w.knowledge === true))
   return useMemo(() => ({ ...capability(caps), linearConnected, knowledgeOn }), [caps, linearConnected, knowledgeOn])
+}
+
+/** Both gateways may advertise "*". Only the live server can offer cleanup to this member. */
+export function cleanupAccess(s: RootState) {
+  const { info, identityKey } = s
+  if (!s.hydrated || s.staleSince !== null || s.streamDead || !identityKey || !info?.features) return null
+  const cap = capability(s.capabilities)
+  const canDelete = info.features.includes(sessionCleanupFeature) && cap.hasMethod('run.cleanup.delete')
+  if (!canDelete && !info.features.includes(sessionCleanupPreviewFeature)) return null
+  const { member } = info
+  if (!member.id || !member.role || !allowed('kill', member, { owner: member.id })) return null
+  if (!['run.delete', 'run.cleanup.list', 'run.cleanup.estimate'].every(cap.hasMethod)) return null
+  return { identity: JSON.stringify([identityKey, member.id, member.role, s.accessChanges, canDelete]), canDelete }
 }
 
 /** The client command for text a person runs on this machine; see commandName. */

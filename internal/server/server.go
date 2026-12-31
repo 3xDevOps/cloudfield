@@ -183,6 +183,9 @@ type Config struct {
 	// assistant-wake options, read once at start.
 	AssistantSandbox bool
 	AssistantWake    bool
+	// Installs connects isolated Assistant approvals to worker publications.
+	// A nil controller leaves both paths off.
+	Installs *InstallController
 	// CoordinationDisabled turns the conflict coordination kill switch off.
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
@@ -339,6 +342,7 @@ const (
 
 // Server is the assembled Cloudfield server.
 type Server struct {
+	installs  *installations
 	db        *store.DB
 	prefs     *preference.Service
 	log       *events.SQLiteLog
@@ -572,7 +576,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			slog.Warn("server: " + off)
 		}
 	}
+	if cfg.Installs != nil {
+		if s.installs, err = cfg.Installs.prepare(ctx, s, &cfg, stateObjects); err != nil {
+			return nil, fmt.Errorf("server: prepare Environment publication: %w", err)
+		}
+	}
 	if cfg.Workers != nil {
+		if cfg.Workers.SandboxImage != "" && !cfg.AssistantSandbox {
+			return nil, errors.New("server: worker sandboxes require the isolated Assistant")
+		}
 		if !cfg.DurableCommits || stateObjects == nil {
 			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
 		}
@@ -820,7 +832,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.environments != nil {
 		environments = s.environments
 	}
+	nativeDir, nativeVM := nativeSessions(cfg, stateObjects)
 	if s.sched, err = scheduler.New(scheduler.Config{
+		NativeDir:      nativeDir,
+		NativeVM:       nativeVM,
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
 		Operator:       cfg.Operator,
@@ -1071,6 +1086,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.MemberRules = s.db
 	if cfg.AssistantMemory {
 		assistantCfg.MemoryStore = memory
+	}
+	if s.installs != nil {
+		assistantCfg.Installs = s.installs.installs
 	}
 	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant

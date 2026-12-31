@@ -7,18 +7,106 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/teamend"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
+	"github.com/cloudfield-ai/cloudfield/internal/workerdisks"
 )
 
 const stagedRun = "run-9"
+
+func TestEnvironmentStage(t *testing.T) {
+	pack := []byte("checkout pack")
+	h := freshHeader(t, "create-a", pack)
+	h.Op, h.Pack, h.Member, h.Version = linkwire.OpEnvironment, nil, "member-1", 7
+	h.Base = linkwire.ImageOf(4, sha256.Sum256([]byte("base")))
+	h.Program = linkwire.ImageOf(7, sha256.Sum256([]byte("program")))
+	var calls atomic.Int32
+	enabled := newTeamEndWith(t, nil, func(s *teamend.Stage) {
+		s.Environment = func(_ context.Context, b hostvm.Binding, member string, version uint64, base, program workerdisks.Image) error {
+			if b.Team != fleetsession.ReleaseTeam || b.Run != h.Run || b.Generation != h.Generation || b.Create != h.Create || member != h.Member || version != h.Version {
+				return errors.New("unexpected selection")
+			}
+			for want, image := range map[string]workerdisks.Image{"base": base, "program": program} {
+				got, err := io.ReadAll(image.Data)
+				if err != nil || string(got) != want || image.Size != int64(len(want)) || image.Digest != sha256.Sum256(got) || image.File != "" || image.Blocks {
+					return errors.New("unexpected environment image")
+				}
+			}
+			if calls.Add(1) > 1 {
+				return errors.New("the stored disk failed verification on retry")
+			}
+			return nil
+		}
+	})
+	disabled := newTeamEnd(t, nil)
+	for _, e := range []*teamEnd{disabled, enabled} {
+		if err := e.b.Limit(); err != nil {
+			t.Fatal(err)
+		}
+		e.b.Sessions().LocalReady(true)
+		e.b.Residents().BindStages(filepath.Join(e.b.Dir(), "staged"), func(context.Context, hostvm.Binding) error { return nil })
+		if e == enabled {
+			ch := e.open(t, linkwire.StageStream)
+			if err := linkwire.WriteHeader(ch, h); err != nil || answered(t, ch) != linkwire.Refused {
+				t.Fatalf("environment before checkout: %v", err)
+			}
+		}
+		if received, kept := e.fresh(t, h.Create, pack); received != linkwire.Taken || kept != linkwire.Taken {
+			t.Fatalf("checkout: %s, %s", received, kept)
+		}
+		e.room.released(t)
+	}
+	other := h
+	other.Create = "create-b"
+	for e, ask := range map[*teamEnd]linkwire.Header{disabled: h, enabled: other} {
+		ch := e.open(t, linkwire.StageStream)
+		if err := linkwire.WriteHeader(ch, ask); err != nil || answered(t, ch) != linkwire.Refused {
+			t.Fatalf("disabled or wrong create: %v", err)
+		}
+		if asked, _ := e.room.booked(); len(asked) != 1 {
+			t.Fatalf("unexpected environment booking: %v", asked)
+		}
+	}
+	for _, tc := range []struct{ data, received, kept string }{
+		{"basecorrupt", linkwire.Refused, ""},
+		{"baseprogram", linkwire.Taken, linkwire.Taken},
+		{"baseprogram", linkwire.Taken, linkwire.Refused},
+	} {
+		ch := enabled.open(t, linkwire.StageStream)
+		if err := linkwire.WriteHeader(ch, h); err != nil || answered(t, ch) != linkwire.Ready {
+			t.Fatalf("environment admission: %v", err)
+		}
+		if _, held := enabled.room.booked(); held != 2*uint64(len(tc.data)) {
+			t.Fatalf("booked %d bytes", held)
+		}
+		if _, err := io.WriteString(ch, tc.data); err != nil || answered(t, ch) != tc.received {
+			t.Fatalf("environment images: %v", err)
+		}
+		if tc.kept != "" {
+			if err := linkwire.WriteLine(ch, linkwire.Commit); err != nil || answered(t, ch) != tc.kept {
+				t.Fatalf("environment commit: %v", err)
+			}
+		}
+		enabled.room.released(t)
+		if files, err := os.ReadDir(enabled.scratch); err != nil || len(files) != 0 {
+			t.Fatalf("temporary images remaining: %d, %v", len(files), err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("verified %d pairs", calls.Load())
+	}
+}
 
 // freshHeader is the header of a fresh checkout of stagedRun from pack
 // under create.

@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
 // watchPoll is how often WatchExits looks for VMs that booted.
 const watchPoll = 2 * time.Second
 
-// WatchExits records the end of the main process of every session VM here
+// WatchExits records the end of the main process of each session and sandbox
 // until ctx ends, as Wait does for the one VM it is asked about. The
 // controller of a VM on another machine calls no Wait there: it reads the
 // machine's list, which says what is recorded.
@@ -31,7 +32,12 @@ func (h *Host) WatchExits(ctx context.Context) {
 		}
 		for _, key := range keys {
 			rec, loadErr := h.e.load(key)
-			if loadErr != nil || !rec.session() || !rec.Booted || rec.Exited {
+			if loadErr != nil || !rec.Booted || rec.Exited {
+				continue
+			}
+			at := h.e.place(key)
+			kind, sandbox := vmkind.WorkerSandbox(at.name)
+			if !rec.session() && (!sandbox || at.team == "" || rec.Kind != kind) {
 				continue
 			}
 			mu.Lock()

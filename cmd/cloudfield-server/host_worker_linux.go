@@ -47,6 +47,8 @@ import (
 // on it supplies yet. Every one is required: a machine that lacks one
 // serves no session.
 type workerParts struct {
+	// Admission supplies Basis, Share and Project together on a shared worker.
+	Admission *localAdmission
 	// Slices is the operator's values for this machine's team slices.
 	Slices *teamslice.Settings
 	// Basis is the machine's figures and their revision, Share the part of
@@ -77,6 +79,13 @@ type workerParts struct {
 	// Own is set on a machine that belongs to one team: its fleet service
 	// is that team's server, which is asked again soon after it refused.
 	Own bool
+	// FrozenRelease enables release against a parked image on a shared worker.
+	FrozenRelease bool
+	// ProgramTarget enables staged environments on a shared worker.
+	// Only the worker sets the mount point in the guest.
+	ProgramTarget string
+	// SandboxImage enables isolated member editors and Assistants on a shared worker.
+	SandboxImage string
 	// BrowserImage is vm.Config's. Without it no session here has a browser.
 	BrowserImage string
 	// Images are fetched and built ahead of the first session that asks for
@@ -89,7 +98,7 @@ type workerParts struct {
 
 func (p workerParts) check() error {
 	var missing []string
-	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
+	if p.Slices == nil || (p.Admission == nil && (p.Basis == nil || p.Share == nil || p.Project == nil)) {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
 	if p.Addresses == nil {
@@ -274,6 +283,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
+	if parts.Admission != nil {
+		if err = parts.bindAdmission(ctx, joined); err != nil {
+			return err
+		}
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("host serve: find this binary for session VMs: %w", err)
@@ -343,9 +357,10 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// Neither a CPU quota nor a memory cap is set: nothing here guards a
 	// cap. No entry of a removed team's folder has a receipt here, so all
 	// of it is kept in the folder's quarantine.
+	base := *parts.Slices
 	enforcer := &allotted{teams: map[teamkey.Key]teamslice.Team{}}
 	enforcer.Enforcer = &workercheck.SliceEnforcer{
-		Manager: manager, DataDir: dir, Base: *parts.Slices, Team: enforcer.team,
+		Manager: manager, DataDir: dir, Base: base, Team: enforcer.team,
 		Receipt:   func(teamkey.Key, string) bool { return false },
 		Lifecycle: workerLifecycle,
 	}
@@ -437,18 +452,30 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	defer func() { err = errors.Join(err, teams.Close()) }()
 	defer sessions.Close()
 	teams.BindDisks(disks)
+	if !parts.Own && parts.SandboxImage != "" {
+		if err = teams.BindWorkerSandboxes(parts.SandboxImage, disks.Draft); err != nil {
+			return err
+		}
+	}
+	if !parts.Own && parts.ProgramTarget != "" {
+		if err = teams.BindWorkerEnvironment(parts.ProgramTarget, disks.Environment); err != nil {
+			return err
+		}
+	}
 	residents := sessions.Residents(teams)
 	kept, err := workerrelease.OpenRemovals(filepath.Join(dir, "host", "releases"))
 	if err != nil {
 		return err
 	}
 	residents.BindRemovals(kept)
-	residents.BindAccounts(accounts)
 	residents.BindClaims(staged)
 	if parts.Own {
+		residents.BindAccounts(accounts)
 		residents.DiscardUnstarted()
 		teams.BindStateDirs()
 		teams.BindEnvironments()
+	} else {
+		residents.BindSharedAccounts(accounts, base)
 	}
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
@@ -496,6 +523,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
+	if !parts.Own && parts.FrozenRelease {
+		exports.BindFrozenRelease()
+	}
 	sender, err := sessions.Inventory(parts.Inventory)
 	if err != nil {
 		return err
@@ -504,23 +534,30 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return fmt.Errorf("host serve: worker measurements: %w", err)
 	}
+	stage := &teamend.Stage{
+		Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged, Blocks: parts.Own,
+		Room: func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) },
+		Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
+			staged, stageErr := sharedhost.StageDir(dir, team)
+			if stageErr != nil {
+				return nil, stageErr
+			}
+			return &hoststage.Stager{Dir: staged}, nil
+		},
+	}
+	if !parts.Own && parts.ProgramTarget != "" {
+		stage.Environment = disks.StageEnvironment
+	}
+	if !parts.Own && parts.SandboxImage != "" {
+		stage.Draft = disks.StageDraft
+	}
 	connect := workerConnect(dir, sessions, apart, teamend.Streams{
 		Residents: residents,
-		Stage: &teamend.Stage{
-			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged, Blocks: parts.Own,
-			Room: func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) },
-			Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
-				staged, stageErr := sharedhost.StageDir(dir, team)
-				if stageErr != nil {
-					return nil, stageErr
-				}
-				return &hoststage.Stager{Dir: staged}, nil
-			},
-		},
-		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets, Blocks: parts.Own},
-		Admitted: residents.Admitted,
-		Made:     residents.Made,
-		Vsock:    engine.VsockPath,
+		Stage:     stage,
+		Export:    &teamend.Export{Source: exports, Budgets: workerExportBudgets, Blocks: parts.Own},
+		Admitted:  residents.Admitted,
+		Made:      residents.Made,
+		Vsock:     engine.VsockPath,
 	})
 
 	refused, feed := fleetsession.RefusedRetry, freezer.Feed
@@ -530,7 +567,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	return serveWithWorkerFence(ctx, sessions.KeepFence, feed, func(serving context.Context) error {
 		defer parts.startJobs(serving, engine,
 			func(ctx context.Context) { copyEnvironments(ctx, dir, joined, images) },
-			residents.EndSignIns,
+			residents.EndAttempts,
 			func(ctx context.Context) { sessions.KeepLinks(ctx, connect, refused) },
 			func(ctx context.Context) { sendInventory(ctx, dir, sender) },
 			func(ctx context.Context) { fetchImages(ctx, images, parts.Images, parts.Fetched) },

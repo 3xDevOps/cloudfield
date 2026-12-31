@@ -80,7 +80,7 @@ func TestSparseCheckoutExport(t *testing.T) {
 			result <- x.send(idle, fleetsession.Export{
 				Kind: fleetsession.ExportParked, State: bytes.NewReader([]byte("s")), Size: 1,
 				Checkout: io.NewSectionReader(checkout, 0, size), CheckoutSize: size,
-			})
+			}, nil)
 		}()
 		c, err := listener.Dial()
 		if err != nil {

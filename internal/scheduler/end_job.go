@@ -66,7 +66,10 @@ type endIntent struct {
 	KeepPlace bool `json:"keep_place,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
-	Park  *parkRequest `json:"park,omitempty"`
+	// WorkerStopping records the last reversible check before the worker
+	// powers down the frozen guest. Removal still needs verified receipts.
+	WorkerStopping bool         `json:"worker_stopping,omitempty"`
+	Park           *parkRequest `json:"park,omitempty"`
 	// Captured marks a timed release made from captured work
 	// (captured_release.go).
 	Captured *capturedRelease `json:"captured,omitempty"`
@@ -117,6 +120,9 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 	case s.runs[entry.runID] != entry:
 		s.mu.Unlock()
 		return nil, errRecordGone
+	case releasing && recorded.Timed != nil && recorded.Timed.Worker != nil:
+		s.mu.Unlock()
+		return nil, errReleasing
 	case !releasing && (recorded != nil || entry.finalizing):
 		s.mu.Unlock()
 		return nil, errEnding
@@ -342,6 +348,10 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	// A hold that is live now: the disk guard's or an operator's.
 	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
+	if releasing && intent.Timed != nil && intent.Timed.Worker != nil {
+		released, startAfter = s.runTimedWorker(ctx, entry, &intent, releaseResult{began: began, conns: conns})
+		return
+	}
 	if shares && !down && (!paused || !held) && cid != "" && intent.Failures+intent.Unsaved > 0 {
 		// A VM that stopped while this end waited for its next try left
 		// no exit on record: the run was the end's by then. A stop the

@@ -111,16 +111,16 @@ func (t *Teams) home(team teamkey.Key) func(ctx context.Context, run string, gen
 	}
 }
 
-// RemoveSignIn removes the VM of generation of team's sign-in called name
+// RemoveAttempt removes the VM of generation of team's attempt called name
 // with its streams, and answers nil only once this machine holds no VM of
 // that name. It waits for the calls taken on that VM before, and one that
 // failed is tried again by asking again. A VM of another generation, and
 // one this machine recorded no generation of, is an error and is kept.
 //
 // team is the caller's own knowledge: no link is read.
-func (t *Teams) RemoveSignIn(ctx context.Context, team teamkey.Key, name string, generation int64) error {
-	if !team.Valid() || !vmkind.IsSignIn(name) || generation < 1 {
-		return fmt.Errorf("no sign-in %q of generation %d", name, generation)
+func (t *Teams) RemoveAttempt(ctx context.Context, team teamkey.Key, name string, generation int64) error {
+	if !team.Valid() || vmkind.WorkerAttempt(name) == "" || generation < 1 {
+		return fmt.Errorf("no attempt %q of generation %d", name, generation)
 	}
 	s, err := t.service(team)
 	if err != nil {
@@ -134,18 +134,18 @@ func (t *Teams) RemoveSignIn(ctx context.Context, team teamkey.Key, name string,
 		OpId: hex.EncodeToString(id), RunId: name, Generation: generation, Seq: s.runner.LastOf(name, generation) + 1, Op: "destroy",
 	})
 	if reply.GetStatus() != hostcall.StatusDone {
-		return fmt.Errorf("remove the VM of sign-in %s: %s: %s", name, reply.GetStatus(), reply.GetError())
+		return fmt.Errorf("remove the VM of attempt %s: %s: %s", name, reply.GetStatus(), reply.GetError())
 	}
 	// A create cut short before it recorded its generation may have left
 	// its streams, which the call above then does not end.
 	if s.unlisten != nil {
 		if err = s.unlisten(ctx, name, generation); err != nil {
-			return fmt.Errorf("end the streams of sign-in %s: %w", name, err)
+			return fmt.Errorf("end the streams of attempt %s: %w", name, err)
 		}
 	}
 	made, err := s.made(ctx, name)
 	if err == nil && made != 0 {
-		err = fmt.Errorf("this machine holds a VM of sign-in %s at generation %d", name, made)
+		err = fmt.Errorf("this machine holds a VM of attempt %s at generation %d", name, made)
 	}
 	return err
 }

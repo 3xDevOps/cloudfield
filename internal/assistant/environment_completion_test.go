@@ -1,4 +1,4 @@
-//go:build draftintegration
+//go:build linux
 
 package assistant
 
@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/draft"
+	"github.com/cloudfield-ai/cloudfield/internal/draftterminal"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
 // Only the fixture's server can finish a committed edit. The approval
@@ -27,7 +30,7 @@ type finishFixture struct {
 
 func (f finishFixture) Authorize(_ context.Context, _ *sql.Tx, r draft.Request) error {
 	if r != f.finish {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	return nil
 }
@@ -54,7 +57,7 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 					_ = db.Close()
 				}
 			}()
-			op := environmentOperation{environmentAuthority: environmentAuthority{"cluster", "team", "session", "member", 4, 3, 2}, Draft: "draft", ID: "edit", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+			op := environmentOperation{InstallAuthority: InstallAuthority{"cluster", "team", "session", "member", 4, 3, 2}, Draft: "draft", ID: "edit", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 			op.ArgumentDigest = op.argumentDigest()
 			records, live := installFixture(t, db, op)
 			now := time.Now()
@@ -83,9 +86,16 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			}
 			must(tx.Commit())
 
+			installs, err := NewEnvironmentInstalls(ctx, db, records.current)
+			must(err)
+			later := op
+			later.ID = "later"
+			installFixture(t, db, later)
+			_, err = installs.Decide(ctx, op.Member, later.ID, false)
+			must(err)
 			now = time.Unix(op.Expires, 0)
 			expired := begin()
-			if _, err = op.applyInstall(ctx, expired, edits, op.Member); !errors.Is(err, errEnvironmentDenied) {
+			if _, err = op.applyInstall(ctx, expired, edits, op.Member); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("expired card", err)
 			}
 			must(expired.Rollback())
@@ -118,9 +128,22 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			f := &finishFixture{environmentSource: source, finish: finish, sealed: draft.Snapshot{Seal: seal, Total: size}}
 			final, err := draft.New(ctx, db, f)
 			must(err)
+			complete := func(ctx context.Context, tx *sql.Tx, st *draft.Store, r draft.Request) (draft.Result, error) {
+				return source.finishInstall(ctx, tx, st, op.reservation(), r)
+			}
+			if finish.Action == "finish" {
+				objects, publishErr := artifact.OpenLocal(t.TempDir())
+				must(publishErr)
+				unavailable := func(context.Context, *sql.Tx, draft.Request, draftterminal.Transfer) (int64, workerrecovery.Target, error) {
+					return 0, workerrecovery.Target{}, ErrInstallDenied
+				}
+				pub, publishErr := installs.Publisher(ctx, op.reservation(), objects, unavailable, &installPublications{environmentSource: source, finish: finish})
+				must(publishErr)
+				complete = pub.Complete
+			}
 			reject := func(step *sql.Tx, r draft.Request) {
 				t.Helper()
-				if _, finishErr := source.finishInstall(ctx, step, final, op, r); finishErr == nil {
+				if _, finishErr := complete(ctx, step, final, r); finishErr == nil {
 					t.Fatal("unexpected completion")
 				}
 				must(step.Rollback())
@@ -128,7 +151,7 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			if finish.Action == "finish" {
 				f.readErr = errors.New("snapshot unavailable")
 				step := begin()
-				if _, err = source.finishInstall(ctx, step, final, op, finish); !errors.Is(err, f.readErr) {
+				if _, err = complete(ctx, step, final, finish); !errors.Is(err, f.readErr) {
 					t.Fatal("expected a snapshot error", err)
 				}
 				must(step.Rollback())
@@ -176,7 +199,7 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 				if _, readErr := records.outcome(ctx, step, op.Member, op); !errors.Is(readErr, errEnvironmentPending) {
 					t.Fatal("before completion", readErr)
 				}
-				receipt, err = source.finishInstall(ctx, step, final, op, finish)
+				receipt, err = complete(ctx, step, final, finish)
 				must(err)
 				if receipt.Replayed || receipt.Status != want.Status || receipt.Failure != want.Failure || receipt.Digest != want.Digest || (result == "published" || result == "oversize") && receipt.Total != size {
 					t.Fatal(receipt)
@@ -195,8 +218,19 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			must(db.Close())
 			db, err = sql.Open("sqlite", path)
 			must(err)
-			done, err := records.memberCard(ctx, db, op.Member, op.ID)
+			installs, err = NewEnvironmentInstalls(ctx, db, records.current)
 			must(err)
+			pending, err := installs.Pending(ctx)
+			must(err)
+			if len(pending) != 0 {
+				t.Fatal("still pending after completion")
+			}
+			cards, err := installs.Cards(ctx, op.Member)
+			must(err)
+			if len(cards) != 1 || cards[0].ID != op.ID {
+				t.Fatal("expected the last completed job even after a newer proposal")
+			}
+			done := cards[0]
 			wantState := protocol.AssistantCardFailed
 			if result == "published" {
 				wantState = protocol.AssistantCardSucceeded
@@ -205,13 +239,13 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 				!card.CreatedAt.Equal(done.CreatedAt) || !card.ExpiresAt.Equal(done.ExpiresAt) || string(card.Params) != string(done.Params) {
 				t.Fatal("unexpected member card after restart")
 			}
-			if _, err = records.memberCard(ctx, db, "other", op.ID); !errors.Is(err, errEnvironmentDenied) {
+			if _, err = records.memberCard(ctx, db, "other", op.ID); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("expected member check", err)
 			}
 			final, err = draft.New(ctx, db, f)
 			must(err)
 			live.PermissionRevision++
-			if _, err = records.memberCard(ctx, db, op.Member, op.ID); !errors.Is(err, errEnvironmentDenied) {
+			if _, err = records.memberCard(ctx, db, op.Member, op.ID); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("expected current permission check", err)
 			}
 			reject(begin(), finish)
@@ -234,7 +268,7 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			f.finish = finish
 			read := begin()
 			defer func() { _ = read.Rollback() }()
-			replay, err := source.finishInstall(ctx, read, final, op, finish)
+			replay, err := complete(ctx, read, final, finish)
 			must(err)
 			receipt.Replayed = true
 			if replay != receipt {
@@ -253,8 +287,60 @@ func TestEnvironmentDraftCompletion(t *testing.T) {
 			if records.completeInstall(ctx, read, got) == nil {
 				t.Fatal("second result accepted")
 			}
-			if _, err = records.outcome(ctx, read, "other", op); !errors.Is(err, errEnvironmentDenied) {
+			if _, err = records.outcome(ctx, read, "other", op); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("wrong recipient", err)
+			}
+			pin := draft.Result{Version: 1, Owner: finish.Owner, Draft: op.Draft, Operation: "launch", Generation: edit.Generation,
+				Status: "pinned", Digest: seal.Digest, Total: size}
+			check := func(out draft.Result) error {
+				return installs.CheckPublication(ctx, read, op.reservation(), out)
+			}
+			if result != "published" {
+				if check(pin) == nil {
+					t.Fatal("accepted a failed install")
+				}
+				return
+			}
+			must(check(pin))
+			_, err = read.ExecContext(ctx, "UPDATE drafts SET generation=generation+1")
+			must(err)
+			pin.Replayed = true
+			must(check(pin))
+			for _, change := range []func(*draft.Result){
+				func(r *draft.Result) { r.Member = "other" },
+				func(r *draft.Result) { r.Team = "other" },
+				func(r *draft.Result) { r.Draft = "other" },
+				func(r *draft.Result) { r.Generation++ },
+				func(r *draft.Result) { r.Digest = op.Digest },
+				func(r *draft.Result) { r.Total-- },
+				func(r *draft.Result) { r.Status = "pending" },
+			} {
+				other := pin
+				change(&other)
+				if check(other) == nil {
+					t.Fatal("accepted a changed pin", other)
+				}
+			}
+			live.PermissionRevision++
+			live.MembershipRevision++
+			live.ControllerRevision++
+			must(check(pin))
+			if _, err = records.outcome(ctx, read, op.Member, op); !errors.Is(err, ErrInstallDenied) {
+				t.Fatal("changed card authority", err)
+			}
+			live.Granted = false
+			if check(pin) == nil {
+				t.Fatal("missing permission")
+			}
+			live.Granted = true
+			live.Session = "other"
+			if check(pin) == nil {
+				t.Fatal("different editor")
+			}
+			live.Session = op.Session
+			must(records.revoke(ctx, read, op.Member, op))
+			if check(pin) == nil {
+				t.Fatal("accepted a revoked approval")
 			}
 		})
 	}
@@ -272,16 +358,16 @@ func (f interruptFixture) Authorize(ctx context.Context, tx *sql.Tx, r draft.Req
 	edit := f.original.edit()
 	if !f.fenced || r != f.finish || r.Action != "interrupt" || r.Owner != edit.Owner || r.Draft != edit.Draft ||
 		r.Session != edit.Session || r.Expected != edit.Expected+1 {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	live, err := f.approvals.current(ctx, tx, f.original.Member)
 	if err != nil {
 		return err
 	}
-	current := f.original.environmentAuthority
+	current := f.original.InstallAuthority
 	current.ControllerRevision, current.MembershipRevision, current.PermissionRevision = r.ControllerRevision, r.MembershipRevision, r.AuthorizationRevision
-	if !live.Granted || live.OutsideRead || live.environmentAuthority != current {
-		return errEnvironmentDenied
+	if !live.Granted || live.OutsideRead || live.InstallAuthority != current {
+		return ErrInstallDenied
 	}
 	var request, result, stopped []byte
 	var editor string
@@ -297,7 +383,7 @@ func (f interruptFixture) Authorize(ctx context.Context, tx *sql.Tx, r draft.Req
 	var receipt draft.Result
 	want := draft.Result{Version: 1, Owner: r.Owner, Draft: r.Draft, Operation: edit.Operation, Generation: r.Expected, Status: "editing"}
 	if json.Unmarshal(request, &original) != nil || original != edit || json.Unmarshal(result, &receipt) != nil || receipt != want {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	if editor == r.Session && stopped == nil {
 		return nil
@@ -305,7 +391,7 @@ func (f interruptFixture) Authorize(ctx context.Context, tx *sql.Tx, r draft.Req
 	want.Operation, want.Status, want.Failure = r.Operation, "failed", "interrupted"
 	var interrupted draft.Result
 	if editor != "" || json.Unmarshal(stopped, &interrupted) != nil || interrupted != want {
-		return errEnvironmentDenied
+		return ErrInstallDenied
 	}
 	return nil
 }
@@ -329,7 +415,7 @@ func TestEnvironmentDraftInterrupt(t *testing.T) {
 				must(beginErr)
 				return tx
 			}
-			op := environmentOperation{environmentAuthority: environmentAuthority{"cluster", "team", "session", "member", 4, 3, 2}, Draft: "draft", ID: "edit", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+			op := environmentOperation{InstallAuthority: InstallAuthority{"cluster", "team", "session", "member", 4, 3, 2}, Draft: "draft", ID: "edit", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 			op.ArgumentDigest = op.argumentDigest()
 			records, live := installFixture(t, db, op)
 			source := environmentSource{records}
@@ -349,7 +435,7 @@ func TestEnvironmentDraftInterrupt(t *testing.T) {
 			if edit.Status != "editing" || edit.Generation != 1 {
 				t.Fatal(edit)
 			}
-			wantDenied := errEnvironmentDenied
+			wantDenied := ErrInstallDenied
 			if reason == "revoked" {
 				revoke := begin()
 				must(records.revoke(ctx, revoke, op.Member, op))
@@ -359,7 +445,7 @@ func TestEnvironmentDraftInterrupt(t *testing.T) {
 				live.PermissionRevision++
 			}
 			next := op
-			next.environmentAuthority, next.Generation, next.ID = live.environmentAuthority, edit.Generation, "busy"
+			next.InstallAuthority, next.Generation, next.ID = live.InstallAuthority, edit.Generation, "busy"
 			installFixture(t, db, next)
 			if blocked := approve(next); blocked.Status != "failed" || blocked.Failure != "busy" {
 				t.Fatal(blocked)
@@ -371,12 +457,12 @@ func TestEnvironmentDraftInterrupt(t *testing.T) {
 			f := &interruptFixture{finishFixture: finishFixture{environmentSource: source, finish: stop}, original: op}
 			terminal, err := draft.New(ctx, db, f)
 			must(err)
-			if _, err = terminal.Apply(ctx, stop); !errors.Is(err, errEnvironmentDenied) {
+			if _, err = terminal.Apply(ctx, stop); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("missing fence", err)
 			}
 			f.fenced = true
 			live.PermissionRevision++
-			if _, err = terminal.Apply(ctx, stop); !errors.Is(err, errEnvironmentDenied) {
+			if _, err = terminal.Apply(ctx, stop); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("changed terminal authority", err)
 			}
 			live.PermissionRevision--
@@ -384,7 +470,7 @@ func TestEnvironmentDraftInterrupt(t *testing.T) {
 				step := begin()
 				request := stop
 				request.AuthorizationRevision = revision
-				if _, err = source.finishInstall(ctx, step, terminal, op, request); !errors.Is(err, errEnvironmentDenied) && !errors.Is(err, sql.ErrNoRows) {
+				if _, err = source.finishInstall(ctx, step, terminal, op.reservation(), request); !errors.Is(err, ErrInstallDenied) && !errors.Is(err, sql.ErrNoRows) {
 					t.Fatal("stale approval", err)
 				}
 				must(step.Rollback())
@@ -392,7 +478,7 @@ func TestEnvironmentDraftInterrupt(t *testing.T) {
 			changed := begin()
 			_, err = changed.ExecContext(ctx, "UPDATE drafts SET editor='other'")
 			must(err)
-			if _, err = terminal.ApplyTx(ctx, changed, stop); !errors.Is(err, errEnvironmentDenied) {
+			if _, err = terminal.ApplyTx(ctx, changed, stop); !errors.Is(err, ErrInstallDenied) {
 				t.Fatal("changed editor", err)
 			}
 			must(changed.Rollback())

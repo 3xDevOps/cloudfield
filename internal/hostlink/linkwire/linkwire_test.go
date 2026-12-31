@@ -39,6 +39,69 @@ func TestAHeaderTakesExactlyTheImagesOfItsStep(t *testing.T) {
 	}
 }
 
+func TestDraftHeader(t *testing.T) {
+	fresh := Header{Op: OpDraft, Run: "terminal-" + strings.Repeat("a", 32), Generation: 1, Create: "editor"}
+	restore := fresh
+	restore.Generation = 2
+	restore.State = ImageOf(64<<30, sha256.Sum256([]byte("draft")))
+	for _, h := range []Header{fresh, restore} {
+		var buf bytes.Buffer
+		if err := WriteHeader(&buf, h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadHeader(&buf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, change := range []func(*Header){
+		func(h *Header) { h.Run = "assistant-" + strings.Repeat("a", 32) },
+		func(h *Header) { h.Generation = 1 },
+		func(h *Header) { h.State = nil },
+		func(h *Header) { h.State = ImageOf(1, [32]byte{}) },
+		func(h *Header) { h.Pack = h.State },
+		func(h *Header) { h.Checkout = []byte{1} },
+		func(h *Header) { h.Dirs = []string{"draft"} },
+		func(h *Header) { h.Base = h.State },
+	} {
+		h := restore
+		change(&h)
+		if h.Check() == nil {
+			t.Errorf("accepted %+v", h)
+		}
+	}
+}
+
+func TestEnvironmentHeader(t *testing.T) {
+	image := ImageOf(4, sha256.Sum256([]byte("data")))
+	h := Header{Op: OpEnvironment, Run: "run-1", Generation: 1, Create: "create-1", Checkout: []byte{1},
+		Member: "member-1", Version: 1, Base: image, Program: image}
+	if err := h.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Header){
+		"missing member":   func(h *Header) { h.Member = "" },
+		"path":             func(h *Header) { h.Member = "../member" },
+		"missing version":  func(h *Header) { h.Version = 0 },
+		"missing checkout": func(h *Header) { h.Checkout = nil },
+		"missing base":     func(h *Header) { h.Base = nil },
+		"missing program":  func(h *Header) { h.Program = nil },
+		"extra pack":       func(h *Header) { h.Pack = image },
+		"state paths":      func(h *Header) { h.Dirs = []string{"/etc"} },
+		"blocks":           func(h *Header) { h.Blocks = 1 },
+		"oversize base":    func(h *Header) { h.Base = &Image{Size: EnvironmentMaxImage + 1, Digest: image.Digest} },
+		"empty program":    func(h *Header) { h.Program = &Image{Digest: image.Digest} },
+		"zero digest":      func(h *Header) { h.Program = ImageOf(4, [32]byte{}) },
+		"invalid digest":   func(h *Header) { h.Base = &Image{Size: 4, Digest: "invalid"} },
+		"mixed discard":    func(h *Header) { h.Op = OpDiscard },
+	} {
+		bad := h
+		change(&bad)
+		if err := bad.Check(); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
 func TestAHeaderIsReadAsItWasWrittenAndNothingPastIt(t *testing.T) {
 	t.Parallel()
 	digest := sha256.Sum256([]byte("state"))

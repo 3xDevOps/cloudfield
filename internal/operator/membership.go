@@ -23,6 +23,16 @@ var (
 var providerName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 var subjectText = regexp.MustCompile(`^[!-~]{1,255}$`)
 
+// ParseMembershipTeam accepts only the team of a local checkpoint request.
+func ParseMembershipTeam(data []byte) (string, error) {
+	var team string
+	fields := object{"team": &team}
+	if !utf8.Valid(data) || json.Unmarshal(data, &fields) != nil || len(fields) != 0 || !teamID.MatchString(team) {
+		return "", errors.New("invalid membership team")
+	}
+	return team, nil
+}
+
 // ParseMembershipRequest reads exactly the three string keys.
 func ParseMembershipRequest(data []byte) (MembershipRequest, error) {
 	var v MembershipRequest

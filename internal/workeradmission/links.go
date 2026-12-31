@@ -337,28 +337,40 @@ type Calls interface {
 // Each call asks ForCreate again just before it is sent, and goes out on
 // the link ForCreate returned then.
 func Creates[C Calls](l *Links[C], scope Scope, e Entry) Calls {
-	return creates[C]{links: l, scope: scope, order: e}
+	return CheckedCreates(l, scope, e, nil)
+}
+
+// CheckedCreates checks the controller's launch grant before each send,
+// including the second attempt after a thaw.
+func CheckedCreates[C Calls](l *Links[C], scope Scope, e Entry, check func(context.Context, *hostpb.CallRequest) error) Calls {
+	return creates[C]{links: l, scope: scope, order: e, check: check}
 }
 
 type creates[C Calls] struct {
 	links *Links[C]
 	scope Scope
 	order Entry
+	check func(context.Context, *hostpb.CallRequest) error
 }
 
 func (c creates[C]) Create(ctx context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	return c.send(ctx, func(conn C) (*hostpb.CallReply, error) { return conn.Create(ctx, statement, req) })
+	return c.send(ctx, req, func(conn C) (*hostpb.CallReply, error) { return conn.Create(ctx, statement, req) })
 }
 
 func (c creates[C]) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	return c.send(ctx, func(conn C) (*hostpb.CallReply, error) { return conn.FirstBoot(ctx, req) })
+	return c.send(ctx, req, func(conn C) (*hostpb.CallReply, error) { return conn.FirstBoot(ctx, req) })
 }
 
 // send makes call on the link ForCreate gives now. A held answer is
 // thawed on that connection and the call made there once more, while that
 // link is still the one a create goes on. Whatever the second answer is,
 // it is the call's: nothing is sent a third time.
-func (c creates[C]) send(ctx context.Context, call func(C) (*hostpb.CallReply, error)) (*hostpb.CallReply, error) {
+func (c creates[C]) send(ctx context.Context, req *hostpb.CallRequest, call func(C) (*hostpb.CallReply, error)) (*hostpb.CallReply, error) {
+	if c.check != nil {
+		if err := c.check(ctx, req); err != nil {
+			return nil, err
+		}
+	}
 	l := c.links
 	k, err := l.ForCreate(c.scope, c.order)
 	if err != nil {
@@ -370,6 +382,11 @@ func (c creates[C]) send(ctx context.Context, call func(C) (*hostpb.CallReply, e
 	}
 	if thawErr := l.thaw(ctx, k.Conn); thawErr != nil {
 		return nil, fmt.Errorf("%w; and the thaw: %w", err, thawErr)
+	}
+	if c.check != nil {
+		if checkErr := c.check(ctx, req); checkErr != nil {
+			return nil, checkErr
+		}
 	}
 	if again, againErr := l.ForCreate(c.scope, c.order); againErr != nil || again != k {
 		return nil, err

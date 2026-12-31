@@ -51,7 +51,7 @@ func TestCodexDatabase(t *testing.T) {
 	if err := initDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err := c.database(t.Context(), src, false)
+	db, err := c.database(t.Context(), Profile{Home: src}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestCodexDatabase(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, restore := range []bool{false, true} {
-				if opened, err := c.database(t.Context(), root, restore); err == nil {
+				if opened, err := c.database(t.Context(), Profile{Home: root}, restore); err == nil {
 					_ = opened.Close()
 					t.Fatalf("accepted a view for %s", name)
 				}
@@ -225,7 +225,7 @@ func TestCodexHistory(t *testing.T) {
 			}
 			var mode string
 			var pinned int
-			reopened, openErr := c.database(t.Context(), dst, false)
+			reopened, openErr := c.database(t.Context(), Profile{Home: dst}, false)
 			if openErr != nil {
 				t.Fatal(openErr)
 			}
@@ -400,6 +400,10 @@ func TestCodexPaginatedConversation(t *testing.T) {
 			t.Fatal("unexpected record", pair[0])
 		}
 	}
+	settings := strings.Replace(original, `"thread_settings":{`, `"thread_settings":{"service_tier":"default","reasoning_effort":"medium","reasoning_summary":"auto",`, 1)
+	must(src.WriteFile(rel, []byte(settings), 0600))
+	data, err = c.Capture(src)
+	must(err)
 	if _, err = db.Exec("DELETE FROM thread_read_receipts"); err != nil {
 		t.Fatal(err)
 	}
@@ -419,6 +423,11 @@ func TestCodexPaginatedConversation(t *testing.T) {
 	dest, init := codexFixture(t, ".codex")
 	must(init.Close())
 	must(c.Restore(dest, data, sha256.Sum256(data)))
+	content, err := dest.ReadFile(rel)
+	must(err)
+	if string(content) != settings || settings == original {
+		t.Fatal("expected the exact thread settings")
+	}
 	got, err := c.Capture(dest)
 	must(err)
 	if !bytes.Equal(data, got) {

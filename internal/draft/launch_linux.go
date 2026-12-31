@@ -3,6 +3,7 @@ package draft
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -26,6 +27,13 @@ type ProgramSource interface {
 // Retry the same request and directory after a lost reply or local I/O error.
 // Only a pinned result with a nil error supplies a disk. It grants no launch authority.
 func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, vmimage.Disk, error) {
+	return s.PinOnLaunch(ctx, r, dir, nil)
+}
+
+// PinOnLaunch runs finish only for an authorized launch still waiting on
+// its edit. The approval receipt, publication and selection commit together.
+// An explicit request for a previous version never finishes an edit.
+func (s *Store) PinOnLaunch(ctx context.Context, r Request, dir string, finish func(context.Context, *sql.Tx, *Store) (Result, error)) (Result, vmimage.Disk, error) {
 	source, ok := s.source.(ProgramSource)
 	if !ok || r.Action != "pin" || dir == "" {
 		return Result{}, vmimage.Disk{}, errors.New("invalid program request")
@@ -38,6 +46,41 @@ func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, 
 	out, err := s.ApplyTx(ctx, tx, r)
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
+	}
+	if out.Status == "pending" && r.PreviousGeneration == 0 && finish != nil {
+		receipt, finishErr := finish(ctx, tx, s)
+		if finishErr != nil {
+			return Result{}, vmimage.Disk{}, finishErr
+		}
+		if receipt.Version != 1 || receipt.Owner != r.Owner || receipt.Draft != r.Draft || receipt.Generation != r.Expected ||
+			receipt.Replayed || receipt.Operation == r.Operation || receipt.Operation == "" {
+			return Result{}, vmimage.Disk{}, errors.New("unexpected publication receipt")
+		}
+		if receipt.Status == "failed" && (receipt.Failure == "oversize" || receipt.Failure == "invalid") {
+			// Preserve the measured rejection on retries of the same launch.
+			out.Status, out.Failure, out.Total = "failed", receipt.Failure, receipt.Total
+			raw, marshalErr := json.Marshal(out)
+			if marshalErr != nil {
+				return Result{}, vmimage.Disk{}, marshalErr
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE draft_operations SET result=? WHERE operation=?", raw, r.Operation); err != nil {
+				return Result{}, vmimage.Disk{}, err
+			}
+			if err = s.source.Authorize(ctx, tx, r); err != nil {
+				return Result{}, vmimage.Disk{}, err
+			}
+			if r.Expires <= time.Now().Unix() {
+				return Result{}, vmimage.Disk{}, errors.New("draft request expired")
+			}
+			return out, vmimage.Disk{}, tx.Commit()
+		}
+		out, err = s.ApplyTx(ctx, tx, r)
+		if err != nil {
+			return Result{}, vmimage.Disk{}, err
+		}
+		if receipt.Status != "published" || out.Status != "pinned" || out.Digest != receipt.Digest || out.Total != receipt.Total {
+			return Result{}, vmimage.Disk{}, errors.New("unexpected publication result")
+		}
 	}
 	if out.Status != "pinned" {
 		if out.Status != "pending" && out.Status != "failed" {
@@ -81,9 +124,7 @@ func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, 
 			return Result{}, vmimage.Disk{}, err
 		}
 	}
-	var selected vmimage.ProgramVersion
-	err = tx.QueryRowContext(ctx, `SELECT version,team,member,generation,size,digest FROM draft_programs
- WHERE session=? AND operation=? AND cluster=? AND draft=? AND publication=? AND total=?`, r.Session, r.Operation, r.Cluster, r.Draft, out.Digest, out.Total).Scan(&selected.Version, &selected.Team, &selected.Member, &selected.Generation, &selected.Size, &selected.Digest)
+	_, selected, err := SelectedProgram(ctx, tx, r)
 	if err != nil {
 		return Result{}, vmimage.Disk{}, err
 	}
@@ -101,4 +142,41 @@ func (s *Store) PinProgram(ctx context.Context, r Request, dir string) (Result, 
 		return Result{}, vmimage.Disk{}, errors.New("draft request expired")
 	}
 	return out, local, nil
+}
+
+// SelectedProgram reads the exact receipt and program selection without
+// pinning a new version. The caller must separately authorize the launch.
+func SelectedProgram(ctx context.Context, tx *sql.Tx, pin Request) (Result, vmimage.ProgramVersion, error) {
+	request, err := json.Marshal(pin)
+	if err != nil {
+		return Result{}, vmimage.ProgramVersion{}, err
+	}
+	var raw []byte
+	var image string
+	var total int64
+	var disk vmimage.ProgramVersion
+	err = tx.QueryRowContext(ctx, `SELECT o.result, p.publication, p.total, p.version, p.team, p.member, p.generation, p.size, p.digest
+ FROM draft_programs p JOIN draft_operations o ON o.operation=p.operation
+ WHERE p.session=? AND p.operation=? AND p.cluster=? AND p.draft=? AND o.request=?`,
+		pin.Session, pin.Operation, pin.Cluster, pin.Draft, request).Scan(&raw, &image, &total,
+		&disk.Version, &disk.Team, &disk.Member, &disk.Generation, &disk.Size, &disk.Digest)
+	if err != nil {
+		return Result{}, vmimage.ProgramVersion{}, err
+	}
+	gen := pin.Expected
+	if pin.PreviousGeneration != 0 {
+		gen = pin.PreviousGeneration
+		if image != pin.PreviousDigest || gen >= pin.Expected {
+			return Result{}, vmimage.ProgramVersion{}, errors.New("invalid previous pin")
+		}
+	}
+	var out Result
+	if json.Unmarshal(raw, &out) != nil || out.Status != "pinned" || out.Version != 1 || out.Failure != "" ||
+		pin.Action != "pin" || out.Operation != pin.Operation || out.Owner != pin.Owner || out.Draft != pin.Draft ||
+		out.Generation != gen || gen <= 0 || out.Total != total || out.Digest != image || !vmimage.ValidDigest(image) ||
+		disk.Team != pin.Team || disk.Member != pin.Member || disk.Generation != uint64(gen) ||
+		disk.Version != 1 || disk.Size <= 0 || !vmimage.ValidDigest(disk.Digest) {
+		return Result{}, vmimage.ProgramVersion{}, errors.New("invalid program selection")
+	}
+	return out, disk, nil
 }

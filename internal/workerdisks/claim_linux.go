@@ -46,34 +46,37 @@ func readClaim(root, run string) (record, bool, error) {
 // checkout's commit, which no session's branch does. A session whose
 // removal has not ended is that removal's, and is refused too.
 func (p *Provider) claim(root string, b hostvm.Binding) error {
-	if b.Generation < 1 || b.Create == "" || b.Checkout.GetBranch() == "" || b.Checkout.GetBranch() == b.Checkout.GetBaseBranch() {
+	if !runPattern.MatchString(b.Run) || b.Generation < 1 || b.Create == "" || b.Checkout.GetBranch() == "" || b.Checkout.GetBranch() == b.Checkout.GetBaseBranch() {
 		return errors.New("worker disks: a binding names a generation, a create and its checkout's branch, which is not its base branch")
 	}
 	if !domain.MachineOriginAllowed(b.Checkout.GetOrigin()) {
 		return errors.New("worker disks: invalid checkout origin")
 	}
-	want := recordOf(b)
+	return p.claimRecord(root, recordOf(b))
+}
+
+func (p *Provider) claimRecord(root string, want record) error {
 	p.staging.Lock()
 	defer p.staging.Unlock()
 	// A binding's tie outlives it only while its Drop has not ended.
-	if _, removing, err := readTie(root, b.Run); err != nil {
+	if _, removing, err := readTie(root, want.Run); err != nil {
 		return err
 	} else if removing {
-		return fmt.Errorf("worker disks: a removal of session %s's disks has not ended", b.Run)
+		return fmt.Errorf("worker disks: a removal of session %s's disks has not ended", want.Run)
 	}
-	if held, claimed, err := readClaim(root, b.Run); err != nil || claimed {
+	if held, claimed, err := readClaim(root, want.Run); err != nil || claimed {
 		if err == nil && held != want {
-			err = fmt.Errorf("worker disks: session %s of team %s is staged for another create", b.Run, b.Team)
+			err = fmt.Errorf("worker disks: session %s of team %s is staged for another create", want.Run, want.Team)
 		}
 		return err
 	}
-	entries, err := os.ReadDir(filepath.Dir(claimPath(root, b.Run)))
+	entries, err := os.ReadDir(filepath.Dir(claimPath(root, want.Run)))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	for _, entry := range entries {
 		run, isClaim := strings.CutSuffix(entry.Name(), ".json")
-		if !isClaim {
+		if !isClaim || draftRun(run) || draftRun(want.Run) {
 			continue
 		}
 		held, _, readErr := readClaim(root, run)
@@ -91,7 +94,7 @@ func (p *Provider) claim(root string, b hostvm.Binding) error {
 	if err != nil {
 		return err
 	}
-	return publishNew(claimPath(root, b.Run), raw)
+	return publishNew(claimPath(root, want.Run), raw)
 }
 
 // release frees the branch claimed's checkout was made on in its team's
@@ -147,6 +150,9 @@ func (p *Provider) release(ctx context.Context, team teamkey.Key, root string, c
 func (p *Provider) clear(ctx context.Context, team teamkey.Key, run string, generation int64, root string, claimed *record) error {
 	key := checkoutKey(team, run)
 	_, err := os.Lstat(checkoutPath(root, key))
+	if err == nil && draftRun(run) {
+		return errors.New("worker disks: unexpected checkout for a draft")
+	}
 	if err == nil {
 		g, _, gitErr := p.git(team)
 		if gitErr != nil {
@@ -203,8 +209,10 @@ func (p *Provider) clear(ctx context.Context, team teamkey.Key, run string, gene
 			return err
 		}
 	}
-	if err = p.release(ctx, team, root, *claimed); err != nil {
-		return err
+	if !draftRun(run) {
+		if err = p.release(ctx, team, root, *claimed); err != nil {
+			return err
+		}
 	}
 	if err = os.Remove(claimPath(root, run)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

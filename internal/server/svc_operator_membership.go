@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,51 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
+
+type membershipRecorder interface {
+	StartMembershipHistory(context.Context) error
+	MembershipPosition(context.Context) (store.MembershipPosition, error)
+}
+
+// Return only the position. The roster and change records stay in the store.
+// Starting is explicit and one-shot, even when the first reply was lost.
+func (s *operatorService) membershipPosition(start bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		team, err := operator.ParseMembershipTeam(data)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err = s.d.Config.Operator.CheckTeam(team); err != nil {
+			if errors.Is(err, operator.ErrOtherTeam) {
+				w.WriteHeader(http.StatusConflict)
+			} else {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		recorder, ok := s.d.Store.(membershipRecorder)
+		if !ok || start && recorder.StartMembershipHistory(r.Context()) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		pos, err := recorder.MembershipPosition(r.Context())
+		if err != nil || s.d.Config.Operator.CheckTeam(team) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err = json.NewEncoder(w).Encode(pos); err != nil {
+			slog.Warn("write membership position", "error", err)
+		}
+	}
+}
 
 type membershipAnswer struct {
 	operator.MembershipRequest

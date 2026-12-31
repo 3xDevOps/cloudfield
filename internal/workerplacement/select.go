@@ -128,6 +128,7 @@ func (s Service) Select(ctx context.Context, r Request) (Reply, error) {
 }
 
 // post sends in to the path at to and reads the service's answer into out.
+// A nil out requires the exact two-byte answer {}.
 func (s Service) post(ctx context.Context, to string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -141,6 +142,16 @@ func (s Service) post(ctx context.Context, to string, in, out any) error {
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnanswered, err)
+	}
+	if out == nil && resp.StatusCode == http.StatusOK {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 3))
+		if err = errors.Join(readErr, resp.Body.Close()); err != nil {
+			return fmt.Errorf("%w: %w", ErrUnanswered, err)
+		}
+		if string(raw) != "{}" {
+			return fmt.Errorf("%w: expected exactly {}", ErrUnanswered)
+		}
+		return nil
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
 	switch resp.StatusCode {

@@ -65,7 +65,7 @@ var _ interface {
 func newSignInWorkers(s *workerSessions, team, dir string) signInWorkers {
 	return signInWorkers{workerSessions: s, signIns: &signIns{
 		records: signInRecords(filepath.Join(dir, "sign-ins")), team: team, class: s.class,
-		placer: s.placer, eligible: s.eligible, streams: s.routes, destroy: s.destroySignIn,
+		placer: s.placer, eligible: s.eligible, streams: s.routes, destroy: s.destroyAttempt,
 		routes: s.signInRoutes.Load, now: time.Now, wait: signInAgain, starting: map[string]*signInStart{},
 	}}
 }
@@ -284,10 +284,10 @@ func (s *signIns) remove(ctx context.Context, r signInRecord) error {
 	return s.records.drop(r.Name)
 }
 
-// destroySignIn asks worker, on the link it has open now, to remove the VM
-// of the sign-in called name. It is asked anew each time: a worker that
+// destroyAttempt asks worker, on the link it has open now, to remove the VM
+// of the attempt called name. It is asked anew each time: a worker that
 // removed it before, or never made it, answers the same.
-func (s *workerSessions) destroySignIn(ctx context.Context, worker, name string) error {
+func (s *workerSessions) destroyAttempt(ctx context.Context, worker, name string) error {
 	conn, _, err := s.reach(ctx, worker)
 	if err != nil {
 		return err
@@ -308,6 +308,9 @@ func (s *workerSessions) destroySignIn(ctx context.Context, worker, name string)
 		return err
 	case reply.GetOpId() != req.GetOpId():
 		return errors.New("its answer is to another call")
+	}
+	if vmkind.WorkerAttempt(name) == vmkind.Assistant {
+		return assistantAnswer("removal", reply, nil)
 	}
 	return answered("removal", reply)
 }

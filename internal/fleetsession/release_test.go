@@ -846,6 +846,87 @@ func (stateOnly) FlattenCheckout(context.Context, teamkey.Key, string, int64, st
 	return gitengine.FlatDisk{}, errors.New("no checkout is flattened here")
 }
 
+type parkedDisk struct {
+	stateOnly
+	image string
+}
+
+func (d *parkedDisk) FlattenCheckout(_ context.Context, team teamkey.Key, run string, generation int64, create, dst string) (gitengine.FlatDisk, error) {
+	if team != teamA || run != releaseRun || generation != 2 || create != "create0000000001" {
+		return gitengine.FlatDisk{}, errors.New("another checkout")
+	}
+	if err := os.WriteFile(dst, []byte(d.image), 0o600); err != nil {
+		return gitengine.FlatDisk{}, err
+	}
+	return gitengine.FlatDisk{Path: dst, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(d.image))), Size: int64(len(d.image))}, nil
+}
+
+func TestFrozenReleaseChecksTheParkedImage(t *testing.T) {
+	r := newReleasing(t)
+	disk := &parkedDisk{image: "saved"}
+	exports, err := r.service.Exports(disk, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := ExportRequest{Run: releaseRun, Generation: 2, CreateID: r.op.Request.CreateID, Epoch: r.link.Epoch, Kind: ExportParked}
+	err = exports.Export(r.ctx, req, func(e Export) error {
+		r.op.Frozen = &workerrelease.Frozen{Instance: e.Instance, Checkout: e.CheckoutDigest}
+		r.op.Request.Receipts[1].Size = e.CheckoutSize
+		bound, bindErr := r.op.BindInventory(e.Inventory)
+		r.op.InventoryDigest = bound
+		return bindErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeps := func(why string) {
+		t.Helper()
+		if got, releaseErr := r.service.Release(r.ctx, r.op); !errors.Is(releaseErr, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+			t.Fatalf("%s = %+v, %v", why, got, releaseErr)
+		}
+		r.untouched(why)
+	}
+	keeps("before binding")
+	exports.BindFrozenRelease()
+	key := teamA + "-" + releaseRun
+	original := r.machine.vms[key]
+	other := original
+	other.Instance = "other"
+	r.machine.vms[key] = other
+	keeps("another instance")
+	r.machine.vms[key] = original
+	r.op.Request.Receipts[1].Size++
+	keeps("another image size")
+	r.op.Request.Receipts[1].Size--
+	// The state disk and wake are unchanged. The checkout differs by
+	// one byte when the worker enters the removal lock.
+	r.machine.before = func() { disk.image = "saves" }
+	keeps("changed checkout")
+
+	r.machine.before, disk.image = nil, "saved"
+	r.machine.stop = errors.New("stopped before marking the VM")
+	if _, err = r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatal("removal finished before the VM was marked")
+	}
+	if _, decided, readErr := r.kept.Decided(r.op); readErr != nil || !decided {
+		t.Fatalf("decision before the stop = %v, %v", decided, readErr)
+	}
+	r.machine.stop, disk.image = nil, "saves"
+	if _, err = r.service.Release(r.ctx, r.op); !errors.Is(err, workerrelease.ErrRefused) || !r.holds(teamA) || !r.records(teamA, 2) {
+		t.Fatalf("retry with a changed checkout = %v", err)
+	}
+	disk.image = "saved"
+	want := confirmationOf(t, r.op)
+	for range 2 {
+		if got, err := r.service.Release(r.ctx, r.op); err != nil || got != want {
+			t.Fatalf("retry = %+v, %v", got, err)
+		}
+	}
+	if r.holds(teamA) || r.records(teamA, 2) || !r.holds(teamB) || !r.records(teamB, 2) {
+		t.Fatal("the removal did not retire team A's VM alone")
+	}
+}
+
 func TestAnExportedVMIsReleasedByAnOperationOfItsExportAndAnsweredAgain(t *testing.T) {
 	r := newReleasing(t)
 	exports, err := r.service.Exports(stateOnly{}, r.dir)

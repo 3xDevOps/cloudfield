@@ -81,6 +81,18 @@ func TestInventoryAccounting(t *testing.T) {
 					!errors.Is(err, errOversize) || err.Error() != errOversize.Error() {
 					t.Fatalf("oversize rejection: %v (%#v)", err, over)
 				}
+				seal := s.Seal
+				seal.Files = nil
+				_, boundErr := seal.Collected(result, err)
+				var rejected *snapshotRejection
+				if !errors.As(boundErr, &rejected) || rejected.total != limit+1 || rejected.owner != seal.Owner ||
+					rejected.draft != seal.Draft || rejected.generation != seal.Generation {
+					t.Fatal(boundErr)
+				}
+				seal.RootMount++
+				if _, changed := seal.Collected(result, err); errors.As(changed, &rejected) || changed == nil {
+					t.Fatal(changed)
+				}
 				return
 			}
 			if errors.As(err, &over) || errors.Is(err, errOversize) {

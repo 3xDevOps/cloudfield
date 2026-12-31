@@ -108,6 +108,24 @@ func TestCheckoutMetadataReadsAreBounded(t *testing.T) {
 	}
 }
 
+func TestScratchInitWithCheckoutReader(t *testing.T) {
+	e := newUnitEngine(t)
+	checkout := filepath.Join(e.cfg.CheckoutsDir, "run-init")
+	if err := os.MkdirAll(filepath.Join(checkout, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := checkout + snapshotStoreSuffix
+	// Simulate the reader at Git startup without letting it create the store.
+	reader := filepath.Join(store, checkoutReaderDir)
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), "PATH=/usr/bin:/bin mkdir "+q(reader)+" || exit 1")
+	if err := e.ensureScratchGitDir(t.Context(), store, checkout); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(reader); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Git 2.44 and later write a new repository's config before its HEAD, so a
 // reader racing an init, or a store whose init was killed, sees config alone.
 func TestCheckoutHeadCompletesAStoreWithConfigButNoHEAD(t *testing.T) {

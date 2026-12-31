@@ -215,9 +215,13 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 // retry, and says from its own records whether a guest could read the
 // checkout.
 func (p Points) Parked(s Session, e fleetsession.Export, at time.Time, readable bool) (workercapture.Snapshot, workercapture.Images, error) {
+	return p.parked(s, e, at, readable, fleetsession.ExportParked)
+}
+
+func (p Points) parked(s Session, e fleetsession.Export, at time.Time, readable bool, kind fleetsession.ExportKind) (workercapture.Snapshot, workercapture.Images, error) {
 	err := p.State.valid()
 	if err == nil {
-		err = p.answers(s, fleetsession.ExportParked, e)
+		err = p.answers(s, kind, e)
 	}
 	if err == nil && (e.Checkout == nil || e.CheckoutSize <= 0 || e.CheckoutDigest == (artifact.Digest{})) {
 		err = errors.New("workerpoint: the worker sent no checkout")
@@ -251,7 +255,7 @@ func (m Mapping) valid() error {
 // its state disk where the controller's configuration puts it.
 func (p Points) answers(s Session, kind fleetsession.ExportKind, e fleetsession.Export) error {
 	inv := e.Inventory
-	stopped := kind == fleetsession.ExportStopped || kind == fleetsession.ExportParked
+	stopped := kind == fleetsession.ExportStopped || kind == fleetsession.ExportParked || kind == fleetsession.ExportQuiesced
 	switch {
 	case e.Kind != kind:
 		return errors.New("workerpoint: the worker answered another kind of export")

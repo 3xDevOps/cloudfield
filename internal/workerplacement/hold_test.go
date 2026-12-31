@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
+	"github.com/cloudfield-ai/cloudfield/wire/signed"
 )
 
 const holdX = "3333333333333333333333333333333333333333333333333333333333333333"
@@ -67,6 +69,60 @@ func (s *site) holding(h *holds) *Placer {
 }
 
 func newHolds() *holds { return &holds{worker: workerX, seq: 4, ref: refX} }
+
+func TestWorkerSandboxRequiresCheckedHoldAndMatchingKind(t *testing.T) {
+	for _, kind := range []vmkind.Kind{vmkind.Terminal, vmkind.Assistant} {
+		t.Run(string(kind), func(t *testing.T) {
+			s, h := newSite(t), newHolds()
+			p := s.holding(h)
+			p.cfg.Unused = func(context.Context, Scope, string, int64) error { return nil }
+			row, _ := vmkind.Of(kind)
+			want := wanted()
+			want.Kind, want.Session = kind, row.NamePrefix+"0123456789abcdef0123456789abcdef"
+			if _, err := p.Select(t.Context(), want, vmSpec()); !errors.Is(err, ErrOff) {
+				t.Fatalf("unchecked selection = %v", err)
+			}
+			p.cfg.check = func(context.Context, Reservation) error { return nil }
+			p.cfg.Holder = nil
+			if _, err := p.Select(t.Context(), want, vmSpec()); !errors.Is(err, ErrOff) {
+				t.Fatalf("selection without a holder = %v", err)
+			}
+			p.cfg.Holder = h
+			for _, other := range []vmkind.Kind{vmkind.SignIn, vmkind.Session, vmkind.Terminal, vmkind.Assistant} {
+				wrong := want
+				wrong.Kind = other
+				if other != kind {
+					if _, err := p.Select(t.Context(), wrong, vmSpec()); err == nil {
+						t.Fatalf("selected as %s", other)
+					}
+				}
+			}
+			want.Generation = 2
+			if kind == vmkind.Assistant {
+				if _, err := p.Select(t.Context(), want, vmSpec()); err == nil {
+					t.Fatal("selected a second Assistant generation")
+				}
+				want.Generation = 1
+			}
+			if _, err := p.Create(t.Context(), want, vmSpec()); !errors.Is(err, ErrNoSelection) {
+				t.Fatalf("direct create = %v", err)
+			}
+			r, err := p.Select(t.Context(), want, vmSpec())
+			if err != nil || !r.Held || len(h.held) != 1 || h.held[0].Kind != string(kind) {
+				t.Fatalf("held = %v, %v", h.held, err)
+			}
+			if _, err = p.Create(t.Context(), want, vmSpec()); err != nil || len(s.machine.stated) != 1 || s.machine.stated[0].Kind != string(kind) {
+				t.Fatalf("create = %v, %v", s.machine.stated, err)
+			}
+			if _, err = s.holding(h).FirstBoot(t.Context(), want.Session, want.Generation); !errors.Is(err, ErrOff) {
+				t.Fatalf("unchecked first boot = %v", err)
+			}
+			if _, err = p.FirstBoot(t.Context(), want.Session, want.Generation); err != nil || s.machine.booted != 1 {
+				t.Fatalf("first boot = %v, boots = %d", err, s.machine.booted)
+			}
+		})
+	}
+}
 
 // A staged create holds its worker with no window, however long its stage
 // takes, and opens the window only when the create is asked for: the
@@ -263,5 +319,121 @@ func TestAnAbandonedCreateNeverLeaves(t *testing.T) {
 	}
 	if _, err := p.Abandon(t.Context(), "run-1", 1); !errors.Is(err, ErrUnsettled) || s.kept().Closed {
 		t.Fatalf("Abandon of a create that left = %v", err)
+	}
+}
+
+type editorHolds struct {
+	*holds
+	released []HoldRequest
+}
+
+func (h *editorHolds) releaseEditorHold(_ context.Context, r HoldRequest) error {
+	h.released = append(h.released, r)
+	return h.down
+}
+
+type genericHolds struct{ *holds }
+
+func (genericHolds) Release(context.Context, HoldRequest) error { return nil }
+
+func (s *site) editorPlacer(h Holder) (*Placer, Want) {
+	p := s.placer(teamA)
+	p.cfg.Holder = h
+	p.cfg.check = func(context.Context, Reservation) error { return nil }
+	p.cfg.Unused = func(context.Context, Scope, string, int64) error { return nil }
+	w := wanted()
+	row, _ := vmkind.Of(vmkind.Terminal)
+	w.Kind, w.Session = vmkind.Terminal, row.NamePrefix+"0123456789abcdef0123456789abcdef"
+	return p, w
+}
+
+func TestReleaseEditorHoldRetriesTheStoredRequest(t *testing.T) {
+	for name, lost := range map[string]bool{"selected": false, "hold reply lost": true} {
+		t.Run(name, func(t *testing.T) {
+			s, h := newSite(t), &editorHolds{holds: newHolds()}
+			p, w := s.editorPlacer(h)
+			h.lose = lost
+			_, err := p.Select(t.Context(), w, vmSpec())
+			if len(h.held) != 1 || lost && !errors.Is(err, ErrUnanswered) || !lost && err != nil {
+				t.Fatalf("Select = %v, holds = %v", err, h.held)
+			}
+			s.clock = w.EndBy.Add(time.Minute)
+			s.store.failing = true
+			if err = p.ReleaseEditorHold(t.Context(), w, vmSpec()); err == nil || len(h.released) != 0 {
+				t.Fatalf("failed close = %v, releases = %v", err, h.released)
+			}
+			s.store.failing = false
+			h.down = ErrUnanswered
+			if err = p.ReleaseEditorHold(t.Context(), w, vmSpec()); !errors.Is(err, ErrUnanswered) {
+				t.Fatalf("lost release reply = %v", err)
+			}
+			r, ok, err := p.Reservation(w.Session, w.Generation)
+			if err != nil || !ok || !r.Closed || r.selected() == lost {
+				t.Fatalf("after lost release reply = %+v, %v", r, err)
+			}
+			h.down = nil
+			p, _ = s.editorPlacer(h)
+			if err = p.ReleaseEditorHold(t.Context(), w, vmSpec()); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.released) != 2 || h.released[0] != h.held[0] || h.released[1] != h.held[0] ||
+				len(h.held) != 1 || len(h.opened) != 0 || len(s.machine.calls) != 0 {
+				t.Fatalf("holds = %v, releases = %v, windows = %d, calls = %d", h.held, h.released, len(h.opened), len(s.machine.calls))
+			}
+		})
+	}
+}
+
+func TestReleaseEditorHoldRequiresExactUnopenedHold(t *testing.T) {
+	s, h := newSite(t), &editorHolds{holds: newHolds()}
+	p, w := s.editorPlacer(h)
+	if err := p.ReleaseEditorHold(t.Context(), w, vmSpec()); err == nil || s.store.saves != 0 || len(h.released) != 0 {
+		t.Fatalf("missing reservation = %v, saves = %d", err, s.store.saves)
+	}
+	later := w
+	later.Generation++
+	for _, other := range []Want{wanted(), later} {
+		r, err := p.Select(t.Context(), other, vmSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = p.ReleaseEditorHold(t.Context(), other, vmSpec()); err == nil || s.store.kept[r.key()] != r || len(h.released) != 0 {
+			t.Fatalf("release of %+v = %v, releases = %v", other, err, h.released)
+		}
+	}
+	held, err := p.Select(t.Context(), w, vmSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Reservation){
+		"not held": func(r *Reservation) { r.Held = false },
+		"kind":     func(r *Reservation) { r.Request.Kind = string(vmkind.Assistant) },
+		"class":    func(r *Reservation) { r.Request.Class += "-other" },
+		"end":      func(r *Reservation) { r.Request.EndBy = signed.At(w.EndBy.Add(time.Minute)) },
+		"spec":     func(r *Reservation) { r.Spec = refY },
+		"partial":  func(r *Reservation) { r.Worker = "" },
+		"hold id":  func(r *Reservation) { r.HoldID = "" },
+		"scope":    func(r *Reservation) { r.Request.Epoch++ },
+		"issued":   func(r *Reservation) { r.Request.IssuedAt = signed.At(start) },
+		"window":   func(r *Reservation) { r.Request.CreateBy = signed.At(start.Add(placementv1.Life)) },
+		"create":   func(r *Reservation) { r.Create.State = Sent },
+		"boot":     func(r *Reservation) { r.Boot.State = Sent },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := held
+			change(&r)
+			s.store.kept[held.key()] = r
+			if releaseErr := p.ReleaseEditorHold(t.Context(), w, vmSpec()); releaseErr == nil || s.store.kept[held.key()] != r || len(h.released) != 0 {
+				t.Fatalf("release = %v, stored = %+v, releases = %v", releaseErr, s.store.kept[held.key()], h.released)
+			}
+		})
+	}
+	s.store.kept[held.key()] = held
+	p.cfg.Holder = genericHolds{h.holds}
+	if _, err = p.Abandon(t.Context(), w.Session, w.Generation); err == nil || s.store.kept[held.key()] != held {
+		t.Fatal("abandoned an editor without its placement request")
+	}
+	if err = p.ReleaseEditorHold(t.Context(), w, vmSpec()); err == nil {
+		t.Fatal("generic release counted as editor release")
 	}
 }

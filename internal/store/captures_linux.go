@@ -39,32 +39,39 @@ func (d *DB) RecordCapture(ctx context.Context, run domain.RunID, generation int
 		}
 		for _, r := range receipts {
 			if r.Kind == "state" {
-				if err := matchStatePoint(ctx, tx, r); err != nil {
+				if err := matchStatePoint(ctx, tx, r, false); err != nil {
 					return err
 				}
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM captured_work WHERE run_id = ?", run); err != nil {
-			return err
-		}
-		for _, r := range receipts {
-			raw, err := json.Marshal(r)
-			if err != nil {
-				return err
-			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO captured_work (run_id, checkout, kind, generation, wake, manifest, receipt)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, r.Run, r.Checkout, r.Kind, r.Generation, r.Wake, r.Manifest[:], raw); err != nil {
-				return err
-			}
-		}
-		return nil
+		return replaceCapturedWork(ctx, tx, run, receipts)
 	})
 }
 
-func matchStatePoint(ctx context.Context, tx *sql.Tx, r artifact.Receipt) error {
+func replaceCapturedWork(ctx context.Context, tx *sql.Tx, run domain.RunID, receipts []artifact.Receipt) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM captured_work WHERE run_id = ?", run); err != nil {
+		return err
+	}
+	for _, r := range receipts {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO captured_work (run_id, checkout, kind, generation, wake, manifest, receipt)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, r.Run, r.Checkout, r.Kind, r.Generation, r.Wake, r.Manifest[:], raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func matchStatePoint(ctx context.Context, tx *sql.Tx, r artifact.Receipt, newest bool) error {
+	q := "SELECT point FROM state_points WHERE run_id = ?1 AND generation = ?2 AND manifest = ?3 AND captured_at = ?4"
+	if newest {
+		q += ` AND rowid = (SELECT rowid FROM state_points WHERE run_id = ?1 ORDER BY generation DESC, captured_at DESC LIMIT 1)`
+	}
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT point FROM state_points WHERE run_id = ? AND generation = ? AND manifest = ?",
-		r.Run, r.Generation, r.Manifest[:]).Scan(&raw)
+	err := tx.QueryRowContext(ctx, q, r.Run, r.Generation, r.Manifest[:], r.At.UnixNano()).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrConflict
 	}
@@ -75,7 +82,8 @@ func matchStatePoint(ctx context.Context, tx *sql.Tx, r artifact.Receipt) error 
 	if err = json.Unmarshal(raw, &p); err != nil {
 		return err
 	}
-	if p.Run != r.Run || p.Wake != r.Wake || p.Disk != r.Disk || p.Size != r.Size || !p.At.Equal(r.At) || p.Clean != r.Clean || p.Live {
+	if p.Run != r.Run || p.Generation != r.Generation || p.Manifest != r.Manifest || p.Wake != r.Wake ||
+		p.Disk != r.Disk || p.Size != r.Size || !p.At.Equal(r.At) || p.Clean != r.Clean || p.Live {
 		return ErrConflict
 	}
 	return nil

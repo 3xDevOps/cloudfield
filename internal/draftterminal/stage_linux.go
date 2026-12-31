@@ -67,6 +67,7 @@ func (a Adapter) Retain(ctx context.Context, t Transfer, disk io.Reader) (Transf
 	if t.Target.Worker != "" || t.Target.Generation != 0 || disk == nil || t.Point.Manifest != (artifact.Digest{}) {
 		return Transfer{}, errors.New("expected a new draft capture")
 	}
+	defer a.Objects.Hold()()
 	p, err := a.Objects.SaveState(ctx, t.Point.Capture, []string{stateDir}, artifact.VerifiedDisk(disk, t.Point.Disk, t.Point.Size))
 	if err != nil {
 		return Transfer{}, err

@@ -82,15 +82,15 @@ caches() {
 vm() {
 	case $1 in
 	internal/runtime/vm/* | internal/guest/* | internal/vmimage/* | internal/vmkind/* | internal/hostbare/* | wire/* | internal/ompbroker/* | images/kernel/* | \
-		internal/acpkeeper/* | internal/version/* | internal/devexec/* | internal/disk/* | internal/egress/* | internal/envcopy/* | internal/repotoken/* | \
+		internal/acpkeeper/* | internal/version/* | internal/devexec/* | internal/disk/* | internal/draftinstall/* | internal/egress/* | internal/envcopy/* | internal/repotoken/* | \
 		internal/gitengine/* | internal/gitview/* | internal/hostcall/* | internal/hostproto/hostpb/* | internal/hosthome/* | internal/rootfs/* | internal/sysstats/* | \
 		internal/teamkey/* | internal/teamlimit/* | internal/teamslice/* | \
 		internal/hoststage/* | internal/hostvm/* | internal/sharedhost/* | internal/workerdisks/* | internal/workerstart/* | \
-		internal/resourcemap/* | internal/workersample/* | \
+		internal/resourcemap/* | internal/workersample/* | internal/workercapture/* | internal/workercheck/* | internal/workerrelease/* | \
 		internal/*/kvm*_test.go | internal/runtime/session.go | internal/runtime/stream.go | \
 		internal/runtime/managed_exec.go | internal/runtime/docker_image.go | internal/runtime/docker_cgroup.go | \
 		internal/*/vm*.go | internal/*/*_vm.go | internal/*/*_vm_test.go | go.mod | go.sum | \
-		internal/scheduler/acp_end.go | internal/scheduler/acp_keeper.go | \
+		internal/harness/native/* | internal/scheduler/acp_end.go | internal/scheduler/acp_keeper.go | \
 		vm.mk | .github/workflows/kvm.yml | cmd/cloudfield-server/vm.go)
 		return 0
 		;;

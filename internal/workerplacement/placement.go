@@ -91,11 +91,10 @@ type Scope struct {
 // memory ceilings are those of the create call's spec, as the worker reads
 // them.
 type Want struct {
-	// Session is the whole run ID, and for a sign-in the name of its VM
-	// (vmkind.IsSignIn).
+	// Session is the whole run ID or the opaque name of a worker VM.
 	Session    string
 	Generation int64
-	// Kind is vmkind.Session where it is empty, or vmkind.SignIn.
+	// Kind defaults to vmkind.Session.
 	Kind  vmkind.Kind
 	Class string
 	// EndBy is the latest the VM may still exist on the worker.
@@ -146,9 +145,9 @@ type Config struct {
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	// Unused returns nil only while this controller's record of the calls
 	// it makes to machines holds none for generation of session. It is
-	// asked once, before the generation's calls are numbered and stored,
-	// and guards only that: the caller keeps every other caller off a
-	// generation it gives a Placer, for as long as the generation lasts.
+	// checked before numbering a generation's calls and again before
+	// returning an editor hold. The caller keeps every other caller off
+	// a generation it gives a Placer for as long as that generation lasts.
 	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
 	// Called returns the highest number that record holds for generation
 	// of session, 0 where it holds none, and an error while what one of
@@ -160,6 +159,8 @@ type Config struct {
 	// worker of a, admitted under that assignment.
 	Worker func(ctx context.Context, scope Scope, a Assignment) (Calls, error)
 	Now    func() time.Time
+	// check is the launch check Compose installs on the admitted link.
+	check func(context.Context, Reservation) error
 }
 
 // Placer creates session VMs on workers for one controller.
@@ -250,11 +251,17 @@ func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec, s
 	if err != nil {
 		return fail(err)
 	}
-	r, err := p.reserve(ctx, want, shape, digest, staged && p.cfg.Holder != nil)
+	_, sandbox := vmkind.WorkerSandbox(want.Session)
+	if sandbox && (p.cfg.check == nil || p.cfg.Holder == nil) {
+		return fail(ErrOff)
+	}
+	r, err := p.reserve(ctx, want, shape, digest, spec.GetImageDigest(), (staged || sandbox) && p.cfg.Holder != nil)
 	if err != nil {
 		return fail(err)
 	}
 	switch {
+	case sandbox && !r.Held:
+		return fail(ErrReserved)
 	case staged && r.Create.State == statusDone:
 		if err = p.limits(ctx, r); err != nil {
 			return fail(err)
@@ -323,6 +330,14 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 	}
 	if err = p.cfg.Scope.refuses(r); err != nil {
 		return nil, err
+	}
+	if kind, sandbox := vmkind.WorkerSandbox(session); sandbox {
+		if p.cfg.check == nil || p.cfg.Holder == nil {
+			return nil, ErrOff
+		}
+		if !r.Held || r.HoldID == "" || r.Request.Kind != string(kind) || (kind == vmkind.Assistant && generation != 1) {
+			return nil, ErrReserved
+		}
 	}
 	switch {
 	case r.Closed && r.Create.State != statusDone:
@@ -426,9 +441,9 @@ func (p *Placer) Close(session string, generation int64) (Reservation, error) {
 // never left, whether or not its time to start has passed or was opened,
 // and gives the room held for it back. No create leaves under it from then
 // on. One that left, or may have, is ErrUnsettled and is not touched. Asked
-// again it gives the room back again.
+// again it gives the room back again. Editors require ReleaseEditorHold.
 func (p *Placer) Abandon(ctx context.Context, session string, generation int64) (Reservation, error) {
-	r, err := p.abandon(session, generation)
+	r, err := p.abandon(session, generation, nil)
 	if err != nil {
 		return Reservation{}, err
 	}
@@ -440,15 +455,79 @@ func (p *Placer) Abandon(ctx context.Context, session string, generation int64) 
 	return r, nil
 }
 
-func (p *Placer) abandon(session string, generation int64) (Reservation, error) {
+// ReleaseEditorHold closes only the first, unopened placement of this
+// editor. A lost hold reply still leaves the exact request on disk. A
+// local close alone never confirms that the service gave the room back.
+func (p *Placer) ReleaseEditorHold(ctx context.Context, want Want, spec *hostpb.HostSpec) error {
+	service, ok := p.cfg.Holder.(editorReleaser)
+	if !ok || p.cfg.check == nil {
+		return ErrOff
+	}
+	if want.Kind != vmkind.Terminal || want.Generation != 1 || want.Class == "" || want.EndBy.IsZero() {
+		return ErrReserved
+	}
+	shape, sum, err := want.vm(spec)
+	if err != nil {
+		return err
+	}
+	r, found, err := p.Reservation(want.Session, want.Generation)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNoSelection
+	}
+	q := r.Request
+	if !r.Held || !r.numbered() || r.Revision < 1 || r.Boot.Seq != bootSeq ||
+		q.Version != placementv1.Version || q.Session != want.Session || q.Generation != want.Generation ||
+		q.Kind != string(want.Kind) || q.Class != want.Class || q.Shape != shape || q.EndBy != signed.At(want.EndBy) ||
+		q.CreateID == "" || r.Spec != sum || r.ImageDigest != spec.GetImageDigest() {
+		return ErrReserved
+	}
+	if !q.IssuedAt.IsZero() || !q.CreateBy.IsZero() || r.Create.State != "" || r.Boot.State != "" {
+		return ErrUnsettled
+	}
+	if r.selected() {
+		if r.Seq < 1 || !isReference(r.OrderRef) || !isReference(r.HoldID) {
+			return ErrReserved
+		}
+	} else if r.Seq != 0 || r.OrderRef != "" || r.HoldID != "" {
+		return ErrReserved
+	}
+	if err = p.cfg.Unused(ctx, p.cfg.Scope, want.Session, want.Generation); err != nil {
+		return fmt.Errorf("%w: %w", ErrLane, err)
+	}
+	r, err = p.abandon(want.Session, want.Generation, &r)
+	if err != nil {
+		return err
+	}
+	if err = service.releaseEditorHold(ctx, r.holdRequest()); err != nil {
+		return err
+	}
+	current, found, err := p.Reservation(want.Session, want.Generation)
+	if err != nil {
+		return err
+	}
+	if !found || current != r {
+		return ErrStale
+	}
+	return nil
+}
+
+func (p *Placer) abandon(session string, generation int64, expected *Reservation) (Reservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	r, ok, err := p.Reservation(session, generation)
+	kind, _ := vmkind.WorkerSandbox(session)
 	switch {
 	case err != nil:
 		return Reservation{}, err
 	case !ok:
 		return Reservation{}, ErrNoSelection
+	case expected != nil && *expected != r:
+		return Reservation{}, ErrStale
+	case expected == nil && (kind == vmkind.Terminal || r.Request.Kind == string(vmkind.Terminal)):
+		return Reservation{}, ErrReserved
 	case r.Create.State != "":
 		return Reservation{}, fmt.Errorf("%w: it left, and what is stored of its answer is %q", ErrUnsettled, r.Create.State)
 	case r.Closed:
@@ -501,10 +580,13 @@ func (w Want) vm(spec *hostpb.HostSpec) (placementv1.Shape, string, error) {
 		named = strings.HasPrefix(w.Session, "run-")
 	case vmkind.SignIn:
 		named = vmkind.IsSignIn(w.Session)
+	case vmkind.Terminal, vmkind.Assistant:
+		kind, ok := vmkind.WorkerSandbox(w.Session)
+		named = ok && kind == w.Kind && (kind != vmkind.Assistant || w.Generation == 1)
 	}
 	switch {
 	case !named || w.Generation < 1:
-		return placementv1.Shape{}, "", errors.New("worker placement: a create is of a generation, from 1, of a session named by its whole run ID or of a sign-in named by its own")
+		return placementv1.Shape{}, "", errors.New("worker placement: a create needs a name and generation for its VM kind")
 	case shape.CPUMillis < 1 || shape.MemoryBytes < 1:
 		return placementv1.Shape{}, "", errors.New("worker placement: a VM made on a worker has a CPU and a memory ceiling")
 	}
@@ -548,7 +630,7 @@ func (s Scope) refuses(r Reservation) error {
 // numbers and the window to start in, from now. A stored one is for the
 // same VM, in this controller's name, with its calls. With held set a new
 // reservation is of a held create, whose window is opened later.
-func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec string, held bool) (Reservation, error) {
+func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec, imageDigest string, held bool) (Reservation, error) {
 	scope := p.cfg.Scope
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -566,7 +648,7 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 			return Reservation{}, ErrReserved
 		case !r.numbered():
 			return Reservation{}, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
-		case r.Spec != spec:
+		case r.Spec != spec || (r.ImageDigest != "" && r.ImageDigest != imageDigest):
 			return Reservation{}, fmt.Errorf("%w: with another spec", ErrReserved)
 		}
 		return r, nil
@@ -591,6 +673,11 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 			Session: want.Session, Generation: want.Generation, Kind: string(want.kind()), Class: want.Class, Shape: shape,
 			CreateID: ids[0], IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)), EndBy: signed.At(want.EndBy),
 		},
+	}
+	// Only a checked first boot needs the digest outside the spec. Older
+	// controllers reject unknown fields in joined-machine reservations.
+	if p.cfg.check != nil {
+		r.ImageDigest = imageDigest
 	}
 	if !r.Request.EndBy.After(r.Request.CreateBy.Time) {
 		return Reservation{}, errors.New("worker placement: a VM ends after its create's time to start")

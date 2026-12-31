@@ -46,6 +46,8 @@ type Reservation struct {
 	Closed bool `json:"closed"`
 	// Spec is the SHA-256 of the spec of the VM the create asks for.
 	Spec string `json:"spec"`
+	// First boot carries no spec. Keep its image binding across restarts.
+	ImageDigest string `json:"image_digest,omitempty"`
 	// Admit is the number left free for the admit the worker makes itself
 	// just before the create. The controller never sends it and records
 	// no answer to it.
@@ -146,6 +148,20 @@ type Dir string
 func (d Dir) path(k Key) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q %d", k.Operator, k.Cell, k.Team, k.Session, k.Generation))
 	return filepath.Join(string(d), hex.EncodeToString(sum[:])+".json")
+}
+
+// InspectReservation verifies a record read without a known operator or cell.
+// Its name and exact encoding must be the ones Save would have written.
+func InspectReservation(name string, raw []byte) (Reservation, error) {
+	var r Reservation
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return Reservation{}, err
+	}
+	b, err := json.Marshal(r)
+	if err != nil || !bytes.Equal(raw, b) || Dir("").path(r.key()) != name || r.Revision < 1 || !r.numbered() {
+		return Reservation{}, errors.New("worker placement: invalid stored reservation")
+	}
+	return r, nil
 }
 
 func (d Dir) Load(k Key) (Reservation, bool, error) {

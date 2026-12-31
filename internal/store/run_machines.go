@@ -178,3 +178,12 @@ func (d *DB) HostSessions(ctx context.Context) (map[domain.HostID]int, error) {
 	}
 	return held, nil
 }
+
+// WorkerCaptureIntent identifies the release on the authenticated link.
+// Epoch is the link's epoch, which can differ from the create's.
+type WorkerCaptureIntent struct {
+	ID, Team, Controller, Worker, CreateID string
+	Run                                    domain.RunID
+	Generation, Epoch                      int64
+	Wake                                   uint64
+}

@@ -19,6 +19,7 @@ import (
 // Streams is what the streams of a team's controller end in on this
 // machine. Every field is set.
 type Streams struct {
+	copies    copyDial
 	Residents *fleetsession.Residents
 	Stage     *Stage
 	Export    *Export
@@ -57,7 +58,7 @@ func (s Streams) Tunnel(link *workercheck.Link) hostlink.Tunnel {
 // answered through a relay, or one to another of that VM's ports.
 func (t *tunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
 	if string(nc.ExtraData()) == linkwire.StageStream {
-		t.streams.Stage.serve(ctx, t.link, nc)
+		t.streams.Stage.serve(ctx, t.link, nc, t.streams.copies)
 		return
 	}
 	if string(nc.ExtraData()) == linkwire.ReleaseStream {
@@ -70,7 +71,7 @@ func (t *tunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
 		return
 	}
 	if ask, ok := exportAsk(nc.ExtraData()); ok {
-		t.streams.Export.serve(fleetsession.WithLink(ctx, t.link), ask, nc)
+		t.streams.Export.serve(fleetsession.WithLink(ctx, t.link), ask, nc, t.streams.copies)
 		return
 	}
 	var target hosttunnel.Target

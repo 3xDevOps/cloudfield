@@ -1,34 +1,37 @@
 # Google Play listing
 
-Everything the Play Console asks for that lives in the repository, so a
-listing can be assembled from a checkout. Nothing here is submitted
-automatically: a person pastes these texts and uploads these files.
+Assemble the listing from these files. Submit it manually in Play Console.
 
 ## Before you submit
 
-Provision the review tailnet. Play requires working access to anything behind
-a login or a membership
-(<https://support.google.com/googleplay/android-developer/answer/9859455>),
-and an app that only ever shows a setup form and a WebView error is what
-Minimum Functionality rejects
-(<https://support.google.com/googleplay/android-developer/answer/9898783>).
-So before the first submission there must be:
+Play requires [review access](https://support.google.com/googleplay/android-developer/answer/9859455).
+A setup form and a WebView error risk rejection for
+[limited functionality](https://support.google.com/googleplay/android-developer/answer/9898783).
+Test the complete sign-in on a fresh phone. If the reviewer cannot sign
+in without help, stop and ask the owner before submitting.
 
-1. A Tailscale account created for the review, whose sign-in details go in the
-   App access form.
-2. A tailnet with that account on it and an always-on machine running
-   `cloudfield-server` with `web-port` set, so the dashboard is served over HTTPS
-   at the machine's MagicDNS name
-   ([docs/install.md](../../docs/install.md#first-boot)).
-3. A member on that server for the review account, approved, with a role that
-   can see sessions ([docs/teams.md](../../docs/teams.md)).
+GitHub can ask for an emailed code on a new device. The
+[Edge reviewer account](../../docs/edge.md#reviewer-account) works only
+for connectors and cannot sign a phone in.
+
+Use the review tailnet instructions only with all of the following.
+
+1. A dedicated review identity already linked by Tailscale login to a
+   Cloudfield member. New GitHub invitations do not create this binding.
+2. An always-on `cloudfield-server` on that tailnet with MagicDNS and HTTPS
+   certificates enabled, `tailnet-sign-in` enabled and `web-port` set to 443
+   ([Tailscale access](../../docs/networking.md#tailscale)).
+3. A viewer or collaborator role with access only to the samples.
+   Restrict the review account to the test server on the tailnet
+   ([docs/teams.md](../../docs/teams.md)).
 4. A workspace with a few sessions in different states, including one with a diff
    and one waiting on a permission request, so the reviewer sees the app
    working.
 
-Keep it running until the review clears. Fill the account's sign-in details
+For tailnet review, keep it running until the review clears. Fill the account's sign-in details
 and the server's MagicDNS name into [app-access.md](app-access.md)'s
 instruction set 1 at submission; neither value is in the repository.
+Remove review access when it is no longer needed.
 
 ## Files
 
@@ -37,7 +40,7 @@ instruction set 1 at submission; neither value is in the repository.
 | App name | `Cloudfield` |
 | Short description (80 characters max) | [short-description.txt](short-description.txt) |
 | Full description (4000 characters max) | [full-description.txt](full-description.txt) |
-| App icon, 512x512 32-bit PNG | [`web/public/icons/icon-maskable-512.png`](../../web/public/icons/icon-maskable-512.png) - full-bleed, because Play applies its own mask |
+| App icon, 512x512 32-bit PNG | Export the full-bleed [maskable icon](../../web/public/icons/icon-maskable-512.png) as RGBA. The source PNG is RGB |
 | Feature graphic, 1024x500 PNG with no alpha | [feature-graphic.png](feature-graphic.png); see [Feature graphic](#feature-graphic) |
 | Phone screenshots | Taken on a real phone; see below |
 | Privacy policy URL | <https://cloudfield.ai/privacy> ([app data guide](../../docs/privacy.md)) |
@@ -46,17 +49,16 @@ instruction set 1 at submission; neither value is in the repository.
 | Category | Productivity |
 | Contact email | Aether Cloud Inc., <team@cloudfield.ai> |
 | Website | <https://github.com/cloudfield-ai/cloudfield> |
-| Release file | Use `cloudfield-android.aab` from a GitHub release. Check that the package is `ai.cloudfield.android` (the `bundleRelease` task in the Makefile). See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
+| Release file | Upload only the signed `cloudfield-android.aab` for `ai.cloudfield.android`. The Makefile builds it with `bundleRelease`. See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
 
 Play's asset rules are at
 <https://support.google.com/googleplay/android-developer/answer/9866151>.
 
-Once the listing is live, put the store link here and in the two files that
-say the app is not on Play yet, `README.md` at the repository root and
-[docs/install.md](../../docs/install.md):
+After publication, verify the store link before adding it to the root
+README and the [Android instructions](../../docs/install.md#android-app).
 
 ```
-Play store link: <https://play.google.com/store/apps/details?id=ai.cloudfield.android>   PLACEHOLDER - unpublished
+Play store link: <https://play.google.com/store/apps/details?id=ai.cloudfield.android>   PLACEHOLDER - verify publication
 ```
 
 ## Feature graphic
@@ -85,11 +87,10 @@ the longer side no more than 2.3 times the shorter. To be eligible for
 Play's large-format recommendations, at least four, each 9:16 portrait at
 1080x1920 or larger or 16:9 landscape at 1920x1080 or larger
 ([Add preview assets to showcase your app](https://support.google.com/googleplay/android-developer/answer/9866151),
-read 2026-12-03). Take them on a phone signed in to a tailnet with a
+originally cited 2026-12-03). Take them on a phone signed in to a tailnet with a
 running server, in this order, so the listing reads as a tour:
 
-1. The board (**More**, then **Board**), with a few sessions in different
-   buckets.
+1. Open **Sessions**, then **Lanes**, with several sessions visible on the timeline.
 2. A session's terminal with the key bar showing.
 3. An Enhanced session's Chat view with a pending permission request.
 4. A session's diff.
@@ -101,13 +102,12 @@ layout; skip them.
 ## Alt text
 
 Play asks for it on every graphic: "Alt text is important for screen-reader
-users who cannot see your uploaded assets." Paste these into the Console
-beside each upload, in the same order as the lists above.
+users who cannot see your uploaded assets." Check each description against the captured screen before adding it to the Console.
 
 | Asset | Alt text |
 | --- | --- |
 | Feature graphic | The Cloudfield logo in white on a dark background |
-| Screenshot 1 | The Cloudfield board on a phone, sessions grouped by what needs attention |
+| Screenshot 1 | Cloudfield on a phone showing several sessions along a timeline |
 | Screenshot 2 | A session's terminal filling the phone screen, with the key bar above the keyboard |
 | Screenshot 3 | An Enhanced session's Chat view on a phone, with a pending permission request from the agent |
 | Screenshot 4 | A session's diff on the phone, added lines green and removed lines red |
@@ -115,48 +115,28 @@ beside each upload, in the same order as the lists above.
 
 ## Signing
 
-The release keystore signs both the APK on the GitHub release and the bundle
-Play takes. On Play it is the **upload key**: Play App Signing re-signs what it
-serves with an app signing key of its own, so an install from Play and an
-install of the GitHub APK are different apps to Android and never update each
-other. Enrolling the existing keystore as the app signing key instead would
-make them one lineage, at the cost of handing that key to Google and of
-losing new Play protections: "Advanced optimizations, certain Play
-enhancements, and security features like Quantum-ready hybrid signing may not
-be available in this configuration."
+Release CI signs the APK and the bundle with one keystore. If Google
+generates the app signing keys, the bundle signer is the upload key.
+A GitHub APK and a Play APK with the same package ID but incompatible
+signatures cannot update each other or install side by side.
 
-The choice is a human decision, and the lock point is not the first release of
-any kind: "Advanced developers who want to manage their own key can change
-this default before there is a release rolled out in open testing track or
-production track." Internal and closed testing do not lock it. To change it,
-in the Console: **Protected with Play > Play Store distribution > Go to Play
-app signing**, then **Change the app signing key**, then "Provide a copy of
-your app signing key (following the instructions)"
-(<https://support.google.com/googleplay/android-developer/answer/9842756>).
-
-If Play App Signing is kept, Google also advises that "for maximum security,
-your upload key and app signing key should be different". Today one GitHub
-Actions keystore is both the GitHub release's signing key and the Play upload
-key; a separate upload key would mean a second keystore and a second set of
-release secrets ([CONTRIBUTING.md](../../CONTRIBUTING.md#releases)).
+Before rollout to open testing or production, have the owner decide
+whether to provide the existing app signing key to Google for compatible
+updates. That can limit Play protections, including hybrid signing.
+Check **Change key** on the [Play app signing page](https://support.google.com/googleplay/android-developer/answer/9842756).
+Google recommends a separate upload key. To split signing in CI, configure
+separate credentials and update signature checks
+([CONTRIBUTING.md](../../CONTRIBUTING.md#releases)).
 
 ## Android developer verification
 
-Needs a human, after the signing choice. Verification links a package name to
-its signing keys: "Package name registration: The process of creating a
-formal, verifiable link between your app's unique package name and signing
-keys", and "You will automatically be registered if you distribute your app
-through Google Play"
-(<https://developer.android.com/developer-verification/guides>).
+After choosing signing keys, have the owner check
+[Android developer verification](https://developer.android.com/developer-verification/guides).
+Registration links each package name to its signing keys.
 
-1. After the first Play release, confirm `ai.cloudfield.android` shows
-   **Registered** under Play Console > Android developer verification.
-2. The GitHub release APK is distributed off Play and is signed with the
-   upload key, not Play's app signing key. The Android Developer Console "lets
-   you add and verify multiple signing keys for a single package", so if Play
-   App Signing is kept, register the upload key's certificate as a second key
-   for the package before the 2027 global rollout. Otherwise the two channels
-   are one key and one registration.
+1. Check registration for `ai.cloudfield.android` in Play Console after release.
+2. For distribution both on and off Play, use Play Console to register
+   any additional GitHub APK signing certificate for that package.
 
 ## Policy positions
 
@@ -165,18 +145,16 @@ submission.
 
 **User Generated Content**
 (<https://support.google.com/googleplay/android-developer/answer/9876937>).
-The policy covers "content that users contribute to an app, and which is
-visible to or accessible by at least a subset of the app's users" and asks for
-an "in-app system for reporting and blocking objectionable UGC and users". It
-names private-group apps explicitly; invite-only is not an exemption.
+The policy covers user contributions visible to other users, including
+private groups. Check reporting for content and users, and blocking for
+direct interactions.
 Workspace access controls and administrative removal of members or sessions
 do not by themselves provide user reporting and blocking.
 
 **AI-Generated Content**
 (<https://support.google.com/googleplay/android-developer/answer/14094294>).
-In scope are "text-to-text AI chatbot apps, in which the AI generated chatbot
-interaction is a central feature of the app"; out of scope are "apps that
-merely host AI-generated content and are unable to create content using AI".
+The policy covers apps built around conversational AI and distinguishes
+apps that only host generated content.
 Cloudfield lets users prompt external agents and the Assistant, not just
 read existing output. Assess the release against the requirements for
 in-app reporting of offensive generated content

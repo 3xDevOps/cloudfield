@@ -282,18 +282,22 @@ func (s *Scheduler) commitCaptured(ctx context.Context, entry *supervised, inten
 			git = append(git, receipt)
 		}
 	}
+	return s.commitCapturedGit(ctx, entry, intent, r, git)
+}
+
+func (s *Scheduler) commitCapturedGit(ctx context.Context, entry *supervised, intent *endIntent, r *domain.Run, git []artifact.Receipt) error {
 	var res finalResult
 	message, author, key := s.commitIdentity(ctx, r, intent.Prefix+taskLine(entry.task))
 	publishCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout+finalPublishTimeout)
-	res.committed, err = s.capture.PublishCaptured(publishCtx, r, git, message, author, key)
+	commit, err := s.capture.PublishCaptured(publishCtx, r, git, message, author, key)
 	cancel()
-	if err == nil && res.committed == "" {
+	if err == nil && commit == "" {
 		err = errors.New("scheduler: no commit was made of the captured work")
 	}
 	if err != nil {
 		return err
 	}
-	res.published = res.committed
+	res.published, res.committed = commit, commit
 	recordCtx, cancel := context.WithTimeout(ctx, finalizeTimeout)
 	s.recordFinal(recordCtx, r.ID, res)
 	cancel()

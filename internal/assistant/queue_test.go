@@ -62,6 +62,10 @@ func newQueueWorld(t *testing.T) *queueWorld {
 
 // newIdleWorld is a queueWorld whose service has not started yet.
 func newIdleWorld(t *testing.T) *queueWorld {
+	return newIdleWorldWithStore(t, storetest.Open)
+}
+
+func newIdleWorldWithStore(t *testing.T, open func(string) (*store.DB, error)) *queueWorld {
 	t.Helper()
 	// The tool socket's path must fit in a sockaddr_un.
 	dir, err := os.MkdirTemp("", "queue-")
@@ -70,7 +74,7 @@ func newIdleWorld(t *testing.T) *queueWorld {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	w := &queueWorld{t: t, dir: dir, host: &mockHost{}}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "cloudfield.db"))
+	db, err := open(filepath.Join(t.TempDir(), "cloudfield.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

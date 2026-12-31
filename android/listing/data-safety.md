@@ -29,9 +29,9 @@ that does not control backups made by the server or providers.
 
 - Under Play's [User Data policy](https://support.google.com/googleplay/android-developer/answer/10144311),
   verify that the listing links to a public, non-editable, non-geofenced
-  privacy policy and that the app links to or displays it. Check the
-  **Connection** screen against the actual release, including optional push
-  and DNS lookups. Do not rely on a store description or policy link in
+  privacy policy and that the app links to or displays it. **Connection**
+  links to the app data guide. Check the route to the policy, optional push
+  and DNS lookups in the release. Do not rely on a store description or policy link in
   place of prominent in-app disclosure and consent when required.
 - [Account deletion](https://support.google.com/googleplay/android-developer/answer/13327111)
   applies even though GitHub opens outside the app and Tailscale mode does
@@ -108,8 +108,8 @@ The GitHub sign-in itself happens in the phone's browser, not in the app.
 Distinguish these server-side identity exchanges from what the phone
 transmits. The edge also sees the address, destination server, times and
 traffic volume. A regional relay can see network addresses, connection ID,
-timing and byte counts. GitHub receives the phone's IP address and request
-metadata for release checks in both modes.
+timing and byte counts. In both modes, GitHub receives the IP address and request metadata
+when the phone checks for releases.
 
 ## Other declarations on the same page
 
@@ -117,7 +117,7 @@ metadata for release checks in both modes.
 | --- | --- |
 | Ads | No, the app contains no ads |
 | Advertising ID | Not used; the manifest declares no `com.google.android.gms.permission.AD_ID` |
-| Target audience | 18 and over; not designed for children |
+| Target audience | Proposed 18 and over. Confirm with the owner |
 | Content rating questionnaire | Utility / productivity. Members can communicate through shared sessions, messages and approvals according to permissions. Review the Users Interact descriptor. |
 | News app | No |
 | Government app | No |

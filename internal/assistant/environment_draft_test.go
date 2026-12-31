@@ -26,7 +26,7 @@ func TestEnvironmentDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { db.Close() }()
-	op := environmentOperation{environmentAuthority: environmentAuthority{Cluster: "a", Team: "b", Member: "c", Session: "d", ControllerRevision: 1<<54 + 1, MembershipRevision: 2, PermissionRevision: 3}, Draft: "first", ID: "one", Action: "install", Package: "example", Version: "1.0", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	op := environmentOperation{InstallAuthority: InstallAuthority{Cluster: "a", Team: "b", Member: "c", Session: "d", ControllerRevision: 1<<54 + 1, MembershipRevision: 2, PermissionRevision: 3}, Draft: "first", ID: "one", Action: "install", Package: "example", Version: "1.0", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	op.ArgumentDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(`{"package":"example","version":"1.0","digest":"`+op.Digest+`"}`)))
 	raw, err := json.Marshal(op)
 	if err != nil {
@@ -80,6 +80,7 @@ func TestEnvironmentDraft(t *testing.T) {
 	if _, err = db.Exec("DELETE FROM install_jobs"); err != nil {
 		t.Fatal(err)
 	}
+	live.WorkerEditor = true
 	for i := 0; i < 3; i++ {
 		if i == 2 {
 			if err = db.Close(); err != nil {
@@ -109,15 +110,15 @@ func TestEnvironmentDraft(t *testing.T) {
 	} {
 		changed := op
 		change(&changed)
-		if _, err := apply(changed, true); !errors.Is(err, errEnvironmentDenied) {
+		if _, err := apply(changed, true); !errors.Is(err, ErrInstallDenied) {
 			t.Fatalf("changed approval: %v", err)
 		}
 	}
 	live.PermissionRevision++
-	if _, err := apply(op, true); !errors.Is(err, errEnvironmentDenied) {
+	if _, err := apply(op, true); !errors.Is(err, ErrInstallDenied) {
 		t.Fatal(err)
 	}
-	live.environmentAuthority = op.environmentAuthority
+	live.InstallAuthority = op.InstallAuthority
 	if _, err := db.Exec("UPDATE install_cards SET revoked=1"); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestEnvironmentDraftGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	a := environmentOperation{environmentAuthority: environmentAuthority{"a", "b", "session", "member", 1, 2, 3}, Draft: "first", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
+	a := environmentOperation{InstallAuthority: InstallAuthority{"a", "b", "session", "member", 1, 2, 3}, Draft: "first", ID: "one", Action: "install", Package: "example", Version: "1", Digest: strings.Repeat("a", 64), Expires: time.Now().Add(time.Hour).Unix()}
 	a.ArgumentDigest = a.argumentDigest()
 	b := a
 	b.ID, b.Package = "two", "another"

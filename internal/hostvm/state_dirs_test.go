@@ -115,8 +115,7 @@ func TestStateDirectoriesAreRefusedWhereNotBound(t *testing.T) {
 	}
 }
 
-// How often a VM was woken is told only by a machine that takes the list.
-func TestOnlyAJoinedMachineTellsAVMsWake(t *testing.T) {
+func TestSessionWakeWithoutWorkerEnvironments(t *testing.T) {
 	t.Parallel()
 	for _, joined := range []bool{false, true} {
 		s := &Service{stateDirs: joined}

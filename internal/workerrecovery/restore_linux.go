@@ -154,6 +154,14 @@ type diskStream struct {
 	complete bool
 }
 
+// ReadAt rereads requested blocks after the full image was consumed.
+func (s *diskStream) ReadAt(p []byte, off int64) (int, error) {
+	if !s.complete {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return s.file.ReadAt(p, off)
+}
+
 // SkipHole is linkwire.HoleSkipper: a restored disk is mostly holes.
 func (s *diskStream) SkipHole(n int64) bool {
 	at, err := s.file.Seek(0, io.SeekCurrent)

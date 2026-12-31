@@ -68,6 +68,9 @@ type Worker struct {
 	// two of them never reach the Enforcer out of order, and no team is
 	// assigned while what it had here is being removed.
 	policy sync.Mutex
+	// appliedSettings is protected by policy. A restart, or a partial
+	// application of a document already stored, leaves it nil.
+	appliedSettings *SettingsDocument
 
 	mu    sync.Mutex
 	state State

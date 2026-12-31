@@ -228,7 +228,8 @@ func validCodexSettings(raw json.RawMessage, thread, cwd string) bool {
 		return false
 	}
 	return s.Settings.Tier == "" && s.Settings.Effort == "" && s.Settings.Summary == "" ||
-		s.Settings.Tier == "default" && (s.Settings.Effort == "" || s.Settings.Effort == "medium") && s.Settings.Summary == "none"
+		s.Settings.Tier == "default" && (s.Settings.Effort == "" || s.Settings.Effort == "medium") &&
+			(s.Settings.Summary == "none" || s.Settings.Summary == "auto")
 }
 
 func validCodexWorld(raw json.RawMessage, cwd string) bool {

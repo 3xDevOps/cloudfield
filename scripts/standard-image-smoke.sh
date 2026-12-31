@@ -7,7 +7,9 @@ docker run --rm "$1" sh -euxc '
 	go version
 	node --version
 	npm --version
+	python --version
 	python3 --version
+	pip --version
 	uv --version
 	rustc --version
 	cargo --version

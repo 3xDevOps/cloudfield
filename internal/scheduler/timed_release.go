@@ -11,6 +11,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // WorkProof proves that the work in a sandbox is kept outside it.
@@ -62,16 +63,22 @@ type timedClock struct {
 	Seen     time.Time `json:"seen,omitzero"`
 }
 
+type timedWorker struct {
+	Intent store.WorkerCaptureIntent `json:"intent"`
+	At     time.Time                 `json:"at"`
+}
+
 // timedIntent marks a release as a timed one: the rule, the time it was
 // due, and the sandbox, its sleep and the later of the session's last use
 // and last work as the check saw them, which the release reads again
 // before it removes anything.
 type timedIntent struct {
-	Rule    string    `json:"rule"`
-	Due     time.Time `json:"due"`
-	Sandbox string    `json:"sandbox"`
-	Asleep  time.Time `json:"asleep"`
-	Base    time.Time `json:"base,omitzero"`
+	Worker  *timedWorker `json:"worker,omitempty"`
+	Rule    string       `json:"rule"`
+	Due     time.Time    `json:"due"`
+	Sandbox string       `json:"sandbox"`
+	Asleep  time.Time    `json:"asleep"`
+	Base    time.Time    `json:"base,omitzero"`
 }
 
 // timedFacts are what one check of a timed release knows of a session.
@@ -300,6 +307,9 @@ type timedRead struct {
 	resumes            bool
 	isolated           bool
 	remote             bool
+	machine            string
+	generation         int64
+	single             bool
 	card               bool
 }
 
@@ -316,7 +326,7 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 	r := timedRead{
 		rule: timedFinished, after: s.cfg.FinishedReleaseAfter,
 		session: run.HarnessSessionID, resumes: s.resumes(run.Harness), isolated: run.Permission == domain.PermissionIsolated,
-		remote: elsewhere(run),
+		remote: elsewhere(run), machine: run.Machine, generation: run.VMGeneration, single: !run.Spare && len(run.Extras) == 0,
 	}
 	if run.Mode == domain.LaunchTUI {
 		// A Standard session's agent comes back by its resume command.
@@ -379,6 +389,19 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 	return f
 }
 
+type workerTarget func(context.Context, domain.RunID) (store.WorkerCaptureIntent, error)
+
+func (target workerTarget) deadline(ctx context.Context, run domain.RunID, read timedRead, now time.Time) (*timedWorker, error) {
+	i, err := target(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	if i.Run != run || i.Worker == "" || i.Worker == store.WorkersNone || i.Worker != read.machine || i.Generation != read.generation || i.Wake == 0 {
+		return nil, errors.New("the worker placement changed")
+	}
+	return &timedWorker{Intent: i, At: now.UTC()}, nil
+}
+
 // tryTimedRelease judges e's timed release, and starts it when all six
 // conditions hold at this check; it reports whether it did. It stores the
 // time the sandbox is due, and logs each change of that time and of what
@@ -386,6 +409,11 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 // a run over days is checked against.
 func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time.Time) bool {
 	read, err := s.readTimed(ctx, e)
+	var target workerTarget
+	if read.remote && read.single {
+		target = s.timedTarget()
+		read.remote = target == nil
+	}
 	s.mu.Lock()
 	if s.runs[e.runID] != e || e.gone || e.end != nil {
 		s.mu.Unlock()
@@ -429,6 +457,13 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 			hold = "F6: " + refused.Error()
 		}
 	}
+	var worker *timedWorker
+	if hold == "" && target != nil {
+		worker, err = target.deadline(ctx, e.runID, read, now)
+		if err != nil {
+			hold = "F5: " + err.Error()
+		}
+	}
 	if hold == "" && !e.lifecycleMu.TryLock() {
 		return false
 	}
@@ -447,7 +482,7 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 		if !read.handed.IsZero() {
 			intent.Reason = timedHelperReason
 		}
-		intent.Timed = &timedIntent{Rule: read.rule, Due: due, Sandbox: sandboxInstance(e), Asleep: e.asleepSince, Base: latest(e.lastUsed, e.timed.Work)}
+		intent.Timed = &timedIntent{Worker: worker, Rule: read.rule, Due: due, Sandbox: sandboxInstance(e), Asleep: e.asleepSince, Base: latest(e.lastUsed, e.timed.Work)}
 		return nil
 	})
 	if done == nil {

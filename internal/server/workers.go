@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"io"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -17,7 +18,19 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 	"github.com/cloudfield-ai/cloudfield/internal/workerplacement"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
+	releasev1 "github.com/cloudfield-ai/cloudfield/wire/release/v1"
 )
+
+// WorkerEnvironment is one pinned pair of raw disks. The caller closes
+// both streams. Check revalidates the pin and its grant for this worker.
+type WorkerEnvironment struct {
+	Member                     string
+	Generation                 uint64
+	ImageDigest, ProgramDigest string
+	ImageSize, ProgramSize     int64
+	Image, Program             io.ReadCloser
+	Check                      func(context.Context) error
+}
 
 // WorkerSessions is what a controller creates its team's sessions on
 // workers with. Nothing sets one yet: a server made without it runs every
@@ -44,16 +57,28 @@ type WorkerSessions struct {
 	// Environment is the SHA-256 the machines name the disk of the saved
 	// environment image by, and empty for any other image; nil has none.
 	Environment func(ctx context.Context, run, image string) (string, error)
+	// LaunchEnvironment opens the selected image and its program at
+	// offset zero. CheckEnvironment revalidates the same selection at
+	// create and first boot, including retries without a new transfer.
+	LaunchEnvironment func(ctx context.Context, selected workerplacement.Reservation, image, digest string) (WorkerEnvironment, error)
+	CheckEnvironment  func(ctx context.Context, selected workerplacement.Reservation) error
 	// GetClientCertificate overrides Certificate for both services.
 	// Each connection must request a certificate. Calls may overlap.
 	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string
+	// ReleaseHoldPath optionally confirms the return of unopened editor holds
+	// on the same selection service.
+	ReleaseHoldPath string
 	// Selector and Holder take the place of Service: see
 	// workerplacement.Parts.
 	Selector workerplacement.Selector
 	Holder   workerplacement.Holder
+	// EnvironmentDefaults returns the verified image defaults for the
+	// exact publication before selection. Missing evidence is an error
+	// even when the image has no defaults.
+	EnvironmentDefaults func(ctx context.Context, run, image, digest string) (env []string, workingDir string, err error)
 	// Limits refuses a VM the team may not have. Nil reads the team's
 	// signed limits, without which nothing is created.
 	Limits func(context.Context, workerplacement.Scope, workerplacement.Request) error
@@ -67,6 +92,16 @@ type WorkerSessions struct {
 	// Claude Code logins, each in a VM of its own. It needs HoldPath and
 	// FinalizePath. Off, they run where they did.
 	SignIns bool
+	// SandboxImage opts into the worker's standard image for private
+	// editors and isolated Assistants. Empty leaves the paths disabled.
+	SandboxImage string
+	// TimedRelease allows the scheduler to release a sleeping session
+	// through its worker. Joined machines never take this path.
+	TimedRelease bool
+	// ConfirmRelease checks the required copies after local approval and
+	// before every release send, including an ordinary end. TimedRelease
+	// requires this trusted callback in addition to Mark.
+	ConfirmRelease releasev1.Confirm
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one

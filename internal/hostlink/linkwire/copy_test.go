@@ -20,7 +20,7 @@ func TestBlockCopy(t *testing.T) {
 	before := sha256.Sum256(image)
 	ids := []artifact.Digest{sha256.Sum256(image[:size]), sha256.Sum256(image[size : 2*size]), sha256.Sum256(image[2*size:])}
 	for _, direction := range []string{"stage", "export"} {
-		r := BlockRecord{Version: 1, Scope: sha256.Sum256([]byte(direction)), Base: artifact.Digest{2}, Size: int64(len(image))}
+		r := BlockRecord{Version: 1, Scope: sha256.Sum256([]byte(direction)), Base: artifact.Digest{2}, Size: int64(len(image)), disk: before}
 		r.Root = artifact.BlocksDigest(r.Size, ids)
 		source := image
 		var sent, calls int
@@ -77,6 +77,10 @@ func TestBlockCopy(t *testing.T) {
 		ids[2] = sha256.Sum256(source[2*size:])
 		r.Root = artifact.BlocksDigest(r.Size, ids)
 		sent = 0
+		if _, err := ReceiveBlocks(ctx, dir, key, r, r, ids, fetch); err == nil {
+			t.Fatal("unexpected disk digest")
+		}
+		r.disk = sha256.Sum256(source)
 		if _, err := ReceiveBlocks(ctx, dir, key, r, r, ids, fetch); err != nil || sent != 4 || calls != 3 {
 			t.Fatal("tail", sent, calls, err)
 		}
