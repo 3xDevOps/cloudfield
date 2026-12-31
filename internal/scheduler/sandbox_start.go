@@ -151,6 +151,9 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 		}
 	case entry.gone:
 		state.State = protocol.SandboxNone
+		if entry.returnWaits != nil && !entry.personPaused {
+			state.State, state.Step = protocol.SandboxStarting, protocol.SandboxStepWaitForRoom
+		}
 		if !entry.releasedAt.IsZero() {
 			at := entry.releasedAt.UTC().Format(time.RFC3339Nano)
 			state.ReleasedAt = &at

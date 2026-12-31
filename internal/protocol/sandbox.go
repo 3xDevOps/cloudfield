@@ -58,6 +58,11 @@ const (
 	SandboxStepAgent        = "Starting the agent"
 )
 
+// SandboxStepWaitForRoom is the step of a start that was refused for want of
+// memory, disk, CPU or an awake session. It is tried again without a person,
+// and Error says what was short.
+const SandboxStepWaitForRoom = "Waiting for room"
+
 // The steps an end or a release goes through, worded for a person.
 // SandboxStepWaitToSave is a sandbox waiting its turn to be saved and
 // deleted, such as one an older server kept for an ended session;
@@ -73,7 +78,8 @@ const (
 // RunSandbox is a session's sandbox. Step is the step a start, an end or a
 // release is at, while State is starting, ending or releasing; State is
 // starting while a launch provisions too. Error is why the last start failed
-// or was refused; no start begins without a person while it is set. While
+// or was refused; no start begins without a person while it is set, but for
+// one at SandboxStepWaitForRoom. While
 // State is ending or releasing, Error is instead why the last boot or
 // sandbox removal failed, set only while it waits to try again from RetryAt
 // (RFC 3339). ReleasedAt is when the sandbox went, while State is none.

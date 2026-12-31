@@ -57,11 +57,6 @@ func TestATimedReleaseNeedsAllSixConditionsAtOneCheck(t *testing.T) {
 			t.Errorf("due %s, held by %q; want due now and held by %q", due, hold, want)
 		}
 	}
-	delivered := passingFacts(base)
-	delivered.conversation, delivered.delivered = false, true
-	if due, hold := judgeTimed(delivered, now); !due.Equal(now) || hold != "" {
-		t.Errorf("a subsession whose result was read: due %s, held by %q; want nothing holding", due, hold)
-	}
 	for name, change := range map[string]func(*timedFacts){
 		"the rule is off":         func(f *timedFacts) { f.after = 0 },
 		"the session is not open": func(f *timedFacts) { f.live = false },
@@ -329,7 +324,7 @@ func TestATimedReleaseWhoseWorkIsNotProvenKeepsTheSandbox(t *testing.T) {
 	}
 }
 
-func TestBytesOnAForwardedPortHoldATimedReleaseAndAreNoUse(t *testing.T) {
+func TestBytesOnAForwardedPortAreAUse(t *testing.T) {
 	t.Parallel()
 	e := timedEnv(t, &proofs{})
 	run := e.finishedAsleep(t, 2*time.Hour)
@@ -339,8 +334,8 @@ func TestBytesOnAForwardedPortHoldATimedReleaseAndAreNoUse(t *testing.T) {
 	if state := e.sched.Sandbox(run).State; state == protocol.SandboxReleasing || state == protocol.SandboxNone {
 		t.Fatalf("after bytes on a port the sandbox is %s; want it kept", state)
 	}
-	if got := lastUsedOf(e.sched, run); !got.Equal(used) {
-		t.Fatalf("bytes on a port moved the last use from %s to %s", used, got)
+	if got := lastUsedOf(e.sched, run); !got.After(used) {
+		t.Fatalf("bytes on a port left the last use at %s; want it moved", got)
 	}
 	if due := e.entryOf(run).timed.Due; time.Until(due) < 59*time.Minute {
 		t.Fatalf("the release is due at %s; want an hour after the bytes", due)

@@ -41,20 +41,15 @@ func forgetStartError(t *testing.T, s *Scheduler, run domain.RunID) {
 	}
 }
 
-// A start nobody asked for is tried once. Whatever refused it, the session
-// keeps the error and nothing starts another until a person resumes it.
+// A start nobody asked for is tried once. Whatever refused it, but for want
+// of room, the session keeps the error and nothing starts another until a
+// person resumes it.
 func TestOneFailedUnattendedStartWaitsForAPerson(t *testing.T) {
 	t.Parallel()
 	for name, refuse := range map[string]func(e *testEnv) (undo func(), want string){
 		"a failed setup script": func(e *testEnv) (func(), string) {
 			e.rt.startErr = errors.New("the setup script failed")
 			return func() { e.rt.startErr = nil }, "the setup script failed"
-		},
-		"no room": func(e *testEnv) (func(), string) {
-			capacity := e.sched.cfg.filesystemCapacity
-			var free atomic.Uint64
-			setFreeBytes(e, &free)
-			return func() { e.sched.cfg.filesystemCapacity = capacity }, "free"
 		},
 		"the session limit": func(e *testEnv) (func(), string) {
 			was := e.sched.cfg.Store
@@ -100,6 +95,31 @@ func TestOneFailedUnattendedStartWaitsForAPerson(t *testing.T) {
 				t.Fatalf("sandbox after the person's Resume = %+v; want it awake", sandbox)
 			}
 		})
+	}
+}
+
+// A start nobody asked for that finds no room waits for it, and no person
+// has to resume the session.
+func TestAnUnattendedStartWaitsForRoom(t *testing.T) {
+	t.Parallel()
+	e, run := openWithNoSandbox(t)
+	ctx := t.Context()
+	capacity := e.sched.cfg.filesystemCapacity
+	var free atomic.Uint64
+	setFreeBytes(e, &free)
+	if err := e.sched.WakeRun(ctx, run.ID, ""); !IsCapacityRefusal(err) || !e.sched.returnWaits(run.ID) {
+		t.Fatalf("the start mail asked for = %v, waits %t; want it refused for room and waiting", err, e.sched.returnWaits(run.ID))
+	}
+	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxStarting || sandbox.Step != protocol.SandboxStepWaitForRoom || sandbox.Error == "" {
+		t.Fatalf("sandbox while it waits = %+v; want it starting, waiting for room, with what was short", sandbox)
+	}
+	e.sched.cfg.filesystemCapacity = capacity
+	if err := e.sched.WakeRun(ctx, run.ID, ""); err != nil {
+		t.Fatalf("the start once there is room = %v", err)
+	}
+	e.sched.noteAwake("observed")
+	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxAwake || sandbox.Error != "" || e.sched.returnWaits(run.ID) {
+		t.Fatalf("sandbox once there is room = %+v; want it awake and nothing waiting", sandbox)
 	}
 }
 

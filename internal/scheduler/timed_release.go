@@ -99,9 +99,6 @@ type timedFacts struct {
 	request bool
 
 	conversation, isolated bool
-	// delivered says a subsession's result is with its parent's agent, so
-	// nothing needs its conversation back.
-	delivered bool
 
 	// remote says the sandbox is on another machine, whose saved work this
 	// server has no proof of.
@@ -137,7 +134,7 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 		hold = "F3: " + f.change
 	case f.request:
 		hold = "F3: a request waits for a person"
-	case !f.conversation && !f.delivered:
+	case !f.conversation:
 		hold = "F4: no recorded conversation the agent can reopen"
 	case f.isolated:
 		hold = "F4: an Isolated session's conversation goes with its sandbox"
@@ -187,21 +184,10 @@ func (s *Scheduler) timedOn() bool {
 	return s.cfg.FinishedReleaseAfter > 0 || s.cfg.HelperReleaseAfter > 0
 }
 
-// NoteWork records that bytes crossed one of run's connections. They are
-// work, which holds a timed release off and, where one is set, does not
-// count as a use of the session.
-func (s *Scheduler) NoteWork(run domain.RunID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e := s.runs[run]
-	switch now := time.Now().UTC(); {
-	case e == nil:
-	case s.timedOn():
-		s.noteWorkLocked(e, now)
-	default:
-		noteUseLocked(e, now)
-	}
-}
+// NoteWork records that bytes crossed one of run's connections. They are a
+// use of the session: no release takes a server someone reaches through a
+// forwarded port.
+func (s *Scheduler) NoteWork(run domain.RunID) { s.NoteUse(run) }
 
 // noteWorkLocked moves e's last work up to at. The caller holds s.mu.
 func (s *Scheduler) noteWorkLocked(e *supervised, at time.Time) {
@@ -351,6 +337,9 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 			r.after = 0
 		case !r.handed.IsZero():
 			r.after = s.cfg.HelperReleaseAfter
+			// Its parent has the result. An Enhanced agent is started
+			// again on the conversation it recorded, or on a new one.
+			r.resumes = r.resumes || run.Mode == domain.LaunchACP
 		}
 	}
 	if sess := s.acp.session(e.runID); sess != nil {
@@ -376,7 +365,6 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 		request:      holdsCardLocked(e) || r.card || len(e.pendingInputs) > 0 || len(e.sudo) > 0,
 		conversation: r.resumes && e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
 		isolated:     r.isolated,
-		delivered:    !r.handed.IsZero(),
 		proof:        s.cfg.WorkProof != nil,
 		remote:       r.remote,
 		returns:      s.cfg.ReturnProof != nil,

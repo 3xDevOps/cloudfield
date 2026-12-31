@@ -541,6 +541,46 @@ func TestWithNoAwakeSettingARefusedReturnWaits(t *testing.T) {
 	})
 }
 
+// With no awake limit, a refused sandbox that is not due for its next try
+// holds up no other.
+func TestAWaitingReturnHoldsUpNoOther(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	ctx := t.Context()
+	var runs []domain.RunID
+	for range 2 {
+		run := e.launchACP(t, "say pong")
+		e.opened(t, run.ID)
+		waitFor(t, "the release of the idle session", func() bool {
+			return e.sched.Release(ctx, run.ID, e.member.ID) == nil
+		})
+		e.waitReleased(t, run.ID)
+		runs = append(runs, run.ID)
+	}
+	mr.setAvailable(100 << 20)
+	for _, run := range runs {
+		if err := e.sched.Resume(ctx, run, e.member.ID); !IsCapacityRefusal(err) {
+			t.Fatalf("Resume with 100 MiB available = %v; want it refused for room", err)
+		}
+	}
+	mr.setAvailable(24 << 30)
+	older, younger := runs[0], runs[1]
+	e.sched.mu.Lock()
+	e.sched.runs[older].returnRefused = time.Now().UTC().Add(time.Hour)
+	e.sched.runs[younger].returnRefused = time.Now().UTC().Add(-2 * returnRetryGap)
+	e.sched.mu.Unlock()
+	e.sched.awake.mu.Lock()
+	clear(e.sched.awake.waiting)
+	e.sched.awake.mu.Unlock()
+	waitFor(t, "the younger session's sandbox", func() bool {
+		e.sched.noteAwake("observed")
+		return e.sched.Sandbox(younger).State == protocol.SandboxAwake
+	})
+	if sandbox := e.sched.Sandbox(older); sandbox.Step != protocol.SandboxStepWaitForRoom {
+		t.Fatalf("the older session's sandbox = %+v; want it still waiting", sandbox)
+	}
+}
+
 // A new session a start brake holds takes no place in the order: with one
 // held, whether its queue named it or it asked itself, a resume that may
 // go is admitted.

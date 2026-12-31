@@ -1063,8 +1063,8 @@ They can remove a sleeping sandbox before idle release. Preserve files as for [i
 | --- | --- |
 | `--finished-release-after` | Default 6 hours. Counts from the latest finished report, use or sandbox work. |
 | `--helper-release-after` | Default 15 minutes. For an attached subsession in its own sandbox, counts from the parent reading the result, including failure, or later use or work. Before delivery the finished timer applies. A new message resets eligibility. |
-| Work | Forwarded traffic counts as work instead of idle use with either timer. More than half a CPU or a missing reading can count as busy. |
-| Session | Must sleep with no pending work, operation or human request. Paused, isolated, spare and Background sessions don’t qualify. Check the agent can reopen the conversation; a subsession whose result its parent read needs none. |
+| Work | Forwarded traffic counts as use. More than half a CPU or a missing reading can count as busy. |
+| Session | Must sleep with no pending work, operation or human request. Paused, isolated, spare and Background sessions don’t qualify. Check the agent can reopen the conversation; an Enhanced subsession whose result its parent read needs only a recorded one. |
 | Recovery | A local VM server needs `carry-git-work` and `durable-commits`, and proof of saved work or verified [parked images](#a-parked-checkout). A failed wake or disk pause can hold release. These timers skip sandboxes on joined machines. |
 
 On **the server**, compare `run`, `rule` or `cause` and `duration_ms`.
@@ -1445,6 +1445,7 @@ A named Codex login stays selected.
 | Same ID and history | A kept checkout returns as left. Otherwise check the branch tip. A missing branch can be recreated at the last published commit or the original fork point. Check every extra repository. |
 | A login shell | A Standard session needs a recorded conversation and resume command. An ended Background session opens as Standard without repeating its task. Isolated conversation files can be lost. Check the timeline for the previous ID. |
 | **Waits for the sandbox**, **Sent**, **Not sent** or **Delivery uncertain** | Check whether the agent received the prompt before sending it again. A prompt passed to the resume command can’t be taken back. Check steering access for **Not sent**. |
+| **Waiting for room** | The server is short of memory, disk or CPU, or at its limit of awake sessions. The sandbox starts by itself once there is room, and a message waits for it. |
 | **Sandbox did not start**, `sandbox did not start: <error>`, `start failed  <error>` or `the server restarted while the sandbox was starting` | Check `sandbox  none since <time>; cloudfield resume <id> starts a new one`. Fix the cause and choose **Retry**. Startup has five minutes outside setup and its wait. Messages wait for an explicit retry. **Close session** can return a reopened session to its previous outcome. |
 
 ## Tuning
