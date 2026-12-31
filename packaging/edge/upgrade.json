@@ -7,7 +7,7 @@
   },
   "files": {
     "images/edge/Dockerfile": "4b07a92253bf2a19d1ab3deebfffc21bc30e084199d27428f809a31b0fcd1a54",
-    "packaging/edge/cloudfield-edge.env.example": "a2df2861f1ab0860860882102e769093cf5773f4a5d47737c6c262987b5f12ff",
+    "packaging/edge/cloudfield-edge.env.example": "883919899660845a1cda6468d9db1ae2437d870e5b97b935500b4161fee3e4ef",
     "packaging/systemd/cloudfield-edge.service": "d045f35b9ce34de624e8811038c736351ceee861ef97cf7eb8638d30995d6e1f"
   },
   "min_upgrade_from": "v0.5.2-alpha.4",

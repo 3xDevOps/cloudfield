@@ -269,7 +269,7 @@ comes back from disk without one. After 1280 MiB written and read once in a
 The host fills a booted guest's memory in 2 MiB pages: Cloud Hypervisor
 asks for them (`MADV_HUGEPAGE`, its `thp=on` default), and the server lets
 shared memory that asks have them
-([install.md](../docs/install.md#hosts-for-vm-sessions)). The guest then takes one
+([server-admin.md](../docs/server-admin.md#hosts-for-vm-sessions)). The guest then takes one
 fault for each 2 MiB it first touches instead of one for each 4 KiB. Measured
 on a bare-metal Ryzen 5 7600X with a VM of the default 8 vCPUs and 8 GiB,
 four boots each (`shmem_enabled` at `never` against `advise`):
@@ -353,7 +353,7 @@ would be paged out. The helper skips the step on a kernel, such as one set
 with `vm-kernel`, that lacks any of these parameters or runs MGLRU
 (`/sys/kernel/mm/lru_gen/enabled` is not `0x0000`); any other failure is
 reported as a `boot_error`. A server gets the kernel with its release
-([Update the server](../docs/install.md#update-the-server)); a running or saved VM
+([Server and client updates](../docs/security.md#server-and-client-updates)); a running or saved VM
 boots it on its next cold start.
 
 ## The file service

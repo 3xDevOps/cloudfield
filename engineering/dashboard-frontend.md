@@ -11479,7 +11479,7 @@ from a nightly is not older than that nightly.
   pills for a super admin, the current value as a badge for everyone else,
   and under it what the current value does, including how often the server
   looks for a release: every 6 hours under Off, every 5 minutes otherwise
-  ([install.md](../docs/install.md#automatic-updates)). Off and When idle save at
+  ([Server and client updates](../docs/security.md#server-and-client-updates)). Off and When idle save at
   once with `server.auto_update_set`. As soon as released first asks
   **Update as soon as a release is out?**, which lists what a person with a
   running session meets during an update: agents keep working, except one
@@ -11531,7 +11531,7 @@ from a nightly is not older than that nightly.
 
 The server always comes first. It updates before its clients, and a server
 that runs a newer release than a client refuses that client
-([install.md](../docs/install.md#upgrading)).
+([Server and client updates](../docs/security.md#server-and-client-updates)).
 
 - **The reads.** `src/components/update-checks.tsx` is mounted by `App`, so
   it keeps running behind the gate. It reads `update.check` from the local
