@@ -402,11 +402,11 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 		paused := entry.paused
 		s.mu.Unlock()
 		if paused {
-			err := fmt.Errorf("%w: resume the session before sending the message", domain.ErrPromptNotSent)
+			pauseErr := fmt.Errorf("%w: resume the session before sending the message", domain.ErrPromptNotSent)
 			if id != "" {
-				return errors.Join(err, s.giveBack(id))
+				return errors.Join(pauseErr, s.giveBack(id))
 			}
-			return err
+			return pauseErr
 		}
 		typed = true
 		if injectErr := s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness)); injectErr != nil {
