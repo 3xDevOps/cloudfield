@@ -3,9 +3,11 @@
 package scheduler
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
@@ -47,7 +49,13 @@ func TestIntegrationLaunchAfterGoneSessionCleanupDocker(t *testing.T) {
 		if err != nil {
 			t.Fatalf("readSidecar: %v", err)
 		}
-		t.Cleanup(func() { _ = docker.Destroy(t.Context(), runtime.ID(sc.ContainerID)) })
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := docker.Destroy(cleanup, runtime.ID(sc.ContainerID)); err != nil {
+				t.Errorf("destroy test container %s: %v", sc.ContainerID, err)
+			}
+		})
 		return run, sc.ContainerID, nil
 	}
 
