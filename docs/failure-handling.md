@@ -1209,7 +1209,7 @@ the server user’s access to the named object under
 | Server log | Diagnostic path or check |
 | --- | --- |
 | `gitengine: cannot read the alternates of a diff history`, `gitengine: cannot point a diff history at its checkout reader; removing its alternates`, `gitengine: cannot remove the alternates of a diff history` | Check `checkouts/<run-id>.diffsnap/objects/info/alternates` and `checked-objects/objects/` under that history. Check the next snapshot before trusting old diffs. |
-| `gitengine: a session's history could not be shared and stays as it was`, `server: share diff history with workspace repositories` | Check space for `checkouts/<run-id>.diffsnap.share-*/` and access to `repos/`. Keep `refs/cloudfield/sessions/<run-id>` intact. Workspace deletion can require another copy of the fork point. |
+| `gitengine: a session's history could not be shared and stays as it was`, `server: share diff history with workspace repositories` | Check space for `checkouts/<run-id>.diffsnap.share-*/` and access to `repos/`. Keep `refs/cloudfield/sessions/<run-id>` and `refs/cloudfield/session-heads/<run-id>/` intact. Workspace deletion can require another copy of the fork point. |
 | `gitengine: a session's history is shared but keeps files it no longer needs` | Check disk use. Don’t delete the session to reclaim space until you have saved its work. |
 | `gitengine: the start's compaction time is spent; a later day's start compacts the rest` or `gitengine: compaction of a workspace repository stopped; a later day's start retries it` | Check the reported error and `repos/.compacted` at a later start. |
 
