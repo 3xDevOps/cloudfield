@@ -503,15 +503,18 @@ func filesReadError(method, run string, err error) *protocol.Error {
 		}
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read. Try again; if it keeps failing, check the session is running."}
 	}
-	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
-		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
-	}
+	search := method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch
 	if run != "" {
+		if search && !gone {
+			return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
+		}
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this session's checkout was removed; pull the branch to see its files"}
 	}
-	if method == protocol.MethodFilesTree || method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch {
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": workspace has no repository yet"}
+	if method == protocol.MethodFilesTree || search {
+		if errors.Is(err, gitengine.ErrRepoNotFound) {
+			return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": workspace has no repository yet"}
+		}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}
 	}
 	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read"}
 }

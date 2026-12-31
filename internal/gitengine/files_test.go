@@ -574,3 +574,24 @@ func TestFilesTreeWithLinkedWorktree(t *testing.T) {
 		t.Fatalf("inside linked worktree = %v, %v; want no entries", entries, err)
 	}
 }
+
+func TestFilesTreeBeforeFirstPush(t *testing.T) {
+	e := newUnitEngine(t)
+	repo, err := e.InitWorkspaceRepo(t.Context(), "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.FilesTree(t.Context(), "ws", "", "main", "")
+	if !errors.Is(err, ErrRepoNotFound) {
+		t.Fatalf("tree before first push = %v, want ErrRepoNotFound", err)
+	}
+	for _, value := range []string{"broken", strings.Repeat("a", 40)} {
+		if err = os.WriteFile(filepath.Join(repo, "refs", "heads", "main"), []byte(value+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.FilesTree(t.Context(), "ws", "", "main", "")
+		if err == nil || errors.Is(err, ErrRepoNotFound) {
+			t.Fatalf("tree with invalid ref %q = %v, want repository read error", value, err)
+		}
+	}
+}

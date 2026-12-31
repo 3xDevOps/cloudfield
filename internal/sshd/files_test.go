@@ -363,7 +363,7 @@ func TestFindAndSearchAnswerWhomFilesTreeAnswers(t *testing.T) {
 	}
 }
 
-func TestFindAndSearchAnswerTheRealError(t *testing.T) {
+func TestTreeFindAndSearchErrors(t *testing.T) {
 	t.Parallel()
 	removed := ": this session's checkout was removed; pull the branch to see its files"
 	for _, tc := range []struct {
@@ -390,11 +390,13 @@ func TestFindAndSearchAnswerTheRealError(t *testing.T) {
 				t.Errorf("%s failing with %v = %+v, want %q", method, tc.err, pe, method+tc.want)
 			}
 		}
+		want := tc.want
 		if tc.run {
-			pe := wireErrOf(t, c.Call(protocol.MethodFilesTree, protocol.FilesTreeParams{WorkspaceID: ws, RunID: run}, nil))
-			if pe.Message != protocol.MethodFilesTree+removed {
-				t.Errorf("files.tree failing with %v = %+v, want its own answer", tc.err, pe)
-			}
+			want = removed
+		}
+		pe := wireErrOf(t, c.Call(protocol.MethodFilesTree, protocol.FilesTreeParams{WorkspaceID: ws, RunID: run}, nil))
+		if pe.Code != protocol.CodeUnavailable || pe.Message != protocol.MethodFilesTree+want {
+			t.Errorf("files.tree failing with %v = %+v, want %q", tc.err, pe, protocol.MethodFilesTree+want)
 		}
 	}
 }
