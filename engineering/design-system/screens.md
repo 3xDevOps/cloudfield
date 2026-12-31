@@ -688,7 +688,8 @@ Team memory: the notes agents and people write, and what the next session gets.
 Templates: reusable tasks a person launches by hand or on a schedule.
 
 - **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Automations" and
-  holds **New template**. The controls row holds the search, All / Scheduled / By hand as a segmented control with a
+  holds **New template**. A line under the title ties the page to what it lists: "Templates your agents launch by hand
+  or on a schedule." The controls row holds the search, All / Scheduled / By hand as a segmented control with a
   count on each, and "3 of 9" while either narrows the list.
 - **Card:** the templates are cards in a grid of at most three columns. A card holds the agent's logo in colour and the
   name, on two lines at most, with the mode at the right; the task in two lines with its blanks as chips (a value in

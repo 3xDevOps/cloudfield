@@ -420,7 +420,10 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
           <div className="mx-auto flex w-full max-w-260 min-w-0 flex-col gap-4 px-3 py-3 md:px-6 md:pt-12 md:pb-8">
-            <p aria-hidden className="text-page-title text-text max-md:hidden">Automations</p>
+            <div className="flex flex-col gap-1.5 max-md:hidden">
+              <p aria-hidden className="text-page-title text-text">Automations</p>
+              <p className="max-w-145 text-ui text-muted">Templates your agents launch by hand or on a schedule.</p>
+            </div>
             {body}
           </div>
         </div>
