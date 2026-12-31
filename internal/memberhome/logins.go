@@ -335,7 +335,7 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID,
 	if err != nil {
 		return err
 	}
-	if _, err := root.Lstat(active); errors.Is(err, fs.ErrNotExist) {
+	if _, err = root.Lstat(active); errors.Is(err, fs.ErrNotExist) {
 		if active != src {
 			return l.Remove(from, agent, id)
 		}
@@ -343,26 +343,26 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID,
 	} else if err != nil {
 		return err
 	}
-	if err := ensureDir(root, path.Dir(dst)); err != nil {
+	if err = ensureDir(root, path.Dir(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
 	// A later owner may have renewed before either move ran. Check
 	// their copy and the final owner before publishing an older one.
 	for _, member := range append(later, to) {
-		base, err := l.rel(member, agent, id)
-		if err != nil {
-			return err
+		base, checkErr := l.rel(member, agent, id)
+		if checkErr != nil {
+			return checkErr
 		}
-		dest, err := current(root, base)
-		if err != nil {
-			return err
+		dest, checkErr := current(root, base)
+		if checkErr != nil {
+			return checkErr
 		}
-		dir, err := rootfs.OpenRoot(root, dest)
-		if errors.Is(err, fs.ErrNotExist) && (dest == base || member != to) {
+		dir, checkErr := rootfs.OpenRoot(root, dest)
+		if errors.Is(checkErr, fs.ErrNotExist) && (dest == base || member != to) {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("memberhome: move login %s: %w", id, err)
+		if checkErr != nil {
+			return fmt.Errorf("memberhome: move login %s: %w", id, checkErr)
 		}
 		defer func() { _ = dir.Close() }()
 		return l.Remove(from, agent, id)

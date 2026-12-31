@@ -123,10 +123,10 @@ func TestMovePreservesSourceWhenDestinationGenerationIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeLoginFile(t, src, LoginCredentials, "original")
-	if _, err := l.Add("mem-bo", "claude", sign); err != nil {
+	if _, err = l.Add("mem-bo", "claude", sign); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Renew("mem-bo", "claude", sign, work); err != nil {
+	if err = l.Renew("mem-bo", "claude", sign, work); err != nil {
 		t.Fatal(err)
 	}
 	dst, err := l.Path("mem-bo", "claude", work)
