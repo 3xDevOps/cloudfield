@@ -814,11 +814,12 @@ func (s *Scheduler) showNotStarted(ctx context.Context, entry *supervised) {
 }
 
 // dropNotStarted takes the reason of an earlier failed start off entry's
-// session, whose start now waits for room and asks nothing of a person.
+// session, whose start now waits for room and asks nothing of a person. A
+// session held for its owner keeps it: their answer still counts.
 func (s *Scheduler) dropNotStarted(ctx context.Context, entry *supervised) {
 	ctx = context.WithoutCancel(ctx)
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
-	if err == nil && !run.ParkedOn(domain.SandboxNotStartedReasonPrefix) {
+	if err == nil && (!run.ParkedOn(domain.SandboxNotStartedReasonPrefix) || domain.CarriedRefusal(run.Reason)) {
 		return
 	}
 	s.mu.Lock()

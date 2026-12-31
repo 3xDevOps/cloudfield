@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -371,6 +372,39 @@ func startsOnItsTask(t *testing.T, e *testEnv, run domain.RunID) {
 		row, err := e.db.GetRun(t.Context(), run)
 		return err == nil && row.StartedAt != nil
 	})
+}
+
+// TestAHeldStartIsAnsweredWhileItWaitsForRoom holds that a held session a
+// Resume left waiting for room keeps its owner's request, and that the start
+// they allow meanwhile is taken once there is room, with no second request.
+func TestAHeldStartIsAnsweredWhileItWaitsForRoom(t *testing.T) {
+	t.Parallel()
+	for name, allow := range map[string]bool{"allowed": true, "kept stopped": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := heldChild(t)
+			h.e.sched.UseCoordination(&noticeCoordinator{fakeCoordinator: &fakeCoordinator{root: t.TempDir()}, notices: map[domain.RunID][]string{}}, t.TempDir())
+			ctx := t.Context()
+			var free atomic.Uint64
+			setFreeBytes(h.e, &free)
+			if err := h.e.sched.Resume(ctx, h.child, h.e.member.ID); !IsCapacityRefusal(err) || !h.e.sched.returnWaits(h.child) {
+				t.Fatalf("Resume with no room = %v, waits %t; want it refused for room and waiting", err, h.e.sched.returnWaits(h.child))
+			}
+			if _, err := h.svc.Decide(ctx, h.child, h.request.ID, allow, carry.Caller{Member: h.e.member.ID, Person: true, Device: "dev-laptop"}); err != nil {
+				t.Fatalf("the owner's answer while the session waits for room: %v", err)
+			}
+			if !allow {
+				return
+			}
+			free.Store(100 << 30)
+			waitFor(t, "the allowed start once there is room", func() bool {
+				return h.e.sched.WakeRun(ctx, h.child, "") == nil && h.e.sched.Sandbox(h.child).State == protocol.SandboxAwake
+			})
+			if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
+				t.Fatalf("requests after the allowed start = %+v, %v; want none", waiting, err)
+			}
+		})
+	}
 }
 
 // TestStartAllowedDuringAHeldBuildStarts holds that a start the owner
