@@ -2540,6 +2540,7 @@ Set `agent` to a ready harness from `subsession options`.
   either session to another member detaches the subsession from its parent: the parent
   can no longer cancel or fetch it. `subsession fetch` copies the subsession's
   commit into the parent's checkout at `refs/remotes/children/<run-id>`.
+  Fetch again after another commit to update the same ref.
   For a live checkout it publishes the branch first. For a subsession
   [released from a saved tree](failure-handling.md#a-kept-checkout), it
   fetches the commit recorded at release even if the branch has moved.

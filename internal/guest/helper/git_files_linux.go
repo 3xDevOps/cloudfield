@@ -174,6 +174,12 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 		var tx strings.Builder
 		tx.WriteString("start\n")
 		for _, u := range updates {
+			// A fetch replaces its tracking ref. An empty third field
+			// would require it to be absent, and a symref must not redirect it.
+			if u.GetOld() == "" && strings.HasPrefix(u.GetRef(), "refs/remotes/children/") {
+				fmt.Fprintf(&tx, "option no-deref\nupdate %s %s\n", u.GetRef(), u.GetNew())
+				continue
+			}
 			fmt.Fprintf(&tx, "update %s %s %s\n", u.GetRef(), u.GetNew(), u.GetOld())
 		}
 		tx.WriteString("prepare\ncommit\n")
