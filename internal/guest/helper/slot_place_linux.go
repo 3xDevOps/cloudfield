@@ -27,7 +27,7 @@ var vmSlots = slotSystem{
 	upper:   func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
 	dialDir: (*slot).dialDir,
 	files:   writeSlotFiles,
-	group:   commandCgroup,
+	group:   func(s *slot) (*commandGroup, error) { return commandCgroup(s.cgroup, s) },
 }
 
 // commandSeq numbers the cgroups of commands, so no name is used twice in
@@ -39,8 +39,8 @@ var commandSeq atomic.Uint64
 // its files are root's, so only a process that moves itself out, to agent,
 // leaves it. Its files are read and written through the directory that
 // was made, by its descriptor.
-func commandCgroup(s *slot) (*commandGroup, error) {
-	path := filepath.Join(s.cgroup, "exec-"+strconv.FormatUint(commandSeq.Add(1), 10))
+func commandCgroup(parent string, s *slot) (*commandGroup, error) {
+	path := filepath.Join(parent, "exec-"+strconv.FormatUint(commandSeq.Add(1), 10))
 	if err := os.Mkdir(path, 0o755); err != nil {
 		return nil, err
 	}

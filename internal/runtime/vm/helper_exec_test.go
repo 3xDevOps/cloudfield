@@ -341,3 +341,21 @@ func TestACommandOfAHelperInAPausedVMDoesNotReachTheGuest(t *testing.T) {
 		t.Fatalf("the guest was asked to start %d processes in a paused VM", len(g.procs)-before)
 	}
 }
+
+func TestSessionExecStopsWhenCallerLeaves(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.output = map[string]string{"hang": "hang"}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, _, _, err := h.engine.exec(ctx, "run-a", []string{"hang"}, "")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("exec = %v", err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.stops) != 1 || g.procs[g.stops[0]] == nil || !g.procs[g.stops[0]].spec.OwnGroup {
+		t.Fatalf("session command stop = %v", g.stops)
+	}
+}

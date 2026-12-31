@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
@@ -745,5 +746,33 @@ func TestWorkerSleepObservesTheCurrentSession(t *testing.T) {
 	hosts.refused = false
 	if err = r.Unhalt(ctx, id); err != nil || r.Halted(ctx, id) {
 		t.Fatalf("wake: %v", err)
+	}
+}
+
+func TestCanceledRemoteExecStopsOnTheWorker(t *testing.T) {
+	h := newHarness(t)
+	r := remoteRuntime(t, h, newFakeHosts("run-a"))
+	worker := h.guest("worker")
+	worker.output = map[string]string{"hang": "hang"}
+	r.remote.newHelper = func(guest.Dialer) (helper, error) { return worker, nil }
+	spec := sessionSpec("run-a")
+	spec.User = "1000:1000"
+	id, err := r.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, _, _, err = r.Exec(ctx, id, []string{"hang"}, "")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("exec = %v", err)
+	}
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	if len(worker.stops) != 1 || worker.procs[worker.stops[0]] == nil {
+		t.Fatalf("worker stops = %v, want the spawned command", worker.stops)
 	}
 }
