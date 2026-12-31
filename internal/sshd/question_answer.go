@@ -338,9 +338,9 @@ func needsInputReceipt(q *store.Question, receipt, id string, failure *protocol.
 // have Steer. It holds authorizationMu, which a handoff takes, and the
 // run's control admission lock, so neither changes before act lands.
 func (s *Server) admitRecipient(ctx context.Context, member domain.MemberID, run domain.RunID, method string, act func() error) error {
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
+	entered := false
 	admitted := func(holder control.Snapshot, held bool) error {
+		entered = true
 		if perr := s.transcriptRefusal(ctx, member, run); perr != nil {
 			return perr
 		}
@@ -366,10 +366,27 @@ func (s *Server) admitRecipient(ctx context.Context, member domain.MemberID, run
 		}
 		return act()
 	}
-	if s.cfg.Control == nil {
-		return admitted(control.Snapshot{}, false)
+	try := func() error {
+		if err := s.authorizationMu.LockContext(ctx); err != nil {
+			return err
+		}
+		defer s.authorizationMu.Unlock()
+		if s.cfg.Control == nil {
+			return admitted(control.Snapshot{}, false)
+		}
+		return s.cfg.Control.TryAdmitSnapshot(string(run), admitted)
 	}
-	return s.cfg.Control.AdmitSnapshot(string(run), admitted)
+	for {
+		err := try()
+		if entered || !errors.Is(err, control.ErrAdmissionBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(recheckPause):
+		}
+	}
 }
 
 // questionChangeError is the caller's error for err from changing q: nil
