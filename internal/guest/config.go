@@ -5,8 +5,12 @@
 package guest
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"net/url"
 	"path"
@@ -38,7 +42,8 @@ const (
 	// setup script's output Boot returns, from the end, where it failed.
 	SetupOutputLimit = 16 << 10
 	// maxCmdline is x86's COMMAND_LINE_SIZE less its terminating NUL.
-	maxCmdline = 2047
+	maxCmdline    = 2047
+	maxBootConfig = 256 << 10
 )
 
 // Volume names what a Mount's Source is relative to.
@@ -229,8 +234,27 @@ func (c Config) KernelArgs(base string) (string, error) {
 		args = append(args, "cloudfield.bare=1")
 	}
 	line := strings.TrimSpace(strings.Join(append(args, "--", "guest"), " "))
+	// Keep ordinary boots readable. Repeated checkout paths and mount
+	// prefixes compress well when a multi-repository session overflows.
+	if len(line) > maxCmdline && len(c.Checkouts) > 1 {
+		raw := strings.Join(args[1:], " ")
+		if len(raw) <= maxBootConfig {
+			var compressed bytes.Buffer
+			w := zlib.NewWriter(&compressed)
+			if _, err := io.WriteString(w, raw); err != nil {
+				return "", err
+			}
+			if err := w.Close(); err != nil {
+				return "", err
+			}
+			packed := strings.TrimSpace(args[0] + " cloudfield.config=" + base64.RawURLEncoding.EncodeToString(compressed.Bytes()) + " -- guest")
+			if len(packed) < len(line) {
+				line = packed
+			}
+		}
+	}
 	if len(line) > maxCmdline {
-		return "", fmt.Errorf("guest: kernel command line is %d bytes, over the %d-byte limit: %w", len(line), maxCmdline, ErrCmdlineTooLong)
+		return "", fmt.Errorf("guest: kernel command line is %d bytes, over the %d-byte limit (%d checkouts, %d mounts, %d sockets); reduce repositories or mounts: %w", len(line), maxCmdline, len(c.Checkouts), len(c.Mounts), len(c.Sockets)+len(c.Serves)+len(c.Loopbacks), ErrCmdlineTooLong)
 	}
 	return line, nil
 }
@@ -249,6 +273,31 @@ func ParseCmdline(cmdline string) (Config, error) {
 		}
 		key, value, ok := strings.Cut(arg, "=")
 		if !ok || !strings.HasPrefix(key, "cloudfield.") {
+			continue
+		}
+		if key == "cloudfield.config" {
+			data, err := base64.RawURLEncoding.DecodeString(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("guest: decode boot configuration: %w", err)
+			}
+			r, err := zlib.NewReader(bytes.NewReader(data))
+			if err != nil {
+				return Config{}, fmt.Errorf("guest: open boot configuration: %w", err)
+			}
+			raw, err := io.ReadAll(io.LimitReader(r, maxBootConfig+1))
+			_ = r.Close()
+			if err != nil {
+				return Config{}, fmt.Errorf("guest: read boot configuration: %w", err)
+			}
+			if len(raw) > maxBootConfig {
+				return Config{}, errors.New("guest: boot configuration too large")
+			}
+			for _, field := range strings.Fields(string(raw)) {
+				k, v, _ := strings.Cut(field, "=")
+				if err := c.parseArg(k, v); err != nil {
+					return Config{}, fmt.Errorf("guest: packed kernel argument %s: %w", k, err)
+				}
+			}
 			continue
 		}
 		if err := c.parseArg(key, value); err != nil {

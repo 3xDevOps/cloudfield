@@ -2,6 +2,7 @@ package guest
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -120,5 +121,23 @@ func TestConfigRejects(t *testing.T) {
 	}
 	if _, err := ParseCmdline("cloudfield.unknown=1 -- guest"); err == nil {
 		t.Error("an unknown cloudfield argument must fail rather than be ignored")
+	}
+}
+
+func TestManyCheckoutDisksFitKernelArgs(t *testing.T) {
+	cfg := Config{Hostname: "run-project", Helpers: true}
+	for i := range 40 {
+		cfg.Checkouts = append(cfg.Checkouts, CheckoutMount{Serial: fmt.Sprintf("repo%d", i), Key: fmt.Sprintf("run-%010d", i), Target: fmt.Sprintf("/repos/platform service-%02d", i)})
+	}
+	line, err := cfg.KernelArgs("root=/dev/vda ro")
+	if err != nil || len(line) > maxCmdline || !strings.HasPrefix(line, "root=/dev/vda ro cloudfield.config=") || !strings.HasSuffix(line, " -- guest") {
+		t.Fatalf("kernel arguments = %q, %v", line, err)
+	}
+	got, err := ParseCmdline(line)
+	if err != nil || !reflect.DeepEqual(cfg, got) {
+		t.Fatalf("parsed configuration = %+v, %v", got, err)
+	}
+	if _, err := ParseCmdline("cloudfield.config=bad -- guest"); err == nil {
+		t.Fatal("accepted corrupt configuration")
 	}
 }

@@ -499,7 +499,7 @@ The session stays open. A message, mail or **Resume** starts a new sandbox.
 | --- | --- | --- |
 | `session-runtime` | `docker` | Containers or `vm` for [session VMs](#hosts-for-vm-sessions). |
 | `container-runtime` | `auto` | Use `sysbox-runc` if registered with Docker, otherwise Docker's default. Set `runc` to opt out. |
-| `vm-kernel` | `/usr/local/lib/cloudfield/vmlinux` | Guest kernel for session VMs. Supply the kernel yourself for a custom path. |
+| `vm-kernel` | `/usr/local/lib/cloudfield/vmlinux` | Guest kernel for session VMs. Supply the kernel yourself for a custom path. If the kernel command line still exceeds 2047 bytes after compression, reduce the number of repositories or mounts. |
 | `run-cpus`, `run-memory`, `run-pids` | `0` each | Each session or member environment gets ceilings of up to 8 host CPUs, 8 GiB and 4096 processes. Specify memory in bytes. No capacity is reserved. |
 | `awake-settings` | Off | Super admins can limit [awake sessions](environments.md#awake-sessions) and reserve CPU per session. Clear saved settings before disabling. They still apply when the dashboard hides the controls and waiting list and the server refuses `server.awake_settings` and `server.awake`. |
 | `resource-map` | Off | Show the CPU, memory and disk each session VM uses in [Insights → System](insights.md#system). When off, the dashboard hides the map and the server refuses `system.resource_map`. |
