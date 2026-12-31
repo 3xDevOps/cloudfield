@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // failingMkfsXFS puts a mkfs.xfs that fails first on PATH, as when a disk
@@ -331,6 +333,29 @@ func TestStoreLeavesNothingMountedWhenAFillFails(t *testing.T) {
 	}
 	if base, err := s.NewCheckoutDisk(t.Context(), "k", 1<<30, noNeed, writeF, filepath.Join(t.TempDir(), "disk.qcow2")); err != nil || base != "prepared:k.xfs" {
 		t.Fatalf("after the failed fills, checkout disk over %q, %v; want it over prepared:k.xfs", base, err)
+	}
+}
+
+// A child this process forks holds its open files until its exec, so a
+// filesystem can still be in use for a moment when a build is done with it.
+func TestStoreWaitsForAFilesystemBrieflyInUse(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to mount a filesystem")
+	}
+	dir := t.TempDir()
+	if err := unix.Mount("tmpfs", dir, "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	held := exec.Command("sleep", "0.3")
+	held.Dir = dir
+	if err := held.Start(); err != nil {
+		t.Fatal(errors.Join(err, unix.Unmount(dir, unix.MNT_DETACH)))
+	}
+	if err := unmount(dir); err != nil {
+		t.Error(err)
+	}
+	if err := held.Wait(); err != nil {
+		t.Fatal(err)
 	}
 }
 
