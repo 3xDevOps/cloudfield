@@ -7,6 +7,7 @@ import { ProgressBar } from '@/components/ui/progress-bar'
 import { StatusMark } from '@/components/ui/status-dot'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatBytes } from '@/lib/format'
+import { useElementSize } from '@/lib/hooks'
 import { presentRun, stateLabel, stateMark, stateTone } from '@/lib/status'
 import type { SystemContainer } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
@@ -20,13 +21,13 @@ import {
   coresText,
   cpuCapacity,
   limitShare,
+  memoryPiles,
   metricLimit,
   metricValue,
   nearLimit,
   percentText,
   ranked,
   throttledAbove,
-  type MemoryPile,
   type Metric,
   type Slice,
   type Slots,
@@ -90,18 +91,23 @@ function useOpen(): (c: SystemContainer) => (() => void) | undefined {
   return (c) => (c.owner_kind !== 'member' ? () => navigate('run', { runId: c.owner_id }) : c.owner_id === selfID ? () => navigate('environment') : undefined)
 }
 
+/** Room for a range's label, such as 512-768 MB. */
+const pileWidth = 80
+
 function MemoryUse({ stats }: { stats: SystemStats }) {
-  const [picked, setPicked] = useState<MemoryPile>()
+  const [picked, setPicked] = useState<{ from: number; to: number }>()
+  const [plot, { width }] = useElementSize<HTMLDivElement>()
   const openOf = useOpen()
   const { containers, others } = stats
-  const rows = ranked(containers, 'memory')
-  const inPile = picked && rows.filter((c) => c.memory_bytes >= picked.from && c.memory_bytes < picked.to)
-  const pile = inPile?.length ? picked : undefined
+  const piles = memoryPiles(containers, Math.min(12, Math.max(1, Math.floor(width / pileWidth))))
+  const pile = picked && piles.find((p) => p.from === picked.from && p.to === picked.to && p.containers.length > 0)
+  // A poll or a resize can empty the picked range or redraw the scale without it; it must not come back on its own.
+  if (picked && !pile) setPicked(undefined)
   return (
     <>
-      {containers.length > 0 && <MemoryPiles containers={containers} openOf={openOf} picked={pile} onPick={(next) => setPicked(pile?.from === next.from && pile.to === next.to ? undefined : next)} />}
-      {pile && <Showing text={`Showing ${plural(inPile!.length, 'sandbox', 'sandboxes')} using ${pileLabel(pile)}`} onClear={() => setPicked(undefined)} />}
-      <Rows stats={stats} metric="memory" rows={pile ? inPile! : rows} />
+      {containers.length > 0 && <MemoryPiles plot={plot} width={width} piles={piles} openOf={openOf} picked={pile} onPick={(next) => setPicked(next === pile ? undefined : next)} />}
+      {pile && <Showing text={`Showing ${plural(pile.containers.length, 'sandbox', 'sandboxes')} using ${pileLabel(pile)}`} onClear={() => setPicked(undefined)} />}
+      <Rows stats={stats} metric="memory" rows={ranked(pile ? pile.containers : containers, 'memory')} />
       {others && others.containers > 0 && <p className="text-ui-sm text-muted">Not shown: {plural(others.containers, 'other sandbox', 'other sandboxes')}.</p>}
     </>
   )

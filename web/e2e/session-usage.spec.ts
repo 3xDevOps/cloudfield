@@ -3,7 +3,7 @@
 // are laid out by a real browser at real widths.
 
 import type { Page } from '@playwright/test'
-import { expect, test } from './fixtures'
+import { expect, test, type Cloudfield } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 const GiB = 1024 ** 3
@@ -12,14 +12,14 @@ const overflowX = (page: Page) => page.evaluate(() => document.documentElement.s
 
 test.use({ colorScheme: 'dark' })
 
-test('Insights › System draws hundreds of sessions by disk and memory, opens one and lists the small ones', async ({ page, cloudfield }, testInfo) => {
+async function plant(page: Page, cloudfield: Cloudfield, count: number) {
   const alice = await cloudfield.member('alice')
   await seedWorkspace(alice, cloudfield.server, await cloudfield.seedRepo('project'))
   const owner = await memberID(alice)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
   const title = (i: number) => `${tasks[i % tasks.length]} ${i + 1}`
-  const containers = Array.from({ length: 300 }, (_, i) => {
-    const memory = (0.2 + 5.6 * ((i * 37) % 300 / 300) ** 3) * GiB
+  const containers = Array.from({ length: count }, (_, i) => {
+    const memory = (0.2 + 5.6 * ((i * 37) % count / count) ** 3) * GiB
     return { owner_kind: 'run', owner_id: `run-use-${i}`, member_id: owner, title: title(i), status: 'running', cpu_cores: 0.02, cpu_limit_cores: 4, memory_bytes: memory, host_memory_bytes: memory + GiB, memory_limit_bytes: 6 * GiB, pids: 40, pids_limit: 4096 }
   })
   const sessions = containers.map((c, i) => ({
@@ -45,14 +45,17 @@ test('Insights › System draws hundreds of sessions by disk and memory, opens o
     await route.fulfill({ response, json: { ...(await response.json()), sessions } })
   })
 
-  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`${alice.url}&page=insights&id=system`)
   const memory = page.getByRole('region', { name: 'Resources by session' })
-  const disk = page.getByRole('region', { name: 'Sessions by size' })
-  const map = disk.getByRole('group', { name: 'Map of sessions by size' })
-  const gray = map.getByRole('button', { name: /smaller sessions/ })
   await memory.getByRole('tab', { name: 'Memory' }).click({ timeout: 30_000 })
-  const piles = memory.getByRole('group', { name: 'Sandboxes by memory used' })
+  const disk = page.getByRole('region', { name: 'Sessions by size' })
+  return { memory, disk, piles: memory.getByRole('group', { name: 'Sandboxes by memory used' }), map: disk.getByRole('group', { name: 'Map of sessions by size' }) }
+}
+
+test('Insights › System draws hundreds of sessions by disk and memory, opens one and lists the small ones', async ({ page, cloudfield }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { memory, disk, piles, map } = await plant(page, cloudfield, 300)
+  const gray = map.getByRole('button', { name: /smaller sessions/ })
   const dots = piles.locator('[data-point]')
 
   for (const width of [1440, 360]) {
@@ -85,9 +88,9 @@ test('Insights › System draws hundreds of sessions by disk and memory, opens o
   await expect(page.getByRole('tooltip')).toContainText(/GB of 6\.0 GB limit/)
   await page.screenshot({ path: testInfo.outputPath('memory-hover.png'), animations: 'disabled' })
 
-  const largest = map.getByRole('button', { name: /^port the cart tests 1, 30\.0 GB of 32\.0 GB, Completed/ })
+  const largest = map.getByRole('button', { name: /^port the cart tests 1, Completed .*30\.0 GB of 32\.0 GB, Near its limit$/ })
   await largest.hover()
-  await expect(page.getByRole('tooltip')).toContainText(/port the cart tests 1.*\/ project.*30\.0 GB of 32\.0 GB/)
+  await expect(page.getByRole('tooltip')).toContainText(/port the cart tests 1.*\/ project.*30\.0 GB of 32\.0 GB.*Near its limit/)
   await page.screenshot({ path: testInfo.outputPath('disk-hover.png'), animations: 'disabled' })
 
   const count = Number((await gray.getAttribute('aria-label'))!.match(/^\d+/)![0])
@@ -99,4 +102,38 @@ test('Insights › System draws hundreds of sessions by disk and memory, opens o
 
   await largest.click()
   await expect(page.locator('[data-slot="pane-header"]').getByRole('heading', { name: 'port the cart tests 1' })).toBeVisible()
+})
+
+test('a few sessions get short charts with room for their names', async ({ page, cloudfield }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { memory, disk, map } = await plant(page, cloudfield, 3)
+  await expect(map.getByText('draft the release notes 3')).toBeVisible()
+  await memory.screenshot({ path: testInfo.outputPath('few-memory.png'), animations: 'disabled' })
+  await disk.screenshot({ path: testInfo.outputPath('few-disk.png'), animations: 'disabled' })
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 412, height: 839 }, hasTouch: true, isMobile: true })
+
+  test('blocks are large enough to tap, and a tap over the small dots lists their range', async ({ page, cloudfield }, testInfo) => {
+    const { memory, disk, piles, map } = await plant(page, cloudfield, 300)
+    const blocks = map.locator('[data-point]')
+    await expect.poll(() => blocks.count()).toBeGreaterThan(15)
+    const least = await blocks.evaluateAll((all) => Math.min(...all.map((b) => Math.min(b.getBoundingClientRect().width, b.getBoundingClientRect().height))))
+    expect(least).toBeGreaterThanOrEqual(42)
+    await memory.evaluate((e) => e.scrollIntoView())
+    await page.screenshot({ path: testInfo.outputPath('phone-memory.png'), animations: 'disabled' })
+    await disk.evaluate((e) => e.scrollIntoView())
+    await page.screenshot({ path: testInfo.outputPath('phone-disk.png'), animations: 'disabled' })
+
+    await map.getByRole('button', { name: /smaller sessions/ }).tap()
+    await expect(disk.getByRole('list', { name: 'Sessions by size' }).getByRole('listitem').first()).toBeInViewport()
+    await page.screenshot({ path: testInfo.outputPath('phone-disk-listed.png'), animations: 'disabled' })
+
+    await piles.scrollIntoViewIfNeeded()
+    const box = (await piles.boundingBox())!
+    await page.touchscreen.tap(box.x + 30, box.y + 180)
+    await expect(memory.getByText(/^Showing \d+ sandboxes using 0-/)).toBeVisible()
+    expect(await overflowX(page)).toBe(0)
+  })
 })

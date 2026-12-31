@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import { useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { presentRun, stateLabel } from '@/lib/status'
 import { useNames } from '@/routes/insights/system/names'
 import { useStore } from '@/store'
@@ -11,14 +11,34 @@ const steps: Record<string, (at: number, count: number) => number> = {
   End: (_, count) => count - 1,
 }
 
-/** Keeps a chart of buttons to one tab stop: the arrow keys, Home and End move between its `data-point` buttons. */
-export function movePoint(event: KeyboardEvent<HTMLElement>) {
-  const step = steps[event.key]
-  const points = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-point]')]
-  const at = points.indexOf(event.target as HTMLElement)
-  if (!step || at < 0) return
-  event.preventDefault()
-  points[step(at, points.length)]!.focus()
+/**
+ * Keeps a chart of buttons to one tab stop: the arrow keys, Home and End move between its `data-point` buttons. A poll
+ * that redraws the focused one elsewhere, which removes its button, moves focus along to the new one.
+ */
+export function usePoints() {
+  const chart = useRef<HTMLElement>(null)
+  const held = useRef('')
+  useLayoutEffect(() => {
+    if (!held.current || document.activeElement !== document.body) return
+    chart.current?.querySelector<HTMLElement>(`[data-point="${CSS.escape(held.current)}"]`)?.focus({ preventScroll: true })
+  })
+  return {
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      chart.current = event.currentTarget
+      held.current = event.target.dataset.point ?? ''
+    },
+    onBlur: () => {
+      held.current = ''
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      const step = steps[event.key]
+      const points = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-point]')]
+      const at = points.indexOf(event.target as HTMLElement)
+      if (!step || at < 0) return
+      event.preventDefault()
+      points[step(at, points.length)]!.focus()
+    },
+  }
 }
 
 /** A session's state, member and workspace in one line; empty for one the dashboard has not loaded. */

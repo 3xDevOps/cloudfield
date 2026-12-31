@@ -49,11 +49,12 @@ describe('squarifyFolding', () => {
     for (const rect of [...placed.map((p) => p.rect), foldedRect!]) expect(Math.min(rect.w, rect.h)).toBeGreaterThanOrEqual(28)
   })
 
-  it('shares one tile between all when none is large enough', () => {
+  it('still draws tiles when many items of one size could not all be pressed', () => {
     const { placed, folded, foldedRect } = fold(Array(2000).fill(1))
-    expect(placed).toEqual([])
-    expect(folded).toHaveLength(2000)
-    expect(foldedRect).toEqual(box)
+    expect(placed.length).toBeGreaterThan(100)
+    expect(placed.length + folded.length).toBe(2000)
+    expect(foldedRect).toEqual({ x: 450, y: 0, w: 150, h: 300 })
+    for (const { rect } of placed) expect(Math.min(rect.w, rect.h)).toBeGreaterThanOrEqual(28)
   })
 })
 

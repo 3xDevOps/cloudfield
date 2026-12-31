@@ -104,11 +104,11 @@ figures dim beside the actual error.
 | Time range | Choose 5m, 15m or 1h. Host samples cover one hour. Sandbox sampling stops one minute after the last request for system stats. |
 | Tiles and history | Check CPU, memory, load, data disk, disk I/O and network. Pressure measures time tasks waited for CPU, memory or I/O in the last ten seconds. |
 | Resources by session, CPU | Select a sandbox or **Other sessions** below the bar to filter the list. Up to five sandboxes using at least 2% each get segments. **Other sessions** groups the rest. **Everything else** includes hidden sandboxes and host processes. **Show all** clears the filter. |
-| Resources by session, Memory | Each dot is a sandbox, placed by the memory it uses. The scale ends at the largest one, not at the server's total. A square dot uses at least 80% of its own limit. Hover for details, select a dot to open it, or select a range to filter the list. |
+| Resources by session, Memory | Each dot is a sandbox, placed by the memory it uses. The scale ends at the largest one, not at the server's total. A square dot uses at least 80% of its own limit. Hover for details. Select a dot to open its session or your own Environment. Select a range to filter the list; on a touch screen, tapping the dots does this too. |
 | Ranked list | On wide screens, check the 15-minute trend. **Near limit** starts at 80%. **Throttled** flags CPU throttling above 5%. Open a row to inspect a session or your own Environment. |
 | VM memory | The dot, ranking and limit bar show usage inside the VM against its kill limit. The line below adds what the VM holds on the server, with its kernel and cache. Its browser counts inside the VM. A separate browser sandbox has its own row. |
 | [Resource map](#resource-map) | Compare CPU, memory and disk use across session VMs. A server administrator must turn this on. |
-| Sessions by size | Each block is a session, sized by the disk it holds. Hover for details or select it to open the session. The gray block groups sessions too small to select. Select it to list them below the map. |
+| Sessions by size | Each block is a session, sized by the disk it holds. Hover for details or select it to open the session. The gray block groups sessions too small to select and is not to scale. Select it to list them below the map. |
 | Storage | Inspect data categories, Docker layers, disk limits and kept checkouts. Only super admins see all members' sandbox and storage rows and largest owners. Otherwise you see your own. |
 
 ### Resource map

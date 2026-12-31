@@ -58,24 +58,28 @@ export function squarify<T>(items: { item: T; value: number }[], rect: Rect): Pl
 
 /**
  * squarify for tiles a person presses: while a tile would be under `min` on a side, the smallest item moves into one
- * shared strip along the end of the box's longer side. The strip keeps its share of the box, but never less than twice
- * `min`, so it can be pressed and named; the tiles stay in proportion to each other.
+ * shared strip along the end of the box's longer side. The strip keeps its share of the box within bounds: at least
+ * twice `min`, so it can be pressed and named, and at most a quarter, so many items of one size still get tiles. The
+ * tiles stay in proportion to each other.
  */
 export function squarifyFolding<T>(items: { item: T; value: number }[], rect: Rect, min: number): { placed: Placed<T>[]; folded: T[]; foldedRect?: Rect } {
   if (rect.w <= 0 || rect.h <= 0 || items.length === 0) return { placed: [], folded: [] }
   const order = [...items].sort((a, b) => b.value - a.value)
   const total = order.reduce((sum, i) => sum + i.value, 0)
   const { x, y, w, h } = rect
+  const long = Math.max(w, h)
   let rest = 0
-  for (let count = order.length; count > 0; count--) {
-    const strip = count === order.length ? 0 : Math.max(2 * min, (rest / total) * Math.max(w, h))
+  for (let count = order.length; count > 0; rest += order[--count]!.value) {
+    const strip = count === order.length ? 0 : Math.max(2 * min, Math.min(long / 4, (rest / total) * long))
+    // The smallest tile's area alone rules most counts out, without laying them out.
+    const area = (order[count - 1]!.value / (total - rest)) * (long - strip) * Math.min(w, h)
+    if (!(area >= min * min)) continue
     const placed = squarify(order.slice(0, count), w >= h ? { x, y, w: w - strip, h } : { x, y, w, h: h - strip })
     if (placed.length === count && placed.every((t) => t.rect.w >= min && t.rect.h >= min)) {
       const folded = order.slice(count).map((i) => i.item)
       if (folded.length === 0) return { placed, folded }
       return { placed, folded, foldedRect: w >= h ? { x: x + w - strip, y, w: strip, h } : { x, y: y + h - strip, w, h: strip } }
     }
-    rest += order[count - 1]!.value
   }
   return { placed: [], folded: order.map((i) => i.item), foldedRect: rect }
 }

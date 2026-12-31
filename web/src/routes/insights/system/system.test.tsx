@@ -104,6 +104,36 @@ describe('system tab', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_vm' } })
   })
 
+  it('drops a picked range the next poll leaves out of the scale, and keeps focus on a dot that moves', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const mib = 1024 ** 2
+      let use = [100, 200, 1400]
+      renderSystem({
+        systemStats: vi.fn(async () => systemStats({ containers: use.map((mb, i) => systemContainer({ owner_id: `run_${i}`, title: `task ${i}`, memory_bytes: mb * mib })) })),
+      })
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Memory' }))
+      const plot = within(screen.getByRole('group', { name: 'Sandboxes by memory used' }))
+      fireEvent.click(plot.getByRole('button', { name: '0-128 MB, 1 sandbox' }))
+      expect(rows()).toHaveLength(1)
+      act(() => plot.getByRole('button', { name: /^task 1, / }).focus())
+
+      use = [100, 700, 1600]
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+
+      expect(plot.getByRole('button', { name: '0-256 MB, 1 sandbox' }).getAttribute('aria-pressed')).toBe('false')
+      expect(rows()).toHaveLength(3)
+      expect(document.activeElement).toBe(plot.getByRole('button', { name: /^task 1, / }))
+
+      use = [100, 200, 1400]
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      expect(rows(), 'the old range does not come back on its own').toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('says how many sandboxes a full pile had no room to draw', async () => {
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({ width: 90, height: 200 } as DOMRect)
     renderSystem({
@@ -114,6 +144,7 @@ describe('system tab', () => {
     const more = Number(within(plot).getByText(/^\+\d+ more$/).textContent!.match(/\d+/)![0])
     expect(more).toBeGreaterThan(0)
     expect(plot.querySelectorAll('[data-point]')).toHaveLength(200 - more)
+    expect(plot.querySelectorAll('[data-point][tabindex="0"]'), 'the chart stays one tab stop').toHaveLength(1)
     expect(within(plot).getByRole('button', { name: '0-128 MB, 200 sandboxes' })).toBeDefined()
   })
 
@@ -185,7 +216,6 @@ describe('system tab', () => {
     expect(screen.queryByRole('list', { name: 'Sessions by size' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'All 3 sessions' }))
     const sessions = within(await screen.findByRole('list', { name: 'Sessions by size' })).getAllByRole('listitem')
-    expect(screen.getByText(/A VM sandbox's writes fail at its limit until files are deleted\./)).toBeDefined()
     expect(sessions.map((row) => row.textContent)).toEqual(['run_near27.6 GB of 32.0 GB', 'rewrite the checkout flow20.0 GB of 32.0 GB', 'run_kept3.0 GB checkout, sandbox removed'])
     const size = (row: HTMLElement) => within(row).getByText(/ GB/).parentElement!
     expect(size(sessions[0]!).className, 'from 80 percent of its limit').toContain('text-state-warning')
@@ -213,9 +243,9 @@ describe('system tab', () => {
     })
     const map = within(await screen.findByRole('group', { name: 'Map of sessions by size' }))
     expect(map.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      expect.stringMatching(/^rewrite the checkout flow, 30\.0 GB of 32\.0 GB, .+/),
+      expect.stringMatching(/^rewrite the checkout flow, .+, 30\.0 GB of 32\.0 GB, Near its limit$/),
       'run_2, 20.0 GB of 32.0 GB',
-      '2 smaller sessions, 0.0 GB. Show them in the list',
+      '2 smaller sessions, 10 MB. Show them in the list',
     ])
 
     map.getAllByRole('button')[0]!.focus()
@@ -224,9 +254,9 @@ describe('system tab', () => {
 
     fireEvent.click(map.getAllByRole('button')[2]!)
     const listed = () => within(screen.getByRole('list', { name: 'Sessions by size' })).getAllByRole('listitem').map((row) => row.textContent)
-    expect(listed()).toEqual(['run_tiny0.0 GB', 'run_empty0.0 GB checkout, sandbox removed'])
-    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
-    expect(listed()).toHaveLength(4)
+    expect(listed()).toEqual(['run_tiny10 MB', 'run_empty0 B checkout, sandbox removed'])
+    fireEvent.click(map.getAllByRole('button')[2]!)
+    expect(listed(), 'a second press shows all again').toHaveLength(4)
 
     fireEvent.click(map.getAllByRole('button')[1]!)
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_2' } })
