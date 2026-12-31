@@ -74,6 +74,7 @@ test('Details shows a sandbox\'s size against its limit, and Insights › Storag
 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Insights', exact: true }).click()
   await page.getByRole('tab', { name: 'System', exact: true }).click()
+  await page.getByRole('button', { name: 'All 2 sessions' }).click({ timeout: 30_000 })
   const list = page.getByRole('list', { name: 'Sessions by size' })
   await expect(list.getByRole('listitem')).toHaveText([/^Add retry to the nightly export job\s*28\.0 GB of 32\.0 GB$/, /^run-kept-1\s*3\.0 GB checkout, sandbox removed$/], { timeout: 30_000 })
   await list.scrollIntoViewIfNeeded()

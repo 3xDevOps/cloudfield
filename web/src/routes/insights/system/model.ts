@@ -1,5 +1,5 @@
 import { formatBytes } from '@/lib/format'
-import type { SystemContainer, SystemHost, SystemOthers, SystemSample } from '@/lib/types'
+import type { SystemContainer, SystemHost, SystemSample } from '@/lib/types'
 
 export type Metric = 'cpu' | 'memory'
 
@@ -24,9 +24,9 @@ export function containerKey(c: Pick<SystemContainer, 'owner_kind' | 'owner_id'>
   return `${c.owner_kind}:${c.owner_id}`
 }
 
-/** What the sandbox takes of the host. */
+/** What runs inside the sandbox uses, which is what its own limit caps. */
 export function metricValue(c: SystemContainer, metric: Metric): number {
-  return metric === 'cpu' ? c.cpu_cores ?? 0 : c.host_memory_bytes ?? c.memory_bytes
+  return metric === 'cpu' ? c.cpu_cores ?? 0 : c.memory_bytes
 }
 
 export function metricLimit(c: SystemContainer, metric: Metric): number {
@@ -49,10 +49,8 @@ interface Capacity {
   used: number
 }
 
-export function capacityOf(host: SystemHost, sample: SystemSample | undefined, metric: Metric): Capacity {
-  const capacity = metric === 'cpu' ? host.cpu_cores : host.memory_total_bytes
-  if (!sample) return { capacity, used: 0 }
-  return { capacity, used: metric === 'cpu' ? (busyPercent(sample) / 100) * host.cpu_cores : sample.memory_used_bytes }
+export function cpuCapacity(host: SystemHost, sample: SystemSample | undefined): Capacity {
+  return { capacity: host.cpu_cores, used: sample ? (busyPercent(sample) / 100) * host.cpu_cores : 0 }
 }
 
 /** Seven slots: the series hues less peach, which only Needs you wears. */
@@ -97,17 +95,16 @@ interface Breakdown {
   rest: number
 }
 
-/** `others` is the use of the containers the caller cannot see; host and container figures are sampled apart, so it bounds `rest` from below. */
+/** Splits the host's CPU. `others` is the use of the containers the caller cannot see; host and container figures are sampled apart, so it bounds `rest` from below. */
 export function breakdown(
   containers: SystemContainer[],
   { capacity, used }: Capacity,
   others: number,
-  metric: Metric,
   previous: Slots,
   label: (c: SystemContainer) => string,
 ): Breakdown {
-  const order = ranked(containers, metric)
-  const listed = order.filter((c) => capacity > 0 && metricValue(c, metric) / capacity >= minShare).slice(0, maxListed)
+  const order = ranked(containers, 'cpu')
+  const listed = order.filter((c) => capacity > 0 && metricValue(c, 'cpu') / capacity >= minShare).slice(0, maxListed)
   const listedKeys = new Set(listed.map(containerKey))
   const remaining = order.filter((c) => !listedKeys.has(containerKey(c)))
   const slots = assignSlots(previous, [...listedKeys], new Set(order.map(containerKey)))
@@ -115,7 +112,7 @@ export function breakdown(
     key: containerKey(c),
     label: label(c),
     kind: 'run',
-    value: metricValue(c, metric),
+    value: metricValue(c, 'cpu'),
     containers: [c],
   }))
   if (remaining.length > 0) {
@@ -123,7 +120,7 @@ export function breakdown(
       key: 'other',
       label: 'Other sessions',
       kind: 'other',
-      value: remaining.reduce((sum, c) => sum + metricValue(c, metric), 0),
+      value: remaining.reduce((sum, c) => sum + metricValue(c, 'cpu'), 0),
       containers: remaining,
     })
   }
@@ -134,8 +131,32 @@ export function breakdown(
   return { slices, slots, folded: new Set(remaining.map(containerKey)), rest }
 }
 
-export function othersValue(others: SystemOthers | undefined, metric: Metric): number {
-  return others ? (metric === 'cpu' ? others.cpu_cores : others.memory_bytes) : 0
+/** One pile: the sandboxes that use from `from` up to `to` bytes, least first. */
+export interface MemoryPile {
+  from: number
+  to: number
+  containers: SystemContainer[]
+}
+
+/** Splits sandboxes into at most `most` even ranges from zero to the largest one's use, so no total or limit sets the scale. */
+export function memoryPiles(containers: SystemContainer[], most: number): MemoryPile[] {
+  const order = ranked(containers, 'memory').reverse()
+  const top = order.at(-1)?.memory_bytes ?? 0
+  let step = 128 * 1024 ** 2
+  while (Math.floor(top / step) >= most) step *= 2
+  const piles = Array.from({ length: Math.floor(top / step) + 1 }, (_, i): MemoryPile => ({ from: i * step, to: (i + 1) * step, containers: [] }))
+  for (const c of order) piles[Math.floor(c.memory_bytes / step)]!.containers.push(c)
+  return piles
+}
+
+const dotSizes = [18, 14, 11, 8]
+export const dotGap = 2
+
+/** The largest dot whose tallest pile fits `height`, and how many of them a pile then has room for. */
+export function dotFit(tallest: number, width: number, height: number): { size: number; room: number } {
+  const room = (size: number) => Math.max(1, Math.floor((width + dotGap) / (size + dotGap))) * Math.floor((height + dotGap) / (size + dotGap))
+  const size = dotSizes.find((s) => room(s) >= tallest) ?? dotSizes.at(-1)!
+  return { size, room: room(size) }
 }
 
 export function limitShare(c: SystemContainer, metric: Metric): number | undefined {
