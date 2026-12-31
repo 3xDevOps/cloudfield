@@ -169,3 +169,14 @@ func TestVMSessionsCountOnlyNewContent(t *testing.T) {
 		p.host.StopDiffWatch(testRun)
 	})
 }
+
+func TestGitOutputExcludesBrokenRefWarnings(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init", "--bare")
+	if err := os.WriteFile(filepath.Join(dir, "refs", "heads", "unfinished"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, dir, "for-each-ref", "refs/heads"); got != "" {
+		t.Fatalf("unexpected reference %q", got)
+	}
+}
