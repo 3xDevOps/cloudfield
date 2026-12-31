@@ -624,7 +624,13 @@ func guestKernelArgs(cfg guest.Config) (string, error) {
 			return line, err
 		}
 	}
-	return cfg.KernelArgs(cmdlineBase)
+	line, err := cfg.KernelArgs(cmdlineBase)
+	if cfg.CacheSince > 0 && errors.Is(err, guest.ErrCmdlineTooLong) {
+		// Without it the guest trims inherited cache entries too.
+		cfg.CacheSince = 0
+		return cfg.KernelArgs(cmdlineBase)
+	}
+	return line, err
 }
 
 func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
