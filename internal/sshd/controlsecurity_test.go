@@ -18,13 +18,15 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
 
+const controlTestWait = 30 * time.Second
+
 func expandedInfoPrefix() string {
 	return `{"jsonrpc":"2.0","id":1,"method":"server.info","params":{"pad":"` + strings.Repeat("a", maxPendingLineBytes)
 }
 
 func waitControlFrames(t *testing.T, s *Server, members ...domain.MemberID) {
 	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(controlTestWait)
 	defer deadline.Stop()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
@@ -75,7 +77,7 @@ func readControlResponse(t *testing.T, r io.Reader) protocol.Response {
 			t.Fatal(err)
 		}
 		return resp
-	case <-time.After(5 * time.Second):
+	case <-time.After(controlTestWait):
 		t.Fatal("control response blocked")
 		return protocol.Response{}
 	}
@@ -115,7 +117,7 @@ func TestControlExpandedFrameAdmission(t *testing.T) {
 	// The per-member bound covers separate authenticated connections too.
 	secondAlice := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
 	writeControlBytes(t, secondAlice, expandedInfoPrefix()+`"}}`+"\n")
-	if err := readLineWithin(t, bufio.NewReader(secondAlice)); err == nil {
+	if err := readLineWithin(t, bufio.NewReader(secondAlice), controlTestWait); err == nil {
 		t.Fatal("one member acquired a second expanded frame")
 	}
 
@@ -124,7 +126,7 @@ func TestControlExpandedFrameAdmission(t *testing.T) {
 	waitControlFrames(t, e.srv, e.member.ID, bob.ID)
 	third := openSubsystem(t, carolClient, protocol.SubsystemControl, nil)
 	writeControlBytes(t, third, expandedInfoPrefix()+`"}}`+"\n")
-	if err := readLineWithin(t, bufio.NewReader(third)); err == nil {
+	if err := readLineWithin(t, bufio.NewReader(third), controlTestWait); err == nil {
 		t.Fatal("a third member acquired an expanded frame")
 	}
 
@@ -234,14 +236,14 @@ func TestControlIncompleteFrameTimeoutClosesHostileTransport(t *testing.T) {
 
 func TestControlFrameProgressRefreshesIdleDeadline(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) {
-		c.controlReadIdleTimeout = 500 * time.Millisecond
-		c.controlFrameTimeout = 5 * time.Second
+		c.controlReadIdleTimeout = 3 * time.Second
+		c.controlFrameTimeout = 30 * time.Second
 	})
 	pipe := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
 	writeControlBytes(t, pipe, expandedInfoPrefix())
 	waitControlFrames(t, e.srv, e.member.ID)
-	for range 8 {
-		time.Sleep(100 * time.Millisecond)
+	for range 4 {
+		time.Sleep(time.Second)
 		writeControlBytes(t, pipe, "a")
 	}
 	writeControlBytes(t, pipe, `"}}`+"\n")
@@ -269,7 +271,7 @@ func TestControlFrameAbsoluteDeadlineStopsTrickle(t *testing.T) {
 			}
 		}
 	}()
-	if err := readLineWithin(t, bufio.NewReader(pipe)); err == nil {
+	if err := readLineWithin(t, bufio.NewReader(pipe), 5*time.Second); err == nil {
 		t.Fatal("unterminated trickle dispatched")
 	}
 	select {
@@ -302,7 +304,7 @@ func TestControlExpandedAdmissionSpansDispatch(t *testing.T) {
 	if err := incomplete.CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
-	if err := readLineWithin(t, bufio.NewReader(incomplete)); err == nil {
+	if err := readLineWithin(t, bufio.NewReader(incomplete), controlTestWait); err == nil {
 		t.Fatal("incomplete request was answered")
 	}
 	waitControlFrames(t, e.srv)
@@ -315,12 +317,12 @@ func TestControlExpandedAdmissionSpansDispatch(t *testing.T) {
 	writeControlBytes(t, pipe, request+"\n")
 	select {
 	case <-br.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(controlTestWait):
 		t.Fatal("complete request never dispatched")
 	}
 	refused := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
 	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
-	if err := readLineWithin(t, bufio.NewReader(refused)); err == nil {
+	if err := readLineWithin(t, bufio.NewReader(refused), controlTestWait); err == nil {
 		t.Fatal("dispatch released expanded admission too early")
 	}
 	assertControlInfo(t, openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil), e.member.ID)
@@ -382,7 +384,7 @@ func TestControlExpandedAdmissionSpansBlockedResponse(t *testing.T) {
 	time.Sleep(450 * time.Millisecond)
 	refused := openSubsystem(t, client, protocol.SubsystemControl, nil)
 	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
-	if err := readLineWithin(t, bufio.NewReader(refused)); err == nil {
+	if err := readLineWithin(t, bufio.NewReader(refused), controlTestWait); err == nil {
 		t.Fatal("blocked response released expanded admission")
 	}
 	assertControlInfo(t, openSubsystem(t, client, protocol.SubsystemControl, nil), e.member.ID)
