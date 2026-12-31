@@ -110,7 +110,7 @@ var readerWaits = []readerWait{
 		return e.removeIndexCopies(ctx, readerRun, store)
 	}},
 	{name: "switchAlternates", holds: []string{"alternates"}, call: func(ctx context.Context, _ *testing.T, e *Engine, _, store string) error {
-		return e.switchAlternates(ctx, store, "", readerRun)
+		return e.switchAlternates(ctx, store, "", "", readerRun)
 	}},
 	{name: "dropCheckoutReader", holds: []string{"alternates"}, gone: readerDir, call: func(ctx context.Context, _ *testing.T, e *Engine, _, store string) error {
 		return e.dropCheckoutReader(ctx, readerRun, store)

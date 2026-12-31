@@ -20,6 +20,19 @@ import (
 // git gc keeps what refs reach, so the tree outlives every branch that held it.
 const historyPinRoot = "refs/cloudfield/sessions/"
 
+// headPinRoot holds, beside historyPinRoot, the commits a snapshot store
+// names (snapshotHeadRefs) and borrows, under <key>/ by the name the store
+// has for each.
+const headPinRoot = "refs/cloudfield/session-heads/"
+
+// snapshotHeadRefs are the refs of a snapshot store that name a commit. The
+// whole history of the project is reachable from one.
+var snapshotHeadRefs = []string{snapshotPublishedHeadRef, snapshotInflightHeadRef}
+
+func headPin(key domain.RunID, ref string) string {
+	return headPinRoot + string(key) + "/" + strings.TrimPrefix(ref, "refs/cloudfield/")
+}
+
 // shareAttempts bounds how often shareHistory builds again when the store's
 // refs or fork point moved while it built.
 const shareAttempts = 3
@@ -98,14 +111,15 @@ type historyShare struct {
 	scratch string
 	// refs are the store's refs/cloudfield/ refs the build read, base among them.
 	refs string
-	// left are the update-ref lines that delete the commit refs the pack
-	// leaves out.
-	left string
 	// keep is what keep returned for the build.
 	keep []string
 	base string
 	// repo is the repository the store borrows from once shared, "" for none.
 	repo string
+	// roots are the ids the pack holds what is reachable from.
+	roots []string
+	// heads are the commits the pack leaves out, by their refs in the store.
+	heads map[string]string
 	// pack is the new pack, without its extension, "" when there is nothing
 	// to pack.
 	pack string
@@ -119,9 +133,10 @@ type historyShare struct {
 // then, under lock, it moves the pack in, switches the alternates and drops
 // the store's older packs. Any failure, an object git cannot read among
 // them, leaves the store as it was until the alternates switch; after it,
-// the share has succeeded. It returns with lock held, its release to call
+// the share has succeeded. It fails when gone, unless "", names a checkout
+// that exists by the switch. It returns with lock held, its release to call
 // whatever the outcome.
-func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo, checkout string, keep func() ([]string, error), lock func(context.Context, domain.RunID) (func(), error)) (func(), error) {
+func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo, checkout, gone string, keep func() ([]string, error), lock func(context.Context, domain.RunID) (func(), error)) (func(), error) {
 	for range shareAttempts {
 		share, err := e.buildShare(ctx, key, store, repo, checkout, keep)
 		if err != nil {
@@ -129,7 +144,7 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 		}
 		release, err := lock(ctx, key)
 		if err == nil {
-			err = e.applyShare(ctx, key, store, share, keep)
+			err = e.applyShare(ctx, key, store, gone, share, keep)
 		}
 		if removeErr := os.RemoveAll(share.scratch); removeErr != nil {
 			err = errors.Join(err, fmt.Errorf("gitengine: remove the share scratch of session %s: %w", key, removeErr))
@@ -144,7 +159,7 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 
 func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, checkout string, keep func() ([]string, error)) (share *historyShare, err error) {
 	shareStep(key, "build")
-	refs, roots, left, err := e.shareRoots(ctx, store, repo)
+	share, err = e.planShare(ctx, store, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +172,7 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 	if err != nil {
 		return nil, err
 	}
-	share = &historyShare{scratch: scratch, refs: refs, left: left}
+	share.scratch = scratch
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, os.RemoveAll(scratch))
@@ -168,15 +183,9 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 			return nil, err
 		}
 	}
-	roots = append(roots, share.keep...)
-	for line := range strings.SplitSeq(refs, "\n") {
-		if id, ok := strings.CutSuffix(line, " refs/cloudfield/base"); ok {
-			share.base = id
-		}
-	}
+	roots := append(share.roots, share.keep...)
 	var exclude []string
-	if repo != "" && share.base != "" && e.holdsTree(ctx, repo, share.base) {
-		share.repo = repo
+	if share.repo != "" {
 		exclude = []string{"^" + share.base}
 	}
 	listed, _, err := e.listHistory(ctx, store, roots, exclude)
@@ -208,29 +217,47 @@ func (e *Engine) buildShare(ctx context.Context, key domain.RunID, store, repo, 
 	return share, nil
 }
 
-// shareRoots reads store's refs/cloudfield/ refs for a share with repo, "" for
-// none, and returns them, the ids the share packs and the update-ref lines
-// that delete the refs it leaves out: those that name the commit of a
-// snapshot, from which the whole history of the project is reachable. Only
-// the recovery of a session with a checkout reads them. One repo lacks stays
-// in the pack, which may hold its only copy.
-func (e *Engine) shareRoots(ctx context.Context, store, repo string) (refs string, roots []string, left string, err error) {
-	refs, _, err = e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/cloudfield/")
+// planShare reads what a share of store with repo, "" for none, packs and
+// borrows. It leaves out a commit the store names when the repository the
+// store will borrow from holds it, or when the one it borrows from is being
+// removed with it. Any other commit is packed: that may be its only copy.
+func (e *Engine) planShare(ctx context.Context, store, repo string) (*historyShare, error) {
+	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/cloudfield/")
 	if err != nil {
-		return "", nil, "", err
+		return nil, err
 	}
+	share := &historyShare{refs: refs, heads: make(map[string]string)}
+	named := make(map[string]string)
 	for line := range strings.SplitSeq(strings.TrimSpace(refs), "\n") {
 		id, ref, _ := strings.Cut(line, " ")
-		if id == "" {
-			continue
+		switch {
+		case id == "":
+		case slices.Contains(snapshotHeadRefs, ref):
+			named[ref] = id
+		default:
+			share.roots = append(share.roots, id)
+			if ref == "refs/cloudfield/base" {
+				share.base = id
+			}
 		}
-		if (ref == snapshotPublishedHeadRef || ref == snapshotInflightHeadRef) && (repo == "" || e.holdsCommit(ctx, repo, id)) {
-			left += "delete " + ref + " " + id + "\n"
-			continue
-		}
-		roots = append(roots, id)
 	}
-	return refs, roots, left, nil
+	if repo != "" && share.base != "" && e.holdsTree(ctx, repo, share.base) {
+		share.repo = repo
+	}
+	holder := share.repo
+	if repo == "" {
+		if holder, err = e.borrowedRepo(store); err != nil {
+			return nil, err
+		}
+	}
+	for ref, id := range named {
+		if holder != "" && e.holdsCommit(ctx, holder, id) {
+			share.heads[ref] = id
+		} else {
+			share.roots = append(share.roots, id)
+		}
+	}
+	return share, nil
 }
 
 // listHistory lists the objects roots reach in dir, but for what exclude
@@ -318,7 +345,7 @@ func (e *Engine) verifyShare(ctx context.Context, check string, roots []string, 
 // longer needs. Refs, what keep returns or a fork point that moved since the
 // build are errHistoryMoved, with the store unchanged. A failure after the
 // switch is logged, and the share succeeds: the store reads all it needs.
-func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string, share *historyShare, keep func() ([]string, error)) (err error) {
+func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store, gone string, share *historyShare, keep func() ([]string, error)) (err error) {
 	shareStep(key, "move")
 	refs, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname) %(refname)", "refs/cloudfield/")
 	if err != nil {
@@ -333,6 +360,19 @@ func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string,
 	if refs != share.refs || !slices.Equal(kept, share.keep) || share.repo != "" && !e.holdsTree(ctx, share.repo, share.base) {
 		return errHistoryMoved
 	}
+	pins := "start\nupdate " + historyPinRoot + string(key) + " " + share.base + "\n"
+	for _, ref := range snapshotHeadRefs {
+		id := share.heads[ref]
+		if id == "" {
+			pins += "delete " + headPin(key, ref) + "\n"
+			continue
+		}
+		// The caller's lock keeps a prune of the repository out until the pin.
+		if share.repo != "" && !e.holdsCommit(ctx, share.repo, id) {
+			return errHistoryMoved
+		}
+		pins += "update " + headPin(key, ref) + " " + id + "\n"
+	}
 	packs := filepath.Join(store, "objects", "pack")
 	if err = movePack(share.pack, packs); err != nil {
 		return fmt.Errorf("gitengine: move the history's new pack into place: %w", err)
@@ -343,18 +383,16 @@ func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string,
 		return err
 	}
 	if share.repo != "" {
-		pin := historyPinRoot + string(key)
-		if _, err = e.git(ctx, share.repo, "update-ref", pin, share.base); err != nil {
+		if _, err = e.gitInput(ctx, share.repo, e.gitEnv(), []byte(pins+"prepare\ncommit\n"), "update-ref", "--stdin"); err != nil {
 			return err
 		}
 		defer func() {
 			if borrowed, _ := e.borrowedRepo(store); err != nil && borrowed != share.repo {
-				_, unpinErr := e.git(context.WithoutCancel(ctx), share.repo, "update-ref", "-d", pin)
-				err = errors.Join(err, unpinErr)
+				err = errors.Join(err, e.unpinShared(context.WithoutCancel(ctx), key, share.repo))
 			}
 		}()
 	}
-	if err = e.switchAlternates(ctx, store, share.repo, key); err != nil {
+	if err = e.switchAlternates(ctx, store, share.repo, gone, key); err != nil {
 		return err
 	}
 	defer func() {
@@ -393,12 +431,31 @@ func (e *Engine) applyShare(ctx context.Context, key domain.RunID, store string,
 			}
 		}
 	}
-	if _, _, err = e.gitBareBounded(ctx, store, 0, "prune-packed"); err != nil || share.left == "" {
+	if _, _, err = e.gitBareBounded(ctx, store, 0, "prune-packed"); err != nil || share.repo != "" {
 		return err
 	}
-	// Last, so a share cut short before here is found and done again at start.
-	_, err = e.gitInput(ctx, store, e.gitEnv(), []byte("start\n"+share.left+"prepare\ncommit\n"), "update-ref", "--stdin")
+	// The commits left out go with the repository the store borrowed.
+	for ref, id := range share.heads {
+		if _, _, err = e.gitBareBounded(ctx, store, 0, "update-ref", "-d", ref, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unpinShared drops the pins in repo of what the shared store of key
+// borrows there.
+func (e *Engine) unpinShared(ctx context.Context, key domain.RunID, repo string) error {
+	_, err := e.gitInput(ctx, repo, e.gitEnv(), []byte("start\n"+unpinSharedLines(key)+"prepare\ncommit\n"), "update-ref", "--stdin")
 	return err
+}
+
+func unpinSharedLines(key domain.RunID) string {
+	lines := "delete " + historyPinRoot + string(key) + "\n"
+	for _, ref := range snapshotHeadRefs {
+		lines += "delete " + headPin(key, ref) + "\n"
+	}
+	return lines
 }
 
 // movePack moves the files of pack, a path without its extension, into dir,
@@ -437,8 +494,8 @@ func (e *Engine) holdsTree(ctx context.Context, repo, tree string) bool {
 	return err == nil
 }
 
-// holdsCommit reports whether repo has commit and all it reaches. What the
-// refs of repo reach counts as held.
+// holdsCommit reports whether repo has commit and all that is reachable from
+// it. What the refs of repo reach counts as held.
 func (e *Engine) holdsCommit(ctx context.Context, repo, commit string) bool {
 	_, _, err := e.gitBareBounded(ctx, repo, 0, "rev-list", "--objects", "--quiet", commit, "--not", "--all")
 	return err == nil
