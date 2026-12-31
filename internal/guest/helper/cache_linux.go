@@ -22,10 +22,6 @@ const (
 	cacheTrimInterval = 10 * time.Minute
 	// cacheOwnKeep is what a trim leaves of the files the session added.
 	cacheOwnKeep = 8 << 30
-	// cacheDiskKeep is what a trim leaves of the whole disk. It must stay
-	// below vmimage's cacheLimit: a larger disk never becomes the member's
-	// newest cache, and the next session starts with none.
-	cacheDiskKeep = 18 << 30
 )
 
 // trimCacheDisk trims the cache disk mounted at root every
@@ -46,7 +42,10 @@ func (s *service) TrimCache(ctx context.Context, req *guestpb.TrimCacheRequest) 
 }
 
 // trimCache brings what the session added to the cache disk mounted at root
-// down to keep bytes, then the whole disk down to cacheDiskKeep.
+// down to keep bytes, then the whole disk down to half. A disk over
+// vmimage's cacheLimit never becomes the member's newest cache: the rest up
+// to that limit is for ext4's metadata and what a session adds after its
+// last trim.
 func trimCache(ctx context.Context, root string, since int64, keep uint64) error {
 	use, err := disk.Filesystem(root)
 	if err != nil || use.UsedBytes <= keep {
@@ -60,10 +59,10 @@ func trimCache(ctx context.Context, root string, since int64, keep uint64) error
 	if err = trimOwn(ctx, volume, since, keep); err != nil {
 		return err
 	}
-	if use, err = disk.Filesystem(root); err != nil || use.UsedBytes <= cacheDiskKeep {
+	if use, err = disk.Filesystem(root); err != nil || use.UsedBytes <= use.TotalBytes/2 {
 		return err
 	}
-	return trimGoBuild(ctx, volume, use.UsedBytes-cacheDiskKeep, nil)
+	return trimGoBuild(ctx, volume, use.UsedBytes-use.TotalBytes/2, nil)
 }
 
 // trimOwn deletes the session's own Go build cache entries, those born at
@@ -76,6 +75,9 @@ func trimOwn(ctx context.Context, volume *os.Root, since int64, keep uint64) err
 	}
 	return trimGoBuild(ctx, volume, added-keep, func(cache *os.Root, name string) (bool, error) {
 		dir, err := cache.Open(path.Dir(name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return true, nil
+		}
 		if err != nil {
 			return false, err
 		}
@@ -138,7 +140,8 @@ func addedBytes(ctx context.Context, volume *os.Root, since int64) (uint64, erro
 					added += st.Blocks * 512
 				}
 			}
-			if errors.Is(readErr, io.EOF) {
+			// A directory removed since it was opened reads as ErrNotExist.
+			if errors.Is(readErr, io.EOF) || errors.Is(readErr, fs.ErrNotExist) {
 				return nil
 			}
 			if readErr != nil {

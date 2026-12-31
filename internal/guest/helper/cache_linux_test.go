@@ -5,9 +5,44 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
+
+// Tools create and remove directories while the count reads them.
+func TestAddedBytesOutlivesDirectoriesRemovedMeanwhile(t *testing.T) {
+	root := t.TempDir()
+	volume, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = volume.Close() }()
+	stop := make(chan struct{})
+	var churn sync.WaitGroup
+	for i := range 4 {
+		churn.Go(func() {
+			dir := filepath.Join(root, strconv.Itoa(i))
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = os.MkdirAll(filepath.Join(dir, "a", "b"), 0o755)
+					_ = os.RemoveAll(dir)
+				}
+			}
+		})
+	}
+	defer churn.Wait()
+	defer close(stop)
+	for range 2000 {
+		if _, err := addedBytes(t.Context(), volume, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // A trim counts what every tool added since the disk was made, and deletes
 // only the session's own Go build entries, though the inherited are older.

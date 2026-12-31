@@ -1830,6 +1830,7 @@ runs every package that has them:
 | `internal/vmimage` | `TestKVMStandardImageRunsDocker` | The standard image from store disks, with Docker inside ([The guest kernel](#the-guest-kernel)) |
 | `internal/guest/helper` | `TestKVMHelper` | The helper as PID 1, driven through its client ([The VM helper](#the-vm-helper)) |
 | `internal/guest/helper` | `TestKVMCheckHomeBinds` | No VM: binds a home and a login file as the helper does, then the check before `Boot` refuses a login never mounted, one covered at its target and one under a directory mounted over it |
+| `internal/guest/helper` | `TestKVMTrimCacheLeavesRoomToKeepTheDisk` | No VM: a loop disk a 16th of the cache disk's size, trimmed and then added to, takes no more than the size kept for the next session |
 | `internal/guest/helper` | `TestKVMStartExecsAProgramFromASlowHome` | No VM: the helper starts a program from a home the file service serves through a connection 100 ms slow, mounted with FUSE |
 | `internal/guest/home` | `TestKVMRepeatedCallsRunAtMostOnce` | No VM: through a FUSE mount, an exclusive create, an append and a rename, each cut after it ran by a restart of the file service, fail with EIO and run once; an append the service never read runs once |
 | `internal/guest/home` | `TestKVMSignalDuringACallDoesNotFailIt` | No VM: through a FUSE mount, a bind mount of a home file and a rename, each sent a signal after the file service ran it, succeed |

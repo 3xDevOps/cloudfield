@@ -63,7 +63,8 @@ func TestKVMTrimCacheFreesHostBlocks(t *testing.T) {
 // cache, has it add Go build entries and another tool's files, and sleeps
 // and wakes it. A trim then counts both, deletes only the session's own old
 // Go entries, though the inherited ones are older, and the layer's file on
-// the host shrinks.
+// the host shrinks. A trim that finds nothing to delete, over inherited
+// directories last read days ago, leaves the layer as it was.
 func TestKVMTrimCacheKeepsTheInheritedEntries(t *testing.T) {
 	e := kvmEngine(t)
 	src := filepath.Join(e.root, "..", "src-trimown")
@@ -83,6 +84,7 @@ func TestKVMTrimCacheKeepsTheInheritedEntries(t *testing.T) {
 	}
 	const seed, key = "run-vmtrimseed", "run-vmtrimown"
 	kvmUserSession(t, e, seed, pool)
+	run(seed, "seq -f dir%g 2000 | xargs mkdir && seq -f dir%g 2000 | xargs touch -a -d @$(( $(date +%s) - 259200 ))")
 	run(seed, "mkdir -p go-build/ab && for i in 1 2; do head -c 67108864 /dev/urandom > go-build/ab/warm$i-d; done && touch -d @$(( $(date +%s) - 36000 )) go-build/ab/warm* && sleep 2")
 	if err := e.stop(t.Context(), seed, 2*time.Second); err != nil {
 		t.Fatal(err)
@@ -100,6 +102,16 @@ func TestKVMTrimCacheKeepsTheInheritedEntries(t *testing.T) {
 	}
 	if rec, err := e.load(key); err != nil || rec.Cache.CacheSince() == 0 {
 		t.Fatalf("the session's cache disk is %+v, %v; want one over the promoted cache", rec.Cache, err)
+	}
+	run(key, "true")
+	idle := held()
+	if err := e.trimCache(t.Context(), key, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	run(key, "true")
+	t.Logf("a trim that deleted nothing grew the cache disk %d KiB", (held()-idle)>>10)
+	if held()-idle > 4<<20 {
+		t.Errorf("a trim that deleted nothing grew the cache disk %d MiB", (held()-idle)>>20)
 	}
 	before := held()
 	// 256 MiB in large entries, about 32 MiB in 2000 small ones, 64 MiB of bun's.
