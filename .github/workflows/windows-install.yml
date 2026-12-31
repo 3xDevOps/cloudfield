@@ -151,6 +151,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build -trimpath -ldflags "-s -w -X github.com/cloudfield-ai/cloudfield/internal/version.Version=dev -X github.com/cloudfield-ai/cloudfield/internal/version.Commit=$env:GITHUB_SHA" -o "$env:RUNNER_TEMP/cloudfield.exe" ./cmd/cloudfield
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cli = "$env:RUNNER_TEMP/cloudfield.exe"
+          (Get-FileHash -Algorithm SHA256 -LiteralPath $cli -ErrorAction Stop).Hash |
+            Set-Content -Encoding ascii -LiteralPath "$cli.sha256"
       # CI's native Windows job owns module-cache writes and the localops
       # unit regressions. Only this lane writes the installer's compiler
       # cache, before Defender is armed: archiving under its realtime scan
@@ -171,6 +174,7 @@ jobs:
         shell: powershell
         run: ./scripts/windows-defender.ps1 -Mode Prepare
       - name: Install, rebuild, and launch the desktop under Defender
+        id: smoke
         env:
           DESKTOP_ZIP: ${{ steps.desktop.outputs.zip }}
         run: |
@@ -179,6 +183,15 @@ jobs:
           } else {
             ./scripts/install-smoke.ps1 -Cli "$env:RUNNER_TEMP/cloudfield.exe" -Playwright "$env:RUNNER_TEMP\pw\node_modules\playwright-core" -WithoutNode
           }
+      - name: Keep the smoke build and digest on failure
+        if: failure() && steps.smoke.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-${{ matrix.desktop }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cloudfield.exe
+            ${{ runner.temp }}/cloudfield.exe.sha256
+          retention-days: 7
       - name: Upload the installed desktop screenshot
         if: always()
         uses: actions/upload-artifact@v4
