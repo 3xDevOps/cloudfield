@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -484,4 +486,119 @@ func TestAWaitingSteerIsNotSentIntoAnotherRequestOrAnInterruptedTurn(t *testing.
 	close(a.release)
 	a.await(t, "prompt first", "prompt held")
 	rec.waitIdle(t)
+}
+
+type blockedKeeper struct {
+	net.Conn
+	writing chan struct{}
+}
+
+func (w blockedKeeper) Write(p []byte) (int, error) {
+	select {
+	case w.writing <- struct{}{}:
+	default:
+	}
+	return w.Conn.Write(p)
+}
+func (w blockedKeeper) WriteTagged(p []byte, tag string, turn int64) (int, error) {
+	return w.Write(p)
+}
+func (w blockedKeeper) Handled(uint64) {}
+func (w blockedKeeper) AbortWrite()    { _ = w.Close() }
+
+func TestSteerDeadlineIncludesEarlierWrite(t *testing.T) {
+	near, far := net.Pipe()
+	defer func() { _ = far.Close() }()
+	out, in := io.Pipe()
+	defer func() { _ = out.Close() }()
+	w := blockedKeeper{near, make(chan struct{}, 1)}
+	c := &Conn{w: &agentInput{WriteCloser: w, output: in}}
+	c.rpc = acp.NewConnection(nil, c.w, out)
+	c.sessionID.Store("session")
+	go func() { _ = c.rpc.SendNotification(t.Context(), "earlier", nil) }()
+	<-w.writing
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := c.steer(ctx, nil, "queued"); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || ctx.Err() == nil {
+			t.Fatalf("steer = %v, deadline = %v", err, ctx.Err())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("steer still waits behind the earlier write")
+	}
+}
+
+func TestConcurrentSteerCannotCancelEarlierWrite(t *testing.T) {
+	near, far := net.Pipe()
+	defer func() { _ = far.Close() }()
+	out, in := io.Pipe()
+	defer func() { _ = out.Close() }()
+	w := blockedKeeper{near, make(chan struct{}, 1)}
+	c := &Conn{w: &agentInput{WriteCloser: w, output: in}}
+	c.rpc = acp.NewConnection(nil, c.w, out)
+	c.sessionID.Store("session")
+	first, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { _, err := c.steer(first, nil, "waiting"); done <- err }()
+	<-w.writing
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := c.steer(ctx, nil, "now"); !errors.Is(err, context.DeadlineExceeded) || first.Err() != nil {
+		t.Errorf("second steer = %v, first context = %v", err, first.Err())
+	}
+	if err := far.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Error(err)
+	} else if _, err := far.Read(make([]byte, 1)); err != nil {
+		t.Errorf("earlier write interrupted by second steer: %v", err)
+	}
+	stop()
+	<-done
+}
+
+func TestSteerQueuedExpiresBehindNoticeAndDrainsOnce(t *testing.T) {
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	var taken atomic.Int32
+	s, rec := startMock(t, a.mockAgent, Config{Take: func(string) error {
+		taken.Add(1)
+		return nil
+	}})
+	reports := queueBehindFirst(t, s, a, "queued")
+	notice := make(chan error, 1)
+	func() {
+		s.conn.w.mu.Lock()
+		defer s.conn.w.mu.Unlock()
+		go func() {
+			_, err := s.SteerNotice(t.Context(), "notice")
+			notice <- err
+		}()
+		waitFor(t, "the notice to reserve the write", func() bool {
+			if !s.conn.steerWrite.TryLock() {
+				return true
+			}
+			s.conn.steerWrite.Unlock()
+			return false
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		if _, err := s.SteerQueued(ctx, "queued"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("queued steer = %v, want deadline exceeded", err)
+		}
+		if taken.Load() != 0 || s.State().Queued != 1 {
+			t.Errorf("before drain: taken %d, queued %d", taken.Load(), s.State().Queued)
+		}
+	}()
+	if err := <-notice; err != nil {
+		t.Error(err)
+	}
+	close(a.release)
+	rec.waitIdle(t)
+	a.await(t, "prompt first", "steer notice", "prompt queued")
+	if err := reports["queued"].next(t); err != nil || taken.Load() != 1 {
+		t.Fatalf("drain: taken %d, delivery %v", taken.Load(), err)
+	}
+	reports["queued"].none(t)
 }

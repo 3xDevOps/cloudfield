@@ -71,7 +71,7 @@ func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.Ro
 	case s.cfg.SteerQueued == nil:
 		refused = errors.New("this server cannot deliver a queued message into the running turn")
 	case s.cfg.Control != nil:
-		if err := s.cfg.Control.AdmitSnapshot(string(msg.RunID), steer); err != nil {
+		if err := s.cfg.Control.AdmitSnapshotContext(ctx, string(msg.RunID), steer); err != nil {
 			return Result{}, err
 		}
 	default:

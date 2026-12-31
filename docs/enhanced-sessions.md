@@ -106,7 +106,7 @@ adds a line. On touch screens Enter adds a line.
 | Pending suggestion | If they release control first, choose **Take control to decide**, then **Approve** or **Deny**. Taking control alone leaves the timer running. |
 | **Steer** | Adds input to a supported running turn. A pending request can delay it. |
 | **Queue** | Waits for the turn to end. Use Cmd+Shift+Enter on macOS or Ctrl+Shift+Enter elsewhere except for `/btw`. Slash commands can queue subsequent messages. |
-| **Deliver now** | Moves a queued message into a steerable turn. You need steering permission and control, or ownership when nobody controls it. Check the row before retrying. A fresh CLI message can duplicate it. |
+| **Deliver now** | Moves a queued message into a steerable turn. You need steering permission and control, or ownership when nobody controls it. Cancelling while waiting for control leaves the message queued. Check the row before retrying. A fresh CLI message can duplicate it. |
 | **Interrupt** | Stops the turn and cancels its pending request. Enter never interrupts. Check for commands already run. |
 | **Resume** | Reopens a paused session. Check the current conversation before sending. |
 | **Quote** | Appends a Chat selection to your draft. Check the text or use **Remove quote**. **Ask in /btw** shares the selection with a side question. |

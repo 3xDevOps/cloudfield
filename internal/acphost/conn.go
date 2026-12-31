@@ -20,6 +20,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/version"
 )
@@ -162,10 +163,11 @@ type pendingRequest struct {
 // Conn is one ACP client connection to one agent process. It never offers
 // fs or terminal methods; the agent uses its own tools inside the container.
 type Conn struct {
-	rpc    *acp.Connection
-	w      *agentInput
-	logger *slog.Logger
-	events connEvents
+	steerWrite ctxlock.Mutex
+	rpc        *acp.Connection
+	w          *agentInput
+	logger     *slog.Logger
+	events     connEvents
 
 	// A private notification hands off an update larger than the SDK's
 	// scanner permits without bypassing its ordering and response barriers.
@@ -520,8 +522,29 @@ func SessionLost(err error) bool {
 // steer adds input to the running turn. idleBehavior promptRequired makes
 // the agent refuse rather than start a turn the host did not open.
 func (c *Conn) steer(ctx context.Context, blocks []acp.ContentBlock, tag string) (string, error) {
+	// The SDK serializes writes after we assign their tags. Keep the tag
+	// and deadline paired until this steer has passed through Write.
+	if err := c.steerWrite.LockContext(ctx); err != nil {
+		return "", err
+	}
+	return c.steerReserved(ctx, blocks, tag)
+}
+
+// steerReserved releases steerWrite when the write finishes or the call fails.
+func (c *Conn) steerReserved(ctx context.Context, blocks []acp.ContentBlock, tag string) (string, error) {
+	var stop func() bool
+	if kept, ok := c.w.WriteCloser.(keeperWriter); ok {
+		stop = context.AfterFunc(ctx, kept.AbortWrite)
+	}
+	finish := sync.OnceFunc(func() {
+		if stop != nil {
+			stop()
+		}
+		c.steerWrite.Unlock()
+	})
+	defer finish()
 	c.w.mu.Lock()
-	c.w.steerTag = tag
+	c.w.steerTag, c.w.finishSteerWrite = tag, finish
 	c.w.mu.Unlock()
 	res, err := call[struct {
 		Outcome string `json:"outcome"`
