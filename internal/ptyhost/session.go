@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -732,8 +733,11 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 	return nil
 }
 
+// Match trailing controls and navigation keys, leaving paste delimiters intact.
+var terminalShortcuts = regexp.MustCompile(`(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\x1b(?:O[ABCDFHP-S]|\[(?:[0-9;]*[ABCDFHZP-S]|(?:[1-8]|1[1-9]|2[0-4])(?:;[0-9]+)?~)))+$`)
+
 // noteTyped records what a person typed on an attach: p ending in Enter
-// submits what is in the agent's input box. Interrupts and arrow keys
+// submits what is in the agent's input box. Terminal shortcuts
 // alone neither start nor clear a draft. Alt+Enter, ESC CR, is a newline.
 // submitted is whether p holds an Enter outside a paste (submitScanner).
 func (s *session) noteTyped(p []byte, submitted bool) {
@@ -741,16 +745,9 @@ func (s *session) noteTyped(p []byte, submitted bool) {
 	if submitted {
 		s.glance.submitAt.store(time.Now())
 	}
-keys:
-	for len(p) > 0 && !s.keys.pasting {
-		n := len(p)
-		switch {
-		case p[n-1] == esc || p[n-1] == 0x03:
-			p = p[:n-1]
-		case n >= 3 && p[n-3] == esc && (p[n-2] == '[' || p[n-2] == 'O') && p[n-1] >= 'A' && p[n-1] <= 'D':
-			p = p[:n-3]
-		default:
-			break keys
+	if !s.keys.pasting {
+		if suffix := terminalShortcuts.FindIndex(p); suffix != nil {
+			p = p[:suffix[0]]
 		}
 	}
 	if len(p) == 0 {

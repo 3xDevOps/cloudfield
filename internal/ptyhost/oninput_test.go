@@ -93,6 +93,7 @@ func TestDraftingFollowsWhatAPersonTypedSinceTheirLastEnter(t *testing.T) {
 		{"line one\x1b\r", true},
 		{"\r", false},
 		{"half a pro", true},
+		{"\x1b[Z\x1b[H\x0f\x1b[5~", true},
 		{"\x1b", true},
 		{"\x1b[D", true},
 		{"\x03", true},
@@ -148,7 +149,7 @@ func TestInterruptThenRedirectThroughChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := startAttach(t, h, run, "bob", 80, 24, false)
-	for _, keys := range []string{"\x1b", "\x03", "\x1b[A", "\x1bOB", "\x1b[C\x1b[D"} {
+	for _, keys := range []string{"\x1b", "\x03", "\x1b[A", "\x1bOB", "\x1b[Z", "\x1b[H", "\x0f", "\x1b[5~", "\x1bOF", "\x1b[1;5D", "\x1b[C\x1b[D"} {
 		a.typeKeys(t, keys)
 		a.typeKeys(t, "\x1b[I")
 		if err := h.Inject(t.Context(), key, "bob", "", "try a different approach", "\r"); err != nil {
