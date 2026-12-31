@@ -44,6 +44,7 @@ const (
 	ReasonInvalidQuery         GitReason = "invalid-query"
 	ReasonSearchTimeout        GitReason = "search-timeout"
 	ReasonRestoreRefused       GitReason = "restore-refused"
+	ReasonCheckoutNotTaken     GitReason = "checkout-not-taken"
 )
 
 // GitError is a git service call that failed for Reason.
