@@ -110,7 +110,8 @@ type frame struct {
 	// message id; the keeper reports the tags of the requests it forwarded.
 	Tag string `json:"tag,omitempty"`
 	// Turn is the item log's turn a session/prompt starts.
-	Turn int64 `json:"turn,omitempty"`
+	Turn     int64 `json:"turn,omitempty"`
+	Delivery int64 `json:"delivery,omitempty"`
 
 	V     int    `json:"v,omitempty"`
 	Gen   uint64 `json:"gen,omitempty"`
@@ -168,6 +169,8 @@ type TermState struct {
 // open must not adopt it.
 type Prompt struct {
 	Turn int64 `json:"turn"`
+	// Delivery identifies the context pack carried by this prompt.
+	Delivery int64 `json:"delivery,omitempty"`
 }
 
 // Exit keeps the wait status separate from the shell convention in Code:

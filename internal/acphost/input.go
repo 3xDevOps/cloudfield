@@ -32,6 +32,7 @@ type agentInput struct {
 	promptTag, steerTag string
 	finishSteerWrite    func()
 	promptTurn          int64
+	promptDelivery      int64
 	// written is Config.OnPromptWritten.
 	written func(turn int64, err error)
 }
@@ -39,7 +40,7 @@ type agentInput struct {
 // keeperWriter is a keeper attachment: it records what a request delivers
 // and acks the agent's output once it is handled.
 type keeperWriter interface {
-	WriteTagged(p []byte, tag string, turn int64) (int, error)
+	WriteTagged(p []byte, tag string, turn, delivery int64) (int, error)
 	Handled(seq uint64)
 	AbortWrite()
 }
@@ -59,7 +60,7 @@ func (in *agentInput) Write(p []byte) (int, error) {
 		}
 	}
 	prompt := method == acp.AgentMethodSessionPrompt || method == acpkeeper.AdoptMethod
-	tag, turn := "", int64(0)
+	tag, turn, delivery := "", int64(0), int64(0)
 	in.mu.Lock()
 	switch {
 	case prompt:
@@ -67,6 +68,7 @@ func (in *agentInput) Write(p []byte) (int, error) {
 		in.promptID = string(m.ID)
 		tag, in.promptTag = in.promptTag, ""
 		turn, in.promptTurn = in.promptTurn, 0
+		delivery, in.promptDelivery = in.promptDelivery, 0
 	case method == methodSteering:
 		tag, in.steerTag = in.steerTag, ""
 		if in.finishSteerWrite != nil {
@@ -78,7 +80,7 @@ func (in *agentInput) Write(p []byte) (int, error) {
 	var n int
 	var err error
 	if kept, ok := in.WriteCloser.(keeperWriter); ok && (tag != "" || turn != 0) {
-		n, err = kept.WriteTagged(p, tag, turn)
+		n, err = kept.WriteTagged(p, tag, turn, delivery)
 	} else {
 		n, err = in.WriteCloser.Write(p)
 	}

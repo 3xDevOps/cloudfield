@@ -375,7 +375,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		rebuild = func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
 			return again(ctx, withHeld(ctx))
 		}
-		blocks = append(blocks, instructionsBlock(instructions.text))
+		blocks = append(blocks, instructions.block())
 	}
 	ctx = acphost.WithRebuild(ctx, rebuild)
 	// A frozen agent cannot answer a steer.
@@ -441,6 +441,14 @@ type claimedInstructions struct {
 	pending *pendingPack
 	sent    func()
 	result  chan bool
+}
+
+func (c *claimedInstructions) block() acp.ContentBlock {
+	b := instructionsBlock(c.text)
+	if c.pending.carries() {
+		return acphost.WithDelivery(b, c.pending.delivery)
+	}
+	return b
 }
 
 // done says the prompt that took c has handed it to the agent's session.
@@ -633,7 +641,7 @@ func (d *acpDriver) rebuildInstructions(run domain.RunID, c *claimedInstructions
 			settle(err)
 			return member, func() {}
 		}
-		return append(member, instructionsBlock(c.text)), release
+		return append(member, c.block()), release
 	}
 }
 
@@ -988,7 +996,7 @@ func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how ac
 			reason = "the launch failed before its first message"
 		}
 		if !errors.Is(err, errKeeperUnreached) {
-			if recErr := d.s.settleFirstMessage(ctx, entry.runID, false, reason); recErr != nil {
+			if recErr := d.s.settleFirstMessage(ctx, entry.runID, 0, reason); recErr != nil {
 				err = errors.Join(err, recErr)
 			}
 		}
@@ -1300,6 +1308,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	var exec, bridge runtime.ManagedExec
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
+	var adoptedDelivery int64
 	var initialized json.RawMessage
 	if how == openTakeUp && (!kept || fresh || replaced) {
 		return errors.New("the session records no agent under a keeper to reattach to")
@@ -1329,6 +1338,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			adopt = &acphost.Adoption{Initialize: state.Initialize, Session: state.Session, SessionID: state.SessionID, ReplayWait: acpRecoveryWait, Subagents: state.Subagents}
 			if state.Prompt != nil {
 				adopt.PromptTurn = state.Prompt.Turn
+				adoptedDelivery = state.Prompt.Delivery
 			}
 			d.record(entry, func() { entry.keeperDelivered, entry.keeperAdopted = state.Delivered, true })
 		case errors.Is(err, errKeeperUnreached):
@@ -1352,11 +1362,11 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			d.notice(entry.runID, "warning", "Agent restarted", failureText(failure)+"\nCloudfield is restarting the agent and restoring its conversation: "+err.Error())
 		}
 	}
-	// An adopted conversation whose keeper holds a prompt in flight took
-	// that prompt, and with it the instructions still waiting for one.
+	// The newest pack may belong to a message still queued behind
+	// the prompt the keeper actually forwarded.
 	inFlight := adopt != nil && adopt.PromptTurn != 0
-	if notGiven != "" || inFlight {
-		if err = d.s.settleFirstMessage(ctx, run.ID, inFlight, notGiven); err != nil {
+	if notGiven != "" || adoptedDelivery != 0 {
+		if err = d.s.settleFirstMessage(ctx, run.ID, adoptedDelivery, notGiven); err != nil {
 			if keeper != nil {
 				(&acpRun{keeper: keeper, bridge: bridge}).release()
 			}

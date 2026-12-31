@@ -73,6 +73,9 @@ Open the session's **Details → Context**. Check again after rule changes.
 
 On your computer, `cloudfield knowledge context --session <session-id>`
 previews today's selection. Use **Given** for actual delivery.
+After a server restart, Cloudfield counts a pack as given with an
+in-flight prompt only if the agent’s keeper recorded that delivery with
+the prompt. A message queued behind it has not delivered its pack.
 
 ## Session outcomes
 

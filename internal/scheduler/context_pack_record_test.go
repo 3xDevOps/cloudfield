@@ -561,3 +561,31 @@ func haltedWake(t *testing.T, during func(*testEnv, *hookedMemory)) (*testEnv, *
 	}
 	return e, hr, run
 }
+
+func TestAdoptionDoesNotGiveAQueuedPack(t *testing.T) {
+	h := &hookedMemory{}
+	e := newSwitchEnv(t, withHookedMemory(t, h))
+	seedKnowledge(t, e.testEnv, h.Service, true)
+	run := e.launch(t, "", domain.LaunchACP)
+	waitFor(t, "the pack waiting", func() bool {
+		return e.sched.acp.session(run.ID) != nil && !e.sched.acp.starting(run.ID) && firstMessageIs(t, e.testEnv, run.ID, store.KnowledgeFirstMessageWaiting, "")
+	})
+	pack := latestDelivery(t, e.testEnv, run.ID)
+	sess := e.sched.acp.session(run.ID)
+	if _, err := sess.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(acpmock.PromptWait)}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the turn", func() bool { return sess.State().TurnInFlight })
+	if outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "later"}, false, nil); err != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("queue = %q, %v", outcome, err)
+	}
+	s := e.restart(t)
+	waitFor(t, "the adopted session", func() bool { return s.acp.session(run.ID) != nil && !s.acp.starting(run.ID) })
+	got, err := e.db.GetKnowledgeDelivery(t.Context(), pack.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstMessage != store.KnowledgeFirstMessageNotGiven {
+		t.Fatalf("queued pack = %q, want not given", got.FirstMessage)
+	}
+}

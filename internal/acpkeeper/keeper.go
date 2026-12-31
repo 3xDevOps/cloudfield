@@ -127,6 +127,7 @@ type outgoing struct {
 	id        json.RawMessage
 	method    string
 	turn      int64
+	delivery  int64
 	sessionID string
 	tag       string
 	answer    []byte
@@ -583,7 +584,7 @@ func (k *Keeper) attach(conn io.ReadWriteCloser, h frame) (*attacher, *frame) {
 		prompt = id
 	}
 	if prompt != 0 {
-		state.Prompt = &Prompt{Turn: k.out[prompt].turn}
+		state.Prompt = &Prompt{Turn: k.out[prompt].turn, Delivery: k.out[prompt].delivery}
 	}
 	// Answers belong to the attacher that asked; a prompt's answer stays
 	// where the agent sent it, for the attacher that adopts the prompt.
@@ -655,7 +656,7 @@ func (k *Keeper) fromAttacher(a *attacher, f frame) {
 			return
 		}
 		k.nextID = id
-		k.out[id] = &outgoing{gen: a.gen, id: h.ID, method: h.Method, turn: f.Turn, sessionID: h.Params.SessionID, tag: f.Tag}
+		k.out[id] = &outgoing{gen: a.gen, id: h.ID, method: h.Method, turn: f.Turn, delivery: f.Delivery, sessionID: h.Params.SessionID, tag: f.Tag}
 		if f.Tag != "" {
 			k.tags = append(k.tags, f.Tag)
 			k.tags = k.tags[max(0, len(k.tags)-deliveredTags):]

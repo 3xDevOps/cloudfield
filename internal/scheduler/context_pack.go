@@ -617,7 +617,7 @@ func packLines(form string, lines []protocol.KnowledgeContextLine) []store.Knowl
 // still waits to give with the first message as given, or as not given
 // for reason: what gives the agent its instructions now gives what the
 // switch off gives.
-func (s *Scheduler) settleFirstMessage(ctx context.Context, run domain.RunID, given bool, reason string) error {
+func (s *Scheduler) settleFirstMessage(ctx context.Context, run domain.RunID, delivery int64, reason string) error {
 	latest, err := s.cfg.Store.LatestKnowledgeDelivery(ctx, run)
 	if err != nil {
 		return fmt.Errorf("read the session's context pack: %w", err)
@@ -625,10 +625,13 @@ func (s *Scheduler) settleFirstMessage(ctx context.Context, run domain.RunID, gi
 	if latest == nil || latest.FirstMessage != store.KnowledgeFirstMessageWaiting {
 		return nil
 	}
-	if given {
-		reason = ""
+	if latest.ID == delivery {
+		return s.cfg.Store.SettleKnowledgeFirstMessage(ctx, latest.ID, true, "")
 	}
-	return s.cfg.Store.SettleKnowledgeFirstMessage(ctx, latest.ID, given, reason)
+	if reason == "" {
+		return nil
+	}
+	return s.cfg.Store.SettleKnowledgeFirstMessage(ctx, latest.ID, false, reason)
 }
 
 // restoreInstructionsFile gives the open of a Standard agent whose process

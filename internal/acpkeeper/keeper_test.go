@@ -226,12 +226,12 @@ func (p *peer) write(line string) {
 	}
 }
 
-func (p *peer) writeTagged(line, tag string, turn int64) {
+func (p *peer) writeTagged(line, tag string, turn, delivery int64) {
 	p.t.Helper()
 	w := p.Writer().(interface {
-		WriteTagged([]byte, string, int64) (int, error)
+		WriteTagged([]byte, string, int64, int64) (int, error)
 	})
-	if _, err := w.WriteTagged([]byte(line+"\n"), tag, turn); err != nil {
+	if _, err := w.WriteTagged([]byte(line+"\n"), tag, turn, delivery); err != nil {
 		p.t.Fatal(err)
 	}
 }
@@ -385,14 +385,14 @@ func TestAdoptPromptAnsweredWhileDetached(t *testing.T) {
 	t.Parallel()
 	a := newAgent(t, 0)
 	first := a.attach(1)
-	first.writeTagged(req("1", "session/prompt"), "m1", 3)
+	first.writeTagged(req("1", "session/prompt"), "m1", 3, 7)
 	kid := a.recvReq("session/prompt")
 	_ = first.Close()
 	a.send(resp(kid, promptDone))
 
 	second := a.attach(2)
 	st := second.State()
-	if want := (&Prompt{Turn: 3}); st.Prompt == nil || *st.Prompt != *want {
+	if want := (&Prompt{Turn: 3, Delivery: 7}); st.Prompt == nil || *st.Prompt != *want {
 		t.Fatalf("State.Prompt = %+v, want %+v", st.Prompt, want)
 	}
 	second.write(req("7", AdoptMethod))
