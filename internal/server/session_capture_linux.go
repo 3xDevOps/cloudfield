@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 
@@ -17,6 +18,10 @@ import (
 // VerifySessionCapture checks the session work and profile of a timed
 // release on an immutable copy. Worker and disk checks are separate.
 func VerifySessionCapture(ctx context.Context, dataDir string, c releasev1.Capture) error {
+	return verifySessionCapture(ctx, dataDir, c, nil)
+}
+
+func verifySessionCapture(ctx context.Context, dataDir string, c releasev1.Capture, session *RecoverySession) error {
 	if !guest.ValidCheckoutKey(c.Run) || c.Challenge != ([32]byte{}) || c.PauseID == "" || c.PauseSeq <= 0 || c.OperationDigest == ([32]byte{}) || c.Tree == ([32]byte{}) || c.Carry == ([32]byte{}) {
 		return store.ErrConflict
 	}
@@ -65,6 +70,14 @@ func VerifySessionCapture(ctx context.Context, dataDir string, c releasev1.Captu
 	}
 	if ref.Pin != c.Native || ref.Scope.Attempt != c.PauseSeq {
 		return store.ErrConflict
+	}
+	if session != nil {
+		if string(run.MemberID) != session.Publication.Member || hex.EncodeToString(ref.Scope.Image[:]) != session.Publication.Digest {
+			return store.ErrConflict
+		}
+		if err = session.checkSelection(ctx, db); err != nil {
+			return err
+		}
 	}
 	open := func(rel string) (*os.File, error) { return OpenCutFile(root, filepath.Join("native", c.Run, rel)) }
 	if previous != nil {

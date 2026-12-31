@@ -25,6 +25,10 @@ import (
 // snapshot. The Git archive needs separate verification against the returned
 // receipts. Only the live request supplies the challenge.
 func InspectRelease(ctx context.Context, dataDir, operationID string) (releasev1.Capture, error) {
+	return inspectRelease(ctx, dataDir, operationID, "")
+}
+
+func inspectRelease(ctx context.Context, dataDir, operationID, imageDigest string) (releasev1.Capture, error) {
 	var none releasev1.Capture
 	root, rootErr := OpenCutRoot(dataDir)
 	if rootErr != nil {
@@ -67,7 +71,7 @@ func InspectRelease(ctx context.Context, dataDir, operationID string) (releasev1
 	if op.ID != wantID || !filepath.IsLocal(run) || filepath.Base(run) != run || run == "." {
 		return none, store.ErrConflict
 	}
-	scope, err := releaseScope(ctx, root, op, read)
+	scope, err := releaseScope(ctx, root, op, read, imageDigest)
 	if err != nil {
 		return none, fmt.Errorf("server: inspect release reservation: %w", err)
 	}
@@ -115,7 +119,7 @@ func InspectRelease(ctx context.Context, dataDir, operationID string) (releasev1
 
 // The operation names neither the operator nor the cell. Require exactly
 // one matching reservation and check it against the original admission.
-func releaseScope(ctx context.Context, root *os.File, op workerrelease.Operation, read func(string) ([]byte, error)) (workerplacement.Scope, error) {
+func releaseScope(ctx context.Context, root *os.File, op workerrelease.Operation, read func(string) ([]byte, error), imageDigest string) (workerplacement.Scope, error) {
 	var scope workerplacement.Scope
 	const dir = "workers/reservations"
 	d, err := OpenCutFile(root, dir)
@@ -155,7 +159,8 @@ func releaseScope(ctx context.Context, root *os.File, op workerrelease.Operation
 			if scope.Operator != "" || !selected || r.Operator == "" || st.Cell == "" || r.Request.Kind != string(vmkind.Session) ||
 				st.Worker != q.Worker || st.Controller != q.Controller || st.CreateID != q.CreateID ||
 				st.Epoch != a.Epoch || st.Seq != a.Seq || r.OrderRef != a.GrantID ||
-				r.Create.State != hostcall.StatusDone || r.Boot.State != hostcall.StatusDone {
+				r.Create.State != hostcall.StatusDone || r.Boot.State != hostcall.StatusDone ||
+				imageDigest != "" && r.ImageDigest != imageDigest {
 				return scope, store.ErrConflict
 			}
 			scope = workerplacement.Scope{Operator: r.Operator, Cell: st.Cell, Team: st.Team, Controller: st.Controller, Epoch: op.Epoch}

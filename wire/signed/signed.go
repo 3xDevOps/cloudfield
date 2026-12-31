@@ -57,6 +57,12 @@ const (
 	WorkerInventoryRequest Kind = "worker-inventory-request"
 
 	ControllerSnapshot Kind = "controller-snapshot"
+
+	ProviderEnrolment  Kind = "provider-enrolment"
+	ProviderDisk       Kind = "provider-disk"
+	ProviderAttachment Kind = "provider-attachment"
+	ProviderFence      Kind = "provider-fence"
+	ProviderCutover    Kind = "provider-cutover"
 )
 
 // MaxBytes is the longest envelope a reader takes, and MaxLargeBytes the
@@ -81,7 +87,8 @@ func limit(kind Kind) int {
 	case KeyCertificate, Floor, TeamCertificate, MachineCertificate, DenyList, OwnerStatement, ServeOrder,
 		PlacementGrant, PlacementLease, MachineOrder, LeaseCreate, WorkerJoin, WorkerReport,
 		WorkerResourceSubscribe, WorkerResourceSample, UsageRecord, DeliveryRecord,
-		WorkerInventory, WorkerInventoryRequest, ControllerSnapshot:
+		WorkerInventory, WorkerInventoryRequest, ControllerSnapshot,
+		ProviderEnrolment, ProviderDisk, ProviderAttachment, ProviderFence, ProviderCutover:
 		return MaxBytes
 	}
 	return 0
