@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -132,10 +133,20 @@ func mountLoop(img *os.File, dir string) error {
 	return errors.New("vmimage: other processes took every free loop device first")
 }
 
-// unmount unmounts dir. When it cannot, it detaches dir lazily, so nothing
-// more reaches the filesystem through it, and fails.
+// unmountWait is how long unmount tries a filesystem that is in use.
+const unmountWait = 5 * time.Second
+
+// unmount unmounts dir. A child this process forks holds every file open
+// here until its exec, so a filesystem can be busy for a moment after its
+// last file is closed. When it stays so, unmount detaches dir lazily, so
+// nothing more reaches the filesystem through it, and fails.
 func unmount(dir string) error {
+	deadline := time.Now().Add(unmountWait)
 	err := unix.Unmount(dir, 0)
+	for errors.Is(err, unix.EBUSY) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		err = unix.Unmount(dir, 0)
+	}
 	if err == nil {
 		return nil
 	}
