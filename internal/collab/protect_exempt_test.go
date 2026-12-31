@@ -136,7 +136,8 @@ func TestAnOwnerWhoMayNotSteerHasTheirWaitingMessageCancelledWithTheReason(t *te
 // take would be.
 func TestAnOwnersDueMessageIsRefusedOnceTheyMayNotSteerTheProtectedSession(t *testing.T) {
 	f := newHeldFixture(t)
-	svc := f.service(t)
+	// Only the explicit DeliverDue may claim the message after the role change.
+	svc := f.serviceWith(t, func(c *Config) { c.Ready = make(chan struct{}) })
 	ctx := context.Background()
 	due := time.Now().Add(-time.Second)
 	msg := &store.RoomMessage{WorkspaceID: f.ws.ID, RunID: f.run.ID, ActorID: f.owner.ID, Kind: store.RoomMessageSteerRequest,

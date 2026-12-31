@@ -315,20 +315,29 @@ func TestAcknowledgementAcrossALostReplyAndARestart(t *testing.T) {
 		return http.StatusOK, fleet.ReportReply{}
 	}
 	dir := joinTest(t, f)
-	shortIntervals(t)
-	run := func(reports int) {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() {
-			done <- Serve(ctx, dir, Options{Machine: testMachine(t, dir, time.Millisecond), VMs: func(context.Context) (int, error) { return 0, nil }, Capacity: func() (int, uint64, uint64) { return 1, 1, 1 }})
-		}()
-		waitFor(t, "the reports", func() bool {
-			j, err := ReadJoined(dir)
-			return err == nil && len(f.seen()) >= reports && j.AckSeq >= uint64(reports)
+	run := func(reports uint64) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		// Serve takes a census after applying the reply and before reserving the next sequence.
+		err := Serve(ctx, dir, Options{
+			Machine: testMachine(t, dir, time.Millisecond),
+			VMs: func(context.Context) (int, error) {
+				j, err := ReadJoined(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if j.AckSeq == reports {
+					cancel()
+				}
+				return 0, nil
+			},
+			Capacity: func() (int, uint64, uint64) { return 1, 1, 1 },
 		})
-		cancel()
-		if err := <-done; err != nil {
+		if err != nil {
 			t.Fatal(err)
+		}
+		if ctx.Err() != context.Canceled || len(f.seen()) != int(reports) {
+			t.Fatalf("after Serve: %v, got %d reports, want %d", ctx.Err(), len(f.seen()), reports)
 		}
 	}
 	run(2)

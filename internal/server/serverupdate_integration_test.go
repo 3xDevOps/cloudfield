@@ -372,10 +372,17 @@ type running struct {
 	stop  func() error
 }
 
-// start boots a server process reporting ver, through the same steps
+func (h *updateHarness) start(t *testing.T, ctx context.Context, ver string) *running {
+	t.Helper()
+	r, addr := h.boot(t, ctx, ver)
+	r.ctrl = openControl(t, dialSSH(t, addr, h.signer))
+	return r
+}
+
+// boot starts a server process reporting ver, through the same steps
 // cmd/cloudfield-server takes: the trial first, then the server and the
 // trial's deadline, then the commit once SSH is bound and runs recovered.
-func (h *updateHarness) start(t *testing.T, ctx context.Context, ver string) *running {
+func (h *updateHarness) boot(t *testing.T, ctx context.Context, ver string) (*running, string) {
 	t.Helper()
 	setServerVersion(t, ver)
 	trial, err := serverupdate.Boot(UpdateStateDir(h.dataDir), h.host(t))
@@ -442,7 +449,7 @@ func (h *updateHarness) start(t *testing.T, ctx context.Context, ver string) *ru
 		return runErr
 	}
 	t.Cleanup(func() { _ = stop() })
-	return &running{srv: srv, ctrl: openControl(t, dialSSH(t, addr, h.signer)), trial: trial, stop: stop}
+	return &running{srv: srv, trial: trial, stop: stop}, addr
 }
 
 func setServerVersion(t *testing.T, v string) {
@@ -637,7 +644,8 @@ func TestIntegrationServerUpdateRetriesFromPending(t *testing.T) {
 	if err := first.stop(); err != nil {
 		t.Fatal(err)
 	}
-	h.start(t, ctx, "v0.1.0")
+	// The pending update can shut down SSH as soon as recovery finishes.
+	h.boot(t, ctx, "v0.1.0")
 	select {
 	case <-h.drained:
 	case <-time.After(30 * time.Second):

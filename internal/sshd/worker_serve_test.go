@@ -183,9 +183,10 @@ func TestAWorkerServesTheControllerThatAdmittedIt(t *testing.T) {
 	if err := <-served; err != nil {
 		t.Fatalf("serve after its context ended = %v", err)
 	}
-	// The two ends learn of the connection's end in either order.
+	// Cancellation closes the socket independently of the worker lowering its fence.
 	b.eventually(t, "open:team-certificate up answered down closed controller-ended",
-		"open:team-certificate up answered down controller-ended closed")
+		"open:team-certificate up answered down controller-ended closed",
+		"open:team-certificate up answered controller-ended down closed")
 	if err := conn.Linked(wait); !errors.Is(err, sshd.ErrHostNotLinked) {
 		t.Fatalf("the controller's connection after the worker stopped: %v", err)
 	}

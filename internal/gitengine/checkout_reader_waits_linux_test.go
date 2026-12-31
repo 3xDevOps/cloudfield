@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -33,20 +34,24 @@ var readerHolds = map[string]func(t *testing.T, e *Engine) (release func()){
 	},
 	"alternates once the checkout is gone": func(_ *testing.T, e *Engine) func() {
 		locks := e.storeLocksOf(readerRun)
-		taken := make(chan struct{})
+		var mu sync.Mutex
+		var held, released bool
 		remove := e.cfg.RemoveCheckout
 		e.cfg.RemoveCheckout = func(ctx context.Context, path string) error {
-			e.cfg.RemoveCheckout = remove
-			locks.alternates.Lock()
-			close(taken)
+			mu.Lock()
+			if !released && !held {
+				locks.alternates.Lock()
+				held = true
+			}
+			mu.Unlock()
 			return remove(ctx, path)
 		}
 		return func() {
-			e.cfg.RemoveCheckout = remove
-			select {
-			case <-taken:
+			mu.Lock()
+			defer mu.Unlock()
+			released = true
+			if held {
 				locks.alternates.Unlock()
-			default:
 			}
 		}
 	},

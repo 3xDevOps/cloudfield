@@ -1654,10 +1654,7 @@ type subsystemPipe struct {
 
 func (p *subsystemPipe) Write(b []byte) (int, error) { return p.stdin.Write(b) }
 func (p *subsystemPipe) CloseWrite() error           { return p.stdin.Close() }
-func (p *subsystemPipe) Close() error {
-	_ = p.stdin.Close()
-	return p.sess.Close()
-}
+func (p *subsystemPipe) Close() error                { return p.sess.Close() }
 
 func openSubsystem(t *testing.T, client *ssh.Client, name string, setup func(*ssh.Session) error) *subsystemPipe {
 	t.Helper()

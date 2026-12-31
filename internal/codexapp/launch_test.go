@@ -137,7 +137,7 @@ func newFakeCodex(t *testing.T, version string, env ...string) *fakeCodex {
 case "$1" in
 --version) echo "codex-cli ` + version + `" ;;
 app-server) echo run >> "` + dir + `/app-servers"; CODEXAPP_TEST_ROLE=app-server exec "` + os.Args[0] + `" "$@" ;;
-*) printf '%s\n' "$@" > "$FAKE_DIR/tui-args"; while [ ! -e "$FAKE_DIR/stop" ]; do sleep 0.05; done ;;
+*) printf '%s\n' "$@" > "$FAKE_DIR/tui-args"; while [ -d "$FAKE_DIR" ] && [ ! -e "$FAKE_DIR/stop" ]; do sleep 0.05; done ;;
 esac
 `
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {

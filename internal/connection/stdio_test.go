@@ -548,7 +548,9 @@ func TestConnectionStdioWriteDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		s, _ := stdioFixture(t, &stdioFake{starter: func(net.Conn) { <-ctx.Done() }})
+		release := make(chan struct{})
+		defer close(release)
+		s, _ := stdioFixture(t, &stdioFake{starter: func(net.Conn) { <-release }})
 		err, cleanup := s.Run(ctx, "a", stdioID, stdioAllowed, func(ctx context.Context, tr mcp.Transport) error {
 			c, err := tr.Connect(ctx)
 			if err != nil {
