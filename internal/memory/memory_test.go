@@ -1139,3 +1139,26 @@ func TestMemberChangesToAnAgentNoteNameItsSession(t *testing.T) {
 		}
 	}
 }
+
+func TestReplacementEventSessions(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.run(f.dana, "claude", "first"), f.run(f.dana, "codex", "second")
+	old, err := f.agentAdd(a, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Use npm in web/."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Use bun in web/."}
+	if _, err = f.agentAdd(b, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.svc.Pin(context.Background(), f.dana.ID, protocol.MemoryPinParams{WorkspaceID: string(f.ws.ID), ID: old.Item.ID}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.changes())
+	p.Supersedes = old.Item.ID
+	f.memberAdd(f.dana, p)
+	got := f.changes()[before:]
+	if len(got) != 2 || got[0].RunID != a.ID || got[1].RunID != b.ID {
+		t.Fatalf("expected replacement for %s and pin for %s, got %+v", a.ID, b.ID, got)
+	}
+}

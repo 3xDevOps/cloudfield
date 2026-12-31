@@ -128,6 +128,7 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 		return protocol.MemoryAddResult{}, fail(method, err)
 	}
 	var duplicate, movedPin bool
+	var replacedRun domain.RunID
 	if p.Supersedes != "" {
 		if err = s.visible(ctx, member, workspace, p.Supersedes, ""); err != nil {
 			return protocol.MemoryAddResult{}, fail(method, err)
@@ -136,7 +137,12 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 		if run != nil {
 			vet = agentMayReplace(run)
 		}
-		duplicate, movedPin, err = s.cfg.Store.SupersedeMemory(ctx, p.Supersedes, note, run != nil, vet, reach)
+		duplicate, movedPin, err = s.cfg.Store.SupersedeMemory(ctx, p.Supersedes, note, run != nil, func(old *store.Memory) error {
+			if old.ID == p.Supersedes {
+				replacedRun = old.RunID
+			}
+			return vet(old)
+		}, reach)
 	} else {
 		duplicate, err = s.cfg.Store.InsertMemory(ctx, note, reach)
 	}
@@ -155,9 +161,9 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 		tell(runID, events.MemoryActionAdd, note.ID, note.ID+" was added")
 	}
 	if p.Supersedes != "" {
-		tell(runID, events.MemoryActionSupersede, p.Supersedes, p.Supersedes+" was replaced")
+		tell(replacedRun, events.MemoryActionSupersede, p.Supersedes, p.Supersedes+" was replaced")
 		if movedPin && !p.Pin {
-			tell(runID, events.MemoryActionPin, note.ID, "the pin moved to "+note.ID)
+			tell(note.RunID, events.MemoryActionPin, note.ID, "the pin moved to "+note.ID)
 		}
 	}
 	item := protocol.MemoryItemFromStore(note)
