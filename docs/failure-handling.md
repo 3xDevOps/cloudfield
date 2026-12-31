@@ -586,6 +586,7 @@ scheduler: insufficient disk headroom: <filesystem> has <n> free bytes and <n> b
 | --- | --- |
 | Reserve | Keeps 5% per filesystem, at least 5 GiB and at most 20 GiB by default. On the VM data filesystem, add host RAM capped at 10% of disk with a minimum of 4 GiB. The sum is the growth line. |
 | Launch or resume after an end | Needs at least 1 GiB above the growth line and outstanding bookings. A wake with existing disks needs 1 GiB above bookings. First pulls and new browser disks can still use space. |
+| Save environment in a VM | Needs room for its copies of the environment's system disk above the growth line and outstanding bookings. |
 | 85% full | At most every five minutes, removes unused images, old or excess caches, scratch and prepared checkout disks toward 80%. Check `<data-dir>/scheduler/default-images` and `<data-dir>/vm/images` before changing shared image tags. |
 | Below growth line plus 4 GiB | Removes spares and prepared disks, continues eligible ends and clears unused caches, images and scratch. A new recovery copy can block removal until it fits. |
 | Still short | **Sleeping processes can be lost.** Cleanup can delete saved VM memory, then stopped environments including old Docker environments. Save installations with `cloudfield env save` before relying on them. Homes remain. |
