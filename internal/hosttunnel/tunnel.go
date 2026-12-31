@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
+	"time"
 )
 
 // Target is a stream's payload: the run whose VM the stream belongs to,
@@ -62,4 +64,17 @@ func halfCopy(dst io.WriteCloser, src io.Reader) {
 	} else {
 		_ = dst.Close()
 	}
+}
+
+// refusalLimiter tracks runs logged in the last five seconds at one endpoint.
+type refusalLimiter struct {
+	recent sync.Map
+}
+
+func (l *refusalLimiter) allow(run string) bool {
+	if _, loaded := l.recent.LoadOrStore(run, struct{}{}); loaded {
+		return false
+	}
+	time.AfterFunc(5*time.Second, func() { l.recent.Delete(run) })
+	return true
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -46,8 +47,9 @@ var ErrNoRoute = errors.New("hosttunnel: the session has no VM on a host")
 // on a host by its route and holds every stream of it, so that ending the
 // route closes them.
 type Primary struct {
-	opener GuestOpener
-	home   func(run string) string
+	refusals refusalLimiter
+	opener   GuestOpener
+	home     func(run string) string
 	// maxHost, maxRun and maxPort are hostStreams, runStreams and
 	// portStreams; tests lower them.
 	maxHost, maxRun, maxPort int
@@ -244,15 +246,21 @@ func (p *Primary) release(s *stream) {
 // bytes until either side closes.
 func (p *Primary) Stream(ctx context.Context, host domain.HostID, nc ssh.NewChannel) {
 	t, err := parseTarget(nc.ExtraData())
+	reject := func(reason ssh.RejectionReason, text string) {
+		if p.refusals.allow(t.RunID) {
+			slog.Warn("hosttunnel: refused stream from host", "host", host, "run", t.RunID, "generation", t.Generation, "port", t.Port, "error", text)
+		}
+		_ = nc.Reject(reason, text)
+	}
 	if err != nil {
-		_ = nc.Reject(ssh.Prohibited, err.Error())
+		reject(ssh.Prohibited, err.Error())
 		return
 	}
 	s, path, err := p.reserve(t.RunID, t.Port, &t, host)
 	if err != nil {
 		var r *refusal
 		errors.As(err, &r)
-		_ = nc.Reject(r.reason, r.text)
+		reject(r.reason, r.text)
 		return
 	}
 	defer p.release(s)
@@ -263,7 +271,7 @@ func (p *Primary) Stream(ctx context.Context, host domain.HostID, nc ssh.NewChan
 		if errors.As(err, &op) {
 			err = op.Err
 		}
-		_ = nc.Reject(ssh.ConnectionFailed, fmt.Sprintf("dial the socket of port %d: %v", t.Port, err))
+		reject(ssh.ConnectionFailed, fmt.Sprintf("dial the socket of port %d: %v", t.Port, err))
 		return
 	}
 	ch, reqs, err := nc.Accept()
