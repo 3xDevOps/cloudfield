@@ -542,7 +542,7 @@ func (c *runSSHConn) stopExec(exec runtime.ManagedExec) {
 				return
 			case <-ticker.C:
 			}
-			if c.s.cfg.Runs.Paused(c.run) {
+			if c.s.cfg.Runs.StandsStill(c.run) {
 				continue
 			}
 			attempts++

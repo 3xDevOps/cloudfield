@@ -62,7 +62,7 @@ type runSSHTestService struct {
 // refused by name and nothing in the container can be stopped.
 func (f *runSSHTestService) pause(e *testEnv, paused bool) {
 	e.runs.mu.Lock()
-	e.runs.paused = map[domain.RunID]bool{e.run.ID: paused}
+	e.runs.hostPaused = paused
 	e.runs.mu.Unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()

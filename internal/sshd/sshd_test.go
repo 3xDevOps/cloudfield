@@ -485,8 +485,9 @@ type fakeRuns struct {
 	stalled  chan<- struct{}
 	stallEnd <-chan struct{}
 	// noRoom, when set, refuses every launch as admission does.
-	noRoom error
-	paused map[domain.RunID]bool
+	noRoom     error
+	paused     map[domain.RunID]bool
+	hostPaused bool
 	// homeLocks and homeLocksUnknown are what HomeLockHolders answers;
 	// homeLockAsks lists the member and file name of each call. When
 	// homeLockGate is set, a call sends on homeLockEntered and then waits
@@ -1001,6 +1002,12 @@ func (f *fakeRuns) HomeLockHolders(_ context.Context, member domain.MemberID, ta
 
 func (f *fakeRuns) CaptureLaunchBase(context.Context, domain.WorkspaceID, string) (domain.LaunchBase, error) {
 	return domain.LaunchBase{Commit: "0123456789abcdef0123456789abcdef01234567", Source: "local", CheckedAt: time.Now().UTC()}, nil
+}
+
+func (f *fakeRuns) StandsStill(run domain.RunID) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.paused[run] || f.hostPaused
 }
 
 func (f *fakeRuns) Paused(run domain.RunID) bool {

@@ -629,7 +629,7 @@ func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 
 // SteerOverlap never brings up a sandbox, queues input or starts a turn.
 func (s *Scheduler) SteerOverlap(ctx context.Context, run domain.RunID, prompt string) (bool, error) {
-	if s.standsStill(run) {
+	if s.StandsStill(run) {
 		return false, nil
 	}
 	sess, err, _ := s.acp.liveNow(run)
