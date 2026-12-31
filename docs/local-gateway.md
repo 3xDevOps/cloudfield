@@ -2637,7 +2637,8 @@ the wire shape for compatibility.
 `files.diff` shows only the requested file, even when it replaced a folder.
 
 `files.write` without `run_id` requires **Push** and creates a one-file commit
-on the workspace base branch; it does not push upstream, and it is refused
+on the workspace base branch. Cloudfield signs the commit when the member has
+a signing key. The write does not push upstream and is refused
 (`denied`) when a source mirror owns that base. With `run_id`, it
 requires **Steer** and changes that session's uncommitted checkout. Existing file
 modes are preserved and new files use `0644`. Session-checkout saves recheck the

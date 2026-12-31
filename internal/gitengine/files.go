@@ -782,24 +782,7 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 	if author.Email == "" {
 		author.Email = committerEmail
 	}
-	commitEnv := append(env, "GIT_AUTHOR_NAME="+author.Name, "GIT_AUTHOR_EMAIL="+author.Email,
-		"GIT_COMMITTER_NAME="+committerName, "GIT_COMMITTER_EMAIL="+committerEmail)
-	commitArgs := []string{
-		"-c", "user.name=" + committerName, "-c", "user.email=" + committerEmail,
-		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
-	}
-	if len(signingKey) > 0 {
-		keyPath, cleanup, keyErr := writeTempSigningKey(signingKey)
-		if keyErr != nil {
-			return FileRead{}, keyErr
-		}
-		defer cleanup()
-		commitArgs = append(commitArgs, "-c", "user.signingkey="+keyPath, "-c", "commit.gpgsign=true")
-	} else {
-		commitArgs = append(commitArgs, "-c", "commit.gpgsign=false")
-	}
-	commitArgs = append(commitArgs, "commit-tree", tree, "-p", base, "-m", "Edit file in Cloudfield")
-	commit, err := e.gitIn(ctx, repo, commitEnv, commitArgs...)
+	commit, _, err := e.commitTree(ctx, repo, tree, []string{base}, "Edit file in Cloudfield", author, "", signingKey)
 	if err != nil {
 		return FileRead{}, err
 	}
