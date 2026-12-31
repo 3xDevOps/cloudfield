@@ -597,3 +597,22 @@ func TestRunCloseCheckHeldSubsessionMail(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkMergedReportsFetchFailures(t *testing.T) {
+	for _, want := range []mergeDoubt{mergeNotRead, mergeNotInTime} {
+		s := &Server{cfg: Config{Git: &fakeGit{}, closeLimits: roomyCloseLimits}}
+		release := make(chan struct{})
+		s.cfg.Services.Mirrors = &mirrorRPCFake{refreshErr: errors.New("fetch failed")}
+		if want == mergeNotInTime {
+			s.cfg.Services.Mirrors = fetchingMirrors{&mirrorRPCFake{}, func() { <-release }}
+		}
+		s.cfg.closeLimits.fetch = 100 * time.Millisecond
+		run := &domain.Run{WorkspaceID: "ws", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: "dddd"}
+		for range 2 {
+			if merged, doubt := s.workMerged(t.Context(), run, nil, true); merged || doubt != want {
+				t.Errorf("merge after fetch = %v, %q, want unconfirmed %q", merged, doubt, want)
+			}
+		}
+		close(release)
+	}
+}
