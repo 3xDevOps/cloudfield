@@ -612,7 +612,7 @@ func TestHeldMessageDuringRefusedMoveWaitsForTheNextStart(t *testing.T) {
 	// The conversation's hold parks a prompt while the move holds the
 	// session; Inject refuses one with ErrMoving.
 	ci.during = func() {
-		e.sched.park(parkedPrompt{ctx: t.Context(), run: run, prompt: domain.AgentPrompt{Text: "carry on", MessageID: m1}, delivered: d.of("carry on")}, func() bool { return true })
+		e.sched.park(parkedPrompt{ctx: t.Context(), run: run, prompt: domain.AgentPrompt{Text: "carry on", MessageID: m1}, delivered: d.of("carry on")}, func() string { return store.CauseConversationNotOpen })
 	}
 	ci.after(reason.CIUnparsed)
 	e.switchLogin(t, run.ID, second)
