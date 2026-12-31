@@ -3,10 +3,12 @@ package scheduler
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cloudfield-ai/cloudfield/internal/collab"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
@@ -88,7 +90,11 @@ func TestTheBootMessageIsHeldAgainAfterARestartBeforeTheAgentStarted(t *testing.
 	if _, err := e.db.MarkRoomMessageAwaiting(ctx, m.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	sc.Starting = &startIntent{Step: protocol.SandboxStepStart, Boot: m.ID}
+	file := filepath.Join(e.git.checkoutPath(ended.ID), "early-write")
+	if err := os.WriteFile(file, []byte("unsaved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sc.Starting = &startIntent{Step: protocol.SandboxStepStart, Boot: m.ID, Reopened: gitengine.Reopened{{Key: ended.ID, Path: e.git.checkoutPath(ended.ID), How: gitengine.ReopenAtTip}}}
 	if err := e.sched.writeSidecar(sc); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +116,9 @@ func TestTheBootMessageIsHeldAgainAfterARestartBeforeTheAgentStarted(t *testing.
 	close(ready)
 	waitFor(t, "the boot message held for the sandbox again", func() bool { return s2.Awaiting(ended.ID, m.ID) == store.CauseSandbox })
 	waitCause(t, e, m.ID, store.CauseSandbox, store.AgentQueued)
+	if data, err := os.ReadFile(file); err != nil || string(data) != "unsaved" {
+		t.Fatalf("checkout after recovery = %q, %v", data, err)
+	}
 }
 
 // The record names the message riding the agent's command by the time it
