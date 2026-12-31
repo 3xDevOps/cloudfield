@@ -43,7 +43,7 @@ func TestOnlyAnUnusedFinishedSessionExpires(t *testing.T) {
 				}
 			}
 			old := before.Add(-time.Hour).UnixNano()
-			exec("UPDATE runs SET created_at=?, last_used_at=?, finished_at=?, status_changed_at=?, harness_session_id='c1' WHERE id=?", old, old, old, old, run.ID)
+			exec("UPDATE runs SET created_at=?, last_used_at=?, finished_at=?, status_changed_at=? WHERE id=?", old, old, old, old, run.ID)
 			exec("INSERT INTO state_points (run_id,generation,captured_at,manifest,point) VALUES (?,1,1,zeroblob(32),'{}')", run.ID)
 			switch {
 			case strings.Contains(change, "run_transfers"):
@@ -64,15 +64,13 @@ func TestOnlyAnUnusedFinishedSessionExpires(t *testing.T) {
 			if err != nil || (len(listed) == 1) != want || want && (listed[0].ID != run.ID || !listed[0].Points) {
 				t.Fatalf("listed %+v, %v; want it listed: %t", listed, err, want)
 			}
-			conversation, expired, err := db.ExpireRunState(ctx, run.ID, before, true)
-			if err != nil || expired != want || (conversation == "c1") != want {
-				t.Fatalf("expired %t with conversation %q, %v; want %t", expired, conversation, err, want)
+			expired, err := db.ExpireRunState(ctx, run.ID, before)
+			if err != nil || expired != want {
+				t.Fatalf("expired %t, %v; want %t", expired, err, want)
 			}
 			var points int
-			var recorded string
-			if err = db.db.QueryRow("SELECT (SELECT COUNT(*) FROM state_points WHERE run_id=r.id), harness_session_id FROM runs r WHERE id=?", run.ID).Scan(&points, &recorded); err != nil ||
-				(points == 0) != want || (recorded == "") != want {
-				t.Fatalf("%d points and conversation %q left, %v", points, recorded, err)
+			if err = db.db.QueryRow("SELECT COUNT(*) FROM state_points WHERE run_id=?", run.ID).Scan(&points); err != nil || (points == 0) != want {
+				t.Fatalf("%d points left, %v", points, err)
 			}
 		})
 	}
@@ -103,7 +101,7 @@ func TestExpiryKeepsBlocksAnotherSessionShares(t *testing.T) {
 	shared, alone, live := save("shared"), save("alone"), save("shared")
 	before := time.Now().Add(time.Hour)
 	for _, p := range []artifact.Point{shared, alone} {
-		if _, expired, expireErr := db.ExpireRunState(ctx, p.Run, before, false); expireErr != nil || !expired {
+		if expired, expireErr := db.ExpireRunState(ctx, p.Run, before); expireErr != nil || !expired {
 			t.Fatalf("expired %t, %v", expired, expireErr)
 		}
 	}

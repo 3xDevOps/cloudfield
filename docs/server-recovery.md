@@ -65,6 +65,8 @@ If you can't stop the service, [back up a running server](#back-up-a-running-ser
 To recover, stop the service and restore this backup as a set at the
 original path. Preserve ownership, permissions, links and sparse files
 (`cp --sparse=always` for disk copies). Don't mix servers' files.
+Before you start the server, decide whether to [keep old
+finished sessions' agent state](#keep-finished-sessions-from-an-old-backup).
 Check the original ID and a known conversation before reopening access.
 The `restore` command below expects an archive from `backup`.
 
@@ -217,7 +219,9 @@ Substitute your target throughout.
 
    Check for `data-dir = /var/lib/recovered`. Confirm the unit has no
    override and the path meets the [VM requirements](server-admin.md#hosts-for-vm-sessions)
-   if applicable. Keep the replacement isolated. Run
+   if applicable. First decide whether to
+   [keep old finished sessions' agent state](#keep-finished-sessions-from-an-old-backup).
+   Keep the replacement isolated. Run
    `sudo systemctl start cloudfield-server` and check
    `systemctl is-active cloudfield-server` for `active`.
    Reapply member removals and credential changes since the snapshot
@@ -232,6 +236,20 @@ Substitute your target throughout.
 | `restore requires worker reconciliation: an enrolled host or a remote session is in this backup` | Stop. Resolve enrolled hosts and remote placements before taking another backup. |
 | Open session | Resume in a new sandbox. Sessions you paused stay paused. Saved branches and carried Git work use the restored workspace's objects, so the original tree can stay offline. |
 | `the backup was taken before checkout finished. Start a new session.` | A checkout lacked a branch. Start a new session. A Background session without a resumable conversation also returns interrupted. |
+
+#### Keep finished sessions from an old backup
+
+At startup the server [removes the agent state](failure-handling.md#stored-agent-state-expires)
+of finished sessions last used over 90 days ago, counted from today and
+not from the backup. In a backup older than that, this is every finished
+session. To keep the restored state, turn expiry off before the first start.
+
+```sh
+sudo cfd-server config set finished-state-expire-after 0 --config /etc/cloudfield/server.conf
+```
+
+Check for `finished-state-expire-after = 0`. Start the server and resume
+the sessions you need. Then set the option back to `2160h` and restart.
 
 ### If files are missing
 

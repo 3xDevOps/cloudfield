@@ -3,13 +3,17 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
@@ -109,9 +113,9 @@ func (s expiryStore) UnusedRuns(ctx context.Context, before time.Time) ([]store.
 	return runs, err
 }
 
-func (s expiryStore) ExpireRunState(ctx context.Context, run domain.RunID, before time.Time, forget bool) (string, bool, error) {
+func (s expiryStore) ExpireRunState(ctx context.Context, run domain.RunID, before time.Time) (bool, error) {
 	s.removing()
-	return s.Unscoped.ExpireRunState(ctx, run, before, forget)
+	return s.Unscoped.ExpireRunState(ctx, run, before)
 }
 
 func TestAResumeRacingAnExpiry(t *testing.T) {
@@ -159,26 +163,242 @@ func TestAResumeRacingAnExpiry(t *testing.T) {
 	})
 }
 
-func TestAnInterruptedExpiryIsFinished(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	ended := createStatusRun(t, e, domain.RunMerged)
-	disk := e.makeStateDisk(t, ended.ID)
-	e.pastExpiry()
-	if _, expired, err := e.db.ExpireRunState(t.Context(), ended.ID, e.sched.cfg.Now(), false); err != nil || !expired {
-		t.Fatalf("expired %t, %v", expired, err)
-	}
-	if err := e.sched.expireStates(t.Context()); err != nil || !gone(t, disk) {
-		t.Fatalf("a crash before the disk moved left it: %v", err)
-	}
-	aside := filepath.Dir(e.makeStateDisk(t, ".expired-1/state"))
-	old := time.Now().Add(-2 * scratchOrphanAge)
-	if err := os.Chtimes(aside, old, old); err != nil {
+// expiryEnv is an ended OpenCode session on conversation c1 with a state
+// disk and a recovery point, on a bus that keeps its events.
+func expiryEnv(t *testing.T) (e *testEnv, run domain.RunID, disk string, notes func() []string) {
+	t.Helper()
+	ctx := t.Context()
+	log, err := events.OpenSQLiteLog(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	e.sched.sweepScratch(t.Context())
-	if !gone(t, aside) {
-		t.Fatal("a crash after the disk moved left it")
+	t.Cleanup(func() { _ = log.Close() })
+	bus, err := events.NewInProc(ctx, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	e = newTestEnv(t, func(cfg *Config) {
+		cfg.Bus = bus
+		cfg.Runtime = vmFakeRuntime{cfg.Runtime.(*fakeRuntime)}
+	})
+	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "opencode", Mode: domain.LaunchTUI,
+		Status: domain.RunMerged, Branch: "cloudfield/run-t", HarnessSessionID: "c1"}
+	if err = e.db.CreateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "cloudfield.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	objects, err := artifact.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.CaptureState(ctx, objects, artifact.Capture{Run: r.ID, Generation: r.VMGeneration, At: time.Now()}, []string{"state"}, strings.NewReader("state")); err != nil {
+		t.Fatal(err)
+	}
+	disk = e.makeStateDisk(t, r.ID)
+	e.pastExpiry()
+	return e, r.ID, disk, func() []string {
+		t.Helper()
+		all, readErr := log.Read(ctx, events.Filter{Runs: []domain.RunID{r.ID}}, 0, 1<<40, 100)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var out []string
+		for _, ev := range all {
+			if p, ok := ev.Payload.(events.TimelinePayload); ok {
+				out = append(out, p.Message)
+			}
+		}
+		return out
+	}
+}
+
+func (e *testEnv) conversationOf(t *testing.T, run domain.RunID) string {
+	t.Helper()
+	row, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row.HarnessSessionID
+}
+
+// expiredOnce runs the next pass and checks that it leaves no state, no
+// conversation and one note that names the one there was.
+func expiredOnce(t *testing.T, e *testEnv, run domain.RunID, notes func() []string) {
+	t.Helper()
+	for range 2 {
+		if err := e.sched.expireStates(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left, err := os.ReadDir(e.sched.vmDatabasesRoot()); err != nil || len(left) != 0 {
+		t.Fatalf("left %v, %v", left, err)
+	}
+	if got := e.conversationOf(t, run); got != "" {
+		t.Fatalf("the session still records %q", got)
+	}
+	if said := notes(); len(said) != 1 || !strings.Contains(said[0], "c1") {
+		t.Fatalf("the timeline says %q, want one note that names c1", said)
+	}
+}
+
+func TestAnExpiryCutShortLosesNothingAndIsFinished(t *testing.T) {
+	t.Parallel()
+	drop := func(t *testing.T, e *testEnv, run domain.RunID) {
+		t.Helper()
+		if err := e.sched.prepareExpiry(t.Context(), run, e.sched.cfg.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if expired, err := e.db.ExpireRunState(t.Context(), run, e.sched.cfg.Now()); err != nil || !expired {
+			t.Fatalf("expired %t, %v", expired, err)
+		}
+	}
+	move := func(t *testing.T, e *testEnv, run domain.RunID, disk string) {
+		t.Helper()
+		if err := os.Rename(disk, filepath.Join(e.sched.expiredDir(run), expiredDisk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole := func(t *testing.T, e *testEnv, run domain.RunID, disk string, notes func() []string) {
+		t.Helper()
+		if gone(t, filepath.Join(disk, "disk.img")) || e.conversationOf(t, run) != "c1" || len(notes()) != 0 {
+			t.Fatalf("a whole disk is left with conversation %q and the notes %q", e.conversationOf(t, run), notes())
+		}
+	}
+	t.Run("preparing fails", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("root writes to a read-only directory")
+		}
+		e, run, disk, notes := expiryEnv(t)
+		root := e.sched.vmDatabasesRoot()
+		if err := os.Chmod(root, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		err := e.sched.expireStates(t.Context())
+		if chmodErr := os.Chmod(root, 0o700); chmodErr != nil {
+			t.Fatal(chmodErr)
+		}
+		if err == nil {
+			t.Fatal("the pass reports no error")
+		}
+		whole(t, e, run, disk, notes)
+		if points, pointsErr := e.db.StatePoints(t.Context(), run); pointsErr != nil || len(points) != 1 {
+			t.Fatalf("%d points, %v; want the one there was", len(points), pointsErr)
+		}
+		expiredOnce(t, e, run, notes)
+	})
+	t.Run("after the points", func(t *testing.T) {
+		t.Parallel()
+		e, run, disk, notes := expiryEnv(t)
+		drop(t, e, run)
+		whole(t, e, run, disk, notes)
+		expiredOnce(t, e, run, notes)
+	})
+	t.Run("the move fails", func(t *testing.T) {
+		t.Parallel()
+		e, run, disk, notes := expiryEnv(t)
+		e.sched.cfg.Store = expiryStore{Unscoped: storetest.Unscoped{DB: e.db}, listed: func() {}, removing: func() {
+			if err := os.WriteFile(filepath.Join(e.sched.expiredDir(run), expiredDisk), nil, 0o600); err != nil {
+				t.Error(err)
+			}
+		}}
+		if err := e.sched.expireStates(t.Context()); err == nil {
+			t.Fatal("the pass reports no error")
+		}
+		whole(t, e, run, disk, notes)
+		e.sched.cfg.Store = storetest.Unscoped{DB: e.db}
+		expiredOnce(t, e, run, notes)
+	})
+	t.Run("after the move", func(t *testing.T) {
+		t.Parallel()
+		e, run, disk, notes := expiryEnv(t)
+		drop(t, e, run)
+		move(t, e, run, disk)
+		old := time.Now().Add(-2 * scratchOrphanAge)
+		if err := os.Chtimes(e.sched.expiredDir(run), old, old); err != nil {
+			t.Fatal(err)
+		}
+		e.sched.sweepScratch(t.Context())
+		expiredOnce(t, e, run, notes)
+	})
+	t.Run("after the note", func(t *testing.T) {
+		t.Parallel()
+		e, run, disk, notes := expiryEnv(t)
+		drop(t, e, run)
+		move(t, e, run, disk)
+		file := filepath.Join(e.sched.expiredDir(run), expiredFile)
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = e.sched.finishExpiry(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		if err = errors.Join(os.Mkdir(filepath.Dir(file), 0o700), os.Mkdir(filepath.Join(filepath.Dir(file), expiredDisk), 0o700),
+			os.WriteFile(file, data, 0o600), e.db.SetRunAgentSession(t.Context(), run, "c1")); err != nil {
+			t.Fatal(err)
+		}
+		expiredOnce(t, e, run, notes)
+	})
+	t.Run("a resume before the next pass", func(t *testing.T) {
+		t.Parallel()
+		e, run, disk, notes := expiryEnv(t)
+		drop(t, e, run)
+		move(t, e, run, disk)
+		if _, err := e.sched.ResumeSession(t.Context(), run, e.member.ID, ResumeOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.conversationOf(t, run); got != "" {
+			t.Fatalf("the resumed session records %q, whose state is gone", got)
+		}
+		if said := notes(); !slices.ContainsFunc(said, func(n string) bool { return strings.Contains(n, "c1") }) {
+			t.Fatalf("the timeline says %q, want a note that names c1", said)
+		}
+	})
+}
+
+func TestAStandardSessionResumedAfterExpiryOpensAShell(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t, func(cfg *Config) {
+		cfg.Runtime = vmACPRuntime{cfg.Runtime.(*acpRuntime)}
+		cfg.Harnesses["opencode"] = cfg.Harnesses["fake"]
+	})
+	ctx := t.Context()
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "opencode", domain.LaunchTUI)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	e.sup.run = run.ID
+	if err = e.db.SetRunAgentSession(ctx, run.ID, "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+	waitFor(t, "the ended session's sandbox removed", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.runs[run.ID] == nil && e.testEnv.rt.byName(string(run.ID)) == nil
+	})
+	e.pastExpiry()
+	sub := e.subscribe(t)
+	if err = e.sched.expireStates(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if note := agentNote(t, sub, run.ID, "sess-1"); !strings.Contains(note, "opens a login shell") || strings.Contains(note, "starts a new one") {
+		t.Fatalf("the timeline says %q", note)
+	}
+	if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	if state := e.sched.Sleep(run.ID); state.ConversationError != domain.ConversationUnrecorded {
+		t.Fatalf("the resumed session's record = %+v, want a shell that waits for a new conversation", state)
 	}
 }
 
@@ -217,7 +437,7 @@ func TestAResumeAfterExpiryStartsANewConversation(t *testing.T) {
 				t.Fatalf("the state is still there: %v", err)
 			}
 			note := agentNote(t, sub, run.ID, "Removed this session's stored agent state")
-			if strings.Contains(note, "starts a new one. The earlier one was "+conversation) == keeps {
+			if strings.Contains(note, "a resume starts a new one. The earlier conversation was "+conversation) == keeps {
 				t.Fatalf("the timeline says %q; the conversation stays: %t", note, keeps)
 			}
 			if !keeps {

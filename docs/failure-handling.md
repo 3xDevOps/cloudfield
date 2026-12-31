@@ -1471,6 +1471,8 @@ These sessions keep their state:
 - Sessions with an unpublished branch, a kept or parked checkout or an
   open subsession.
 
+Before starting a restored backup, see
+[old backups](server-recovery.md#keep-finished-sessions-from-an-old-backup).
 Set [`finished-state-expire-after`](server-admin.md#session-resources-and-data) to change the
 period. `0` turns expiry off.
 

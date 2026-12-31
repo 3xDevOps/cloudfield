@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -24,9 +23,7 @@ const cleanupEligible = `status IN (` + terminalStatuses + `)
 
 // UnusedRun is a finished session whose stored agent state may expire.
 type UnusedRun struct {
-	ID          domain.RunID
-	WorkspaceID domain.WorkspaceID
-	Harness     string
+	ID domain.RunID
 	// Points says the session has recovery points.
 	Points bool
 }
@@ -45,7 +42,7 @@ func (d *DB) UnusedRuns(ctx context.Context, before time.Time) ([]UnusedRun, err
 	if err != nil {
 		return nil, fmt.Errorf("store: list unused sessions: %w", err)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT id, workspace_id, harness, EXISTS (SELECT 1 FROM state_points WHERE run_id=r.id)
+	rows, err := d.db.QueryContext(ctx, `SELECT id, EXISTS (SELECT 1 FROM state_points WHERE run_id=r.id)
  FROM visible_runs r WHERE `+expirable+` ORDER BY COALESCE(last_used_at,created_at), id`, at)
 	if err != nil {
 		return nil, fmt.Errorf("store: list unused sessions: %w", err)
@@ -54,7 +51,7 @@ func (d *DB) UnusedRuns(ctx context.Context, before time.Time) ([]UnusedRun, err
 	var runs []UnusedRun
 	for rows.Next() {
 		var r UnusedRun
-		if err = rows.Scan(&r.ID, &r.WorkspaceID, &r.Harness, &r.Points); err != nil {
+		if err = rows.Scan(&r.ID, &r.Points); err != nil {
 			return nil, fmt.Errorf("store: list unused sessions: %w", err)
 		}
 		runs = append(runs, r)
@@ -62,28 +59,21 @@ func (d *DB) UnusedRuns(ctx context.Context, before time.Time) ([]UnusedRun, err
 	return runs, rows.Err()
 }
 
-// ExpireRunState drops run's recovery points, and with forget the
-// conversation it records, which it returns. expired is false, and nothing
+// ExpireRunState drops run's recovery points. expired is false, and nothing
 // changes, for a session that may not expire any more.
-func (d *DB) ExpireRunState(ctx context.Context, run domain.RunID, before time.Time, forget bool) (conversation string, expired bool, err error) {
+func (d *DB) ExpireRunState(ctx context.Context, run domain.RunID, before time.Time) (expired bool, err error) {
 	at, err := encodeTime(before)
 	if err == nil {
 		err = d.inTx(ctx, func(tx *sql.Tx) error {
-			if scanErr := tx.QueryRowContext(ctx, `SELECT harness_session_id FROM visible_runs r WHERE id=? AND `+expirable, run, at).Scan(&conversation); scanErr != nil {
+			if scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs r WHERE id=? AND `+expirable+`)`, run, at).Scan(&expired); scanErr != nil || !expired {
 				return scanErr
 			}
-			if _, delErr := tx.ExecContext(ctx, `DELETE FROM state_points WHERE run_id=?`, run); delErr != nil || !forget {
-				return delErr
-			}
-			_, clearErr := tx.ExecContext(ctx, `UPDATE runs SET harness_session_id='' WHERE id=?`, run)
-			return clearErr
+			_, delErr := tx.ExecContext(ctx, `DELETE FROM state_points WHERE run_id=?`, run)
+			return delErr
 		})
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
 	if err != nil {
-		return "", false, fmt.Errorf("store: expire the agent state of session %s: %w", run, err)
+		return false, fmt.Errorf("store: expire the agent state of session %s: %w", run, err)
 	}
-	return conversation, true, nil
+	return expired, nil
 }
