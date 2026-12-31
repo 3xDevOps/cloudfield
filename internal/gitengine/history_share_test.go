@@ -986,6 +986,8 @@ func TestAHistoryKeepsACommitItsWorkspaceLacks(t *testing.T) {
 	runCheckoutGit(t, c.checkout, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-q", "--allow-empty", "-m", "unpublished")
 	tip := runCheckoutGit(t, c.checkout, "rev-parse", "HEAD")
 	c.snapshotAt(t, tip)
+	// The unfinished snapshot names a commit the workspace does hold.
+	runCheckoutGit(t, c.store, "--git-dir", c.store, "update-ref", snapshotInflightHeadRef, tip+"^")
 	if err := c.e.DiscardRunCheckout(t.Context(), c.run); err != nil {
 		t.Fatal(err)
 	}
@@ -994,7 +996,11 @@ func TestAHistoryKeepsACommitItsWorkspaceLacks(t *testing.T) {
 		run  func() error
 	}{
 		{"the discard", func() error { return nil }},
-		{"a start", func() error { return c.shareAtStart(t) }},
+		{"a start", func() error {
+			onStep(t, func(step string) { t.Errorf("a start shared again what it cannot shrink: %s", step) })
+			defer func() { historyShareStep = nil }()
+			return c.shareAtStart(t)
+		}},
 		{"its workspace's removal", func() error { return c.e.RemoveWorkspaceRepo(t.Context(), c.ws) }},
 	} {
 		if err := after.run(); err != nil {
@@ -1082,8 +1088,10 @@ func TestSharingAPackedProjectHistoryAtStart(t *testing.T) {
 				t.Error("the prune left the commit in the workspace")
 			}
 		})
-		if err := c.shareAtStart(t); err != nil {
-			t.Fatal(err)
+		before := c.packs(t)
+		// The pack it would take now is one the share reserved no disk for.
+		if err := c.shareAtStart(t); err == nil || !slices.Equal(c.packs(t), before) {
+			t.Fatalf("a share whose commit went: %v, packs %v, were %v", err, c.packs(t), before)
 		}
 		c.reads(t)
 		if !c.owns(t, tip) || c.names(t) != tip {

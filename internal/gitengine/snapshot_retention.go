@@ -403,10 +403,11 @@ func (e *Engine) borrowedRepo(dir string) (string, error) {
 // shareHistory writes: the full size of the objects the store's refs reach
 // beyond what they borrow from repo, the whole history with repo "". An
 // object stored as a delta against one the pack leaves out is written whole.
-func (e *Engine) reserveShare(ctx context.Context, store, repo string) (func(), error) {
+// The bound holds while repo holds the commits returned.
+func (e *Engine) reserveShare(ctx context.Context, store, repo string) (release func(), commits []string, err error) {
 	share, err := e.planShare(ctx, store, repo)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	roots := share.roots
 	if share.repo != "" {
@@ -414,29 +415,29 @@ func (e *Engine) reserveShare(ctx context.Context, store, repo string) (func(), 
 	}
 	objects, err := e.gitInput(ctx, store, e.gitEnv(), []byte(strings.Join(roots, "\n")+"\n"), "rev-list", "--objects", "--no-object-names", "--stdin")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sizes, err := e.gitInput(ctx, store, e.gitEnv(), []byte(objects), "cat-file", "--batch-check=%(objectsize)")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var size int64
 	for field := range strings.FieldsSeq(sizes) {
 		n, parseErr := strconv.ParseInt(field, 10, 64)
 		if parseErr != nil {
-			return nil, fmt.Errorf("gitengine: size of a history object: %w", parseErr)
+			return nil, nil, fmt.Errorf("gitengine: size of a history object: %w", parseErr)
 		}
 		size += n
 	}
 	grant, err := e.reserveVMReceive(store, size)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if grant < size {
 		e.releaseVMReceive(grant)
-		return nil, fmt.Errorf("%w: the server has too little free disk", ErrSnapshotStorageLimit)
+		return nil, nil, fmt.Errorf("%w: the server has too little free disk", ErrSnapshotStorageLimit)
 	}
-	return func() { e.releaseVMReceive(grant) }, nil
+	return func() { e.releaseVMReceive(grant) }, slices.Collect(maps.Values(share.heads)), nil
 }
 
 // unpinHistory drops the pins of key, its fork point's, its commits' and its
@@ -488,7 +489,7 @@ func (e *Engine) unshareStore(ctx context.Context, key domain.RunID, repo string
 	if borrowed, borrowErr := e.borrowedRepo(store); borrowErr != nil || borrowed != filepath.Clean(repo) {
 		return borrowErr
 	}
-	release, err := e.reserveShare(ctx, store, "")
+	release, _, err := e.reserveShare(ctx, store, "")
 	if err != nil {
 		return err
 	}
@@ -557,12 +558,22 @@ func (e *Engine) shareDetachedStore(ctx context.Context, key domain.RunID, works
 	if err != nil || !shareable {
 		return err
 	}
-	reserved, err := e.reserveShare(ctx, store, repo)
+	reserved, commits, err := e.reserveShare(ctx, store, repo)
 	if err != nil {
 		return err
 	}
 	defer reserved()
-	release, err := e.shareHistory(ctx, key, store, repo, "", checkout, nil, e.lockHistory)
+	// A commit a prune took since would be packed with all it reaches. The
+	// next start reserves for that.
+	held := func() ([]string, error) {
+		for _, id := range commits {
+			if !e.holdsCommit(ctx, repo, id) {
+				return nil, fmt.Errorf("gitengine: %s no longer holds %s", repo, id)
+			}
+		}
+		return nil, nil
+	}
+	release, err := e.shareHistory(ctx, key, store, repo, "", checkout, held, e.lockHistory)
 	release()
 	if errors.Is(err, errHistoryReopened) {
 		return nil
@@ -577,7 +588,8 @@ var errHistoryReopened = errors.New("the session was reopened while its history 
 // shareableStore reports whether store, a history whose checkout is gone and
 // that recorded a snapshot, can borrow what it holds itself from repo: its
 // fork-point tree, when it borrows nothing, or, when repo shares it already,
-// a commit it names.
+// the commits it names. A commit repo lacks would keep the project's history in
+// the new pack too.
 func (e *Engine) shareableStore(ctx context.Context, key domain.RunID, store, checkout, repo string) (bool, error) {
 	if _, err := os.Stat(checkout); !errors.Is(err, fs.ErrNotExist) {
 		return false, err
@@ -596,7 +608,7 @@ func (e *Engine) shareableStore(ctx context.Context, key domain.RunID, store, ch
 			return false, refErr
 		}
 		share, planErr := e.planShare(ctx, store, repo)
-		if planErr != nil || share.repo == "" || len(share.heads) == 0 {
+		if planErr != nil || share.repo == "" || share.private || len(share.heads) == 0 {
 			return false, planErr
 		}
 		own := make(map[string]bool)

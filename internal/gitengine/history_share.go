@@ -120,6 +120,9 @@ type historyShare struct {
 	roots []string
 	// heads are the commits the pack leaves out, by their refs in the store.
 	heads map[string]string
+	// private is set when the pack holds a commit the store names, and with
+	// it the history of the project.
+	private bool
 	// pack is the new pack, without its extension, "" when there is nothing
 	// to pack.
 	pack string
@@ -254,7 +257,7 @@ func (e *Engine) planShare(ctx context.Context, store, repo string) (*historySha
 		if holder != "" && e.holdsCommit(ctx, holder, id) {
 			share.heads[ref] = id
 		} else {
-			share.roots = append(share.roots, id)
+			share.roots, share.private = append(share.roots, id), true
 		}
 	}
 	return share, nil

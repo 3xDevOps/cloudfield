@@ -228,7 +228,7 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := e.reserveShare(ctx, store, repo)
+	release, _, err := e.reserveShare(ctx, store, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
