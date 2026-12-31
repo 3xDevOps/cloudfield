@@ -98,7 +98,7 @@ type timedFacts struct {
 	change  string
 	request bool
 
-	conversation, isolated bool
+	reopens, conversation, isolated bool
 
 	// remote says the sandbox is on another machine, whose saved work this
 	// server has no proof of.
@@ -134,6 +134,8 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 		hold = "F3: " + f.change
 	case f.request:
 		hold = "F3: a request waits for a person"
+	case !f.reopens:
+		hold = "F4: the agent is not known to reopen its conversation in a new sandbox"
 	case !f.conversation:
 		hold = "F4: no recorded conversation the agent can reopen"
 	case f.isolated:
@@ -293,7 +295,7 @@ type timedRead struct {
 	after              time.Duration
 	handed, reportedAt time.Time
 	session            string
-	resumes            bool
+	reopens            bool
 	isolated           bool
 	remote             bool
 	machine            string
@@ -314,7 +316,7 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 	}
 	r := timedRead{
 		rule: timedFinished, after: s.cfg.FinishedReleaseAfter,
-		session: run.HarnessSessionID, resumes: s.resumes(run.Harness), isolated: run.Permission == domain.PermissionIsolated,
+		session: run.HarnessSessionID, reopens: s.reopens(run.Harness), isolated: run.Permission == domain.PermissionIsolated,
 		remote: elsewhere(run), machine: run.Machine, generation: run.VMGeneration, single: !run.Spare && len(run.Extras) == 0,
 	}
 	if run.Mode == domain.LaunchTUI {
@@ -323,7 +325,7 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 		if profileErr != nil {
 			return timedRead{}, fmt.Errorf("read the agent's resume command: %w", profileErr)
 		}
-		r.resumes = len(profile.ResumeArgs) > 0
+		r.reopens = len(profile.ResumeArgs) > 0
 	}
 	if run.OutcomeHeld() {
 		r.rule = timedHelper
@@ -339,7 +341,7 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 			r.after = s.cfg.HelperReleaseAfter
 			// Its parent has the result. An Enhanced agent is started
 			// again on the conversation it recorded, or on a new one.
-			r.resumes = r.resumes || run.Mode == domain.LaunchACP
+			r.reopens = r.reopens || run.Mode == domain.LaunchACP
 		}
 	}
 	if sess := s.acp.session(e.runID); sess != nil {
@@ -363,7 +365,8 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 		asleep:       !e.asleepSince.IsZero(),
 		change:       e.releaseHoldLocked(),
 		request:      holdsCardLocked(e) || r.card || len(e.pendingInputs) > 0 || len(e.sudo) > 0,
-		conversation: r.resumes && e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
+		reopens:      r.reopens,
+		conversation: e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
 		isolated:     r.isolated,
 		proof:        s.cfg.WorkProof != nil,
 		remote:       r.remote,

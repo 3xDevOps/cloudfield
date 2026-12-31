@@ -67,19 +67,22 @@ A turn runs from a prompt to the agent's response. A hook announces
 mail at a turn or tool boundary. Idle wake starts a turn. A steer adds
 input during a turn. [Typed wake](#typed-wake) can submit terminal text.
 Idle sleep below covers containers. [VM sleep](failure-handling.md#sessions-in-vms)
-also applies to other agents.
+also applies to other agents. **Reopens after release** says whether an
+Enhanced agent goes on with its conversation in a new sandbox, which
+[release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)
+requires.
 
-| `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Side questions | Unwind | Set up suggests |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `antigravity` | none | none | none | no | no | no | no | no | Standard |
-| `claude` | turn start and end | hooks and idle wake | adapter | yes | yes | yes | yes | yes | Enhanced |
-| `codex` | turn start and end | idle wake and mid-turn steer | adapter | no | no | no | no | yes | Enhanced |
-| `copilot` | none | hooks and typed idle wake | built in | no | no | no | no | yes | Enhanced |
-| `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | Enhanced |
-| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | yes | Enhanced |
-| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | yes | Enhanced |
-| `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | no | yes | Enhanced |
-| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | yes | Standard |
+| `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Reopens after release | Side questions | Unwind | Set up suggests |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `antigravity` | none | none | none | no | no | no | no | no | no | Standard |
+| `claude` | turn start and end | hooks and idle wake | adapter | yes | yes | yes | yes | yes | yes | Enhanced |
+| `codex` | turn start and end | idle wake and mid-turn steer | adapter | no | no | no | yes | no | yes | Enhanced |
+| `copilot` | none | hooks and typed idle wake | built in | no | no | no | yes | no | yes | Enhanced |
+| `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | no | Enhanced |
+| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | yes | no | yes | Enhanced |
+| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | yes | yes | Enhanced |
+| `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | yes | no | yes | Enhanced |
+| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | yes | yes | Standard |
 
 OpenCode 2 can also report [subagent work](enhanced-sessions.md#background-work).
 For other agents, [side questions](enhanced-sessions.md#side-questions)

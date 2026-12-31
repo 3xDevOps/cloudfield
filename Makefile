@@ -319,11 +319,11 @@ test-integration-apart:
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
 
-# Real Claude Code, Codex and OpenCode runs in AGENTS_IMAGE against a mock model. It
+# Real agent runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
 	CLOUDFIELD_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationRealCodexStartsBesideSavedConversations|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
+		-run '^(TestIntegrationRealAgents|TestIntegrationReleasedAgentsReopenTheirConversation|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationRealCodexStartsBesideSavedConversations|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `cloudfield gui` gateway and a real cloudfield-server, so it runs on

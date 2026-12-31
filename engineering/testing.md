@@ -644,7 +644,7 @@ launches real Claude Code, Codex, OpenCode 1 and OpenCode 2 sessions,
 Standard, Enhanced and Background, on real Docker, and checks that each report an agent makes, or fails to make,
 leaves the session in the state the dashboard shows. A mock model in the test
 process (`internal/server/mockmodel_integration_test.go`) serves streaming
-Anthropic `/v1/messages` and OpenAI `/v1/responses`. Each prompt the test
+Anthropic `/v1/messages`, OpenAI `/v1/responses` and the Gemini API. Each prompt the test
 sends carries a tag, `cloudfield-script:<turn>;`, naming the script the mock
 plays for that turn: one tool call per step, then a text answer. The mock
 answers each report reminder Cloudfield sends with `cloudfield-internal report`.
@@ -731,6 +731,22 @@ Two Background sessions per agent check that a Background session is never remin
 one reports `success` and finishes awaiting review, the only Background state
 that needs you; the other has its `needs-input` report refused and finishes
 without a report.
+
+`TestIntegrationReleasedAgentsReopenTheirConversation`
+(`internal/server/realagents_reopen_integration_test.go`) runs one Enhanced
+session of every shipped agent that has an Enhanced mode, and adds pi, omp,
+Copilot and Gemini CLI to the agents above. Each session runs a command, has
+its sandbox released as `cloudfield free` does, and is resumed in a new one.
+The model's next request must carry the command's output, which only the
+agent's own conversation holds, and the recorded conversation id must not
+change. The agents keep their databases in the directories a session VM
+mounts from the session's state disk, here part of the home.
+`TestKVMStateDiskCarriesASessionAcrossItsVMs` shows that disk outlive a VM.
+`Capabilities.Reopens` lets the timed release take an agent's sandbox. The
+test fails when it differs from the list of agents with a case, or when an
+agent has neither a case nor a reason in `unprovenReopen`. Cursor CLI has a
+reason: it asks only a server that speaks Cursor's own API, so the mock
+cannot answer it. `Capabilities.Sleep` is separate, and needs a sleep test.
 
 One more Enhanced session per agent runs a command, has its ACP server
 killed, and must restore its conversation: the model's next request must
@@ -844,9 +860,10 @@ mock received.
 ### Bumping the pinned versions
 
 `images/agents/Dockerfile` pins the CLIs in `CLAUDE_CODE_VERSION`,
-`CODEX_VERSION`, `OPENCODE_VERSION` (npm `opencode-ai`, OpenCode 1) and
-`OPENCODE2_VERSION` (npm `@opencode/cli`, OpenCode 2); the ACP adapters follow `internal/harness/acpregistry.json`,
-the versions members install. The smoke image takes each vendor's latest
+`CODEX_VERSION`, `OPENCODE_VERSION` (npm `opencode-ai`, OpenCode 1),
+`OPENCODE2_VERSION` (npm `@opencode/cli`, OpenCode 2), `PI_VERSION`,
+`COPILOT_VERSION` and `GEMINI_VERSION`; the ACP adapters follow `internal/harness/acpregistry.json`,
+the versions members install, and omp follows `internal/serversetup/omp.go`. The smoke image takes each vendor's latest
 release; this one is pinned so a vendor release cannot fail an unrelated pull
 request.
 
@@ -855,7 +872,7 @@ each one it moved: the adapters in `acpregistry.json` and
 `internal/harness/acp.go` to the versions the
 [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)
 lists, each adapter's `CLIVersion` to the CLI that release installs, the
-four CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
+seven CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
 broker runs, in `internal/serversetup/omp.go`, to the newest GitHub release
 with its SHA-256 and size. It needs curl, jq and npm. Run the two commands
 above on the result, and fix what the new releases broke in the same pull

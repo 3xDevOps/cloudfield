@@ -948,12 +948,24 @@ func idleSince(f idleFacts) (time.Time, bool) {
 // container restart, and no administrator definition replaces the command
 // that showed it.
 func (s *Scheduler) resumes(agent string) bool {
-	if s.cfg.sleepAnyAgent {
-		return true
+	return s.cfg.sleepAnyAgent || s.shippedCapabilities(agent).Sleep
+}
+
+// reopens reports whether agent is known to go on with its conversation in
+// a new sandbox once its own was removed, and no administrator definition
+// replaces the command that showed it.
+func (s *Scheduler) reopens(agent string) bool {
+	return s.cfg.sleepAnyAgent || s.shippedCapabilities(agent).Reopens
+}
+
+// shippedCapabilities are agent's, none for one an administrator defined
+// or redefined.
+func (s *Scheduler) shippedCapabilities(agent string) harness.Capabilities {
+	if _, overridden := s.harnesses[agent]; overridden {
+		return harness.Capabilities{}
 	}
-	profile, ok := harness.Lookup(agent)
-	_, overridden := s.harnesses[agent]
-	return ok && !overridden && profile.Capabilities.Sleep
+	profile, _ := harness.Lookup(agent)
+	return profile.Capabilities
 }
 
 // liveFactsLocked reads an open Enhanced run's state. A run that yields to
