@@ -379,13 +379,19 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		if s.ReleasedAt != nil {
 			line += " since " + *s.ReleasedAt
 		}
-		if s.State == protocol.SandboxNone {
+		if s.WaitsForRoom {
+			line += "; a new one waits for room and starts by itself"
+		} else if s.State == protocol.SandboxNone {
 			line += fmt.Sprintf(named("; cloudfield resume %s starts a new one"), v.ID)
 		}
 		_, _ = fmt.Fprintf(tw, "sandbox\t%s\n", line)
 	}
 	if s := v.Sandbox; s != nil && s.Error != "" && !ending(s) {
-		_, _ = fmt.Fprintf(tw, "start failed\t%s\n", printable(s.Error))
+		label := "start failed"
+		if s.WaitsForRoom {
+			label = "waits for room"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\n", label, printable(s.Error))
 	}
 	if s := v.Sandbox; s != nil && s.Disk != nil {
 		_, _ = fmt.Fprintf(tw, "disk\t%s\n", diskWords(s))

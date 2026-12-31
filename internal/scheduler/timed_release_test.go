@@ -655,8 +655,8 @@ func TestAUseAfterTheTimeWasWorkedOutIsWrittenAtOnce(t *testing.T) {
 	if left, err := e.sched.readSidecar(run); err != nil || !left.Timed.Used.Equal(used) || !used.After(first.Timed.Used) {
 		t.Fatalf("record after a use: last use %s, %v; want %s, later than %s", left.Timed.Used, err, used, first.Timed.Used)
 	}
-	e.sched.NoteWork(run)
 	e.sched.mu.Lock()
+	e.sched.noteWorkLocked(e.sched.runs[run], time.Now().UTC())
 	work := e.sched.runs[run].timed.Work
 	e.sched.mu.Unlock()
 	if left, err := e.sched.readSidecar(run); err != nil || work.IsZero() || !left.Timed.Work.Equal(work) {

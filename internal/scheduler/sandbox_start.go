@@ -151,9 +151,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 		}
 	case entry.gone:
 		state.State = protocol.SandboxNone
-		if entry.returnWaits != nil && !entry.personPaused {
-			state.State, state.Step = protocol.SandboxStarting, protocol.SandboxStepWaitForRoom
-		}
+		state.WaitsForRoom = entry.returnWaits != nil && !entry.personPaused && s.heldLocked(run) == nil
 		if !entry.releasedAt.IsZero() {
 			at := entry.releasedAt.UTC().Format(time.RFC3339Nano)
 			state.ReleasedAt = &at
@@ -788,7 +786,9 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 	}
 	waits := s.markReturn(ctx, entry, err)
 	s.sandboxGone(entry, err)
-	if !waits {
+	if waits {
+		s.dropNotStarted(ctx, entry)
+	} else {
 		s.showNotStarted(ctx, entry)
 	}
 	if held, ok := errors.AsType[*carry.HeldError](err); ok {
@@ -810,6 +810,24 @@ func (s *Scheduler) showNotStarted(ctx context.Context, entry *supervised) {
 		if err := s.transitionOutcomeLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, "", cause); err != nil {
 			slog.Warn("scheduler: show that a session's sandbox did not start", "run", entry.runID, "error", err)
 		}
+	}
+}
+
+// dropNotStarted takes the reason of an earlier failed start off entry's
+// session, whose start now waits for room and asks nothing of a person.
+func (s *Scheduler) dropNotStarted(ctx context.Context, entry *supervised) {
+	ctx = context.WithoutCancel(ctx)
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err == nil && !run.ParkedOn(domain.SandboxNotStartedReasonPrefix) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil && s.runs[entry.runID] == entry && entry.status.Live() {
+		err = s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, turnEndedReason, "")
+	}
+	if err != nil {
+		slog.Warn("scheduler: show that a session's sandbox waits for room", "run", entry.runID, "error", err)
 	}
 }
 

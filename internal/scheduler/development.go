@@ -172,13 +172,15 @@ func (s *Scheduler) startingSandbox(ctx context.Context, run domain.RunID) error
 		s.mu.Unlock()
 		return nil
 	}
-	building, paused, failed := entry.starting != nil, entry.personPaused, entry.startErr
+	building, paused, failed, waits := entry.starting != nil, entry.personPaused, entry.startErr, entry.returnWaits != nil
 	s.mu.Unlock()
 	switch {
 	case building:
 		return errSandboxStartingLive
 	case paused:
 		return ErrRunPaused
+	case waits:
+		return fmt.Errorf("%w: the session's sandbox waits for room and starts by itself: %s", ErrNoLiveEnvironment, failed)
 	case failed != "":
 		return fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, failed)
 	}

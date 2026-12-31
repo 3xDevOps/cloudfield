@@ -170,6 +170,13 @@ describe('the header state of an open session with no sandbox', () => {
     expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/setup script exited with code 1/Claude Code · Standard')
   })
 
+  it('names a start that waits for room, followed by what is short alone', () => {
+    const waits = runRecords(run({ ...open, sandbox: { state: 'none', error: 'too little disk', waits_for_room: true } })).run_1!
+    render(<StateLine run={waits} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Waiting for room')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/too little disk/Claude Code · Standard')
+  })
+
   it('names a session an older server parked at its disk limit as having no sandbox, followed by its reason as written', () => {
     useStore.setState({ info: { ...serverInfo, member: alice } })
     onTestFinished(() => void useStore.setState({ info: null }))

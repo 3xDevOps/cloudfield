@@ -58,11 +58,6 @@ const (
 	SandboxStepAgent        = "Starting the agent"
 )
 
-// SandboxStepWaitForRoom is the step of a start that was refused for want of
-// memory, disk, CPU or an awake session. It is tried again without a person,
-// and Error says what was short.
-const SandboxStepWaitForRoom = "Waiting for room"
-
 // The steps an end or a release goes through, worded for a person.
 // SandboxStepWaitToSave is a sandbox waiting its turn to be saved and
 // deleted, such as one an older server kept for an ended session;
@@ -78,8 +73,9 @@ const (
 // RunSandbox is a session's sandbox. Step is the step a start, an end or a
 // release is at, while State is starting, ending or releasing; State is
 // starting while a launch provisions too. Error is why the last start failed
-// or was refused; no start begins without a person while it is set, but for
-// one at SandboxStepWaitForRoom. While
+// or was refused; no start begins without a person while it is set, unless
+// WaitsForRoom says the start was refused for want of memory, disk, CPU or an
+// awake session and is tried again by itself. While
 // State is ending or releasing, Error is instead why the last boot or
 // sandbox removal failed, set only while it waits to try again from RetryAt
 // (RFC 3339). ReleasedAt is when the sandbox went, while State is none.
@@ -88,13 +84,14 @@ const (
 // instead of a new end. Disk is the sandbox's size at the server's last
 // measure, absent while it has none.
 type RunSandbox struct {
-	State       string   `json:"state"`
-	Step        string   `json:"step,omitempty"`
-	Error       string   `json:"error,omitempty"`
-	RetryAt     string   `json:"retry_at,omitempty"`
-	ReleasedAt  *string  `json:"released_at,omitempty"`
-	EndedBefore string   `json:"ended_before,omitempty"`
-	Disk        *RunDisk `json:"disk,omitempty"`
+	State        string   `json:"state"`
+	Step         string   `json:"step,omitempty"`
+	Error        string   `json:"error,omitempty"`
+	WaitsForRoom bool     `json:"waits_for_room,omitempty"`
+	RetryAt      string   `json:"retry_at,omitempty"`
+	ReleasedAt   *string  `json:"released_at,omitempty"`
+	EndedBefore  string   `json:"ended_before,omitempty"`
+	Disk         *RunDisk `json:"disk,omitempty"`
 	// Instance names this one sandbox, in 32 hex digits: any sandbox that
 	// replaces it has another. Empty while none is created.
 	Instance string `json:"instance,omitempty"`

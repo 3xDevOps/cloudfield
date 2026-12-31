@@ -1396,6 +1396,9 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 		// is unwakeable too, but its sandbox is already back.
 		sandbox = s.cfg.Waker.Sandbox(to)
 	}
+	if sandbox.WaitsForRoom {
+		return fmt.Sprintf("%s, whose sandbox waits for room on the server: this message is read once it starts, which needs no person", recipient), nil
+	}
 	if sandbox.State == protocol.SandboxNone {
 		target, err := s.cfg.Store.GetRun(ctx, to)
 		if err != nil {

@@ -576,7 +576,7 @@ func TestAWaitingReturnHoldsUpNoOther(t *testing.T) {
 		e.sched.noteAwake("observed")
 		return e.sched.Sandbox(younger).State == protocol.SandboxAwake
 	})
-	if sandbox := e.sched.Sandbox(older); sandbox.Step != protocol.SandboxStepWaitForRoom {
+	if sandbox := e.sched.Sandbox(older); !sandbox.WaitsForRoom {
 		t.Fatalf("the older session's sandbox = %+v; want it still waiting", sandbox)
 	}
 }

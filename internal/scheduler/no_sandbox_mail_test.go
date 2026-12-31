@@ -110,8 +110,8 @@ func TestAnUnattendedStartWaitsForRoom(t *testing.T) {
 	if err := e.sched.WakeRun(ctx, run.ID, ""); !IsCapacityRefusal(err) || !e.sched.returnWaits(run.ID) {
 		t.Fatalf("the start mail asked for = %v, waits %t; want it refused for room and waiting", err, e.sched.returnWaits(run.ID))
 	}
-	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxStarting || sandbox.Step != protocol.SandboxStepWaitForRoom || sandbox.Error == "" {
-		t.Fatalf("sandbox while it waits = %+v; want it starting, waiting for room, with what was short", sandbox)
+	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxNone || !sandbox.WaitsForRoom || sandbox.Error == "" {
+		t.Fatalf("sandbox while it waits = %+v; want none, waiting for room, with what was short", sandbox)
 	}
 	e.sched.cfg.filesystemCapacity = capacity
 	if err := e.sched.WakeRun(ctx, run.ID, ""); err != nil {
@@ -120,6 +120,35 @@ func TestAnUnattendedStartWaitsForRoom(t *testing.T) {
 	e.sched.noteAwake("observed")
 	if sandbox := e.sched.Sandbox(run.ID); sandbox.State != protocol.SandboxAwake || sandbox.Error != "" || e.sched.returnWaits(run.ID) {
 		t.Fatalf("sandbox once there is room = %+v; want it awake and nothing waiting", sandbox)
+	}
+}
+
+// A session whose earlier start failed stops saying so once a new one waits
+// for room: the wait asks nothing of a person.
+func TestAWaitForRoomDropsTheEarlierFailure(t *testing.T) {
+	t.Parallel()
+	e, run := openWithNoSandbox(t)
+	ctx := t.Context()
+	reason := func() string {
+		t.Helper()
+		got, err := e.db.GetRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Reason
+	}
+	e.rt.startErr = errors.New("the setup script failed")
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err == nil || !strings.HasPrefix(reason(), domain.SandboxNotStartedReasonPrefix) {
+		t.Fatalf("the failed start = %v, reason %q; want the reason to say so", err, reason())
+	}
+	e.rt.startErr = nil
+	var free atomic.Uint64
+	setFreeBytes(e, &free)
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); !IsCapacityRefusal(err) {
+		t.Fatalf("Resume with no room = %v; want it refused for room", err)
+	}
+	if !e.sched.Sandbox(run.ID).WaitsForRoom || reason() != turnEndedReason {
+		t.Fatalf("while it waits: sandbox %+v, reason %q; want it waiting and the failure gone", e.sched.Sandbox(run.ID), reason())
 	}
 }
 

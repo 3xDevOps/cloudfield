@@ -479,6 +479,14 @@ describe('the sandbox line of an open session with no sandbox', () => {
     expect(await screen.findByText('Retrying… Starting a new sandbox.')).toBeDefined()
   })
 
+  it('says what a start waits for and that it begins by itself, with Retry to try now', () => {
+    render(<Chat run={none({ sandbox: { state: 'none', error: 'too little disk', waits_for_room: true } })} />)
+    const row = screen.getByRole('button', { name: 'Waiting for room / too little disk' })
+    fireEvent.click(row)
+    expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain('It starts by itself once the server has room. Retry tries now.')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
+  })
+
   it('keeps a refused Retry beside the start error', async () => {
     vi.spyOn(api, 'runResume').mockRejectedValue(new Error('run.resume: live session limit reached: 3 of 3'))
     render(<SleepCallout run={none()} />)

@@ -142,6 +142,9 @@ func printSandbox(w io.Writer, r protocol.Run) (said bool, err error) {
 	case s.State == protocol.SandboxReleasing:
 		_, err = fmt.Fprintln(w, "its sandbox is being released, and a new one starts once that is done; a message sent now is delivered once it is up")
 		return true, err
+	case s.WaitsForRoom:
+		_, err = fmt.Fprintf(w, "its sandbox waits for room and starts by itself: %s\n", printable(s.Error))
+		return true, err
 	case s.Error != "":
 		_, err = fmt.Fprintf(w, named("its sandbox did not start: %s\n  cloudfield resume %s    # starts a new sandbox\n"), printable(s.Error), r.ID)
 		return true, err
