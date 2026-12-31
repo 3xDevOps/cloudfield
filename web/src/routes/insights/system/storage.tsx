@@ -1,16 +1,16 @@
 import { memo } from 'react'
-import { TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Callout } from '@/components/ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { formatBytes, nearDiskLimit } from '@/lib/format'
-import type { DiskSession, DiskUsage } from '@/lib/types'
+import { formatBytes } from '@/lib/format'
+import type { DiskUsage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Swatch } from '@/routes/insights/activity-chart'
 import { Panel, Section } from '@/routes/insights/sections'
+import { DiskSessions } from '@/routes/insights/system/disk-sessions'
 import { useNames } from '@/routes/insights/system/names'
 import { useStore } from '@/store'
 
@@ -138,39 +138,6 @@ function ContainerLayers({ disk }: { disk: DiskUsage }) {
   )
 }
 
-function Sessions({ sessions }: { sessions: DiskSession[] }) {
-  const names = useNames()
-  const navigate = useStore((s) => s.navigate)
-  return (
-    <Panel
-      level="h3"
-      title="Sessions by size"
-      note="Each session's sandbox at the last measure, and the checkout kept for a session with no sandbox. A VM sandbox's writes fail at its limit until files are deleted."
-    >
-      <InsetList aria-label="Sessions by size">
-        {sessions.map((session) => {
-          const near = nearDiskLimit(session.bytes, session.limit_bytes)
-          return (
-            <InsetListItem key={session.run_id} className="text-ui-sm text-muted" onOpen={() => navigate('run', { runId: session.run_id })}>
-              <span className="min-w-0 flex-1 break-words text-ui text-text">{names.owner('run', session.run_id) ?? session.run_id}</span>
-              {session.limit_bytes && !session.kept ? (
-                <ProgressBar value={session.bytes} max={session.limit_bytes} className="hidden w-30 shrink-0 @min-[36rem]/insights:block" fillClassName={near ? 'bg-state-warning' : undefined} />
-              ) : null}
-              <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums', near ? 'text-state-warning' : 'text-text')}>
-                {near && <TriangleAlert aria-hidden className="size-3.5 shrink-0" />}
-                <span>
-                  {formatBytes(session.bytes, true)}
-                  {session.kept ? ' checkout, sandbox removed' : session.limit_bytes ? ` of ${formatBytes(session.limit_bytes, true)}` : ''}
-                </span>
-              </span>
-            </InsetListItem>
-          )
-        })}
-      </InsetList>
-    </Panel>
-  )
-}
-
 function Owners({ disk }: { disk: DiskUsage }) {
   const names = useNames()
   const navigate = useStore((s) => s.navigate)
@@ -273,7 +240,7 @@ export const StorageSection = memo(function StorageSection() {
           )}
         </div>
       </Panel>
-      {disk.sessions && <Sessions sessions={disk.sessions} />}
+      {disk.sessions && <DiskSessions sessions={disk.sessions} />}
       <div className="grid min-w-0 grid-cols-1 gap-4 @min-[56rem]/insights:grid-cols-2">
         <Panel level="h3" title="Docker storage" note={disk.docker && dockerFilesystem(disk.docker)}>
           <Docker docker={disk.docker} />

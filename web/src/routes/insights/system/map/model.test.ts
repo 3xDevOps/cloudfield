@@ -1,4 +1,4 @@
-import { squarify } from '@/routes/insights/system/map/layout'
+import { squarify, squarifyFolding } from '@/routes/insights/system/map/layout'
 import { amountText, mapParts, mapView, partName, reasonText, shareText, stateText, summaryText } from '@/routes/insights/system/map/model'
 import { resourceMap, resourceMapSession } from '@/test/fixtures'
 
@@ -29,6 +29,31 @@ describe('squarify', () => {
   it('draws no tile for an item with no value, and none in a box with no size', () => {
     expect(squarify([{ item: 'a', value: 0 }, { item: 'b', value: 2 }], { x: 0, y: 0, w: 100, h: 50 })).toEqual([{ item: 'b', rect: { x: 0, y: 0, w: 100, h: 50 } }])
     expect(squarify([{ item: 'a', value: 1 }], { x: 0, y: 0, w: 0, h: 50 })).toEqual([])
+  })
+})
+
+describe('squarifyFolding', () => {
+  const box = { x: 0, y: 0, w: 600, h: 300 }
+  const fold = (values: number[]) => squarifyFolding(values.map((value) => ({ item: value, value })), box, 28)
+
+  it('keeps every tile when all are large enough to press', () => {
+    const { placed, folded, foldedRect } = fold([3, 2, 1])
+    expect(placed.map((p) => p.item)).toEqual([3, 2, 1])
+    expect([folded, foldedRect]).toEqual([[], undefined])
+  })
+
+  it('moves only the smallest items into one shared tile that can itself be pressed', () => {
+    const { placed, folded, foldedRect } = fold([1000, 0.1, 500, 0, 0.2])
+    expect(placed.map((p) => p.item)).toEqual([1000, 500])
+    expect(folded).toEqual([0.2, 0.1, 0])
+    for (const rect of [...placed.map((p) => p.rect), foldedRect!]) expect(Math.min(rect.w, rect.h)).toBeGreaterThanOrEqual(28)
+  })
+
+  it('shares one tile between all when none is large enough', () => {
+    const { placed, folded, foldedRect } = fold(Array(2000).fill(1))
+    expect(placed).toEqual([])
+    expect(folded).toHaveLength(2000)
+    expect(foldedRect).toEqual(box)
   })
 })
 

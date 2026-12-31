@@ -1,5 +1,5 @@
 import type { SystemContainer, SystemHost, SystemSample } from '@/lib/types'
-import { appendHistory, assignSlots, breakdown, capacityOf, nearLimit, limitShare, mergeSamples, slotCount } from '@/routes/insights/system/model'
+import { appendHistory, assignSlots, breakdown, cpuCapacity, nearLimit, limitShare, memoryPiles, dotFit, mergeSamples, slotCount } from '@/routes/insights/system/model'
 import { systemContainer, systemStats } from '@/test/fixtures'
 
 const host: SystemHost = { cpu_cores: 10, memory_total_bytes: 1000, swap_total_bytes: 0, uptime_seconds: 0 }
@@ -12,16 +12,15 @@ const named = (id: string, cpu: number, memory = 1): SystemContainer => systemCo
 const label = (c: SystemContainer) => c.title ?? c.owner_id
 
 describe('breakdown', () => {
-  const capacity = capacityOf(host, sample(), 'cpu')
+  const capacity = cpuCapacity(host, sample())
 
   it('sizes capacity and use from the newest sample', () => {
     expect(capacity).toEqual({ capacity: 10, used: 5 })
-    expect(capacityOf(host, sample(), 'memory')).toEqual({ capacity: 1000, used: 600 })
   })
 
   it('lists at most five containers of 2% or more and folds the rest into Other runs', () => {
     const containers = [3, 2, 1.5, 1, 0.8, 0.6, 0.19, 0.2].map((cpu, i) => named(`r${i}`, cpu))
-    const { slices, folded } = breakdown(containers, capacity, 0, 'cpu', new Map(), label)
+    const { slices, folded } = breakdown(containers, capacity, 0, new Map(), label)
 
     expect(slices.filter((s) => s.kind === 'run').map((s) => s.label)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4'])
     const other = slices.find((s) => s.kind === 'other')!
@@ -31,32 +30,23 @@ describe('breakdown', () => {
   })
 
   it('has no Other slice when every container is listed', () => {
-    const { slices } = breakdown([named('a', 2), named('b', 1)], capacity, 0, 'cpu', new Map(), label)
+    const { slices } = breakdown([named('a', 2), named('b', 1)], capacity, 0, new Map(), label)
     expect(slices.map((s) => s.kind)).toEqual(['run', 'run', 'rest', 'free'])
   })
 
   it('leaves host use outside the containers as Everything else and the remainder as Free', () => {
-    const { slices, rest } = breakdown([named('a', 2), named('b', 1)], capacity, 0, 'cpu', new Map(), label)
+    const { slices, rest } = breakdown([named('a', 2), named('b', 1)], capacity, 0, new Map(), label)
     expect(rest).toBeCloseTo(2)
     expect(slices.map((s) => s.value)).toEqual([2, 1, 2, 5])
   })
 
-  it('counts what a VM holds of the host, and its limit against the use inside it', () => {
-    const vm = systemContainer({ owner_id: 'vm', title: 'vm', memory_bytes: 100, host_memory_bytes: 300, memory_limit_bytes: 200 })
-    const { slices } = breakdown([named('a', 1, 200), vm], { capacity: 1000, used: 600 }, 0, 'memory', new Map(), label)
-
-    expect(slices.map((s) => [s.label, s.value])).toEqual([['vm', 300], ['a', 200], ['Everything else', 100], ['Free', 400]])
-    expect(limitShare(vm, 'memory')).toBe(0.5)
-    expect(appendHistory(new Map(), [vm], 1).get('run:vm')!.memory).toEqual([{ t: 1, v: 300 }])
-  })
-
   it('never goes negative when containers sum past the host figure', () => {
-    const { slices } = breakdown([named('a', 8)], { capacity: 10, used: 5 }, 0, 'cpu', new Map(), label)
+    const { slices } = breakdown([named('a', 8)], { capacity: 10, used: 5 }, 0, new Map(), label)
     expect(slices.map((s) => s.value)).toEqual([8, 0, 2])
   })
 
   it('keeps hidden containers in Everything else when the host sample reads lower', () => {
-    const { slices, rest } = breakdown([named('a', 4)], { capacity: 10, used: 4 }, 1.5, 'cpu', new Map(), label)
+    const { slices, rest } = breakdown([named('a', 4)], { capacity: 10, used: 4 }, 1.5, new Map(), label)
     expect(rest).toBe(1.5)
     expect(slices.map((s) => s.value)).toEqual([4, 1.5, 4.5])
   })
@@ -96,18 +86,41 @@ describe('assignSlots', () => {
     expect(next.get('run:1')).toBe(1)
   })
 
-  it('keeps colors when the metric switches', () => {
-    const containers = [named('a', 3, 10), named('b', 2, 400), named('c', 1, 300)]
-    const cpu = breakdown(containers, { capacity: 10, used: 6 }, 0, 'cpu', new Map(), label)
-    const memory = breakdown(containers, { capacity: 1000, used: 800 }, 0, 'memory', cpu.slots, label)
-    for (const key of ['run:a', 'run:b', 'run:c']) expect(memory.slots.get(key)).toBe(cpu.slots.get(key))
-  })
-
   it('releases the slot of a run that disappears and gives it to the next arrival', () => {
     const first = assignSlots(new Map(), ['run:a', 'run:b'], new Set(['run:a', 'run:b']))
     const gone = assignSlots(first, ['run:b'], new Set(['run:b']))
     expect(gone.has('run:a')).toBe(false)
     expect(assignSlots(gone, ['run:b', 'run:d'], new Set(['run:b', 'run:d'])).get('run:d')).toBe(0)
+  })
+})
+
+describe('memoryPiles', () => {
+  const mib = 1024 ** 2
+  const use = (id: string, mb: number) => named(id, 0, mb * mib)
+
+  it('piles sandboxes over what they use, on a scale only the largest one sets', () => {
+    const piles = memoryPiles([use('big', 3000), use('a', 100), use('edge', 1024), use('b', 1000)], 4)
+
+    expect(piles.map((p) => [p.from / mib, p.to / mib, p.containers.map((c) => c.owner_id)])).toEqual([
+      [0, 1024, ['a', 'b']],
+      [1024, 2048, ['edge']],
+      [2048, 3072, ['big']],
+    ])
+  })
+
+  it('counts what runs inside a VM, which its limit caps, not what the VM holds of the host', () => {
+    const vm = systemContainer({ owner_id: 'vm', memory_bytes: 100 * mib, host_memory_bytes: 3000 * mib, memory_limit_bytes: 200 * mib })
+
+    expect(memoryPiles([vm], 4)).toEqual([{ from: 0, to: 128 * mib, containers: [vm] }])
+    expect(limitShare(vm, 'memory')).toBe(0.5)
+    expect(appendHistory(new Map(), [vm], 1).get('run:vm')!.memory).toEqual([{ t: 1, v: 100 * mib }])
+  })
+
+  it('shrinks the dots as the tallest pile grows, down to a smallest size', () => {
+    const sizes = [1, 40, 120, 5000].map((tallest) => dotFit(tallest, 70, 200))
+    expect(sizes.map((s) => s.size)).toEqual([18, 14, 8, 8])
+    expect(sizes[2]!.room).toBeGreaterThanOrEqual(120)
+    expect(sizes[3]!.room).toBeLessThan(5000)
   })
 })
 

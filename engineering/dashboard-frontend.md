@@ -8195,18 +8195,25 @@ is the System tab: `use-system-stats.ts` polls `system.stats` every
 `interval_ms` while the tab is mounted, the connection is live and the
 document is visible, sends the newest `t_ms` as `since_ms`, merges samples
 into a one-hour buffer and polls once more after 1.5 s while a container has
-no CPU figure. `model.ts` builds the donut slices and keeps each session on its
+no CPU figure. `model.ts` builds the CPU slices and keeps each session on its
 colour slot (`--series-1` to `--series-8`) while it is present. Charts are
 Recharts, framed by `components/ui/chart.tsx`. The Storage section there
 replaced the disk rows of Settings › Server. The CPU, Memory and Network
 figures change in place on each poll, with no glide; the Disk figure is a
 meter.
 Storage's container and owner rows are an `InsetList`, a row that names a session
-opening it. So is **Sessions by size**, `server.disk`'s `sessions` in the
+opening it. **Sessions by size** (`disk-sessions.tsx`) draws `server.disk`'s
+`sessions` as a treemap with the Resource map's layout (`map/layout.ts`). A
+block under 28px on a side (44px on a touch screen) moves into one gray strip,
+which opens the closed list below on those sessions. The list keeps the
 server's order, largest first: a session's name, or its id when it is not
-loaded, and its size with "of <limit>" for a sandbox, in the needs-you
-colour with a warning icon from 80 percent of it, or "checkout · sandbox
-removed" for a session with no sandbox whose checkout the server keeps. While the first sample is read, six tile skeletons stand in after
+loaded, and its size with "of <limit>" for a sandbox, in the warning colour
+with a warning icon from 80 percent of it, or "checkout, sandbox removed" for a
+session with no sandbox whose checkout the server keeps. **Memory** under
+Resources by session (`memory-piles.tsx`) is a dot per sandbox over
+`memory_bytes`, which the sandbox's own limit caps: a hosted team has no total
+to measure against, so the scale ends at the largest sandbox. Both charts are
+one tab stop. While the first sample is read, six tile skeletons stand in after
 ~200ms.
 
 `src/routes/insights/` is **Insights** (`?page=insights`), what a member's

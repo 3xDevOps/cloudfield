@@ -638,8 +638,11 @@ How sessions ended, what they cost, where the time went, and whether the server 
   **Usage** fold, whose head shows the cost floor ("at least $4.12 / 90K in, 10K out").
 - **System:** **Server** with its status at the right ("Live / every 5 s", "Paused while this tab is hidden", or the
   poll's real error), six stat tiles with trends (five fill the grid when the server reports no pressure);
-  **Resources by session** with CPU | Memory, the share in use, one bar split by sandbox, a key whose sandboxes filter
-  the ranked rows, and Everything else; **History**; **Storage**: Disk, Sessions by size, Docker storage, Container
+  **Resources by session** with CPU | Memory: CPU is the share in use, one bar split by sandbox, a key whose sandboxes
+  filter the ranked rows, and Everything else; Memory is one dot per sandbox piled over the memory it uses, scaled to
+  the largest sandbox and never to the server, whose ranges filter the same rows; the rows scroll in their own window.
+  **History**; **Storage**: Disk, Sessions by size (a treemap whose blocks open their session, one gray strip for those
+  too small to press, and a closed list the strip filters), Docker storage, Container
   writable layers and Largest storage owners, long notes folded under "How it works".
 - **States:** skeletons in the shape of the tiles; a failed poll keeps the last figures at `--opacity-muted` beside
   the error; a server too old for a view says so in a neutral notice. Limits from 80% take `--state-warning`.
