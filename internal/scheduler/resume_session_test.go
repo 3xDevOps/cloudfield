@@ -29,8 +29,10 @@ type claimHookStore struct {
 }
 
 func (s *claimHookStore) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
-	if err := s.claim(r); err != nil {
-		return err
+	if s.claim != nil {
+		if err := s.claim(r); err != nil {
+			return err
+		}
 	}
 	return s.Store.ClaimRunSandbox(ctx, r)
 }
@@ -39,6 +41,21 @@ func (s *claimHookStore) ClaimRunSandbox(ctx context.Context, r *domain.Run) err
 func endedWithNoSandbox(t *testing.T) (*testEnv, *domain.Run) {
 	t.Helper()
 	e := newTestEnv(t, nil)
+	return e, e.endWithoutSandbox(t)
+}
+
+func endedWithClaimHook(t *testing.T) (*testEnv, *domain.Run, *claimHookStore) {
+	t.Helper()
+	hook := &claimHookStore{}
+	e := newTestEnv(t, func(c *Config) {
+		hook.Store = c.Store
+		c.Store = hook
+	})
+	return e, e.endWithoutSandbox(t), hook
+}
+
+func (e *testEnv) endWithoutSandbox(t *testing.T) *domain.Run {
+	t.Helper()
 	run, _ := e.launchFake(t, "resume in a new sandbox")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
@@ -48,7 +65,7 @@ func endedWithNoSandbox(t *testing.T) (*testEnv, *domain.Run) {
 		defer e.sched.mu.Unlock()
 		return e.sched.runs[run.ID] == nil && e.rt.byName(string(run.ID)) == nil
 	})
-	return e, e.waitStoreStatus(t, run.ID, domain.RunMerged)
+	return e.waitStoreStatus(t, run.ID, domain.RunMerged)
 }
 
 func waitAwake(t *testing.T, s *Scheduler, run domain.RunID) {
@@ -164,20 +181,20 @@ func TestResumeOfAnEndedSessionBuildsOnItsBranchTip(t *testing.T) {
 func TestARefusedResumeChangesNothing(t *testing.T) {
 	t.Parallel()
 	refusal := errors.New("not allowed")
-	for name, refuse := range map[string]func(e *testEnv, opts *ResumeOptions){
-		"the caller's checks": func(_ *testEnv, opts *ResumeOptions) {
+	for name, refuse := range map[string]func(hook *claimHookStore, opts *ResumeOptions){
+		"the caller's checks": func(_ *claimHookStore, opts *ResumeOptions) {
 			opts.Allowed = func(*domain.Run) error { return refusal }
 		},
-		"the claim": func(e *testEnv, _ *ResumeOptions) {
-			e.sched.cfg.Store = &claimHookStore{Store: e.db, claim: func(*domain.Run) error { return refusal }}
+		"the claim": func(hook *claimHookStore, _ *ResumeOptions) {
+			hook.claim = func(*domain.Run) error { return refusal }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, ended := endedWithNoSandbox(t)
+			e, ended, hook := endedWithClaimHook(t)
 			ctx := t.Context()
 			var opts ResumeOptions
-			refuse(e, &opts)
+			refuse(hook, &opts)
 			if _, err := e.sched.ResumeSession(ctx, ended.ID, e.member.ID, opts); !errors.Is(err, refusal) {
 				t.Fatalf("ResumeSession = %v, want the refusal", err)
 			}
@@ -206,11 +223,11 @@ func TestTheIntentIsOnDiskBeforeTheRowIsClaimed(t *testing.T) {
 	t.Parallel()
 	t.Run("before the claim", func(t *testing.T) {
 		t.Parallel()
-		e, ended := endedWithNoSandbox(t)
+		e, ended, hook := endedWithClaimHook(t)
 		ctx := t.Context()
 		var atClaim []byte
 		stop := errors.New("the server stops here")
-		e.sched.cfg.Store = &claimHookStore{Store: e.db, claim: func(r *domain.Run) error {
+		hook.claim = func(r *domain.Run) error {
 			row, err := e.db.GetRun(ctx, r.ID)
 			if err != nil || !row.Status.Terminal() {
 				t.Errorf("row at the claim = %+v, %v; want it still ended", row, err)
@@ -219,7 +236,7 @@ func TestTheIntentIsOnDiskBeforeTheRowIsClaimed(t *testing.T) {
 				t.Errorf("record file at the claim: %v", err)
 			}
 			return stop
-		}}
+		}
 		if _, err := e.sched.ResumeSession(ctx, ended.ID, e.member.ID, ResumeOptions{}); !errors.Is(err, stop) {
 			t.Fatalf("ResumeSession = %v", err)
 		}

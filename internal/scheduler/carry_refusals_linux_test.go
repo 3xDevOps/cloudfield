@@ -179,8 +179,7 @@ func TestCarriedGeminiSettingsChangedBeforeTheStart(t *testing.T) {
 // A carried session plans no omp broker and no program disks.
 func TestCarriedPlanHasNoOmpBrokerOrProgramDisks(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = vmRuntime{}
+	e := newTestEnv(t, func(c *Config) { c.Runtime = vmRuntime{} })
 	state, err := os.MkdirTemp("", "omp")
 	if err != nil {
 		t.Fatal(err)
