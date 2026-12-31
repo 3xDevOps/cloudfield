@@ -84,7 +84,7 @@ func TestKVMTrimCacheKeepsTheInheritedEntries(t *testing.T) {
 	}
 	const seed, key = "run-vmtrimseed", "run-vmtrimown"
 	kvmUserSession(t, e, seed, pool)
-	run(seed, "seq -f dir%g 2000 | xargs mkdir && seq -f dir%g 2000 | xargs touch -a -d @$(( $(date +%s) - 259200 ))")
+	run(seed, "seq -f dir%g 10000 | xargs mkdir && seq -f dir%g 10000 | xargs touch -a -d @$(( $(date +%s) - 259200 ))")
 	run(seed, "mkdir -p go-build/ab && for i in 1 2; do head -c 67108864 /dev/urandom > go-build/ab/warm$i-d; done && touch -d @$(( $(date +%s) - 36000 )) go-build/ab/warm* && sleep 2")
 	if err := e.stop(t.Context(), seed, 2*time.Second); err != nil {
 		t.Fatal(err)
@@ -103,15 +103,25 @@ func TestKVMTrimCacheKeepsTheInheritedEntries(t *testing.T) {
 	if rec, err := e.load(key); err != nil || rec.Cache.CacheSince() == 0 {
 		t.Fatalf("the session's cache disk is %+v, %v; want one over the promoted cache", rec.Cache, err)
 	}
+	// By length: XFS counts blocks it holds ready past what was written.
+	length := func() int64 {
+		t.Helper()
+		info, err := os.Stat(e.path(key, cacheDisk))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
 	run(key, "true")
-	idle := held()
+	idle := length()
 	if err := e.trimCache(t.Context(), key, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	run(key, "true")
-	t.Logf("a trim that deleted nothing grew the cache disk %d KiB", (held()-idle)>>10)
-	if held()-idle > 4<<20 {
-		t.Errorf("a trim that deleted nothing grew the cache disk %d MiB", (held()-idle)>>20)
+	grew := length() - idle
+	t.Logf("a trim that deleted nothing grew the cache disk %d KiB", grew>>10)
+	if grew > 1<<20 {
+		t.Errorf("a trim that deleted nothing grew the cache disk %d KiB, want at most 1024", grew>>10)
 	}
 	before := held()
 	// 256 MiB in large entries, about 32 MiB in 2000 small ones, 64 MiB of bun's.
