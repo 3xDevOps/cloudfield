@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1683,5 +1684,22 @@ func TestSuperviseWaitCancellationDuringRetryLeavesRunLive(t *testing.T) {
 	defer cancel()
 	if _, err := e.rt.Wait(waitCtx, c.id); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("container after cancelled retry = %v, want running", err)
+	}
+}
+
+func TestDeleteRunLogsFailure(t *testing.T) {
+	e := newTestEnv(t, nil)
+	handler := &recordingSlogHandler{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := e.sched.DeleteRun(ctx, "run-canceled", e.member.ID); err == nil {
+		t.Fatal("delete succeeded after cancellation")
+	}
+	if !handler.hasMessage("scheduler: delete session") {
+		t.Fatal("delete failure was not logged")
 	}
 }

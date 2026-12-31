@@ -528,6 +528,7 @@ func (s *Scheduler) DeleteRun(ctx context.Context, run domain.RunID, actor domai
 		return s.cfg.Store.DeleteRun(ctx, run)
 	})
 	if err != nil {
+		slog.Warn("scheduler: delete session", "run", run, "actor", actor, "error", err)
 		return err
 	}
 	// Deleting the session purged the packs that named it.
