@@ -395,7 +395,7 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
   and dim to 0.46, so the name stays the brightest thing on screen.
 - Leaving, whatever is not drawn yet appears at once, and the lockup fades over the first 140ms of a 260ms fade, so it
   never shows over the top bar's mark.
-- Over the sign-in screen it lands instead: the lockup glides onto the screen's logo (the same file, 200px wide) by
+- Over the sign-in screen it lands instead: the lockup glides onto the screen's logo (the same file, 211px wide) by
   `transform` over 520ms on `--ease-standard` while the field and its sky fade over 360ms. The headline, the line
   under it and the action then rise 8px and fade in (`signin-rise`, 260ms on `--ease-enter`), 75ms apart.
 - Reduced motion skips it. If the preference turns on while it shows, the lockup stops and the field holds its last

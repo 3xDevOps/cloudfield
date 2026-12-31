@@ -15,7 +15,7 @@ import { useCapability } from '@/store/hooks'
 /** The launch splash's lockup lands on this box, so it keeps the logo file's own proportions. */
 function Logo() {
   return (
-    <div data-splash-target className="aspect-[1014/200] w-[200px] shrink-0">
+    <div data-splash-target className="aspect-[1069/200] w-[211px] shrink-0">
       <img src="/cloudfield-logo-small.svg" alt="Cloudfield" className="hidden size-full dark:block" />
       <span
         role="img"

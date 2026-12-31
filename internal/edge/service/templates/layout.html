@@ -24,7 +24,7 @@
 <span class="login" title="{{accountName .Account}}"><span class="visually-hidden">Signed in with GitHub as </span>{{template "account" .Account}}</span>
 <form method="post" action="/signout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost small">Sign out</button></form>
 </div>
-{{else}}<p class="brand"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="183" height="36"></p>
+{{else}}<p class="brand"><img src="/cloudfield-logo-small.svg" alt="Cloudfield" width="192" height="36"></p>
 {{end}}</header>
 <main>
 {{with .Retiring}}<p class="warning" role="status">This address of the edge is retiring{{if .Date}} on <time>{{.Date}}</time>{{end}}. Its new address is <code>{{.Address}}</code>{{if .SignIn}}: sign in there{{end}}.</p>
