@@ -319,6 +319,9 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	if err != nil {
 		return err
 	}
+	if src == dst {
+		return nil
+	}
 	root, err := openManagedRoot(l.root, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -342,11 +345,19 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	if err := ensureDir(root, path.Dir(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
-	if _, err := root.Lstat(dst + loginCurrentSuffix); !errors.Is(err, fs.ErrNotExist) {
-		if err == nil {
-			err = fs.ErrExist
+	dest, err := current(root, dst)
+	if err != nil {
+		return err
+	}
+	if dest != dst {
+		// A renewal at the survivor supersedes the source. Leaving it
+		// behind lets a later merge publish the older sign-in first.
+		dir, err := rootfs.OpenRoot(root, dest)
+		if err != nil {
+			return fmt.Errorf("memberhome: move login %s: %w", id, err)
 		}
-		return fmt.Errorf("memberhome: move login %s: %w", id, err)
+		defer func() { _ = dir.Close() }()
+		return l.Remove(from, agent, id)
 	}
 	source, err := rootfs.OpenRoot(root, path.Dir(src))
 	if err != nil {

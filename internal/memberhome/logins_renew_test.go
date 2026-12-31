@@ -1,7 +1,6 @@
 package memberhome
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,16 +102,8 @@ func TestMoveRetriesAfterAnotherMerge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := l.Move("mem-ada", "mem-bo", "claude", work); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("move onto renewed destination = %v", err)
-	}
-	// The first rename completed, but the source pointer remains.
-	old, err := l.Path("mem-ada", "claude", work)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(old); err != nil {
-		t.Fatal(err)
+	if err := l.Move("mem-ada", "mem-bo", "claude", work); err != nil {
+		t.Error(err)
 	}
 	for _, owner := range []domain.MemberID{"mem-ada", "mem-bo", "mem-ada", "mem-bo"} {
 		if err := l.Move(owner, "mem-cy", "claude", work); err != nil {
@@ -121,5 +112,34 @@ func TestMoveRetriesAfterAnotherMerge(t *testing.T) {
 	}
 	if cred, err := l.ReadCredential("mem-cy", "claude", work, 1024); err != nil || string(cred) != string(next) {
 		t.Fatalf("after chained merge = %s, %v", cred, err)
+	}
+}
+
+func TestMovePreservesSourceWhenDestinationGenerationIsMissing(t *testing.T) {
+	l := newTestLogins(t)
+	const work, sign domain.LoginID = "lgn-work000000", "lgn-sign000000"
+	src, err := l.Add("mem-ada", "claude", work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLoginFile(t, src, LoginCredentials, "original")
+	if _, err := l.Add("mem-bo", "claude", sign); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Renew("mem-bo", "claude", sign, work); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := l.Path("mem-bo", "claude", work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Move("mem-ada", "mem-bo", "claude", work); err == nil {
+		t.Fatal("move accepted a dangling destination pointer")
+	}
+	if cred, err := l.ReadCredential("mem-ada", "claude", work, 1024); err != nil || string(cred) != "original" {
+		t.Fatalf("source after failed move = %s, %v", cred, err)
 	}
 }

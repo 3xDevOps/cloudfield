@@ -1477,7 +1477,9 @@ the archive when no longer needed.
 A failed login file move or deletion doesn't undo a merge or member
 removal. The server logs a warning and retries at startup. For a renewed
 Claude Code login, the server moves the active directory to the surviving
-member and removes the old generations.
+member and removes the old generations. If you sign in again before the
+move retries, the server keeps your new sign-in and removes the former
+member’s copy.
 
 ## Dictation
 
