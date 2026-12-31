@@ -117,7 +117,7 @@ func addedBytes(ctx context.Context, volume *os.Root, since int64) (uint64, erro
 		}
 		defer func() { _ = dir.Close() }()
 		for {
-			entries, err := dir.ReadDir(1024)
+			entries, readErr := dir.ReadDir(1024)
 			for _, e := range entries {
 				st, err := statxAt(dir, e.Name())
 				if errors.Is(err, fs.ErrNotExist) {
@@ -138,11 +138,11 @@ func addedBytes(ctx context.Context, volume *os.Root, since int64) (uint64, erro
 					added += st.Blocks * 512
 				}
 			}
-			if errors.Is(err, io.EOF) {
+			if errors.Is(readErr, io.EOF) {
 				return nil
 			}
-			if err != nil {
-				return err
+			if readErr != nil {
+				return readErr
 			}
 		}
 	}

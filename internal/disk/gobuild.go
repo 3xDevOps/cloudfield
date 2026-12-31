@@ -18,9 +18,9 @@ const GoBuildInUseAge = 2 * time.Hour
 
 // TrimGoBuildCache removes the entries of the Go build caches that were last
 // used before cutoff, oldest first, until it has freed at least excess bytes.
-// It walks the same 256 shard directories as Go's own trim. An entry spare,
-// unless nil, reports true for stays. A cache that cannot be read is left
-// alone and reported; the others are still trimmed.
+// It walks the same 256 shard directories as Go's own trim. An entry for
+// which spare, when not nil, reports true stays. A cache that cannot be read
+// is left alone and reported; the others are still trimmed.
 func TrimGoBuildCache(ctx context.Context, caches []*os.Root, cutoff time.Time, excess uint64, spare func(cache *os.Root, name string) (bool, error)) error {
 	type entry struct {
 		cache *os.Root
