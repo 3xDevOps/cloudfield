@@ -35,8 +35,9 @@ func TestWorkerAllocation(t *testing.T) {
 	var joined fleetlink.Joined
 	joined.Operator, joined.CellID, joined.WorkerID = "operator", "cell", "worker"
 	m := teamslice.Machine{PhysicalCores: 8}
-	p := workerParts{Admission: &localAdmission{Socket: path, Measure: func() (teamslice.Machine, error) { return m, nil }}}
-	if err = p.bindAdmission(ctx, &joined); err != nil {
+	var p workerParts
+	source := localAdmission{Socket: path, Measure: func() (teamslice.Machine, error) { return m, nil }}
+	if err = p.bindAdmission(ctx, &joined, source); err != nil {
 		t.Fatal(err)
 	}
 	serve := func(body string) {
@@ -83,6 +84,35 @@ func TestWorkerAllocation(t *testing.T) {
 		}
 		if _, ok, _ = p.Share("taaaaaaaaaaaa"); ok {
 			t.Fatalf("%s: kept an earlier allocation", name)
+		}
+	}
+	serve(fixture)
+	pin, err := (admissionScope{1, joined.Operator, joined.CellID, joined.WorkerID}).read(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Pinned = &pin
+	p = workerParts{}
+	if err = p.bindAdmission(ctx, &joined, source); err != nil {
+		t.Fatal(err)
+	}
+	for name, changed := range map[string]string{
+		"revision": strings.ReplaceAll(fixture, "fixture-v1", "newer"),
+		"sequence": strings.Replace(fixture, `"settings_seq":1`, `"settings_seq":2`, 1),
+		"settings": strings.Replace(fixture, `"slot_floor_milli_cores":500`, `"slot_floor_milli_cores":750`, 1),
+		"team":     strings.Replace(fixture, "taaaaaaaaaaaa", "tbbbbbbbbbbbb", 1),
+		"share":    strings.Replace(fixture, `"part_milli":1000`, `"part_milli":750`, 1),
+	} {
+		serve(fixture)
+		if _, err = p.Basis(); err != nil {
+			t.Fatal(err)
+		}
+		serve(changed)
+		if _, err = p.Basis(); err == nil {
+			t.Fatalf("%s: accepted a changed allocation", name)
+		}
+		if _, ok, _ = p.Share("taaaaaaaaaaaa"); ok {
+			t.Fatalf("%s: retained a share after a change", name)
 		}
 	}
 	if err = os.Chmod(path, 0660); err != nil {

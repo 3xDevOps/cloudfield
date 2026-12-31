@@ -11,9 +11,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostfreeze"
 )
 
-type workerParts struct{}
-
-func hostWorkerServe(context.Context, string, fleetlink.Options, *hostfreeze.Freezer, workerParts) error {
+func hostSharedWorkerServe(context.Context, string, fleetlink.Options, *hostfreeze.Freezer) error {
 	return errors.New("making session VMs for a fleet requires Linux")
 }
 

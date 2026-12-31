@@ -21,8 +21,10 @@ import (
 // no order: a serve order and an order to remove a team are left
 // unapplied, so the fleet service sends them again.
 type Settling struct {
-	worker *workercheck.Worker
-	keys   *fleetlink.LiveKeys
+	worker   *workercheck.Worker
+	keys     *fleetlink.LiveKeys
+	clock    func() time.Time
+	expected *Basis
 
 	mu      sync.Mutex
 	done    bool
@@ -32,11 +34,11 @@ type Settling struct {
 // StartSettling loads the checks StartServing would, for the one fleet
 // link Serve that runs with the Options of what it returns. A machine
 // whose checks cannot be loaded settles nothing.
-func StartSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, clock func() time.Time, loaded func(records func() []workercheck.Resident) error) (*Settling, error) {
+func StartSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, clock func() time.Time, loaded func(records func() []workercheck.Resident) error, expected *Basis) (*Settling, error) {
 	keys := &fleetlink.LiveKeys{}
 	g, err := startSettling(ctx, dataDir, joined, Parts{
 		Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer, Statements: true, InventoryClock: clock, Loaded: loaded,
-	})
+	}, expected)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +46,7 @@ func StartSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined
 	return g, nil
 }
 
-func startSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts Parts) (*Settling, error) {
+func startSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts Parts, expected *Basis) (*Settling, error) {
 	if err := parts.check(); err != nil {
 		return nil, err
 	}
@@ -60,7 +62,7 @@ func startSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined
 			return nil, fmt.Errorf("fleet sessions: make ready what this machine's limits are set from: %w", err)
 		}
 	}
-	g := &Settling{worker: worker, settled: make(chan struct{})}
+	g := &Settling{worker: worker, clock: parts.InventoryClock, expected: expected, settled: make(chan struct{})}
 	// What could not be put in force a moment ago may be by now.
 	_ = g.reconcile(ctx)
 	return g, nil
@@ -81,8 +83,7 @@ func (g *Settling) Options(opts fleetlink.Options) fleetlink.Options {
 }
 
 // applyPolicy takes one limits or settings document and returns nil only
-// once it and everything else the machine stores is in force, so no
-// document is acknowledged while the machine is not settled.
+// once it and everything else the machine stores is in force.
 func (g *Settling) applyPolicy(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
 	if err := g.worker.ApplyPolicy(ctx, operator, cellID, kind, envelope, keys, now); err != nil {
 		return err
@@ -99,12 +100,17 @@ func (g *Settling) reconcile(ctx context.Context) error {
 	if err := g.worker.Reconcile(ctx); err != nil {
 		return err
 	}
+	// Acknowledge applied limits even if the fleet has yet to send
+	// the settings that allow the session path to open.
+	if g.expected != nil && checkSettings(g.worker, g.clock, *g.expected) != nil {
+		return nil
+	}
 	g.done = true
 	close(g.settled)
 	return nil
 }
 
-// Settled closes once all the machine stores was put in force here. The
+// Settled closes once everything stored and any expected settings are in force. The
 // machine then starts again as any other does: nothing put in force here
 // counts for the session path that start makes.
 func (g *Settling) Settled() <-chan struct{} { return g.settled }
@@ -117,6 +123,24 @@ var settleEvery = 15 * time.Second
 // so its fleet is told that it is not ready.
 var errNotSettled = errors.New("limits or settings this machine stored are not in force on it")
 
+// CheckSettings checks the allocation against the signed settings still
+// in force, including their expiry, just before the worker thaws.
+func (s *Sessions) CheckSettings(expected Basis) error {
+	return checkSettings(s.worker, s.clock, expected)
+}
+
+func checkSettings(worker *workercheck.Worker, clock func() time.Time, expected Basis) error {
+	if clock == nil {
+		return errSettings
+	}
+	release, ok := worker.HoldSettings(clock(), expected.SettingsSeq, expected.Settings, expected.Settings)
+	if !ok {
+		return errSettings
+	}
+	release()
+	return nil
+}
+
 // StartSettled is StartServing for the machine with data directory
 // dataDir, which first settles a machine whose start answers
 // ErrNotInForce. Such a machine serves its fleet link alone, with opts,
@@ -124,19 +148,26 @@ var errNotSettled = errors.New("limits or settings this machine stored are not i
 // until a document settles it; then it starts again, as strictly as any
 // start. It returns the session path of a start that passed, and an error
 // for any other failure and when ctx ends first. No link opens, no VM
-// starts and no order is taken before it returns.
-func StartSettled(ctx context.Context, dataDir string, enforcer workercheck.Enforcer, clock func() time.Time, loaded func(records func() []workercheck.Resident) error, opts fleetlink.Options) (*Sessions, error) {
+// starts and no order is taken before it returns. With expected set,
+// the allocation's signed settings must also be in force.
+func StartSettled(ctx context.Context, dataDir string, enforcer workercheck.Enforcer, clock func() time.Time, loaded func(records func() []workercheck.Resident) error, opts fleetlink.Options, expected *Basis) (*Sessions, error) {
 	for {
 		joined, err := fleetlink.ReadJoined(dataDir)
 		if err != nil {
 			return nil, err
 		}
 		s, err := StartServing(ctx, dataDir, joined, enforcer, clock, loaded)
+		if err == nil && expected != nil {
+			if err = s.CheckSettings(*expected); err != nil {
+				s.Close()
+				err = fmt.Errorf("%w: %w", ErrNotInForce, err)
+			}
+		}
 		if !errors.Is(err, ErrNotInForce) {
 			return s, err
 		}
 		slog.Warn("fleet sessions: this machine serves no session until what it stored is in force", "error", err)
-		settling, err := StartSettling(ctx, dataDir, joined, enforcer, clock, loaded)
+		settling, err := StartSettling(ctx, dataDir, joined, enforcer, clock, loaded, expected)
 		if err != nil {
 			return nil, err
 		}

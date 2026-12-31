@@ -43,12 +43,9 @@ import (
 	inventoryv1 "github.com/cloudfield-ai/cloudfield/wire/inventory/v1"
 )
 
-// workerParts is what a machine that makes session VMs needs and nothing
-// on it supplies yet. Every one is required: a machine that lacks one
-// serves no session.
+// workerParts supplies the session path for a shared or single-team worker.
 type workerParts struct {
-	// Admission supplies Basis, Share and Project together on a shared worker.
-	Admission *localAdmission
+	shared *sharedStartup
 	// Slices is the operator's values for this machine's team slices.
 	Slices *teamslice.Settings
 	// Basis is the machine's figures and their revision, Share the part of
@@ -98,7 +95,7 @@ type workerParts struct {
 
 func (p workerParts) check() error {
 	var missing []string
-	if p.Slices == nil || (p.Admission == nil && (p.Basis == nil || p.Share == nil || p.Project == nil)) {
+	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
 	if p.Addresses == nil {
@@ -283,10 +280,12 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	if parts.Admission != nil {
-		if err = parts.bindAdmission(ctx, joined); err != nil {
-			return err
+	var expected *fleetsession.Basis
+	if parts.shared != nil {
+		if !parts.shared.matches(joined) {
+			return errors.New("host serve: shared worker enrolment changed during startup")
 		}
+		expected = &parts.shared.basis
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -409,7 +408,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		enforcer.use(opened.Team)
 		return nil
 	}
-	sessions, err := fleetsession.StartSettled(ctx, dir, enforcer, time.Now, loaded, opts)
+	sessions, err := fleetsession.StartSettled(ctx, dir, enforcer, time.Now, loaded, opts, expected)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -443,8 +442,16 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 			_, prepareErr := proxy.Prepare(preparing)
 			prepared = prepareErr == nil
 			return prepareErr
-		}, freezer.Lift)
+		}, func(lifting context.Context) error {
+			if parts.shared != nil {
+				if err := parts.checkSharedStart(lifting, dir, images, sessions); err != nil {
+					return err
+				}
+			}
+			return freezer.Lift(lifting)
+		})
 	if err != nil {
+		sessions.Close()
 		return err
 	}
 	teams := hostvm.NewTeams(engine, pushedEgress{pushed}, nil, measure, dir, sessions.Team,

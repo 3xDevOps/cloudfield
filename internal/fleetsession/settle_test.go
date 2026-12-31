@@ -74,7 +74,7 @@ func TestAMachineSettlesOnlyByASupersedingDocument(t *testing.T) {
 		t.Fatalf("a start with settings that cannot be put in force = %v, %v", s, err)
 	}
 
-	g, err := startSettling(t.Context(), b.dir, b.joined, b.parts())
+	g, err := startSettling(t.Context(), b.dir, b.joined, b.parts(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestAMachineDoesNotSettleWhileOneTeamsLimitsFail(t *testing.T) {
 	if s, err := Start(t.Context(), b.dir, b.joined, b.parts()); !errors.Is(err, ErrNotInForce) || s != nil {
 		t.Fatalf("a start with one team's limits that cannot be set = %v, %v", s, err)
 	}
-	g, err := startSettling(t.Context(), b.dir, b.joined, b.parts())
+	g, err := startSettling(t.Context(), b.dir, b.joined, b.parts(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestAMachineThatCannotReadItsChecksSettlesNothing(t *testing.T) {
 	if s, err := Start(t.Context(), b.dir, b.joined, b.parts()); err == nil || errors.Is(err, ErrNotInForce) || s != nil {
 		t.Errorf("a start on state that cannot be read = %v, %v", s, err)
 	}
-	if g, err := startSettling(t.Context(), b.dir, b.joined, b.parts()); err == nil || g != nil {
+	if g, err := startSettling(t.Context(), b.dir, b.joined, b.parts(), nil); err == nil || g != nil {
 		t.Errorf("a machine whose state cannot be read is settling: %v, %v", g, err)
 	}
 }
@@ -177,13 +177,67 @@ func settlingOn(t *testing.T, f *service) (done chan start, cancel context.Cance
 	t.Cleanup(cancel)
 	done = make(chan start, 1)
 	go func() {
-		s, err := StartSettled(ctx, f.dir, f.machine, func() time.Time { return f.now }, nil, f.machined(fleetlink.Options{}, nil))
+		s, err := StartSettled(ctx, f.dir, f.machine, func() time.Time { return f.now }, nil, f.machined(fleetlink.Options{}, nil), nil)
 		done <- start{s, err}
 	}()
 	f.status("that the machine is refused while it settles", func(status fleetlink.Status) bool {
 		return status.State == fleet.StateRefused && status.Reason == fleet.ReasonKVM && status.Accepted
 	})
 	return done, cancel
+}
+
+func TestSharedStartWaitsForSignedSettings(t *testing.T) {
+	f := newService(t)
+	now := f.now
+	expected := Basis{SettingsSeq: 2}
+	expected.Settings.SlotFloorMilliCores = 500
+	f.queue(documents(string(signed.Settings), f.settingsDoc(2)))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	s, err := StartSettled(ctx, f.dir, f.machine, func() time.Time { return now }, nil, f.machined(fleetlink.Options{}, nil), &expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.CheckSettings(expected); err != nil {
+		t.Fatal(err)
+	}
+	other := expected
+	other.Settings.SlotFloorMilliCores++
+	if err = s.CheckSettings(other); !errors.Is(err, errSettings) {
+		t.Fatalf("other CPU floor before thaw: %v", err)
+	}
+	now = now.Add(time.Hour)
+	if err = s.CheckSettings(expected); !errors.Is(err, errSettings) {
+		t.Fatalf("expired settings before thaw: %v", err)
+	}
+}
+
+func TestSharedSettlingTakesLimitsBeforeSettings(t *testing.T) {
+	b := newBench(t)
+	s := b.start()
+	if err := b.assign(s, teamA, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	expected := Basis{SettingsSeq: 2}
+	expected.Settings.SlotFloorMilliCores = 500
+	parts := b.parts()
+	parts.InventoryClock = func() time.Time { return b.now }
+	g, err := startSettling(t.Context(), b.dir, b.joined, parts, &expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := g.Options(fleetlink.Options{})
+	if err = opts.ApplyPolicy(t.Context(), testOperator, testCell, string(signed.Limits), b.limits(teamA, 1), keys(limitsKey)(b.now), b.now); err != nil || settled(g) {
+		t.Fatalf("first limits: %v, settled: %v", err, settled(g))
+	}
+	if err = b.policy(g, 1); err != nil || settled(g) {
+		t.Fatalf("earlier settings: %v, settled: %v", err, settled(g))
+	}
+	if err = b.policy(g, 2); err != nil || !settled(g) {
+		t.Fatalf("matching settings: %v, settled: %v", err, settled(g))
+	}
 }
 
 // A machine that is settling tells its fleet that it is not ready, takes
