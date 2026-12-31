@@ -54,8 +54,10 @@ func TestRecoveryManifest(t *testing.T) {
 		r := workerplacement.Reservation{Operator: "operator", Worker: "worker", Request: workerplacement.Request{
 			Cell: "cell", Team: "team", Controller: "controller", Epoch: 3, CreateID: "create-" + run, Session: run, Generation: 7,
 		}}
+		owner := draft.Owner{Cluster: "cluster", Team: "team", Member: run}
 		return RecoverySession{Capture: recoveryCapture(r), Edit: "edit-" + run,
-			Publication: draft.Result{Owner: draft.Owner{Cluster: "cluster", Team: "team", Member: run}, Draft: "draft-" + run,
+			Pin: draft.Request{Owner: owner, Version: 1, Session: run, Action: "pin", Operation: "pin-" + run, Draft: "draft-" + run, Expected: 2},
+			Publication: draft.Result{Owner: owner, Draft: "draft-" + run,
 				Operation: "pin-" + run, Status: "pinned", Generation: 2, Version: 1, Digest: providerv1.Digest("image")},
 			Program: vmimage.ProgramVersion{Team: "team", Member: run, Version: 1, Generation: 2, Size: 7, Digest: providerv1.Digest("program")}}
 	}
@@ -102,6 +104,7 @@ func TestRecoveryManifest(t *testing.T) {
 			func(v *RecoverySession) { v.Capture.Epoch++ },
 			func(v *RecoverySession) { v.Capture.PauseSeq++ },
 			func(v *RecoverySession) { v.Edit = "different" },
+			func(v *RecoverySession) { v.Pin.AuthorizationRevision++ },
 			func(v *RecoverySession) { v.Publication.Digest = providerv1.Digest("new") },
 			func(v *RecoverySession) { v.Program.Digest = providerv1.Digest("other") },
 			func(v *RecoverySession) { v.Program.Generation++; v.Publication.Generation++ },

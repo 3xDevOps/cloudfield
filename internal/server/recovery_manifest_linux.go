@@ -23,6 +23,7 @@ import (
 type RecoverySession struct {
 	Capture     releasev1.Capture
 	Edit        string
+	Pin         draft.Request
 	Publication draft.Result
 	Program     vmimage.ProgramVersion
 }
@@ -56,7 +57,7 @@ func (s *Server) RecoverySession(ctx context.Context, c releasev1.Capture, r wor
 		return none, err
 	}
 	c.Challenge = [32]byte{}
-	session := RecoverySession{c, p.Grant.Launch.Edit.Operation, p.Result, p.Disk}
+	session := RecoverySession{c, p.Grant.Launch.Edit.Operation, p.Grant.Launch.Pin, p.Result, p.Disk}
 	if !session.valid() {
 		return none, store.ErrConflict
 	}
@@ -75,8 +76,9 @@ func (s RecoverySession) valid() bool {
 			return false
 		}
 	}
-	p, disk := s.Publication, s.Program
-	return p.Cluster != "" && p.Team == c.Team && p.Member != "" && p.Version == 1 && p.Status == "pinned" && p.Failure == "" &&
+	pin, p, disk := s.Pin, s.Publication, s.Program
+	return pin.Action == "pin" && pin.Session == c.Run && pin.Owner == p.Owner && pin.Operation == p.Operation && pin.Draft == p.Draft &&
+		p.Cluster != "" && p.Team == c.Team && p.Member != "" && p.Version == 1 && p.Status == "pinned" && p.Failure == "" &&
 		p.Draft != "" && p.Operation != "" && s.Edit != "" && s.Edit != p.Operation && p.Generation > 0 && vmimage.ValidDigest(p.Digest) &&
 		disk.Team == p.Team && disk.Member == p.Member && disk.Generation == uint64(p.Generation) &&
 		disk.Version == 1 && disk.Size > 0 && vmimage.ValidDigest(disk.Digest)
@@ -144,7 +146,7 @@ func VerifyRecoveryManifest(ctx context.Context, doc string, key ed25519.PublicK
 		if got != c {
 			return store.ErrConflict
 		}
-		if err = verifySessionCapture(ctx, cut.DataDir, c, &session.Publication); err != nil {
+		if err = verifySessionCapture(ctx, cut.DataDir, c, &session); err != nil {
 			return err
 		}
 		if err = cut.checkDisks(ctx, session); err != nil {
@@ -152,6 +154,26 @@ func VerifyRecoveryManifest(ctx context.Context, doc string, key ed25519.PublicK
 		}
 	}
 	return ctx.Err()
+}
+
+// The immutable journal must still resolve the original pin. Expiry and
+// current permissions are checked separately before a launch.
+func (s RecoverySession) checkSelection(ctx context.Context, db *store.DB) error {
+	return db.AttachDraftJournal(ctx, func(journal *sql.DB) error {
+		tx, err := journal.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		publication, program, err := draft.SelectedProgram(ctx, tx, s.Pin)
+		if err != nil {
+			return err
+		}
+		if publication != s.Publication || program != s.Program {
+			return store.ErrConflict
+		}
+		return tx.Commit()
+	})
 }
 
 func (c RecoveryCopy) checkDisks(ctx context.Context, session RecoverySession) error {

@@ -54,7 +54,7 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	}
 	sum := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 	const raw, program = "raw environment", "program"
-	dbPath := filepath.Join(dir, "server.db")
+	dbPath := filepath.Join(dir, databaseName)
 	db, err := storetest.OpenDurable(dbPath)
 	must(err)
 	defer func() { _ = db.Close() }()
@@ -213,10 +213,21 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	capture := recoveryCapture(chosen)
 	saved, err := s.RecoverySession(ctx, capture, chosen)
 	must(err)
-	if saved.Edit != edit.Operation || saved.Publication.Operation != pin.Operation || saved.Publication.Digest != launch.ImageDigest ||
+	if saved.Edit != edit.Operation || saved.Pin != pin || saved.Publication.Operation != pin.Operation || saved.Publication.Digest != launch.ImageDigest ||
 		saved.Program != disk || saved.Capture.Challenge != ([32]byte{}) {
 		t.Fatal("unexpected saved selection")
 	}
+	checkCopy := func() error {
+		t.Helper()
+		root, openErr := OpenCutRoot(dir)
+		must(openErr)
+		defer func() { _ = root.Close() }()
+		copyDB, closeDB, openErr := OpenCutDB(ctx, root)
+		must(openErr)
+		defer closeDB()
+		return saved.checkSelection(ctx, copyDB)
+	}
+	must(checkCopy())
 	for want, stream := range map[string]io.Reader{raw: got.Image, program: got.Program} {
 		data, readErr := io.ReadAll(stream)
 		must(readErr)
@@ -256,6 +267,9 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	live = chosen
 	save()
 	exec("UPDATE draft_programs SET digest=?", sum("other"))
+	if checkCopy() == nil {
+		t.Fatal("accepted another saved program")
+	}
 	if workers.CheckEnvironment(ctx, live) == nil {
 		t.Fatal("dispatched another version")
 	}
@@ -290,4 +304,13 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		t.Fatal("recorded a new selection after revocation")
 	}
 	deny("revoked grant", launch.Image, digest)
+	must(checkCopy())
+	if revoke == "launch" {
+		exec("DELETE FROM draft_programs WHERE session=?", pin.Session)
+	} else {
+		exec("DELETE FROM draft_operations WHERE operation=?", pin.Operation)
+	}
+	if checkCopy() == nil {
+		t.Fatal("expected the original saved selection and receipt")
+	}
 }
