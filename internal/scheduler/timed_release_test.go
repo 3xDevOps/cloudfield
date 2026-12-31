@@ -57,6 +57,11 @@ func TestATimedReleaseNeedsAllSixConditionsAtOneCheck(t *testing.T) {
 			t.Errorf("due %s, held by %q; want due now and held by %q", due, hold, want)
 		}
 	}
+	delivered := passingFacts(base)
+	delivered.conversation, delivered.delivered = false, true
+	if due, hold := judgeTimed(delivered, now); !due.Equal(now) || hold != "" {
+		t.Errorf("a subsession whose result was read: due %s, held by %q; want nothing holding", due, hold)
+	}
 	for name, change := range map[string]func(*timedFacts){
 		"the rule is off":         func(f *timedFacts) { f.after = 0 },
 		"the session is not open": func(f *timedFacts) { f.live = false },
@@ -278,7 +283,7 @@ func TestATimedReleaseHoldsWhenAReturnMayNotWork(t *testing.T) {
 	}
 }
 
-func TestTimedReleaseChecksReturnAdmission(t *testing.T) {
+func TestATimedReleaseNeedsNoAwakeLimit(t *testing.T) {
 	t.Parallel()
 	p := &proofs{}
 	e, _ := newACPEnv(t, func(cfg *Config) {
@@ -288,14 +293,6 @@ func TestTimedReleaseChecksReturnAdmission(t *testing.T) {
 		cfg.WorkProof = p
 	})
 	run := e.finishedAsleep(t, 2*time.Hour)
-	e.sched.releaseIdle(t.Context())
-	if hold := e.timedHold(run); !strings.HasPrefix(hold, "F6: ") || p.asked() != 0 {
-		t.Fatalf("held by %q after %d proofs, want a wait for return admission", hold, p.asked())
-	}
-	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
-	e.sched.mu.Lock()
-	e.sched.runs[run].timedCheck = time.Time{}
-	e.sched.mu.Unlock()
 	e.releasePasses(t, run)
 	e.waitReleased(t, run)
 	if p.asked() != 1 {
@@ -742,44 +739,22 @@ func TestATimedReleaseAsksAgainWhetherAReturnWaitsBeforeItRemoves(t *testing.T) 
 }
 
 // A timed release a restart cut short while it saved goes on, on the next
-// server, only where a refused start still waits there.
-func TestARestartedTimedReleaseHoldsWhereAReturnNoLongerWaits(t *testing.T) {
+// server.
+func TestARestartedTimedReleaseGoesOn(t *testing.T) {
 	t.Parallel()
-	for name, waits := range map[string]bool{"no awake limit on the next server": false, "an awake limit on the next server": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p := &proofs{}
-			e := timedEnv(t, p)
-			ctx := t.Context()
-			run := e.finishedAsleep(t, 2*time.Hour)
-			sc := e.interruptedTimed(t, run, protocol.SandboxStepSave)
-			e.cfg.ReturnProof = nil
-			if err := e.sched.writeSidecar(sc); err != nil {
-				t.Fatal(err)
-			}
-			if waits {
-				e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 5})
-			}
-			s2 := e.newScheduler(t, e.cfg.Runtime, newFakePTY())
-			if err := s2.recoverRuns(ctx); err != nil {
-				t.Fatal(err)
-			}
-			s2.drainOne(ctx)
-			if waits {
-				waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run).State == protocol.SandboxNone })
-				return
-			}
-			waitFor(t, "the release to be taken back", func() bool {
-				s2.mu.Lock()
-				defer s2.mu.Unlock()
-				entry := s2.runs[run]
-				return entry != nil && entry.end == nil && entry.endDone == nil && strings.HasPrefix(entry.timedHold, "F6: ")
-			})
-			if e.rt.byName(string(run)) == nil || p.asked() != 1 {
-				t.Fatalf("sandbox kept %v, proof asked %d times; want the sandbox kept after its work was proven once", e.rt.byName(string(run)) != nil, p.asked())
-			}
-		})
+	e := timedEnv(t, &proofs{})
+	run := e.finishedAsleep(t, 2*time.Hour)
+	sc := e.interruptedTimed(t, run, protocol.SandboxStepSave)
+	e.cfg.ReturnProof = nil
+	if err := e.sched.writeSidecar(sc); err != nil {
+		t.Fatal(err)
 	}
+	s2 := e.newScheduler(t, e.cfg.Runtime, newFakePTY())
+	if err := s2.recoverRuns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s2.drainOne(t.Context())
+	waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run).State == protocol.SandboxNone })
 }
 
 // F4 for a Standard session asks for the agent's resume command and a

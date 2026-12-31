@@ -1057,16 +1057,15 @@ For an ended session it starts or joins its end. Check
 
 ## Release after an agent finishes
 
-Both timers default to off. They can remove a sleeping sandbox even
-before idle release. Preserve files as for [idle release](#idle-release).
+They can remove a sleeping sandbox before idle release. Preserve files as for [idle release](#idle-release).
 
 | Setting or check | What delays release |
 | --- | --- |
-| `--finished-release-after` | Counts from the latest finished report, use or sandbox work. |
-| `--helper-release-after` | For an attached subsession in its own sandbox, counts from the parent reading the result, including failure, or later use or work. Before delivery the finished timer applies. A new message resets eligibility. |
+| `--finished-release-after` | Default 6 hours. Counts from the latest finished report, use or sandbox work. |
+| `--helper-release-after` | Default 15 minutes. For an attached subsession in its own sandbox, counts from the parent reading the result, including failure, or later use or work. Before delivery the finished timer applies. A new message resets eligibility. |
 | Work | Forwarded traffic counts as work instead of idle use with either timer. More than half a CPU or a missing reading can count as busy. |
-| Session | Must sleep with no pending work, operation or human request. Paused, isolated, spare and Background sessions don’t qualify. Check the agent can reopen the conversation. |
-| Recovery | A local VM server needs `carry-git-work` and `durable-commits`, proof of saved work or verified [parked images](#a-parked-checkout), and a way to queue starts refused for capacity. A failed wake or disk pause can hold release. These timers skip sandboxes on joined machines. |
+| Session | Must sleep with no pending work, operation or human request. Paused, isolated, spare and Background sessions don’t qualify. Check the agent can reopen the conversation; a subsession whose result its parent read needs none. |
+| Recovery | A local VM server needs `carry-git-work` and `durable-commits`, and proof of saved work or verified [parked images](#a-parked-checkout). A failed wake or disk pause can hold release. These timers skip sandboxes on joined machines. |
 
 On **the server**, compare `run`, `rule` or `cause` and `duration_ms`.
 

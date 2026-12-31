@@ -99,6 +99,9 @@ type timedFacts struct {
 	request bool
 
 	conversation, isolated bool
+	// delivered says a subsession's result is with its parent's agent, so
+	// nothing needs its conversation back.
+	delivered bool
 
 	// remote says the sandbox is on another machine, whose saved work this
 	// server has no proof of.
@@ -134,7 +137,7 @@ func judgeTimed(f timedFacts, now time.Time) (due time.Time, hold string) {
 		hold = "F3: " + f.change
 	case f.request:
 		hold = "F3: a request waits for a person"
-	case !f.conversation:
+	case !f.conversation && !f.delivered:
 		hold = "F4: no recorded conversation the agent can reopen"
 	case f.isolated:
 		hold = "F4: an Isolated session's conversation goes with its sandbox"
@@ -373,6 +376,7 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 		request:      holdsCardLocked(e) || r.card || len(e.pendingInputs) > 0 || len(e.sudo) > 0,
 		conversation: r.resumes && e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
 		isolated:     r.isolated,
+		delivered:    !r.handed.IsZero(),
 		proof:        s.cfg.WorkProof != nil,
 		remote:       r.remote,
 		returns:      s.cfg.ReturnProof != nil,
@@ -527,13 +531,7 @@ func (s *Scheduler) sweepAfter(e *supervised, cid runtime.ID, done <-chan struct
 // returnAfterRelease is ReturnWaits for a session whose release runs, which
 // ReturnWaits refuses as ending: it answers nil only when a refused start
 // of the sandbox that follows the release waits and is tried again.
-func (s *Scheduler) returnAfterRelease(ctx context.Context, run domain.RunID) error {
-	switch on, err := s.returnsWait(ctx); {
-	case err != nil:
-		return err
-	case !on:
-		return errors.New("scheduler: a refused sandbox does not wait on this server: neither max_awake_sessions nor cpu_floor is set")
-	}
+func (s *Scheduler) returnAfterRelease(run domain.RunID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if entry := s.runs[run]; entry == nil || entry.status.Terminal() || !entry.releasingLocked() {
@@ -549,7 +547,7 @@ func (s *Scheduler) returnStill(ctx context.Context, run domain.RunID) error {
 	case proof == nil:
 		return errors.New("this server cannot tell that a refused start waits and is retried")
 	case ok:
-		return own.returnAfterRelease(ctx, run)
+		return own.returnAfterRelease(run)
 	}
 	return proof.ReturnWaits(ctx, run)
 }
