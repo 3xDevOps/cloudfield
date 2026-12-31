@@ -71,6 +71,9 @@ func (c *slowConn) Read(b []byte) (int, error) {
 // the FUSE mount, so it runs in make test-kvm, after TestKVMHelper: the
 // reaper startHelper starts would take that test's waits.
 func TestKVMStartExecsAProgramFromASlowHome(t *testing.T) {
+	// Both the home and helper socket paths must fit in a Unix address.
+	t.Setenv("TMPDIR", "/tmp")
+	t.Setenv("GOTMPDIR", "/tmp")
 	dir := t.TempDir()
 	share, mnt, socket := filepath.Join(dir, "home"), filepath.Join(dir, "mnt"), filepath.Join(dir, "home.sock")
 	for _, d := range []string{share, mnt} {
