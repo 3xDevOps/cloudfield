@@ -551,7 +551,8 @@ func TestAutoAllowChoicesSurviveReopen(t *testing.T) {
 	child := liveACP(t, db, w.ID, m.ID)
 	attachChild(t, db, parent, child)
 	other := liveACP(t, db, w.ID, mustCreateMember(t, db).ID)
-	if err = db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: m.ID, SetAt: time.Now(),
+	settingsAt := time.Now()
+	if err = db.SetMemberAutoAllow(ctx, AutoAllowRow{SetBy: m.ID, SetAt: settingsAt,
 		Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +560,13 @@ func TestAutoAllowChoicesSurviveReopen(t *testing.T) {
 		Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, time.Now()); err != nil {
+	if err = db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, settingsAt); err != nil {
+		t.Fatal(err)
+	}
+	if got, readErr := db.LaunchPrompts(ctx, m.ID); readErr != nil || got != "" {
+		t.Fatalf("launch choice tied with settings = %q, %v, want empty", got, readErr)
+	}
+	if err = db.SetLaunchPrompts(ctx, m.ID, domain.PermissionPromptsAllow, settingsAt.Add(time.Nanosecond)); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Close(); err != nil {
