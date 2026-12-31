@@ -34,7 +34,6 @@ const place = (rect: Rect) => ({ left: rect.x + 1, top: rect.y + 1, width: rect.
 const tile = cn(focusRingInset, 'absolute flex flex-col items-start justify-start overflow-hidden rounded-chip px-1.5 py-1 text-left text-ui-sm text-text ring-inset hover:ring-1 hover:ring-text')
 
 export function DiskSessions({ sessions }: { sessions: DiskSession[] }) {
-  useHeldRuns(sessions.map((s) => s.run_id))
   const names = useNames()
   const facts = useRunFacts()
   const navigate = useStore((s) => s.navigate)
@@ -50,6 +49,8 @@ export function DiskSessions({ sessions }: { sessions: DiskSession[] }) {
   )
   const small = onlySmall && map.folded.length > 0
   const listed = small ? map.folded : sessions
+  // Only what is on screen: a session read here also joins the sidebar.
+  useHeldRuns([...map.placed.map((p) => p.item), ...(open ? listed : [])].map((s) => s.run_id))
   const smaller = plural(map.folded.length, 'smaller session')
   const foldedSize = formatBytes(map.folded.reduce((sum, s) => sum + s.bytes, 0), true)
   const name = (id: string) => names.owner('run', id) ?? id
