@@ -144,16 +144,25 @@ func TestInterruptThenRedirectThroughChat(t *testing.T) {
 	run := domain.RunID("run-interrupt")
 	key := RunSession(run)
 	att := newFakeAtt()
-	att.captureStdin()
+	input := att.captureStdin()
 	if err := h.StartSession(t.Context(), key, att); err != nil {
 		t.Fatal(err)
 	}
 	a := startAttach(t, h, run, "bob", 80, 24, false)
-	for _, keys := range []string{"\x1b", "\x03", "\x1b[A", "\x1bOB", "\x1b[Z", "\x1b[H", "\x0f", "\x1b[5~", "\x1bOF", "\x1b[1;5D", "\x1b[C\x1b[D"} {
+	for _, keys := range []string{"\x1b", "\x03", "\x1bOB", "\x1b[Z", "\x1b[H", "\x0f", "\x1b[5~", "\x1bOF", "\x1b[1;5D", "\x1b[C\x1b[D"} {
 		a.typeKeys(t, keys)
 		a.typeKeys(t, "\x1b[I")
 		if err := h.Inject(t.Context(), key, "bob", "", "try a different approach", "\r"); err != nil {
 			t.Fatalf("redirect after %q: %v", keys, err)
+		}
+	}
+	for _, recall := range []string{"\x1b[A", "\x1bOA", "\x10"} {
+		a.typeKeys(t, "previous prompt\r")
+		a.typeKeys(t, recall)
+		a.typeKeys(t, "\x1b[I")
+		err := h.Inject(t.Context(), key, "bob", "", "new message", "\r")
+		if !errors.Is(err, domain.ErrPromptNotSent) || strings.Contains(input.String(), "new message") {
+			t.Fatalf("inject after history recall %q = %v, stdin %q", recall, err, input.String())
 		}
 	}
 }

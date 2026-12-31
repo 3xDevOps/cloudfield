@@ -733,8 +733,8 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 	return nil
 }
 
-// Match trailing controls and navigation keys, leaving paste delimiters intact.
-var terminalShortcuts = regexp.MustCompile(`(?:[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\x1b(?:O[ABCDFHP-S]|\[(?:[0-9;]*[ABCDFHZP-S]|(?:[1-8]|1[1-9]|2[0-4])(?:;[0-9]+)?~)))+$`)
+// Up and Ctrl+P can recall a prompt, so keep them and paste delimiters as input.
+var terminalShortcuts = regexp.MustCompile(`(?:[\x00-\x08\x0b\x0c\x0e\x0f\x11-\x1f\x7f]|\x1b(?:O[BCDFHP-S]|\[(?:[0-9;]*[BCDFHZP-S]|(?:[1-8]|1[1-9]|2[0-4])(?:;[0-9]+)?~)))+$`)
 
 // noteTyped records what a person typed on an attach: p ending in Enter
 // submits what is in the agent's input box. Terminal shortcuts
