@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // The README demo, driven through the dashboard: launch from the Board with a
 // real ask, allow the test run the agent asks for after its edit, then read the result. Needs
-// the mock's PromptDemoAsk. Records video.webm for docs/media/README.md.
+// the mock's PromptDemoAsk. Records video.webm for engineering/media/README.md.
 // Desktop only; run it on a fresh instance so the Board is empty.
 // Run: control-cloudfield drive <run> drives/readme-demo.ts
 
@@ -30,7 +30,6 @@ export default async function ({ page, open, step, shot, rpc, expect }) {
   await step('launch a session from the Board', async () => {
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
     await expect(dialog).toBeVisible()
-    await page.locator('main').first().evaluate((el) => { el.style.visibility = 'hidden' })
     await page.waitForTimeout(2000)
     await dialog.getByLabel('Task').pressSequentially('Round invoice totals to cents and keep the tests passing.', { delay: 25 })
     await page.waitForTimeout(800)
@@ -43,7 +42,6 @@ export default async function ({ page, open, step, shot, rpc, expect }) {
     await page.waitForTimeout(400)
     await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
     await expect(dialog).toBeHidden({ timeout: 120_000 })
-    await page.locator('main').first().evaluate((el) => { el.style.visibility = '' })
     const hide = page.getByRole('button', { name: 'Hide details' })
     if (await hide.count()) await hide.click()
   })
