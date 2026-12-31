@@ -573,6 +573,10 @@ const FeatureBranchStart = "branch-start"
 // older one drops it and runs the agent as root.
 const FeaturePermission = "permission"
 
+// FeatureTemplatePermission marks a server whose template.save takes
+// permission; an older one drops it and launches with Default.
+const FeatureTemplatePermission = "template-permission"
+
 // FeatureWorkspaceAccess marks a server with workspace-scoped access: it
 // reports its administrator as super_admin and serves workspace.access.*. An
 // older server reports admin for the same role.

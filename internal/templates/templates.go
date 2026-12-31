@@ -84,7 +84,8 @@ func Digest(t *store.Template) string {
 		Task, Harness, Mode, Model string
 		Params                     map[string]string
 		Effort                     string `json:",omitempty"`
-	}{t.Task, t.Harness, string(t.Mode), t.Model, t.Params, t.Effort})
+		Permission                 string `json:",omitempty"`
+	}{t.Task, t.Harness, string(t.Mode), t.Model, t.Params, t.Effort, string(t.Permission)})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -226,7 +227,8 @@ func (s *Service) Save(ctx context.Context, t *store.Template) error {
 	return nil
 }
 
-// Check validates t as Save does, changing nothing but an empty mode.
+// Check validates t as Save does, changing nothing but an empty mode and a
+// spelled-out Default permission.
 func (s *Service) Check(ctx context.Context, t *store.Template) error {
 	if t.Name == "" || t.Task == "" || t.Harness == "" {
 		return fmt.Errorf("%w: name, task, and agent are required", ErrInvalidDefinition)
@@ -245,6 +247,14 @@ func (s *Service) Check(ctx context.Context, t *store.Template) error {
 	}
 	if err := domain.ValidEffort(t.Effort); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	permission, err := domain.ParsePermission(string(t.Permission))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	// Default is stored empty, as templates saved before tiers have it.
+	if t.Permission = permission; permission == domain.PermissionDefault {
+		t.Permission = ""
 	}
 	if err := checkParams(t.Task, t.Params); err != nil {
 		return err
@@ -307,7 +317,7 @@ func (s *Service) launch(ctx context.Context, t *store.Template, member domain.M
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)
 	}
-	opts.Model, opts.Effort, opts.LinearIssueURL = t.Model, t.Effort, linear.FindIssueURL(task)
+	opts.Model, opts.Effort, opts.Permission, opts.LinearIssueURL = t.Model, t.Effort, t.Permission, linear.FindIssueURL(task)
 	run, err := s.runs.LaunchWithOptions(ctx, t.WorkspaceID, member, member, task, t.Harness, t.Mode, opts)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)

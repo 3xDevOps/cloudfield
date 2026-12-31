@@ -24,19 +24,21 @@ const (
 // prompt's {{placeholder}} defaults; BudgetUSD is an advisory hint, not a
 // cap.
 type Template struct {
-	ID          string            `json:"id"`
-	WorkspaceID string            `json:"workspace_id"`
-	Name        string            `json:"name"`
-	Task        string            `json:"task"`
-	Harness     string            `json:"harness"`
-	Mode        string            `json:"mode"`
-	Model       string            `json:"model,omitempty"`
-	Effort      string            `json:"effort,omitempty"`
-	Params      map[string]string `json:"params,omitempty"`
-	BudgetUSD   float64           `json:"budget_usd,omitempty"`
-	CreatedAt   string            `json:"created_at"`
-	// Version changes whenever the task, agent, mode, model or parameter
-	// defaults do; template.launch's expected_version pins it.
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
+	Task        string `json:"task"`
+	Harness     string `json:"harness"`
+	Mode        string `json:"mode"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	// Permission is RunLaunchParams.Permission; empty is "default".
+	Permission string            `json:"permission,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
+	BudgetUSD  float64           `json:"budget_usd,omitempty"`
+	CreatedAt  string            `json:"created_at"`
+	// Version changes whenever the task, agent, mode, model, effort,
+	// permission or parameter defaults do; template.launch's expected_version pins it.
 	Version string `json:"version"`
 }
 
@@ -73,6 +75,7 @@ type TemplateSaveParams struct {
 	Mode        string            `json:"mode,omitempty"`
 	Model       string            `json:"model,omitempty"`
 	Effort      string            `json:"effort,omitempty"`
+	Permission  string            `json:"permission,omitempty"`
 	Params      map[string]string `json:"params,omitempty"`
 	BudgetUSD   float64           `json:"budget_usd,omitempty"`
 }

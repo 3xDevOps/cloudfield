@@ -25,6 +25,8 @@ type Template struct {
 	// uses; empty keeps the agent's default.
 	Model  string
 	Effort string
+	// Permission is the tier each launch gets; empty is Default.
+	Permission domain.Permission
 	// Params are the task prompt's parameter defaults, keyed by the name
 	// used in its {{placeholders}}.
 	Params map[string]string
@@ -80,7 +82,7 @@ type TemplateStore interface {
 	MarkScheduleFired(ctx context.Context, id string, at time.Time) error
 }
 
-const templateCols = `id, workspace_id, name, task, harness, mode, model, effort, params, budget_usd, created_at`
+const templateCols = `id, workspace_id, name, task, harness, mode, model, effort, permission, params, budget_usd, created_at`
 
 func (d *DB) SaveTemplate(ctx context.Context, t *Template) error {
 	if t.WorkspaceID == "" || t.Name == "" || t.Task == "" || t.Harness == "" {
@@ -110,12 +112,12 @@ func (d *DB) SaveTemplate(ctx context.Context, t *Template) error {
 	)
 	err = d.db.QueryRowContext(ctx,
 		`INSERT INTO templates (`+templateCols+`)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (workspace_id, name) DO UPDATE SET
 		   task = excluded.task, harness = excluded.harness, mode = excluded.mode, model = excluded.model, effort = excluded.effort,
-		   params = excluded.params, budget_usd = excluded.budget_usd
+		   permission = excluded.permission, params = excluded.params, budget_usd = excluded.budget_usd
 		 RETURNING id, created_at`,
-		id, t.WorkspaceID, t.Name, t.Task, t.Harness, t.Mode, t.Model, t.Effort, string(params), t.BudgetUSD, createdAt,
+		id, t.WorkspaceID, t.Name, t.Task, t.Harness, t.Mode, t.Model, t.Effort, t.Permission, string(params), t.BudgetUSD, createdAt,
 	).Scan(&gotID, &gotCreated)
 	if err != nil {
 		return fmt.Errorf("store: save template: %w", mapConstraint(err, ErrNotFound))
@@ -257,7 +259,7 @@ func scanTemplate(row interface{ Scan(...any) error }) (*Template, error) {
 		createdAt int64
 	)
 	if err := row.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Task, &t.Harness, &t.Mode, &t.Model, &t.Effort,
-		&params, &t.BudgetUSD, &createdAt); err != nil {
+		&t.Permission, &params, &t.BudgetUSD, &createdAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(params), &t.Params); err != nil {

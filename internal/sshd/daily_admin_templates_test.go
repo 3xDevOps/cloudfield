@@ -296,8 +296,9 @@ func TestTemplateSaveCardShowsEveryChangedFieldBeforeAndAfter(t *testing.T) {
 	t.Parallel()
 	e, _ := templateCardEnv(t)
 	saveTemplate(t, e, protocol.TemplateSaveParams{Name: "release", Task: "cut release {{version}}", Harness: "claude", Params: map[string]string{"version": "1.0"}, BudgetUSD: 5})
-	card := mustAdminCard(t, e, e.member.ID, protocol.MethodTemplateSave, protocol.TemplateSaveParams{WorkspaceID: string(e.ws.ID), Name: "release", Task: "cut release {{version}}", Harness: "claude", Model: "opus"})
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodTemplateSave, protocol.TemplateSaveParams{WorkspaceID: string(e.ws.ID), Name: "release", Task: "cut release {{version}}", Harness: "claude", Model: "opus", Permission: "root"})
 	for label, want := range map[string]string{
+		"Permission":         "default → root",
 		"Agent":              "claude · headless · model default · effort default → claude · headless · model opus · effort default",
 		"Parameter defaults": "version=1.0 → none",
 		"Budget hint":        "$5.00 a run → none",

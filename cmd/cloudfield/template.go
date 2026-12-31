@@ -19,7 +19,8 @@ func init() {
 		short: "list, save, or delete a workspace's task templates",
 		usage: "cloudfield template list [--workspace <name>]\n" +
 			"cloudfield template save <name> --agent <agent> --task \"<task>\" [--param <name=value>]... [--workspace <name>]\n" +
-			"    [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--budget <usd>]\n" +
+			"    [--mode standard|enhanced|background] [--model <model>] [--effort <level>]\n" +
+			"    [--permission root|default|isolated] [--budget <usd>]\n" +
 			"cloudfield template delete <name> [--workspace <name>]",
 		example: "cloudfield template list\n" +
 			"cloudfield template save nightly-audit --agent claude --task \"audit {{area}} for bugs\" --param area=api\n" +
@@ -68,14 +69,14 @@ func runTemplate(args []string) error {
 			return err
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "NAME\tAGENT\tMODE\tMODEL\tEFFORT\tPARAMS\tBUDGET\tTASK")
+		_, _ = fmt.Fprintln(tw, "NAME\tAGENT\tMODE\tMODEL\tEFFORT\tPERMISSION\tPARAMS\tBUDGET\tTASK")
 		for _, t := range res.Templates {
 			budget := "-"
 			if t.BudgetUSD > 0 {
 				budget = fmt.Sprintf("$%.2f", t.BudgetUSD)
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				t.Name, t.Harness, modeName(t.Mode), cmp.Or(t.Model, "-"), cmp.Or(t.Effort, "-"), formatParams(t.Params), budget, firstLine(t.Task))
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				t.Name, t.Harness, modeName(t.Mode), cmp.Or(t.Model, "-"), cmp.Or(t.Effort, "-"), cmp.Or(t.Permission, "default"), formatParams(t.Params), budget, firstLine(t.Task))
 		}
 		return tw.Flush()
 	})
@@ -88,16 +89,17 @@ func templateSave(args []string) error {
 	mode := fs.String("mode", "background", launchModeHelp)
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
+	permission := fs.String("permission", "", permissionHelp)
 	budget := fs.Float64("budget", 0, "advisory cost hint in USD per session")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	params := kvFlag{}
 	fs.Var(params, "param", "default for a task parameter, name=value (repeatable)")
 	name, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf(named("%w\nusage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--param k=v] [--budget] [--workspace]"), err)
+		return fmt.Errorf(named("%w\nusage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--permission] [--param k=v] [--budget] [--workspace]"), err)
 	}
 	if name == "" || *task == "" || *agent == "" {
-		return errors.New(named("usage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--param k=v] [--budget] [--workspace]"))
+		return errors.New(named("usage: cloudfield template save <name> --agent <name> --task \"...\" [--mode] [--model] [--effort] [--permission] [--param k=v] [--budget] [--workspace]"))
 	}
 	wireMode, err := parseLaunchMode(*mode)
 	if err != nil {
@@ -109,6 +111,15 @@ func templateSave(args []string) error {
 		if err != nil {
 			return err
 		}
+		if *permission != "" {
+			var info protocol.ServerInfoResult
+			if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
+				return err
+			}
+			if !slices.Contains(info.Features, protocol.FeatureTemplatePermission) {
+				return fmt.Errorf("--permission: server %s launches every template with default; update the server with %s", info.ServerVersion, serverUpdateCommand(info))
+			}
+		}
 		var res protocol.TemplateSaveResult
 		if err := c.Call(protocol.MethodTemplateSave, protocol.TemplateSaveParams{
 			WorkspaceID: wsID,
@@ -118,6 +129,7 @@ func templateSave(args []string) error {
 			Mode:        *mode,
 			Model:       *model,
 			Effort:      *effort,
+			Permission:  *permission,
 			Params:      params,
 			BudgetUSD:   *budget,
 		}, &res); err != nil {
@@ -129,6 +141,9 @@ func templateSave(args []string) error {
 		}
 		if res.Template.Effort != "" {
 			summary += ", effort " + res.Template.Effort
+		}
+		if res.Template.Permission != "" {
+			summary += ", permission " + res.Template.Permission
 		}
 		fmt.Printf("template %s (%s)\n", res.Template.Name, summary)
 		return nil
