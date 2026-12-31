@@ -4,11 +4,10 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { Tooltip } from '@/components/ui/tooltip'
 import { formatBytes, nearDiskLimit } from '@/lib/format'
 import { coarsePointer, useElementSize, useMediaQuery } from '@/lib/hooks'
 import type { DiskSession } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { Swatch } from '@/routes/insights/activity-chart'
 import { plural } from '@/routes/insights/model'
 import { Panel } from '@/routes/insights/sections'
@@ -33,7 +32,7 @@ function sizeText(session: DiskSession): string {
 }
 
 const place = (rect: Rect) => ({ left: rect.x + 1, top: rect.y + 1, width: rect.w - 2, height: rect.h - 2 })
-const tile = cn(focusRingInset, 'absolute flex flex-col items-start justify-start overflow-hidden rounded-chip px-1.5 py-1 text-left text-ui-sm text-text ring-inset hover:ring-1 hover:ring-text aria-pressed:ring-2 aria-pressed:ring-accent')
+const tile = 'absolute flex flex-col items-start justify-start gap-0 overflow-hidden px-1.5 py-1 text-left text-ui-sm font-normal whitespace-normal text-text ring-inset coarse:px-1.5 focus-visible:-outline-offset-2 hover:not-aria-disabled:no-underline hover:ring-1 hover:ring-text aria-pressed:ring-2 aria-pressed:ring-accent'
 
 export function DiskSessions({ sessions }: { sessions: DiskSession[] }) {
   const names = useNames()
@@ -88,50 +87,49 @@ export function DiskSessions({ sessions }: { sessions: DiskSession[] }) {
               const lines = [facts(session.run_id), size, tone === 'near' && 'Near its limit']
               const words = rect.w >= 80 && rect.h >= 24
               return (
-                <Tooltip key={session.run_id} content={<PointTip name={title} lines={lines} />}>
-                  <button
-                    type="button"
-                    data-point={session.run_id}
-                    tabIndex={i === 0 ? 0 : -1}
-                    aria-label={[title, ...lines].filter(Boolean).join(', ')}
-                    onClick={() => navigate('run', { runId: session.run_id })}
-                    className={cn(tile, tones[tone].fill)}
-                    style={place(rect)}
-                  >
-                    <span className="flex max-w-full items-start gap-1">
-                      {tone === 'near' && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />}
-                      {words && <span className={cn('min-w-0 font-medium', rect.h >= 96 ? 'line-clamp-3 wrap-anywhere' : 'truncate')}>{title}</span>}
-                    </span>
-                    {rect.w >= 60 && rect.h >= 44 && <span className="text-ui-xs whitespace-nowrap tabular-nums">{amount(session.bytes)}</span>}
-                  </button>
-                </Tooltip>
+                <Button
+                  key={session.run_id}
+                  variant="link"
+                  hint={<PointTip name={title} lines={lines} />}
+                  data-point={session.run_id}
+                  tabIndex={i === 0 ? 0 : -1}
+                  aria-label={[title, ...lines].filter(Boolean).join(', ')}
+                  onClick={() => navigate('run', { runId: session.run_id })}
+                  className={cn(tile, tones[tone].fill)}
+                  style={place(rect)}
+                >
+                  <span className="flex max-w-full items-start gap-1">
+                    {tone === 'near' && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />}
+                    {words && <span className={cn('min-w-0 font-medium', rect.h >= 96 ? 'line-clamp-3 wrap-anywhere' : 'truncate')}>{title}</span>}
+                  </span>
+                  {rect.w >= 60 && rect.h >= 44 && <span className="text-ui-xs whitespace-nowrap tabular-nums">{amount(session.bytes)}</span>}
+                </Button>
               )
             })}
             {map.foldedRect && (
-              <Tooltip content={<PointTip name={smaller} lines={[foldedSize, nearText, 'Show them in the list']} />}>
-                <button
-                  type="button"
-                  data-point="smaller"
-                  tabIndex={map.placed.length === 0 ? 0 : -1}
-                  aria-label={`${[smaller, foldedSize, nearText].filter(Boolean).join(', ')}. Show them in the list`}
-                  aria-pressed={small}
-                  onClick={() => {
-                    setOnlySmall(!small)
-                    if (!small) setOpen(true)
-                  }}
-                  className={cn(tile, 'bg-series-rest')}
-                  style={place(map.foldedRect)}
-                >
-                  <span className="max-w-full truncate font-medium tabular-nums">{map.foldedRect.w >= 150 ? smaller : map.folded.length}</span>
-                  <span className="max-w-full truncate text-ui-xs tabular-nums">{map.foldedRect.w >= 150 ? foldedSize : 'smaller'}</span>
-                  {foldedNear > 0 && (
-                    <span className="flex max-w-full items-center gap-1 text-ui-xs tabular-nums">
-                      <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />
-                      <span className="truncate">{map.foldedRect.w >= 150 ? nearText : foldedNear}</span>
-                    </span>
-                  )}
-                </button>
-              </Tooltip>
+              <Button
+                variant="link"
+                hint={<PointTip name={smaller} lines={[foldedSize, nearText, 'Show them in the list']} />}
+                data-point="smaller"
+                tabIndex={map.placed.length === 0 ? 0 : -1}
+                aria-label={`${[smaller, foldedSize, nearText].filter(Boolean).join(', ')}. Show them in the list`}
+                aria-pressed={small}
+                onClick={() => {
+                  setOnlySmall(!small)
+                  if (!small) setOpen(true)
+                }}
+                className={cn(tile, 'bg-series-rest')}
+                style={place(map.foldedRect)}
+              >
+                <span className="max-w-full truncate font-medium tabular-nums">{map.foldedRect.w >= 150 ? smaller : map.folded.length}</span>
+                <span className="max-w-full truncate text-ui-xs tabular-nums">{map.foldedRect.w >= 150 ? foldedSize : 'smaller'}</span>
+                {foldedNear > 0 && (
+                  <span className="flex max-w-full items-center gap-1 text-ui-xs tabular-nums">
+                    <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />
+                    <span className="truncate">{map.foldedRect.w >= 150 ? nearText : foldedNear}</span>
+                  </span>
+                )}
+              </Button>
             )}
           </div>
           <ul aria-label="Key" className="flex flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">

@@ -1,8 +1,7 @@
 import { Button } from '@/components/ui/button'
-import { Tooltip } from '@/components/ui/tooltip'
 import { formatBytes } from '@/lib/format'
 import type { SystemContainer } from '@/lib/types'
-import { cn, focusRing } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { Swatch } from '@/routes/insights/activity-chart'
 import { plural } from '@/routes/insights/model'
 import { containerKey, dotFit, dotGap, limitShare, nearLimit, type MemoryPile } from '@/routes/insights/system/model'
@@ -64,21 +63,21 @@ export function MemoryPiles({ plot, width, piles, openOf, picked, onPick }: {
                   const warn = isNear(c)
                   const lines = [(c.owner_kind !== 'member' && facts(c.owner_id)) || [c.status, names.member(c.member_id)].filter(Boolean).join(' / '), memoryUse(c), warn && 'Near its limit']
                   return (
-                    <Tooltip key={containerKey(c)} content={<PointTip name={name} lines={lines} />}>
-                      <button
-                        type="button"
-                        data-point={containerKey(c)}
-                        tabIndex={c === first ? 0 : -1}
-                        aria-disabled={!open}
-                        aria-label={[name, ...lines].filter(Boolean).join(', ')}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          open?.()
-                        }}
-                        className={cn(focusRing, 'shrink-0 coarse:pointer-events-none hover:ring-2 hover:ring-text aria-disabled:cursor-default', warn ? 'rounded-xs bg-state-warning' : 'rounded-full bg-series-1/70')}
-                        style={{ width: fit.size, height: fit.size }}
-                      />
-                    </Tooltip>
+                    <Button
+                      key={containerKey(c)}
+                      variant="link"
+                      hint={<PointTip name={name} lines={lines} />}
+                      data-point={containerKey(c)}
+                      tabIndex={c === first ? 0 : -1}
+                      aria-disabled={!open}
+                      aria-label={[name, ...lines].filter(Boolean).join(', ')}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        open?.()
+                      }}
+                      className={cn('coarse:pointer-events-none hover:ring-2 hover:ring-text', warn ? 'rounded-xs bg-state-warning' : 'rounded-full bg-series-1/70')}
+                      style={{ width: fit.size, height: fit.size }}
+                    />
                   )
                 })}
                 {over > 0 && <span className="w-full text-center text-ui-xs whitespace-nowrap text-muted tabular-nums">+{over} more</span>}
