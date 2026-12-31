@@ -91,8 +91,7 @@ func TestWorkerAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source.Pinned = &pin
-	p = workerParts{}
+	p = workerParts{shared: &sharedStartup{pin: &pin}}
 	if err = p.bindAdmission(ctx, &joined, source); err != nil {
 		t.Fatal(err)
 	}

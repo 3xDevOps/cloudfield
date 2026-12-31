@@ -444,9 +444,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 			return prepareErr
 		}, func(lifting context.Context) error {
 			if parts.shared != nil {
-				if checkErr := parts.checkSharedStart(lifting, dir, images, sessions); checkErr != nil {
-					return checkErr
-				}
+				return parts.liftShared(lifting, dir, images, sessions, freezer.Lift)
 			}
 			return freezer.Lift(lifting)
 		})

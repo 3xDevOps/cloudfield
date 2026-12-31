@@ -213,6 +213,28 @@ func TestSharedStartWaitsForSignedSettings(t *testing.T) {
 	}
 }
 
+func TestSharedStartRequiresCurrentAllocation(t *testing.T) {
+	f := newService(t)
+	expected := Basis{SettingsSeq: 2}
+	expected.Settings.SlotFloorMilliCores = 500
+	f.queue(documents(string(signed.Settings), f.settingsDoc(3)))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	start := func() {
+		t.Helper()
+		s, err := StartSettled(ctx, f.dir, f.machine, func() time.Time { return f.now }, nil, f.machined(fleetlink.Options{}, nil), &expected)
+		if s != nil || !errors.Is(err, errSettings) {
+			t.Fatalf("unusable allocation: expected settings error, got %v", err)
+		}
+	}
+	start()
+	// A restart must refuse the same old allocation from disk too.
+	start()
+	expected.SettingsSeq = 3
+	expected.Settings.SlotFloorMilliCores++
+	start()
+}
+
 func TestSharedSettlingTakesLimitsBeforeSettings(t *testing.T) {
 	b := newBench(t)
 	s := b.start()
@@ -237,6 +259,19 @@ func TestSharedSettlingTakesLimitsBeforeSettings(t *testing.T) {
 	}
 	if err = b.policy(g, 2); err != nil || !settled(g) {
 		t.Fatalf("matching settings: %v, settled: %v", err, settled(g))
+	}
+}
+
+func TestSharedSettlingReturnsForChangedShares(t *testing.T) {
+	b := newBench(t)
+	_ = b.stored()
+	b.machine.refuseSettings(ErrShareRevision)
+	g, err := startSettling(t.Context(), b.dir, b.joined, b.parts(), &Basis{SettingsSeq: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = g.serve(t.Context(), b.dir, fleetlink.Options{}); !errors.Is(err, errSettings) || settled(g) {
+		t.Fatalf("changed allocation: %v, settled: %v", err, settled(g))
 	}
 }
 

@@ -28,7 +28,6 @@ import (
 type localAdmission struct {
 	Socket  string
 	Measure func() (teamslice.Machine, error)
-	Pinned  *admissionReply
 }
 
 type admissionScope struct {
@@ -82,9 +81,11 @@ func (p *workerParts) bindAdmission(ctx context.Context, joined *fleetlink.Joine
 		if err != nil {
 			return fleetsession.Basis{}, fmt.Errorf("host serve: read team allocations: %w", err)
 		}
-		if pin := source.Pinned; pin != nil && (reply.Revision != pin.Revision || reply.Seq != pin.Seq ||
-			reply.Settings != pin.Settings || !slices.Equal(reply.Shares, pin.Shares)) {
-			return fleetsession.Basis{}, errors.New("host serve: team allocation changed since startup")
+		if p.shared != nil {
+			if pin := p.shared.pin; pin != nil && (reply.Revision != pin.Revision || reply.Seq != pin.Seq ||
+				reply.Settings != pin.Settings || !slices.Equal(reply.Shares, pin.Shares)) {
+				return fleetsession.Basis{}, fleetsession.ErrShareRevision
+			}
 		}
 		latest := make(map[teamkey.Key]fleetsession.Share, len(reply.Shares))
 		for _, row := range reply.Shares {

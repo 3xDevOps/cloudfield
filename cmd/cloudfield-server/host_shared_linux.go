@@ -81,8 +81,11 @@ func sharedEnrolment(dir string) (*fleetlink.Joined, error) {
 	if err != nil || now.Before(cert.IssuedAt.Time) || !now.Before(cert.NotAfter.Time) || !isSharedWorker(j) {
 		return nil, errors.New("host serve: need a current shared worker enrolment")
 	}
+	if _, err = j.Client(); err != nil {
+		return nil, errors.New("host serve: invalid shared worker fleet endpoint")
+	}
 	build, err := fleetlink.BinarySHA256()
-	if err != nil || build != j.Settings.BuildSHA256 {
+	if err != nil || !strings.EqualFold(build, j.Settings.BuildSHA256) {
 		return nil, errors.New("host serve: shared worker build differs from the fleet settings")
 	}
 	return j, nil
@@ -95,6 +98,7 @@ func isSharedWorker(j *fleetlink.Joined) bool {
 
 type sharedStartup struct {
 	joined   fleetlink.Joined
+	pin      *admissionReply
 	basis    fleetsession.Basis
 	configID string
 	client   tls.Certificate
@@ -104,7 +108,7 @@ func (s *sharedStartup) matches(j *fleetlink.Joined) bool {
 	old := &s.joined
 	return isSharedWorker(j) && j.Operator == old.Operator && j.CellID == old.CellID && j.WorkerID == old.WorkerID &&
 		j.Anchor == old.Anchor && j.URL == old.URL && j.Pin == old.Pin && j.MachineCertificate == old.MachineCertificate &&
-		j.Settings.BuildSHA256 == old.Settings.BuildSHA256
+		strings.EqualFold(j.Settings.BuildSHA256, old.Settings.BuildSHA256)
 }
 
 func sharedWorkerParts(ctx context.Context, dir string, j *fleetlink.Joined, in sharedWorkerInput) (workerParts, error) {
@@ -142,14 +146,14 @@ func sharedWorkerParts(ctx context.Context, dir string, j *fleetlink.Joined, in 
 	}
 	p := workerParts{
 		shared: &sharedStartup{
-			joined: *j, client: in.InventoryTLS, configID: in.SandboxConfigID,
+			joined: *j, pin: &reply, client: in.InventoryTLS, configID: in.SandboxConfigID,
 			basis: fleetsession.Basis{Revision: reply.Revision, SettingsSeq: reply.Seq, Settings: settings},
 		},
 		Slices: &settings, Inventory: inventory, Addresses: addresses,
 		StateName: in.StateName, StateTarget: in.StateTarget, ProgramTarget: in.ProgramTarget,
 		SandboxImage: in.SandboxImage, FrozenRelease: in.FrozenRelease,
 	}
-	source := localAdmission{Socket: in.AllocationSocket, Pinned: &reply, Measure: func() (teamslice.Machine, error) {
+	source := localAdmission{Socket: in.AllocationSocket, Measure: func() (teamslice.Machine, error) {
 		return sharedMachine(fleetlink.VMStore(dir))
 	}}
 	if err = p.bindAdmission(ctx, j, source); err != nil {
@@ -213,7 +217,7 @@ func (in sharedWorkerInput) protected(ctx context.Context) (func() ([]netip.Addr
 
 // Settling can take arbitrarily long. Recheck the inputs after installing
 // the network rules and before lifting the freeze on the parent slice.
-func (p workerParts) checkSharedStart(ctx context.Context, dir string, images *vmimage.Store, sessions *fleetsession.Sessions) error {
+func (p workerParts) liftShared(ctx context.Context, dir string, images *vmimage.Store, sessions *fleetsession.Sessions, lift func(context.Context) error) error {
 	if err := checkWorkerSandbox(images, p.SandboxImage, p.shared.configID); err != nil {
 		return err
 	}
@@ -230,7 +234,16 @@ func (p workerParts) checkSharedStart(ctx context.Context, dir string, images *v
 	if err = sessions.CheckSettings(p.shared.basis); err != nil {
 		return err
 	}
-	return ctx.Err()
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = lift(ctx); err != nil {
+		return err
+	}
+	// No team link is open yet. From now on each reservation uses the
+	// current allocation and holds the signed settings for that sequence.
+	p.shared.pin = nil
+	return nil
 }
 
 func sharedMachine(store string) (teamslice.Machine, error) {

@@ -21,14 +21,14 @@ import (
 // no order: a serve order and an order to remove a team are left
 // unapplied, so the fleet service sends them again.
 type Settling struct {
-	worker   *workercheck.Worker
-	keys     *fleetlink.LiveKeys
-	clock    func() time.Time
-	expected *Basis
+	worker  *workercheck.Worker
+	keys    *fleetlink.LiveKeys
+	wantSeq uint64
 
 	mu      sync.Mutex
 	done    bool
 	settled chan struct{}
+	stale   chan struct{}
 }
 
 // StartSettling loads the checks StartServing would, for the one fleet
@@ -62,7 +62,10 @@ func startSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined
 			return nil, fmt.Errorf("fleet sessions: make ready what this machine's limits are set from: %w", err)
 		}
 	}
-	g := &Settling{worker: worker, clock: parts.InventoryClock, expected: expected, settled: make(chan struct{})}
+	g := &Settling{worker: worker, settled: make(chan struct{}), stale: make(chan struct{})}
+	if expected != nil {
+		g.wantSeq = expected.SettingsSeq
+	}
 	// What could not be put in force a moment ago may be by now.
 	_ = g.reconcile(ctx)
 	return g, nil
@@ -97,22 +100,32 @@ func (g *Settling) reconcile(ctx context.Context) error {
 	if g.done {
 		return nil
 	}
-	if err := g.worker.Reconcile(ctx); err != nil {
-		return err
+	err := g.worker.Reconcile(ctx)
+	if g.wantSeq != 0 {
+		seq := g.worker.SettingsSequence()
+		// A newer document can be stored even when applying it fails.
+		// Only a fresh start can load the corresponding allocation.
+		if seq > g.wantSeq || errors.Is(err, ErrShareRevision) {
+			g.done = true
+			close(g.stale)
+			return errSettings
+		}
+		// Acknowledge applied limits while waiting for the settings.
+		if seq < g.wantSeq {
+			return err
+		}
 	}
-	// Acknowledge applied limits even if the fleet has yet to send
-	// the settings that allow the session path to open.
-	if g.expected != nil && checkSettings(g.worker, g.clock, *g.expected) != nil {
-		return nil
+	if err != nil {
+		return err
 	}
 	g.done = true
 	close(g.settled)
 	return nil
 }
 
-// Settled closes once everything stored and any expected settings are in force. The
-// machine then starts again as any other does: nothing put in force here
-// counts for the session path that start makes.
+// Settled closes once everything stored is in force and the settings
+// have reached the requested sequence. The strict start checks the
+// exact settings again before returning a session path.
 func (g *Settling) Settled() <-chan struct{} { return g.settled }
 
 // settleEvery is how often a machine that is settling tries again, by
@@ -126,14 +139,10 @@ var errNotSettled = errors.New("limits or settings this machine stored are not i
 // CheckSettings checks the allocation against the signed settings still
 // in force, including their expiry, just before the worker thaws.
 func (s *Sessions) CheckSettings(expected Basis) error {
-	return checkSettings(s.worker, s.clock, expected)
-}
-
-func checkSettings(worker *workercheck.Worker, clock func() time.Time, expected Basis) error {
-	if clock == nil {
+	if s.clock == nil {
 		return errSettings
 	}
-	release, ok := worker.HoldSettings(clock(), expected.SettingsSeq, expected.Settings, expected.Settings)
+	release, ok := s.worker.HoldSettings(s.clock(), expected.SettingsSeq, expected.Settings, expected.Settings)
 	if !ok {
 		return errSettings
 	}
@@ -160,10 +169,13 @@ func StartSettled(ctx context.Context, dataDir string, enforcer workercheck.Enfo
 		if err == nil && expected != nil {
 			if err = s.CheckSettings(*expected); err != nil {
 				s.Close()
+				if s.worker.SettingsSequence() >= expected.SettingsSeq {
+					return nil, err
+				}
 				err = fmt.Errorf("%w: %w", ErrNotInForce, err)
 			}
 		}
-		if !errors.Is(err, ErrNotInForce) {
+		if !errors.Is(err, ErrNotInForce) || expected != nil && errors.Is(err, ErrShareRevision) {
 			return s, err
 		}
 		slog.Warn("fleet sessions: this machine serves no session until what it stored is in force", "error", err)
@@ -180,6 +192,11 @@ func StartSettled(ctx context.Context, dataDir string, enforcer workercheck.Enfo
 // serve runs the fleet link's Serve for a machine that is settling until
 // it is settled, which returns nil, or ctx ends.
 func (g *Settling) serve(ctx context.Context, dataDir string, opts fleetlink.Options) error {
+	select {
+	case <-g.stale:
+		return errSettings
+	default:
+	}
 	opts.Machine.KVM = func() error { return errNotSettled }
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
@@ -193,6 +210,9 @@ func (g *Settling) serve(ctx context.Context, dataDir string, opts fleetlink.Opt
 			case <-g.settled:
 				stop()
 				return
+			case <-g.stale:
+				stop()
+				return
 			case <-serving.Done():
 				return
 			case <-again.C:
@@ -204,6 +224,8 @@ func (g *Settling) serve(ctx context.Context, dataDir string, opts fleetlink.Opt
 		return err
 	}
 	select {
+	case <-g.stale:
+		return errSettings
 	case <-g.settled:
 		return nil
 	default:
