@@ -50,15 +50,15 @@ func writerFixtureFor(t *testing.T, dir, name string) *writerFixture {
 		disk:       disk,
 		attachment: provider.Attachment{Header: op, Observation: obs, Writer: dst, DiskDigest: provider.Digest(diskDoc), DeviceIdentity: "serial-a", Exclusive: true},
 		fence:      provider.Fence{Header: op, Observation: obs, Source: src, OffSince: now.Add(-15 * time.Minute), PowerOff: true, RestartPrevented: true, FenceRef: "hold-a", Detached: true},
-		local:      LocalVolume{BootID: host.BootID, WorkerImageDigest: host.WorkerImageDigest, VolumeID: dst.VolumeID, DeviceIdentity: "serial-a"},
+		local:      LocalVolume{Host: host, VolumeID: dst.VolumeID, DeviceIdentity: "serial-a"},
 	}
 	key := func(n byte) ed25519.PublicKey { return testKey(n).Public().(ed25519.PublicKey) }
 	w.checks = WriterChecks{
 		Requester: key(10), EnrolmentKey: key(11), StorageKey: key(12), FenceKey: key(13),
 		Current: func(context.Context) (WriterChange, error) { return w.change, nil },
 		Local:   func(context.Context) (LocalVolume, error) { return w.local, nil },
-		Observe: func(_ context.Context, q WriterChallenges) (WriterEvidence, error) {
-			w.enrolment.Nonce, w.attachment.Nonce, w.fence.Nonce = q.Enrolment, q.Attachment, q.Fence
+		Observe: func(_ context.Context, _ provider.Header, nonce string) (WriterEvidence, error) {
+			w.enrolment.Nonce, w.attachment.Nonce, w.fence.Nonce = nonce, nonce, nonce
 			return WriterEvidence{
 				Enrolment:  mustSign(t, testKey(11), signed.ProviderEnrolment, w.enrolment),
 				Disk:       mustSign(t, testKey(12), signed.ProviderDisk, w.disk),
@@ -77,33 +77,40 @@ func TestAutomaticWriter(t *testing.T) {
 	for _, name := range []string{"aws", "fixture"} {
 		t.Run(name, func(t *testing.T) {
 			w := writerFixtureFor(t, dir, name)
+			other := w.change.Operation
+			other.OperationID = "another"
+			if err := w.checks.CheckAutomatic(t.Context(), dir, other); err == nil {
+				t.Fatal("expected the pending operation")
+			}
 			observe := w.checks.Observe
 			var first WriterEvidence
-			var previous WriterChallenges
-			w.checks.Observe = func(ctx context.Context, q WriterChallenges) (WriterEvidence, error) {
-				first, _ = observe(ctx, q)
-				previous = q
+			var previous string
+			w.checks.Observe = func(ctx context.Context, h provider.Header, nonce string) (WriterEvidence, error) {
+				first, _ = observe(ctx, h, nonce)
+				previous = nonce
 				return first, io.ErrUnexpectedEOF
 			}
-			if err := w.checks.CheckAutomatic(t.Context(), dir); !errors.Is(err, io.ErrUnexpectedEOF) {
+			if err := w.checks.CheckAutomatic(t.Context(), dir, w.change.Operation); !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatalf("lost reply: %v", err)
 			}
-			w.checks.Observe = func(_ context.Context, q WriterChallenges) (WriterEvidence, error) {
-				if q.Enrolment == previous.Enrolment || q.Attachment == previous.Attachment || q.Fence == previous.Fence {
+			w.checks.Observe = func(_ context.Context, h provider.Header, nonce string) (WriterEvidence, error) {
+				if nonce == previous || h != w.change.Operation {
 					t.Fatal("repeated challenge")
 				}
 				return first, nil
 			}
-			if err := w.checks.CheckAutomatic(t.Context(), dir); err == nil {
+			if err := w.checks.CheckAutomatic(t.Context(), dir, w.change.Operation); err == nil {
 				t.Fatal("expected a fresh observation")
 			}
 			w.checks.Observe = observe
-			if err := w.checks.CheckAutomatic(t.Context(), dir); err != nil {
+			if err := w.checks.CheckAutomatic(t.Context(), dir, w.change.Operation); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
 	for name, edit := range map[string]func(*writerFixture){
+		"local site":     func(w *writerFixture) { w.local.Host.SiteID = "other" },
+		"local account":  func(w *writerFixture) { w.local.Host.Account = "other" },
 		"current writer": func(w *writerFixture) { w.change.Prior.WriterEpoch++ },
 		"writer changed": func(w *writerFixture) {
 			w.checks.Local = func(context.Context) (LocalVolume, error) {
@@ -124,12 +131,13 @@ func TestAutomaticWriter(t *testing.T) {
 		"attachment":    func(w *writerFixture) { w.attachment.Exclusive = false },
 		"device":        func(w *writerFixture) { w.local.DeviceIdentity = "serial-b" },
 		"volume":        func(w *writerFixture) { w.local.VolumeID = "other" },
-		"boot":          func(w *writerFixture) { w.local.BootID = "another" },
-		"image":         func(w *writerFixture) { w.local.WorkerImageDigest = "sha256:" + provider.Digest("another") },
+		"boot":          func(w *writerFixture) { w.local.Host.BootID = "another" },
+		"image":         func(w *writerFixture) { w.local.Host.WorkerImageDigest = "sha256:" + provider.Digest("another") },
 		"local certificate": func(w *writerFixture) {
 			w.change.Destination.Host.EnrolmentDigest = provider.Digest("another certificate")
 			w.enrolment.Host = w.change.Destination.Host
 			w.attachment.Writer = w.change.Destination
+			w.local.Host = w.change.Destination.Host
 		},
 		"reference":  func(w *writerFixture) { w.attachment.DiskDigest = provider.Digest("other") },
 		"operation":  func(w *writerFixture) { w.fence.OperationID = "move-3" },
@@ -145,7 +153,7 @@ func TestAutomaticWriter(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := writerFixtureFor(t, dir, "fixture")
 			edit(w)
-			if err := w.checks.CheckAutomatic(t.Context(), dir); err == nil {
+			if err := w.checks.CheckAutomatic(t.Context(), dir, w.change.Operation); err == nil {
 				t.Fatal("expected a consistent writer change")
 			}
 		})

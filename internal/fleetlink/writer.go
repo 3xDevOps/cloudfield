@@ -25,13 +25,13 @@ type WriterChange struct {
 	FenceRef           string
 }
 
-type WriterChallenges struct{ Enrolment, Attachment, Fence string }
 type WriterEvidence struct{ Enrolment, Disk, Attachment, Fence string }
 
 // LocalVolume is read from this boot and the actual device, independently
 // of the attachment observer.
 type LocalVolume struct {
-	BootID, WorkerImageDigest, VolumeID, DeviceIdentity string
+	Host                     provider.Host
+	VolumeID, DeviceIdentity string
 }
 
 // WriterChecks is configured by the worker. Requester is the authenticated
@@ -40,19 +40,19 @@ type LocalVolume struct {
 type WriterChecks struct {
 	Requester, EnrolmentKey, StorageKey, FenceKey ed25519.PublicKey
 	Current                                       func(context.Context) (WriterChange, error)
-	Observe                                       func(context.Context, WriterChallenges) (WriterEvidence, error)
+	Observe                                       func(context.Context, provider.Header, string) (WriterEvidence, error)
 	Local                                         func(context.Context) (LocalVolume, error)
 }
 
 func writerNonce() string {
 	var n [32]byte
-	rand.Read(n[:])
+	_, _ = rand.Read(n[:])
 	return base64.RawURLEncoding.EncodeToString(n[:])
 }
 
 // CheckAutomatic verifies a pending change on its destination. It never
 // changes the writer, mounts a volume or authorizes key release.
-func (v WriterChecks) CheckAutomatic(ctx context.Context, dataDir string) error {
+func (v WriterChecks) CheckAutomatic(ctx context.Context, dataDir string, want provider.Header) error {
 	if v.Current == nil || v.Observe == nil || v.Local == nil {
 		return errors.New("fleet: need independent writer checks")
 	}
@@ -73,14 +73,14 @@ func (v WriterChecks) CheckAutomatic(ctx context.Context, dataDir string) error 
 	}
 	dest, disk := change.Destination, change.Disk
 	host := dest.Host
-	if !dest.Follows(change.Prior) || disk.Operator != change.Operation.Operator || disk.TeamID != dest.TeamID ||
+	if change.Operation != want || !dest.Follows(change.Prior) || disk.Operator != change.Operation.Operator || disk.TeamID != dest.TeamID ||
 		disk.Provider != host.Provider || disk.Account != host.Account || disk.SiteID != host.SiteID ||
 		disk.CellID != host.CellID || disk.VolumeID != dest.VolumeID {
 		return errors.New("fleet: unexpected retained volume or writer")
 	}
 	started := time.Now()
-	q := WriterChallenges{Enrolment: writerNonce(), Attachment: writerNonce(), Fence: writerNonce()}
-	evidence, err := v.Observe(ctx, q)
+	nonce := writerNonce()
+	evidence, err := v.Observe(ctx, want, nonce)
 	if err != nil {
 		return fmt.Errorf("fleet: observe writer: %w", err)
 	}
@@ -104,8 +104,7 @@ func (v WriterChecks) CheckAutomatic(ctx context.Context, dataDir string) error 
 	if err != nil {
 		return fmt.Errorf("fleet: inspect local volume: %w", err)
 	}
-	if local.BootID != host.BootID || local.WorkerImageDigest != host.WorkerImageDigest ||
-		local.VolumeID != dest.VolumeID || local.DeviceIdentity != a.DeviceIdentity {
+	if local.Host != host || local.VolumeID != dest.VolumeID || local.DeviceIdentity != a.DeviceIdentity {
 		return errors.New("fleet: local boot or device differs from the attachment")
 	}
 	current, err := v.Current(ctx)
@@ -130,8 +129,8 @@ func (v WriterChecks) CheckAutomatic(ctx context.Context, dataDir string) error 
 		now.Before(cert.IssuedAt.Time) || !now.Before(cert.NotAfter.Time) {
 		return errors.New("fleet: unexpected local enrolment")
 	}
-	if now.Sub(started) > signed.ClockTolerance || e.Check(q.Enrolment, now) != nil || a.Check(q.Attachment, now) != nil ||
-		f.CheckAutomatic(q.Fence, now) != nil {
+	if now.Sub(started) > signed.ClockTolerance || e.Check(nonce, now) != nil || a.Check(nonce, now) != nil ||
+		f.CheckAutomatic(nonce, now) != nil {
 		return errors.New("fleet: need current evidence for automatic writer change")
 	}
 	return ctx.Err()
