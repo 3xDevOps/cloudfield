@@ -48,7 +48,7 @@ func (f *fakeCaller) Call(_ context.Context, method string, params json.RawMessa
 	case protocol.MethodWorkspaceList:
 		return json.RawMessage(`{"workspaces":[{"id":"ws-1","name":"shop"},{"id":"ws-2","name":"web"}]}`), nil
 	case protocol.MethodTemplateList:
-		return json.RawMessage(`{"templates":[{"name":"triage","harness":"claude","mode":"acp","model":"opus","task":"triage issue {{issue}}\nthen label it","version":"v1"}]}`), nil
+		return json.RawMessage(`{"templates":[{"name":"triage","harness":"claude","mode":"acp","model":"opus","permission":"root","task":"triage issue {{issue}}\nthen label it","version":"v1"}]}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }

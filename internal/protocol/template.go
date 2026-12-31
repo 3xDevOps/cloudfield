@@ -68,16 +68,18 @@ type TemplateListResult struct {
 // TemplateSaveParams creates or replaces a template. An empty Mode
 // defaults to headless.
 type TemplateSaveParams struct {
-	WorkspaceID string            `json:"workspace_id"`
-	Name        string            `json:"name"`
-	Task        string            `json:"task"`
-	Harness     string            `json:"harness"`
-	Mode        string            `json:"mode,omitempty"`
-	Model       string            `json:"model,omitempty"`
-	Effort      string            `json:"effort,omitempty"`
-	Permission  string            `json:"permission,omitempty"`
-	Params      map[string]string `json:"params,omitempty"`
-	BudgetUSD   float64           `json:"budget_usd,omitempty"`
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
+	Task        string `json:"task"`
+	Harness     string `json:"harness"`
+	Mode        string `json:"mode,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	// Permission empty keeps the saved template's, or is "default" for a
+	// new one.
+	Permission string            `json:"permission,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
+	BudgetUSD  float64           `json:"budget_usd,omitempty"`
 }
 
 // TemplateSaveResult carries the stored template.

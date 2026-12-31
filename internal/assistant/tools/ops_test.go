@@ -123,7 +123,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 	}
 	want := map[string]string{
 		protocol.MethodRunLaunch:       `Launch claude (default mode) in shop, with repositories "web": "fix it"`,
-		protocol.MethodTemplateLaunch:  `Launch template "triage" in shop: claude (acp, opus) on your account: "triage issue 42…"`,
+		protocol.MethodTemplateLaunch:  `Launch template "triage" in shop: claude (acp, opus), permission root on your account: "triage issue 42…"`,
 		protocol.MethodRunInject:       `Send to session run-1 ("Fix login"), owned by Grace: "hi", attaching "shot.png"`,
 		protocol.MethodRunKill:         `Stop session run-1 ("Fix login"), owned by Grace`,
 		protocol.MethodRunClose:        `Close session run-1 ("Fix login") as abandoned, owned by Grace. Before closing: Pull request acme/shop#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z`,

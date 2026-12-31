@@ -90,7 +90,7 @@ export function TemplateForm({
     mode,
     ...(chosenModel ? { model: chosenModel } : {}),
     ...(effort ? { effort } : {}),
-    ...(permission !== 'default' ? { permission } : {}),
+    ...(permissionOffered ? { permission } : {}),
     ...(Object.keys(params).length ? { params } : {}),
     ...(source?.budget_usd ? { budget_usd: source.budget_usd } : {}),
   }

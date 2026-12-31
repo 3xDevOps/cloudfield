@@ -111,7 +111,7 @@ export function DetailPane({
               <dd>{template.effort}</dd>
             </>
           )}
-          {template.permission && (
+          {template.permission && template.permission !== 'default' && (
             <>
               <dt className={term}>Sandbox access</dt>
               <dd>{permissionLabel(template.permission)}</dd>

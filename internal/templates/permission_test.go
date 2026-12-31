@@ -62,6 +62,12 @@ func TestTemplatePermissionReachesEveryLaunch(t *testing.T) {
 		t.Fatalf("save with root = %v, version %s, want a new one", err, Version(tpl))
 	}
 
+	// A client older than tiers names none when it edits the task.
+	old := &store.Template{WorkspaceID: ws.ID, Name: "deploy", Task: "deploy main", Harness: "claude"}
+	if err = svc.Save(ctx, old); err != nil {
+		t.Fatalf("save without a tier: %v", err)
+	}
+
 	if _, err = svc.Launch(ctx, ws.ID, "deploy", m.ID, nil, "", domain.LaunchOptions{}); err != nil {
 		t.Fatalf("launch: %v", err)
 	}

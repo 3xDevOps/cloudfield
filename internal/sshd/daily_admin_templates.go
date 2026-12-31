@@ -329,6 +329,7 @@ func (s *Server) scheduleSaveCard(ctx context.Context, a *adminCard, p protocol.
 		{Label: "Template", Value: p.Template},
 		{Label: "Runs as", Value: fmt.Sprintf("you, on your %s login the server picks at each run", t.Harness)},
 		{Label: "Agent", Value: agentOf(t.Harness, string(t.Mode), t.Model, t.Effort)},
+		{Label: "Permission", Value: permissionOf(t)},
 		{Label: "Each run", Value: fmt.Sprintf("%s Who may change it: %s.", runsAsSaved, changers)},
 		{Label: "Template version now", Value: cardDigest(templates.Digest(t))},
 	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: task}}

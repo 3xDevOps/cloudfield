@@ -278,11 +278,14 @@ func TestDailyCardDigestsUse32HexDigits(t *testing.T) {
 func TestScheduleCardShowsRenderedTaskOrRefuses(t *testing.T) {
 	t.Parallel()
 	e, _ := templateCardEnv(t)
-	saveTemplate(t, e, protocol.TemplateSaveParams{Name: "deploy", Task: "deploy {{target}}", Harness: "claude", Params: map[string]string{"target": "production"}})
+	saveTemplate(t, e, protocol.TemplateSaveParams{Name: "deploy", Task: "deploy {{target}}", Harness: "claude", Permission: "root", Params: map[string]string{"target": "production"}})
 	saveTemplate(t, e, protocol.TemplateSaveParams{Name: "release", Task: "cut release {{version}}", Harness: "claude"})
 	card := mustAdminCard(t, e, e.member.ID, protocol.MethodScheduleSave, protocol.ScheduleSaveParams{WorkspaceID: string(e.ws.ID), Template: "deploy", Cron: "0 4 * * *"})
 	if card.Body == nil || card.Body.Text != "deploy production" {
 		t.Errorf("schedule card body = %+v, want the task as it runs", card.Body)
+	}
+	if got := cardLine(card, "Permission"); got != "root" {
+		t.Errorf("schedule card permission = %q, want root", got)
 	}
 	p := protocol.ScheduleSaveParams{WorkspaceID: string(e.ws.ID), Template: "release", Cron: "0 4 * * *"}
 	_, cardErr := adminCardFor(t, e, e.member.ID, protocol.MethodScheduleSave, p)

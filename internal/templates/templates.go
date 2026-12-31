@@ -227,8 +227,33 @@ func (s *Service) Save(ctx context.Context, t *store.Template) error {
 	return nil
 }
 
-// Check validates t as Save does, changing nothing but an empty mode and a
-// spelled-out Default permission.
+// settlePermission sets the tier a save of t stores. A save that names none
+// keeps the saved template's: a client older than tiers names none, and
+// must not widen an isolated template by editing its task. Default is
+// stored empty, as templates saved before tiers have it.
+func (s *Service) settlePermission(ctx context.Context, t *store.Template) error {
+	if t.Permission == "" {
+		saved, err := s.store.GetTemplate(ctx, t.WorkspaceID, t.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("templates: read %s: %w", t.Name, err)
+		}
+		t.Permission = saved.Permission
+		return nil
+	}
+	if _, err := domain.ParsePermission(string(t.Permission)); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	if t.Permission == domain.PermissionDefault {
+		t.Permission = ""
+	}
+	return nil
+}
+
+// Check validates t as Save does, changing nothing but an empty mode and
+// the permission (settlePermission).
 func (s *Service) Check(ctx context.Context, t *store.Template) error {
 	if t.Name == "" || t.Task == "" || t.Harness == "" {
 		return fmt.Errorf("%w: name, task, and agent are required", ErrInvalidDefinition)
@@ -248,13 +273,8 @@ func (s *Service) Check(ctx context.Context, t *store.Template) error {
 	if err := domain.ValidEffort(t.Effort); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
 	}
-	permission, err := domain.ParsePermission(string(t.Permission))
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
-	}
-	// Default is stored empty, as templates saved before tiers have it.
-	if t.Permission = permission; permission == domain.PermissionDefault {
-		t.Permission = ""
+	if err := s.settlePermission(ctx, t); err != nil {
+		return err
 	}
 	if err := checkParams(t.Task, t.Params); err != nil {
 		return err
