@@ -2701,9 +2701,9 @@ line's first match, with bytes that are not UTF-8 shown as U+FFFD.
 a fixed string, or with `regex:true` a regular expression in
 [RE2 syntax](https://github.com/google/re2/wiki/Syntax): `\d`, `\w` and `\b`
 work, backreferences and lookaround do not. It matches regardless of case,
-Unicode letters included, unless `case_sensitive:true`. A symlink, a file over
-8 MiB and a binary file (a NUL byte in its first 8,000 bytes, as git decides)
-are skipped. A line is searched in its first 1 MiB; a long or complex query
+Unicode letters included, unless `case_sensitive:true`. Search skips symlinks, files over
+8 MiB, files beginning with `%PDF-` and files with a NUL byte in the first
+8,000 bytes. A line is searched in its first 1 MiB; a long or complex query
 searches less of it, down to its first 16 KiB, so that no line takes more than
 a fraction of a second. Results are sorted by path, then line. At most 1,000
 lines come back; more matching lines, or more files than `files.find` returns,

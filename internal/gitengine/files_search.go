@@ -519,7 +519,7 @@ func (s *searcher) scan(name string, r io.Reader) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("gitengine: read %s: %w", name, err)
 	}
-	if bytes.IndexByte(head, 0) >= 0 {
+	if bytes.IndexByte(head, 0) >= 0 || bytes.HasPrefix(head, []byte("%PDF-")) {
 		return nil
 	}
 	for n := 1; ; n++ {
