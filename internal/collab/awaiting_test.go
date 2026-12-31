@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -319,5 +320,66 @@ func TestATakeBackRacingAHoldChangeTakesTheMessageBack(t *testing.T) {
 	}
 	if got := f.row(t, sent.ID); got.State != store.RoomMessageCancelled {
 		t.Fatalf("after both the message is %s; want cancelled", got.State)
+	}
+}
+
+func TestHeldMessagesBeforeReplay(t *testing.T) {
+	f := newHeldFixture(t)
+	old := f.service(t)
+	first := f.send(t, old, "first")
+	f.send(t, old, "second")
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.session.mu.Lock()
+	f.session.held = map[string]func(error){}
+	f.session.mu.Unlock()
+	ready := make(chan struct{})
+	state := Undecided
+	order := make(chan string, 3)
+	svc := f.serviceWith(t, func(cfg *Config) {
+		cfg.Ready = ready
+		cfg.Reattached = func(domain.RunID) ([]string, Reattach) { return nil, state }
+		cfg.Inject = func(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
+			order <- prompt.Text
+			return f.session.inject(ctx, run, actor, prompt, steer, delivered)
+		}
+	})
+	if _, err := svc.TakeBack(t.Context(), f.ws.ID, f.run.ID, first.ID, f.owner.ID); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "try again") {
+		t.Fatalf("take back before replay = %v", err)
+	}
+	if pending, err := svc.settleAgentQueued(t.Context(), map[string]bool{}, map[string]error{}); err != nil || !pending {
+		t.Fatalf("first replay pending = %v, %v", pending, err)
+	}
+	third := MessageInput{WorkspaceID: f.ws.ID, RunID: f.run.ID, ActorID: f.owner.ID, Kind: store.RoomMessageSteerRequest, Body: "third", IdempotencyKey: "third"}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := svc.Post(ctx, third); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "try again") {
+		t.Fatalf("post while keeper undecided = %v, want retryable conflict", err)
+	}
+	state = Restored
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.Post(t.Context(), third)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("new post passed the held messages: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(ready)
+	for _, want := range []string{"first", "second", "third"} {
+		select {
+		case got := <-order:
+			if got != want {
+				t.Fatalf("delivered %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("still waiting for %q", want)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

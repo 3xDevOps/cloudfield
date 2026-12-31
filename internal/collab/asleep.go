@@ -42,6 +42,10 @@ func (s *Service) wakeFirst(ctx context.Context, in MessageInput, msg *store.Roo
 			slog.Warn("collab: announce a message whose session wakes", "message", msg.ID, "error", pubErr)
 		}
 		err = in.Wake(ctx)
+		// The wake itself can be what lets the earlier messages replay.
+		if err == nil {
+			err = s.waitForReplay(ctx, run.ID)
+		}
 		// A stop fails the wake and closes what the message would go
 		// through: it is the next server's, as after a kill.
 		if s.stops() {

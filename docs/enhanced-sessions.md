@@ -381,7 +381,7 @@ Check for your user and owner `rwx`. Default permission requires approval.
 | --- | --- |
 | New conversation | Earlier Chat stays visible. A brief can include the task, last report, ten recent human messages, branch and last published commit. Refused prompts or identical text can be omitted when the log is readable. Don't rely on that filter to hide secrets. The original task doesn't run again automatically. |
 | Automatic replacement | An agent without restoration support, missing conversation ID or previously empty conversation can start fresh. After a failed new conversation even **Retry** can start another. |
-| Waiting messages | Queued in order across restart or login switch. Closing, stopping or switching to Standard can mark them **Not sent**. Protection cancels messages from people who lose steering access. |
+| Waiting messages | Queued in order across restart or login switch. If **Take back** reports that the session is recovering messages, try again when recovery finishes. Closing, stopping or switching to Standard can mark them **Not sent**. Protection cancels messages from people who lose steering access. |
 | Client | A person with steering permission can run `cloudfield session conversation ID retry` or, after the warning above, `cloudfield session conversation ID new`. Check `conversation_error`. Connectors and the Assistant cannot decide. |
 
 ### Unwind to an earlier message

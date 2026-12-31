@@ -237,7 +237,9 @@ type Service struct {
 	// bootAt is when Start ran; steers queued before it are an earlier
 	// server process's.
 	bootAt time.Time
-	waker  Waker
+	// replaying keeps new prompts behind the last held message of their run.
+	replaying map[domain.RunID]chan struct{}
+	waker     Waker
 	// wakeTyped holds the notices whose line a wake typed and whose claim
 	// the store then failed: the next try claims one without typing again.
 	wakeTyped map[string]struct{}
@@ -312,6 +314,12 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 		if s.cfg.Reattached == nil {
 			dropErr = s.dropAgentQueued(ctx)
+		} else {
+			var queued []*store.RoomMessage
+			queued, dropErr = s.cfg.Store.ListAgentQueuedRoomMessages(ctx, s.bootAt)
+			if dropErr == nil {
+				s.beginReplay(queued, nil)
+			}
 		}
 	})
 	if dropErr != nil {
@@ -478,6 +486,20 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		return Result{Message: msg, Receipt: ReceiptSent}, nil
 	}
 
+	if in.Wake == nil {
+		// A paused keeper may need a separate wake before it can replay.
+		// Refuse before storing a new message so retry cannot overtake it.
+		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := s.waitForReplay(wait, run.ID)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return Result{}, fmt.Errorf("collab: the session is recovering messages after a restart, try again: %w", store.ErrConflict)
+		}
+		if err != nil {
+			return Result{}, err
+		}
+	}
+
 	var (
 		msg              *store.RoomMessage
 		immediate        *Result
@@ -545,6 +567,22 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		return Result{Message: msg}, nil
 	}
 	return s.deliverResult(ctx, msg, actor, run, false, "", nil, in.Steer)
+}
+
+func (s *Service) waitForReplay(ctx context.Context, run domain.RunID) error {
+	s.mu.Lock()
+	replay, stopping := s.replaying[run], s.stopping
+	s.mu.Unlock()
+	if replay != nil {
+		select {
+		case <-replay:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-stopping:
+			return ErrClosed
+		}
+	}
+	return nil
 }
 
 func (s *Service) observeExisting(ctx context.Context, msg *store.RoomMessage) (Result, error) {
