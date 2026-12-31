@@ -190,7 +190,7 @@ func (f *trial) reject(t *testing.T, dst Target) {
 
 func (f *trial) damage(t *testing.T, id artifact.Digest) {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(id[:])))
+	matches, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(id[:])+"*"))
 	if err != nil || len(matches) != 1 {
 		t.Fatalf("find block: %v, %v", matches, err)
 	}

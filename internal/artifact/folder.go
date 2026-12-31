@@ -24,8 +24,7 @@ import (
 const BlockSize = 4 << 20
 
 // packedExt ends the name of an object kept compressed. Objects older
-// servers wrote, and those that do not shrink, have no extension. The name
-// keeps a server rolled back to an older build from reading one as damaged.
+// servers wrote, and those that do not shrink, have no extension.
 const packedExt = ".zst"
 
 var ErrCorrupt = errors.New("artifact: block verification failed")
@@ -83,11 +82,11 @@ func newFolder(dir string, team string, key [32]byte, open func(string) (*os.Fil
 	if err != nil {
 		return nil, err
 	}
-	pack, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest))
+	pack, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return nil, err
 	}
-	unpack, err := zstd.NewReader(nil, zstd.WithDecoderMaxMemory(BlockSize))
+	unpack, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(BlockSize))
 	if err != nil {
 		return nil, err
 	}

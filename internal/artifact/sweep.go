@@ -25,7 +25,7 @@ type scan struct {
 }
 
 // Sweep removes only objects absent from two complete scans at least one
-// day apart, so an object outlives its last reference by a day or more.
+// day apart.
 // Snapshot archives contain their own copies of all blocks.
 func (s *Folder) Sweep(ctx context.Context, now time.Time, roots func(context.Context) ([]Digest, error)) error {
 	if !s.transfers.TryLock() {
