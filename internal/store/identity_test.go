@@ -62,6 +62,8 @@ func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
 	before["server_update_state"]++
 	// v221 removes grants after the identity migration.
 	delete(before, "account_shares")
+	// v232 enables secure deletion in the memory index.
+	before["memory_fts_config"]++
 	after := rowCounts(t, db.db)
 	for table, n := range before {
 		if after[table] != n {

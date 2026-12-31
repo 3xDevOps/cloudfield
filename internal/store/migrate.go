@@ -5301,6 +5301,11 @@ CREATE TABLE worker_captures (
 	capture    BLOB NOT NULL
 );
 `,
+	// v232: discard old deletion markers and erase tokens on future removals.
+	`
+INSERT INTO memory_fts (memory_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO memory_fts (memory_fts) VALUES ('rebuild');
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
