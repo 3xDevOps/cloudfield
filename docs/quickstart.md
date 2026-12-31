@@ -9,25 +9,23 @@ Stop for sudo, storage, packages,
 sign-ins and the private claim link.
 ```
 
-Install the server on each machine running sessions and the client on your computer.
-
 ## Before you start
 
 - Ubuntu 24.04 server (x86-64), 8 GB RAM, sudo, curl and hardware virtualization (KVM). VMs need nested virtualization.
-- Mac or Linux, curl and a browser.
+- Windows, Mac or Linux with a browser.
 - GitHub account, repository with a nonempty `README.md` and [your coding agent](../user-docs/harnesses.md).
 
 ## 1. Install the server
 
-In a server terminal (local or SSH), run
+On the Ubuntu server (local or SSH), run
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
-XFS keeps Cloudfield sandboxes small and fast to start. We recommend an empty spare disk for real servers (16 GiB minimum). The installer asks whether to format it. Without one, it offers to create one XFS file (46 GiB free) for testing.
+Use an empty spare disk (16 GiB minimum) for XFS. For testing, the installer offers an XFS file instead (46 GiB free).
 
-Scans can take minutes. Nonempty disks are skipped.
+Scans can take minutes and skip nonempty disks.
 
 If asked, approve with `yes`. Enter stops installation.
 
@@ -44,13 +42,27 @@ Repeat until `connection` starts with `connected since`.
 
 ## 2. Install the client on your computer
 
+**Mac or Linux** (terminal with curl):
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install-app.sh | sh
 ```
 
-Sign in when Cloudfield opens. If needed, start it from your applications.
+**Windows** (PowerShell):
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
+```
+
+Review the file, then run it.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cloudfield-install.ps1"
+```
 
 ## 3. Connect to the server
+
+If Cloudfield didn’t open, start it from your applications or the Windows Start menu.
 
 Click **Sign in with GitHub** in both dashboard and browser. Enter the dashboard code. Click **Continue**, then **Confirm sign-in** if the codes match.
 
@@ -70,9 +82,9 @@ Agents can use your GitHub account. Click **Add GitHub repository**, **Connect G
 
 Select your repository. Click **Review repository**, then **Use repository** if **Revision** matches your commit.
 
-Choose your agent. Select **Set up**, then **Standard**. Install and sign in. Use **Check**, then **Done** when shown. Back on the list, click **Continue**.
+Choose your agent. Select **Set up**, then **Standard**. Install and sign in. Click **Check**, then **Done** when shown. Click **Continue**.
 
-Under **First session**, select it. Paste into **Task** and click **Launch**.
+Under **First session**, select your agent. Paste into **Task** and click **Launch**.
 
 > Read README.md and quote its first line. Change nothing.
 
