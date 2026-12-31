@@ -80,7 +80,7 @@ sandbox, so that release leaves theirs alone.
 | `codex` | turn start and end | idle wake and mid-turn steer | adapter | no | no | no | yes | no | yes | Enhanced |
 | `copilot` | none | hooks and typed idle wake | built in | no | no | no | yes | no | yes | Enhanced |
 | `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | no | Enhanced |
-| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | yes | no | yes | Enhanced |
+| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | yes | Enhanced |
 | `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | yes | yes | Enhanced |
 | `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | yes | no | yes | Enhanced |
 | `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | yes | yes | Standard |

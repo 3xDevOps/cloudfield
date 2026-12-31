@@ -58,6 +58,12 @@ func TestKVMTimedReleaseReopensRealAgents(t *testing.T) {
 			cfg.RunCPULimit, cfg.RunMemoryBytes = 2, 2<<30
 		},
 	}
+	// omp's auth broker runs as its own user, which must reach its home here.
+	for _, dir := range []string{filepath.Dir(e.dataDir), os.TempDir()} {
+		if err = os.Chmod(dir, 0o711); err != nil {
+			t.Fatal(err)
+		}
+	}
 	srv := e.seed(ctx, t, false)
 	e.signInAgents(t, modelServer.URL)
 	if err = srv.srv.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Variables: copilotModelEnv}); err != nil {
@@ -79,18 +85,23 @@ func TestKVMTimedReleaseReopensRealAgents(t *testing.T) {
 				r.model.script(done, step{command: reportCommand("success", done)})
 				a.inject(t, done, "you are done, report it.")
 				a.waitFor(ctx, t, "the session finished", func() bool { return a.get(t).Activity == string(domain.ActivityFinished) })
-				a.waitFor(ctx, t, "the finished session asleep", func() bool { return a.get(t).AsleepSince != nil })
-				a.waitFor(ctx, t, "the timed release", func() bool {
+				released := func() bool {
 					sandbox := a.get(t).Sandbox
 					return sandbox != nil && sandbox.State == protocol.SandboxNone
-				})
-				timed := false
-				a.events(t, func(_ protocol.Event, p events.TimelinePayload) {
-					timed = timed || p.Kind == events.TimelineNote && strings.Contains(p.Message, "its agent had finished")
-				})
-				if !timed {
-					t.Error("no timeline note says the finished rule released the sandbox")
 				}
+				// A VM that waits for the host's CPU reads as busy, which
+				// puts off its sleep and its release.
+				for busy := time.Now().Add(8 * time.Minute); !released() && time.Now().Before(busy); {
+					time.Sleep(time.Second)
+				}
+				a.waitFor(ctx, t, "the timed release", released)
+				a.waitFor(ctx, t, "the note that the finished rule released it", func() bool {
+					timed := false
+					a.events(t, func(_ protocol.Event, p events.TimelinePayload) {
+						timed = timed || p.Kind == events.TimelineNote && strings.Contains(p.Message, "its agent had finished")
+					})
+					return timed
+				})
 				r.resumeEnded(ctx, t, a)
 				r.answersFromBefore(ctx, t, a)
 				if after := r.conversation(ctx, t, a); after != before {

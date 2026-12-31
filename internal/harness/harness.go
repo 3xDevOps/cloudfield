@@ -793,7 +793,7 @@ var profiles = map[string]Profile{
 		ACPArgs:      []string{"gemini", "--acp"},
 		ACPMode:      "yolo",
 		CopyArgs:     []string{"node", "-e", geminiCopy, SessionPlaceholder},
-		Capabilities: Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true, BackgroundACP: true, Unwind: true, Reopens: true},
+		Capabilities: Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true, BackgroundACP: true, Unwind: true},
 		ModelArgs:    []string{"--model", ModelPlaceholder},
 		// In a folder it does not trust, Gemini drops yolo to default and
 		// skips ~/.gemini/.env.

@@ -13,7 +13,6 @@ ARG OPENCODE_VERSION=1.19.6
 ARG OPENCODE2_VERSION=2.4.5
 ARG PI_VERSION=1.12.0
 ARG COPILOT_VERSION=1.0.129
-ARG GEMINI_VERSION=0.74.1
 
 # A run mounts the member's home over $HOME and sets its own PATH, so the
 # CLIs go where that PATH looks: /usr/local/bin. Both OpenCode majors install
@@ -26,7 +25,6 @@ RUN npm install -g --prefix /usr/local --no-fund --no-audit \
         "opencode-ai@${OPENCODE_VERSION}" \
         "@earendil-works/pi-coding-agent@${PI_VERSION}" \
         "@github/copilot@${COPILOT_VERSION}" \
-        "@google/gemini-cli@${GEMINI_VERSION}" \
         $(node -p 'require("/tmp/acpregistry.json").agents.map(a => a.distribution.npx.package).join(" ")') \
     && npm install -g --prefix /opt/opencode-2 --no-fund --no-audit "@opencode/cli@${OPENCODE2_VERSION}" \
     && rm /tmp/acpregistry.json
@@ -42,5 +40,5 @@ RUN field() { sed -n "s/^[[:space:]]*$1:[[:space:]]*\"\(.*\)\",\$/\1/p" /tmp/omp
 ENV DISABLE_AUTOUPDATER=1
 
 RUN claude --version && codex --version && command -v claude-agent-acp codex-acp pi-acp \
-    && pi --version && omp --version && copilot --version && gemini --version \
+    && pi --version && omp --version && copilot --version \
     && opencode --version && /opt/opencode-2/bin/opencode --version

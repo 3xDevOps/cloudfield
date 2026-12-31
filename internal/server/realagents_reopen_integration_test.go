@@ -20,6 +20,7 @@ import (
 // TestIntegrationReleasedAgentsReopenTheirConversation. The timed release
 // holds its sessions.
 var unprovenReopen = map[string]string{
+	"gemini": "as Gemini CLI starts, it deletes the conversation file of any session in the home that has no prompt yet, a session starting beside it included",
 	"cursor": "Cursor CLI asks only a server that speaks Cursor's own API, sign-in included, which the mock model does not",
 }
 
@@ -70,7 +71,7 @@ func TestIntegrationReleasedAgentsReopenTheirConversation(t *testing.T) {
 // suite's, and the ones configureMoreAgents sets up.
 func (r *realAgents) reopenAgents() []realAgent {
 	agents := r.agents()
-	for _, name := range []string{"pi", "omp", "copilot", "gemini"} {
+	for _, name := range []string{"pi", "omp", "copilot"} {
 		agents = append(agents, realAgent{name: name, harness: name, ctrl: r.ctrl, ssh: r.sshClient})
 	}
 	return agents
@@ -120,21 +121,18 @@ func (r *realAgents) useVMStateDirs(ctx context.Context, t *testing.T) {
 	}
 }
 
-// configureMoreAgents points pi, omp, Copilot and Gemini CLI, in Ada's home,
-// at the mock model.
+// configureMoreAgents points pi, omp and Copilot, in Ada's home, at the mock
+// model.
 func (r *realAgents) configureMoreAgents(t *testing.T) {
 	t.Helper()
 	modelURL := os.Getenv("ANTHROPIC_BASE_URL")
 	t.Setenv("COPILOT_PROVIDER_BASE_URL", modelURL)
 	t.Setenv("COPILOT_PROVIDER_API_KEY", realAgentKey)
-	t.Setenv("GOOGLE_GEMINI_BASE_URL", modelURL)
-	t.Setenv("GEMINI_API_KEY", realAgentKey)
 	for name, body := range map[string]string{
 		".pi/agent/models.json":   `{"providers":{"mock":{"baseUrl":"` + modelURL + `","api":"anthropic-messages","apiKey":"` + realAgentKey + `","models":[{"id":"mock-model"}]}}}`,
 		".pi/agent/settings.json": `{"defaultProvider":"mock","defaultModel":"mock-model"}`,
 		".omp/agent/models.yml":   "providers:\n  mock:\n    baseUrl: " + modelURL + "\n    api: anthropic-messages\n    apiKey: " + realAgentKey + "\n    models:\n      - id: mock-model\n",
 		".omp/agent/config.yml":   "modelRoles:\n  default: mock/mock-model\n",
-		".gemini/settings.json":   `{"security":{"auth":{"selectedType":"gemini-api-key"}}}`,
 	} {
 		file := filepath.Join(r.e.dataDir, "homes", string(r.e.ada.id), name)
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {

@@ -18,8 +18,7 @@ import (
 )
 
 // mockModel stands in for a vendor's model API: streaming Anthropic
-// Messages for Claude Code, streaming OpenAI Responses for Codex and the
-// Gemini API for Gemini CLI. It plays
+// Messages for Claude Code and streaming OpenAI Responses for Codex. It plays
 // the script named by the last scriptTag in a request, one step per request,
 // then answers as text. A conversation holding a report reminder it has not
 // answered gets the report the reminder asks for, and a compaction request
@@ -94,14 +93,13 @@ var messagesCompactPrompts = []string{
 }
 
 // shellTools are Claude Code's, Codex's, OpenCode 1's, pi's and Copilot's,
-// OpenCode 2's, omp's and Gemini CLI's.
+// OpenCode 2's and omp's.
 var shellTools = map[string]func(command string) any{
-	"Bash":              func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
-	"exec_command":      func(c string) any { return map[string]string{"cmd": c} },
-	"bash":              func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
-	"shell":             func(c string) any { return map[string]string{"command": c} },
-	"_bash":             func(c string) any { return map[string]string{"command": c, "i": "Run the command"} },
-	"run_shell_command": func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
+	"Bash":         func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
+	"exec_command": func(c string) any { return map[string]string{"cmd": c} },
+	"bash":         func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
+	"shell":        func(c string) any { return map[string]string{"command": c} },
+	"_bash":        func(c string) any { return map[string]string{"command": c, "i": "Run the command"} },
 }
 
 // subagentTools start a subagent with a prompt: Claude Code's tools,
@@ -161,10 +159,6 @@ func (m *mockModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.messages(w, body)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/v1/responses"):
 		m.responses(w, body)
-	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, ":streamGenerateContent"):
-		m.gemini(w, body, true)
-	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, ":generateContent"):
-		m.gemini(w, body, false)
 	default:
 		http.NotFound(w, r)
 	}
