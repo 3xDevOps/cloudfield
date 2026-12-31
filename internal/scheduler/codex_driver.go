@@ -266,6 +266,17 @@ func (d *appServerDriver) await(ctx context.Context, entry *supervised) *codexap
 // Mail joins a running turn. A reminder does not: a turn that started after
 // the one it asks about reports its own end.
 func (d *appServerDriver) wake(ctx context.Context, run domain.RunID, prompt string, reminder bool) error {
+	d.s.mu.Lock()
+	entry := d.s.runs[run]
+	d.s.mu.Unlock()
+	// Freezing the bridge before turn/start replies leaves delivery uncertain.
+	if entry == nil || !entry.lifecycleMu.TryLock() {
+		return domain.ErrPromptNotSent
+	}
+	defer entry.lifecycleMu.Unlock()
+	if !d.s.attachedAppServer(run) {
+		return domain.ErrPromptNotSent
+	}
 	client := d.connected(run)
 	if client == nil {
 		return ErrAppServerUnavailable

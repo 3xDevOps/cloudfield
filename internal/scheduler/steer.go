@@ -938,6 +938,8 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 // markPausing records entry as paused before the runtime freezes its
 // sandbox, so nothing uses it meanwhile, and as not yet confirmed.
 func (s *Scheduler) markPausing(entry *supervised) {
+	entry.typedMu.Lock()
+	defer entry.typedMu.Unlock()
 	s.mu.Lock()
 	entry.pausing = true
 	s.mu.Unlock()

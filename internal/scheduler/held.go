@@ -396,8 +396,23 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 				return errors.Join(errWaitsInTerminal, s.giveBack(id))
 			}
 		}
+		entry.typedMu.Lock()
+		defer entry.typedMu.Unlock()
+		s.mu.Lock()
+		paused := entry.paused
+		s.mu.Unlock()
+		if paused {
+			pauseErr := fmt.Errorf("%w: resume the session before sending the message", domain.ErrPromptNotSent)
+			if id != "" {
+				return errors.Join(pauseErr, s.giveBack(id))
+			}
+			return pauseErr
+		}
 		typed = true
 		if injectErr := s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness)); injectErr != nil {
+			if id != "" && errors.Is(injectErr, domain.ErrPromptNotSent) {
+				return errors.Join(injectErr, s.giveBack(id))
+			}
 			return injectErr
 		}
 		s.confirm(id)

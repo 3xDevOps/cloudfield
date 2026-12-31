@@ -281,6 +281,29 @@ func TestRecoveredStandardCodexReattachesToItsAppServer(t *testing.T) {
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
 }
 
+func TestCodexMailWaitsForPause(t *testing.T) {
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "active")
+	srv.SetStatus("thread-1", "idle")
+	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	entry := e.entryOf(run.ID)
+	if !entry.lifecycleMu.TryLock() {
+		t.Fatal("busy session")
+	}
+	err := e.sched.Wake(t.Context(), run.ID, "unread mail")
+	entry.lifecycleMu.Unlock()
+	if !errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("wake during pause = %v", err)
+	}
+	if err := e.sched.Wake(t.Context(), run.ID, "unread mail"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Mail a terminal's turn takes while the run shows a question does not
 // answer it; the member's own message does.
 func TestStandardCodexKeepsAQuestionThroughAMailTurn(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -732,16 +733,28 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 	return nil
 }
 
+// Up and Ctrl+P can recall a prompt, so keep them and paste delimiters as input.
+var terminalShortcuts = regexp.MustCompile(`(?:[\x00-\x08\x0b\x0c\x0e\x0f\x11-\x1f\x7f]|\x1b(?:O[BCDFHP-S]|\[(?:[0-9;]*[BCDFHZP-S]|(?:[1-8]|1[1-9]|2[0-4])(?:;[0-9]+)?~)))+$`)
+
 // noteTyped records what a person typed on an attach: p ending in Enter
-// submits what is in the agent's input box, and anything else leaves a
-// draft there. Alt+Enter, ESC CR, is a newline in the draft. submitted is
-// whether p holds an Enter outside a paste (submitScanner).
+// submits what is in the agent's input box. Terminal shortcuts
+// alone neither start nor clear a draft. Alt+Enter, ESC CR, is a newline.
+// submitted is whether p holds an Enter outside a paste (submitScanner).
 func (s *session) noteTyped(p []byte, submitted bool) {
 	s.mu.Lock()
 	if submitted {
 		s.glance.submitAt.store(time.Now())
 	}
-	if p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
+	if !s.keys.pasting {
+		if suffix := terminalShortcuts.FindIndex(p); suffix != nil {
+			p = p[:suffix[0]]
+		}
+	}
+	if len(p) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	if !s.keys.pasting && p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
 		s.glance.draftAt.store(time.Time{})
 	} else {
 		s.glance.draftAt.store(time.Now())
@@ -1097,6 +1110,9 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 	bracketed := modes.set[2004]
 	tr := s.tr
 	s.mu.Unlock()
+	if s.keys.pasting || (!pasted && !s.glance.draftAt.load().IsZero()) {
+		return fmt.Errorf("%w: finish the draft in the terminal before sending another message", domain.ErrPromptNotSent)
+	}
 	if pasted && !bracketed {
 		return ErrPasteModeOff
 	}

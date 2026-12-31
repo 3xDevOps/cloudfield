@@ -2,6 +2,8 @@ package ptyhost
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -91,6 +93,10 @@ func TestDraftingFollowsWhatAPersonTypedSinceTheirLastEnter(t *testing.T) {
 		{"line one\x1b\r", true},
 		{"\r", false},
 		{"half a pro", true},
+		{"\x1b[Z\x1b[H\x0f\x1b[5~", true},
+		{"\x1b", true},
+		{"\x1b[D", true},
+		{"\x03", true},
 	} {
 		a.typeKeys(t, step.keys)
 		// The attach reads this focus report only after it recorded the
@@ -100,10 +106,63 @@ func TestDraftingFollowsWhatAPersonTypedSinceTheirLastEnter(t *testing.T) {
 			t.Fatalf("after %q: drafting %v, want %v", step.keys, got, step.draft)
 		}
 	}
+	if err := h.Inject(t.Context(), key, "bob", "", "another message", "\r"); !errors.Is(err, domain.ErrPromptNotSent) || h.Drafting(key).IsZero() {
+		t.Fatalf("inject over draft = %v, want refusal with draft intact", err)
+	}
+	a.typeKeys(t, "mpt\r")
+	a.typeKeys(t, "\x1b[I")
 	if err := h.Inject(context.Background(), key, "Cloudfield", "", "read your inbox", "\r"); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}
 	if at := h.Drafting(key); !at.IsZero() {
 		t.Fatalf("a line the server submitted left a draft from %s", at)
+	}
+}
+
+func TestInjectBetweenPasteChunks(t *testing.T) {
+	h, _ := newTestHost(t)
+	run := domain.RunID("run-paste")
+	key := RunSession(run)
+	att := newFakeAtt()
+	input := att.captureStdin()
+	if err := h.StartSession(t.Context(), key, att); err != nil {
+		t.Fatal(err)
+	}
+	a := startAttach(t, h, run, "bob", 80, 24, false)
+	a.typeKeys(t, "\x1b[200~draft\r")
+	a.typeKeys(t, "\x1b[I")
+	err := h.Inject(t.Context(), key, "bob", "", "another message", "\r")
+	a.typeKeys(t, "\x1b[201~\r")
+	a.typeKeys(t, "\x1b[I")
+	if !errors.Is(err, domain.ErrPromptNotSent) || strings.Contains(input.String(), "another message") {
+		t.Fatalf("inject during paste = %v, stdin %q", err, input.String())
+	}
+}
+
+func TestInterruptThenRedirectThroughChat(t *testing.T) {
+	h, _ := newTestHost(t)
+	run := domain.RunID("run-interrupt")
+	key := RunSession(run)
+	att := newFakeAtt()
+	input := att.captureStdin()
+	if err := h.StartSession(t.Context(), key, att); err != nil {
+		t.Fatal(err)
+	}
+	a := startAttach(t, h, run, "bob", 80, 24, false)
+	for _, keys := range []string{"\x1b", "\x03", "\x1bOB", "\x1b[Z", "\x1b[H", "\x0f", "\x1b[5~", "\x1bOF", "\x1b[1;5D", "\x1b[C\x1b[D"} {
+		a.typeKeys(t, keys)
+		a.typeKeys(t, "\x1b[I")
+		if err := h.Inject(t.Context(), key, "bob", "", "try a different approach", "\r"); err != nil {
+			t.Fatalf("redirect after %q: %v", keys, err)
+		}
+	}
+	for _, recall := range []string{"\x1b[A", "\x1bOA", "\x10"} {
+		a.typeKeys(t, "previous prompt\r")
+		a.typeKeys(t, recall)
+		a.typeKeys(t, "\x1b[I")
+		err := h.Inject(t.Context(), key, "bob", "", "new message", "\r")
+		if !errors.Is(err, domain.ErrPromptNotSent) || strings.Contains(input.String(), "new message") {
+			t.Fatalf("inject after history recall %q = %v, stdin %q", recall, err, input.String())
+		}
 	}
 }
