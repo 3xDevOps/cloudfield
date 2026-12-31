@@ -94,9 +94,10 @@ type GuestClient interface {
 	// CacheUse counts what the cache volume has free. A session that leaves
 	// both counts as it found them added nothing to its caches.
 	CacheUse(ctx context.Context, in *CacheUseRequest, opts ...grpc.CallOption) (*CacheUseReply, error)
-	// TrimCache deletes the least recently used Go build cache entries of the
-	// cache volume, as the helper's own trim does down to half the volume,
-	// until the volume holds keep_bytes or no entry older than 2 hours is left.
+	// TrimCache deletes the least recently used Go build cache entries the
+	// session added to the cache volume, as the helper's own trim does down to
+	// 8 GiB, until all it added holds keep_bytes or no such entry older than 2
+	// hours is left.
 	TrimCache(ctx context.Context, in *TrimCacheRequest, opts ...grpc.CallOption) (*TrimCacheReply, error)
 	// DiskBudget gives the session its disk limit and the bytes the host
 	// measured its disks hold. Until the next call, for at most 30 seconds,
@@ -578,9 +579,10 @@ type GuestServer interface {
 	// CacheUse counts what the cache volume has free. A session that leaves
 	// both counts as it found them added nothing to its caches.
 	CacheUse(context.Context, *CacheUseRequest) (*CacheUseReply, error)
-	// TrimCache deletes the least recently used Go build cache entries of the
-	// cache volume, as the helper's own trim does down to half the volume,
-	// until the volume holds keep_bytes or no entry older than 2 hours is left.
+	// TrimCache deletes the least recently used Go build cache entries the
+	// session added to the cache volume, as the helper's own trim does down to
+	// 8 GiB, until all it added holds keep_bytes or no such entry older than 2
+	// hours is left.
 	TrimCache(context.Context, *TrimCacheRequest) (*TrimCacheReply, error)
 	// DiskBudget gives the session its disk limit and the bytes the host
 	// measured its disks hold. Until the next call, for at most 30 seconds,

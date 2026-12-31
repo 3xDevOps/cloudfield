@@ -3,59 +3,92 @@ package helper
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/guestpb"
 	"github.com/cloudfield-ai/cloudfield/internal/rootfs"
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-const cacheTrimInterval = 10 * time.Minute
+const (
+	cacheTrimInterval = 10 * time.Minute
+	// cacheOwnKeep is what a trim leaves of the files the session added.
+	cacheOwnKeep = 8 << 30
+	// cacheDiskKeep is what a trim leaves of the whole disk. It must stay
+	// below vmimage's cacheLimit: a larger disk never becomes the member's
+	// newest cache, and the next session starts with none.
+	cacheDiskKeep = 18 << 30
+)
 
-// trimCacheDisk keeps the cache disk mounted at root from filling: every
-// cacheTrimInterval, while the disk is more than half full, it deletes the
-// least recently used Go build cache entries until it is back to half. go
-// test, go vet and a module download fail on a full disk, and Go's own trim
-// goes by age alone.
-func trimCacheDisk(root string) {
+// trimCacheDisk trims the cache disk mounted at root every
+// cacheTrimInterval.
+func trimCacheDisk(root string, since int64) {
 	for range time.Tick(cacheTrimInterval) {
-		use, err := disk.Filesystem(root)
-		if err == nil {
-			err = trimCache(context.Background(), root, use.UsedBytes, use.TotalBytes/2)
-		}
-		if err != nil {
+		if err := trimCache(context.Background(), root, since, cacheOwnKeep); err != nil {
 			slog.Warn("guest: trim the Go build cache", "error", err)
 		}
 	}
 }
 
 func (s *service) TrimCache(ctx context.Context, req *guestpb.TrimCacheRequest) (*guestpb.TrimCacheReply, error) {
-	use, err := disk.Filesystem(cacheRoot)
-	if err == nil {
-		err = trimCache(ctx, cacheRoot, use.UsedBytes, req.GetKeepBytes())
-	}
-	if err != nil {
+	if err := trimCache(ctx, cacheRoot, s.cacheSince, req.GetKeepBytes()); err != nil {
 		return nil, status.Errorf(codes.Internal, "trim the Go build cache: %v", err)
 	}
 	return &guestpb.TrimCacheReply{}, nil
 }
 
-// trimCache brings the cache disk mounted at root, of which used bytes are
-// in use, down to keep bytes.
-func trimCache(ctx context.Context, root string, used, keep uint64) error {
-	if used <= keep {
-		return nil
+// trimCache brings what the session added to the cache disk mounted at root
+// down to keep bytes, then the whole disk down to cacheDiskKeep.
+func trimCache(ctx context.Context, root string, since int64, keep uint64) error {
+	use, err := disk.Filesystem(root)
+	if err != nil || use.UsedBytes <= keep {
+		return err
 	}
 	volume, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = volume.Close() }()
+	if err = trimOwn(ctx, volume, since, keep); err != nil {
+		return err
+	}
+	if use, err = disk.Filesystem(root); err != nil || use.UsedBytes <= cacheDiskKeep {
+		return err
+	}
+	return trimGoBuild(ctx, volume, use.UsedBytes-cacheDiskKeep, nil)
+}
+
+// trimOwn deletes the session's own Go build cache entries, those born at
+// or after since, until all it added to volume, by any tool, is down to
+// keep bytes. Deleting an inherited entry would free nothing on the host.
+func trimOwn(ctx context.Context, volume *os.Root, since int64, keep uint64) error {
+	added, err := addedBytes(ctx, volume, since)
+	if err != nil || added <= keep {
+		return err
+	}
+	return trimGoBuild(ctx, volume, added-keep, func(cache *os.Root, name string) (bool, error) {
+		dir, err := cache.Open(path.Dir(name))
+		if err != nil {
+			return false, err
+		}
+		defer func() { _ = dir.Close() }()
+		st, err := statxAt(dir, path.Base(name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return true, nil
+		}
+		return st.Btime.Sec < since, err
+	})
+}
+
+func trimGoBuild(ctx context.Context, volume *os.Root, excess uint64, spare func(*os.Root, string) (bool, error)) error {
 	// The session's users write the volume, so go-build may be their symlink.
 	cache, err := rootfs.OpenRoot(volume, "go-build")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -65,5 +98,69 @@ func trimCache(ctx context.Context, root string, used, keep uint64) error {
 		return err
 	}
 	defer func() { _ = cache.Close() }()
-	return disk.TrimGoBuildCache(ctx, []*os.Root{cache}, time.Now().Add(-disk.GoBuildInUseAge), used-keep)
+	return disk.TrimGoBuildCache(ctx, []*os.Root{cache}, time.Now().Add(-disk.GoBuildInUseAge), excess, spare)
+}
+
+// addedBytes is what the files and directories in volume born at or after
+// since take, by birth time, which no process can set.
+func addedBytes(ctx context.Context, volume *os.Root, since int64) (uint64, error) {
+	var added uint64
+	linked := map[uint64]bool{}
+	dirs := []string{"."}
+	count := func(name string) error {
+		dir, err := volume.OpenFile(name, unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { _ = dir.Close() }()
+		for {
+			entries, err := dir.ReadDir(1024)
+			for _, e := range entries {
+				st, err := statxAt(dir, e.Name())
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if e.IsDir() {
+					dirs = append(dirs, path.Join(name, e.Name()))
+				} else if st.Nlink > 1 {
+					if linked[st.Ino] {
+						continue
+					}
+					linked[st.Ino] = true
+				}
+				if st.Btime.Sec >= since {
+					added += st.Blocks * 512
+				}
+			}
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	for len(dirs) > 0 {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		name := dirs[len(dirs)-1]
+		dirs = dirs[:len(dirs)-1]
+		if err := count(name); err != nil {
+			return 0, err
+		}
+	}
+	return added, nil
+}
+
+func statxAt(dir *os.File, name string) (unix.Statx_t, error) {
+	var st unix.Statx_t
+	err := unix.Statx(int(dir.Fd()), name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &st)
+	return st, err
 }

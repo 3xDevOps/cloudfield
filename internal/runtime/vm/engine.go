@@ -670,7 +670,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
 		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(cmp.Or(rec.SwapMiB, rec.MemoryMiB), rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
-		Helpers: rec.Helpers, RequireProgram: rec.RequireProgram,
+		Helpers: rec.Helpers, RequireProgram: rec.RequireProgram, CacheSince: rec.Cache.CacheSince(),
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})

@@ -9,12 +9,14 @@ import (
 	"time"
 )
 
-func TestTrimCacheFreesTheOldestEntriesDownToTheTarget(t *testing.T) {
+// A trim counts what every tool added since the disk was made, and deletes
+// only the session's own Go build entries, though the inherited are older.
+func TestTrimOwnCountsEveryToolAndSparesInheritedEntries(t *testing.T) {
 	root := t.TempDir()
 	const entry = 1 << 20
 	write := func(name string, age time.Duration) string {
 		t.Helper()
-		p := filepath.Join(root, "go-build", "ab", name)
+		p := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -27,25 +29,41 @@ func TestTrimCacheFreesTheOldestEntriesDownToTheTarget(t *testing.T) {
 		}
 		return p
 	}
-	oldest := write("oldest-a", 5*time.Hour)
-	older := write("older-d", 4*time.Hour)
-	newer := write("newer-a", 3*time.Hour)
-	inUse := write("in-use-d", time.Hour)
-	trim := func(used, keep uint64, want map[string]bool) {
+	volume, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = volume.Close() }()
+	inherited := write("go-build/ab/inherited-a", 9*time.Hour)
+	inheritedMod := write("go-mod/inherited", 9*time.Hour)
+	time.Sleep(1100 * time.Millisecond)
+	since := time.Now().Unix()
+	time.Sleep(100 * time.Millisecond)
+	oldest := write("go-build/ab/oldest-a", 5*time.Hour)
+	older := write("go-build/ab/older-d", 4*time.Hour)
+	newer := write("go-build/cd/newer-a", 3*time.Hour)
+	inUse := write("go-build/cd/in-use-d", time.Hour)
+	bun := write("bun/pkg/deep/file", 9*time.Hour)
+	if err = os.Link(bun, filepath.Join(root, "bun/linked")); err != nil {
+		t.Fatal(err)
+	}
+	trim := func(since int64, keep uint64, want map[string]bool) {
 		t.Helper()
-		if err := trimCache(t.Context(), root, used, keep); err != nil {
+		if err := trimOwn(t.Context(), volume, since, keep); err != nil {
 			t.Fatal(err)
 		}
 		for p, kept := range want {
-			_, err := os.Stat(p)
+			_, err := os.Lstat(p)
 			if exists := !errors.Is(err, fs.ErrNotExist); exists != kept {
-				t.Errorf("%s kept = %v after a trim of %d bytes in use down to %d, want %v", filepath.Base(p), exists, used, keep, kept)
+				t.Errorf("%s kept = %v after a trim down to %d, want %v", filepath.Base(p), exists, keep, kept)
 			}
 		}
 	}
-	// 1.5 entries over the target: the two oldest entries go.
-	trim(4*entry, 5*entry/2, map[string]bool{oldest: false, older: false, newer: true, inUse: true})
-	trim(2*entry, 2*entry, map[string]bool{newer: true, inUse: true})
-	// An entry used in the last 2 hours stays whatever the target.
-	trim(2*entry, 0, map[string]bool{newer: false, inUse: true})
+	// The session added 5 MiB and its directories, a hard link counted once.
+	trim(since, 5*entry+entry/2, map[string]bool{oldest: true})
+	trim(since, 3*entry+entry/2, map[string]bool{inherited: true, oldest: false, older: false, newer: true, inUse: true, bun: true})
+	// Entries in use, inherited ones and other tools' stay whatever the target.
+	trim(since, 0, map[string]bool{inherited: true, inheritedMod: true, newer: false, inUse: true, bun: true})
+	// On a disk over no cache every entry is the session's own.
+	trim(0, 0, map[string]bool{inherited: false, inheritedMod: true, inUse: true, bun: true})
 }

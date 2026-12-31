@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// cacheTrimKeep is what the trim at a notice leaves of a VM's build cache:
-// a quarter of its cache disk.
+// cacheTrimKeep is what the trim at a notice leaves of what a session added
+// to its tool caches.
 const cacheTrimKeep = 8 << 30
 
 // diskShownStep is how far a sandbox's size moves before the sleep event
