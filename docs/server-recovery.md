@@ -95,7 +95,7 @@ delete the session.
 | `workspace-secrets/` | Plaintext variables. Keep these and Linear keys readable only by the server user. |
 | `mirrors/`, `merged/` | Per-workspace deploy keys and `known_hosts` (mirror settings live in SQLite), plus homes and signing keys from [merged members](teams.md#link-or-merge-sign-ins). |
 | `evidence/`, `assistant/` | Evidence transcripts and captures (30 days by default). Each [Assistant](assistant.md) has a conversation in `<member>/items.jsonl` and a home with its login and resume files. |
-| `scheduler/vm-databases/`, `artifacts/`, `artifact.key` | Session state disks, encrypted recovery points and their local key. Keep the key on the controlling server and in its protected backup. |
+| `scheduler/vm-databases/`, `artifacts/`, `artifact.key` | Session state disks, encrypted recovery points and their local key. An ended session's go [90 days after its last use](failure-handling.md#stored-agent-state-expires). Keep the key on the controlling server and in its protected backup. |
 | `vm/images/tags.json`, `vm/images/bases/local-*/` | Saved VM environments. Copy these sparse disks together. |
 
 #### Session recovery points
@@ -110,7 +110,7 @@ Removing a carried sandbox discards its separate scratch disk.
 | `artifact: restore artifact.key with the artifacts directory` | Restore the matching key. A replacement can't decrypt existing files. |
 | No local session state directory | Cloudfield tries the newest recovery point, then the preceding one. If neither verifies, the session stays stopped. Check for `scheduler: restore session state disk`. |
 | `scheduler: missing disk.img in <path>` | Stop the server, move the named directory aside intact, start the server and retry the session. Confirm the conversation opens. |
-| Disk use persists after session deletion | Deletion drops recovery records. Shared blocks stay. An unused block is removed once two scans at least 24 hours apart find it unused. Existing backups retain their copies. |
+| Disk use persists after session deletion or [expiry](failure-handling.md#stored-agent-state-expires) | Both drop recovery records. Shared blocks stay. An unused block is removed once two scans at least 24 hours apart find it unused. Existing backups retain their copies. |
 
 #### Back up saved Docker images
 

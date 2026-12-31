@@ -1444,9 +1444,35 @@ A named Codex login stays selected.
 | --- | --- |
 | Same ID and history | A kept checkout returns as left. Otherwise check the branch tip. A missing branch can be recreated at the last published commit or the original fork point. Check every extra repository. |
 | A login shell | A Standard session needs a recorded conversation and resume command. An ended Background session opens as Standard without repeating its task. Isolated conversation files can be lost. Check the timeline for the previous ID. |
+| `Removed this session's stored agent state` on the timeline | The session went [unused for 90 days](#stored-agent-state-expires). Check whether the agent starts a new conversation. |
 | **Waits for the sandbox**, **Sent**, **Not sent** or **Delivery uncertain** | Check whether the agent received the prompt before sending it again. A prompt passed to the resume command can’t be taken back. Check steering access for **Not sent**. |
 | **Waiting for room** | The server is short of memory, disk or CPU, or at its limit of awake sessions. The sandbox starts by itself once there is room, and a message waits for it. |
 | **Sandbox did not start**, `sandbox did not start: <error>`, `start failed  <error>` or `the server restarted while the sandbox was starting` | Check `sandbox  none since <time>; cloudfield resume <id> starts a new one`. Fix the cause and choose **Retry**. Startup has five minutes outside setup and its wait. Messages wait for an explicit retry. **Close session** can return a reopened session to its previous outcome. |
+
+#### Stored agent state expires
+
+On VM servers, 90 days after an ended session was last used or ended,
+whichever is later, Cloudfield removes its agent's databases. These are the
+session's state disk and its recovery points. Cloudfield checks hourly and
+at startup. The session, its chat, changes and branch stay, and **Resume**
+still works.
+
+| Agent | After a resume |
+| --- | --- |
+| OpenCode, GitHub Copilot CLI, Cursor CLI, Antigravity CLI | Cloudfield forgets the recorded conversation. An Enhanced agent starts a new one with a brief of the earlier chat. A Standard session opens a login shell with `no agent was started: no conversation was recorded.` Choose **Start a new conversation**. |
+| Codex, oh-my-pi | They keep conversations in your home, which expiry leaves alone, so they reopen the recorded one. |
+| Claude Code, pi, Gemini CLI | They keep no databases on the state disk. Nothing changes. |
+
+These sessions keep their state:
+
+- Open sessions, including **Needs you**, and sessions on a joined machine
+  or worker.
+- Protected sessions, and sessions held for their owner or by the operator.
+- Sessions with an unpublished branch, a kept or parked checkout or an
+  open subsession.
+
+Set [`finished-state-expire-after`](server-admin.md#session-resources-and-data) to change the
+period. `0` turns expiry off.
 
 ## Tuning
 

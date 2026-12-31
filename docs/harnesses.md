@@ -355,7 +355,8 @@ overrides and Codex `sqlite_home` can undo isolation. Never run omp,
 Copilot or Antigravity by hand in multiple VMs sharing the home.
 
 For the agents below, the session's 1 GiB database disk survives resume
-and login changes. Deleting the session removes it. A
+and login changes. Deleting the session removes it, as does
+[90 days without use](failure-handling.md#stored-agent-state-expires) after it ends. A
 [carried session](security.md#carried-sessions) lets the Assistant act
 for you. Its separate database disappears with the sandbox.
 
