@@ -714,6 +714,8 @@ func main() {
     $wrapper = Join-Path $root 'unreadable.ps1'
     [IO.File]::WriteAllText($wrapper, @'
 Set-StrictMode -Version 2.0
+# Load the Windows PowerShell function before defining its test override.
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 function Get-FileHash {
     [CmdletBinding()]
     param($LiteralPath, $Algorithm)
