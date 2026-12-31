@@ -55,8 +55,8 @@ export function MemoryPiles({ plot, width, piles, openOf, picked, onPick }: {
           const over = count - drawn[i]!.length
           const pressed = picked === pile
           return (
-            // The range button's click lands here too; on a touch screen so does a tap on the dots, too small to aim at.
-            <div key={pile.from} onClick={count > 0 ? () => onPick(pile) : undefined} className={cn('flex min-w-0 flex-1 flex-col transition-opacity motion-reduce:transition-none', picked && !pressed && 'opacity-40')}>
+            // The range button's click lands here too; on a touch screen so does a tap on the dots, too small to aim at. A tooltip's click bubbles here from outside.
+            <div key={pile.from} onClick={(event) => count > 0 && event.currentTarget.contains(event.target as Node) && onPick(pile)} className={cn('flex min-w-0 flex-1 flex-col transition-opacity motion-reduce:transition-none', picked && !pressed && 'opacity-40')}>
               <div className="flex flex-wrap-reverse content-start justify-center border-b border-seam px-1.5 pb-1" style={{ height: height + 25, gap: dotGap }}>
                 {drawn[i]!.map((c) => {
                   const name = names.container(c)

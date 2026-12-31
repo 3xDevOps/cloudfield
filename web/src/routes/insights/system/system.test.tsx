@@ -100,6 +100,10 @@ describe('system tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show all' }))
     expect(rows()).toHaveLength(2)
 
+    await userEvent.hover(piles.getByRole('button', { name: /^session in a VM, / }))
+    fireEvent.click((await screen.findByRole('tooltip')).parentElement!)
+    expect(screen.queryByText(/^Showing 1 sandbox/), 'a click on a tooltip picks no range').toBeNull()
+
     await userEvent.click(piles.getByRole('button', { name: /^session in a VM, / }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_vm' } })
   })
@@ -129,6 +133,13 @@ describe('system tab', () => {
       use = [100, 200, 1400]
       await act(() => vi.advanceTimersByTimeAsync(5000))
       expect(rows(), 'the old range does not come back on its own').toHaveLength(3)
+
+      use = [100]
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      use = [100, 200]
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      expect(plot.getByRole('button', { name: /^task 1, / })).toBeDefined()
+      expect(document.activeElement, 'a dot that left takes no focus when it returns').toBe(document.body)
     } finally {
       vi.useRealTimers()
     }
@@ -257,6 +268,12 @@ describe('system tab', () => {
     expect(listed()).toEqual(['run_tiny10 MB', 'run_empty0 B checkout, sandbox removed'])
     fireEvent.click(map.getAllByRole('button')[2]!)
     expect(listed(), 'a second press shows all again').toHaveLength(4)
+
+    fireEvent.click(map.getAllByRole('button')[2]!)
+    fireEvent.click(screen.getByRole('button', { name: '2 smaller sessions' }))
+    expect(screen.queryByRole('list', { name: 'Sessions by size' })).toBeNull()
+    fireEvent.click(map.getAllByRole('button')[2]!)
+    expect(listed(), 'it opens the list again once that was closed').toHaveLength(2)
 
     fireEvent.click(map.getAllByRole('button')[1]!)
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_2' } })

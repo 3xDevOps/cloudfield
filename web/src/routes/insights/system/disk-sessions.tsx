@@ -140,7 +140,15 @@ export function DiskSessions({ sessions }: { sessions: DiskSession[] }) {
             ))}
             {map.folded.length > 0 && <li className="flex items-center gap-1.5"><Swatch fill="bg-series-rest" />Smaller sessions, not to scale</li>}
           </ul>
-          <Collapsible ref={list} open={open} onOpenChange={setOpen} className="scroll-mb-92">
+          <Collapsible
+            ref={list}
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next)
+              if (!next) setOnlySmall(false)
+            }}
+            className="scroll-mb-92"
+          >
             <div className="flex min-w-0 flex-wrap items-center gap-x-2">
               <CollapsibleTrigger className="w-auto text-ui-sm">{small ? smaller : `All ${plural(sessions.length, 'session')}`}</CollapsibleTrigger>
               {small && <Button variant="quiet" size="sm" onClick={() => setOnlySmall(false)}>Show all</Button>}

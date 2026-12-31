@@ -20,7 +20,10 @@ export function usePoints() {
   const held = useRef('')
   useLayoutEffect(() => {
     if (!held.current || document.activeElement !== document.body) return
-    chart.current?.querySelector<HTMLElement>(`[data-point="${CSS.escape(held.current)}"]`)?.focus({ preventScroll: true })
+    const moved = chart.current?.querySelector<HTMLElement>(`[data-point="${CSS.escape(held.current)}"]`)
+    // One no longer drawn must not take focus when a later poll brings it back.
+    if (moved) moved.focus({ preventScroll: true })
+    else held.current = ''
   })
   return {
     onFocus: (event: FocusEvent<HTMLElement>) => {

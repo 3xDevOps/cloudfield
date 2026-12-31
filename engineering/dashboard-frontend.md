@@ -8205,7 +8205,7 @@ Storage's container and owner rows are an `InsetList`, a row that names a sessio
 opening it. **Sessions by size** (`disk-sessions.tsx`) draws `server.disk`'s
 `sessions` as a treemap with the Resource map's layout (`map/layout.ts`). A
 block under 28px on a side (44px on a touch screen) moves into one gray strip,
-at most a quarter of the map, which opens the closed list below on those
+a quarter of the map at most unless that is under two blocks wide, which opens the closed list below on those
 sessions. The list keeps the
 server's order, largest first: a session's name, or its id when it is not
 loaded, and its size with "of <limit>" for a sandbox, in the warning colour

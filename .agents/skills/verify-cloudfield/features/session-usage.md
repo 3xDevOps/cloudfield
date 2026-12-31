@@ -27,5 +27,5 @@ Preconditions:
 
 ## Gotchas
 
-- The server lists session disk sizes for VM sandboxes and kept checkouts only. A container run reports none, and the `Sessions by size` panel is absent: `disk-map` is unreached there. `web/e2e/session-usage.spec.ts` covers it with planted sizes.
+- The `Sessions by size` panel is absent until the server has measured a sandbox, which can take minutes after launch. Wait for the panel before you call `disk-map` unreached. `web/e2e/session-usage.spec.ts` covers hundreds of sessions with planted sizes.
 - Code: `web/src/routes/insights/system/memory-piles.tsx`, `disk-sessions.tsx`, `map/layout.ts` (`squarifyFolding`).
