@@ -55,6 +55,7 @@ func TestAWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
 	})
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	conversation := e.sched.acp.session(run.ID).SessionID()
 	e.sleepRun(t, run.ID)
 	cid := e.cid(t, run.ID)
 	guest.slow.Store(true)
@@ -110,6 +111,9 @@ func TestAWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
 		t.Fatalf("a member's message while wakes nobody asked for wait: %v", err)
 	}
 	items := waitItems(t, e.sched, run.ID, "the message's turn", turnEnded("end_turn", 2))
+	if got := e.sched.acp.session(run.ID).SessionID(); got == "" || got != conversation {
+		t.Fatalf("conversation after wake = %q, want %q", got, conversation)
+	}
 	if !adopted(rt) || agentsGot(rt, text) != 1 || hasNotice("Agent restarted")(items) {
 		t.Fatalf("after the wake that worked: %d agents, the message reached them %d times, restarted notice %v; want the same agent, told once",
 			len(rt.all()), agentsGot(rt, text), hasNotice("Agent restarted")(items))
@@ -204,6 +208,7 @@ func TestAHaltedVMsWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
 	})
 	cid := e.launchVM(t, mr, "say pong", 1<<30)
 	run := e.runOf(t, cid)
+	conversation := e.sched.acp.session(run).SessionID()
 	e.sleepRun(t, run)
 	if state := e.sched.Sleep(run); !state.InMemory {
 		t.Fatalf("the idle VM is %+v, want it halted in memory", state)
@@ -233,6 +238,9 @@ func TestAHaltedVMsWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
 	const text = "sent after the slow wake"
 	e.prompt(t, e.sched, run, text)
 	waitItems(t, e.sched, run, "the message's turn", turnEnded("end_turn", 2))
+	if got := e.sched.acp.session(run).SessionID(); got == "" || got != conversation {
+		t.Fatalf("conversation after wake = %q, want %q", got, conversation)
+	}
 	if !adopted(mr.acpRuntime) || agentsGot(mr.acpRuntime, text) != 1 {
 		t.Fatalf("after the wake that worked: %d agents, the message reached them %d times; want the same agent, told once", len(mr.all()), agentsGot(mr.acpRuntime, text))
 	}
