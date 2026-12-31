@@ -576,3 +576,18 @@ func TestRepeatWithoutAResultRunsOnlyWhatGivesTheSameResultTwice(t *testing.T) {
 		}
 	}
 }
+
+func TestLateReleaseDoesNotLoseAnUnseenRepeat(t *testing.T) {
+	k := newKept()
+	for n := uint64(3); n <= maxKept+3; n++ {
+		if _, run := k.admit(operation{n: n, below: 2, attempt: 1}, n, true, false, 0); !run {
+			t.Fatalf("operation %d refused", n)
+		}
+	}
+	if _, run := k.admit(operation{n: 1, below: 1, attempt: 1}, 1, true, true, 0); !run {
+		t.Fatal("late release refused")
+	}
+	if _, run := k.admit(operation{n: 2, below: 2, attempt: 2}, 2, true, false, 0); !run {
+		t.Fatal("lost operation 2 although its first attempt never arrived")
+	}
+}
