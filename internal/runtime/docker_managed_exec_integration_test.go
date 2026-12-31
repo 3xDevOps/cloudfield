@@ -67,7 +67,7 @@ func TestDockerManagedExecLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer fast.Detach()
+			defer func() { _ = fast.Detach() }()
 			att := fast.Attachment()
 			if att == nil {
 				t.Fatal("fast command lost its buffered output before attachment")
@@ -90,18 +90,18 @@ func TestDockerManagedExecLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer owned.Detach()
+			defer func() { _ = owned.Detach() }()
 			lines := readLines(owned.Attachment())
 			waitLine(t, lines, 10*time.Second, "owned-ready")
-			if _, err := owned.Attachment().Stdin().Write([]byte("accepted\n")); err != nil {
-				t.Fatal(err)
+			if _, attachmentErr := owned.Attachment().Stdin().Write([]byte("accepted\n")); attachmentErr != nil {
+				t.Fatal(attachmentErr)
 			}
 			waitLine(t, lines, 10*time.Second, "input:accepted")
-			if _, err := d.StartExecTTY(ctx, id, spec); err == nil {
+			if _, startExecTTYErr := d.StartExecTTY(ctx, id, spec); startExecTTYErr == nil {
 				t.Fatal("duplicate creation key silently reused or reran the command")
 			}
-			if err := owned.Detach(); err != nil {
-				t.Fatal(err)
+			if detachErr := owned.Detach(); detachErr != nil {
+				t.Fatal(detachErr)
 			}
 			recovered, err := d.RecoverExec(ctx, owned.Identity())
 			if err != nil {
@@ -148,15 +148,15 @@ func TestDockerManagedExecPipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer echo.Detach()
+	defer func() { _ = echo.Detach() }()
 	att := echo.Attachment()
 	waitLine(t, readStream(att.Stderr()), 10*time.Second, "no-tty")
 	lines := readLines(att)
-	if _, err := att.Stdin().Write([]byte("hello pipe\n")); err != nil {
-		t.Fatal(err)
+	if _, writeErr := att.Stdin().Write([]byte("hello pipe\n")); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	waitLine(t, lines, 10*time.Second, "hello pipe")
-	if err := echo.Resize(ctx, 80, 24); err == nil {
+	if resizeErr := echo.Resize(ctx, 80, 24); resizeErr == nil {
 		t.Fatal("a pipe execution accepted a terminal resize")
 	}
 	status, err := echo.Stop(ctx, time.Second)
@@ -169,8 +169,8 @@ func TestDockerManagedExecPipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := eof.Detach(); err != nil {
-		t.Fatal(err)
+	if detachErr := eof.Detach(); detachErr != nil {
+		t.Fatal(detachErr)
 	}
 	status, err = eof.Wait(ctx)
 	if err != nil || status.Code != 0 {
@@ -184,8 +184,8 @@ func TestDockerManagedExecPipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := stale.Identity()
-	if err := stale.Detach(); err != nil {
-		t.Fatal(err)
+	if detachErr := stale.Detach(); detachErr != nil {
+		t.Fatal(detachErr)
 	}
 	restarted := newTestDocker(t)
 	recovered, err := restarted.RecoverExec(ctx, identity)
@@ -246,7 +246,7 @@ func TestDockerManagedExecCreatedRunsBeforeTheCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer check.Detach()
+	defer func() { _ = check.Detach() }()
 	status, err := check.Wait(ctx)
 	if err != nil || status.Code != 0 {
 		t.Fatalf("the refused command ran: %+v, %v", status, err)
@@ -273,7 +273,7 @@ func TestDockerManagedExecCreatedRunsBeforeTheCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer after.Detach()
+	defer func() { _ = after.Detach() }()
 	if status, err = after.Wait(ctx); err != nil || status.Code != 0 {
 		t.Fatalf("the stopped command ran: %+v, %v", status, err)
 	}
@@ -317,12 +317,12 @@ func TestDockerManagedExecForgottenByDocker(t *testing.T) {
 		if argv == nil {
 			argv = []string{"sleep", "300"}
 		}
-		execution, err := d.StartExecPipe(ctx, id, ExecSpec{CreationKey: key, Argv: argv})
-		if err != nil {
-			t.Fatal(err)
+		execution, startExecPipeErr := d.StartExecPipe(ctx, id, ExecSpec{CreationKey: key, Argv: argv})
+		if startExecPipeErr != nil {
+			t.Fatal(startExecPipeErr)
 		}
-		if err := execution.Detach(); err != nil {
-			t.Fatal(err)
+		if detachErr := execution.Detach(); detachErr != nil {
+			t.Fatal(detachErr)
 		}
 		forgottenIDs.Store(execution.Identity().ExecID, true)
 		return execution.Identity()

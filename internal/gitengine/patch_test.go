@@ -60,18 +60,18 @@ func TestRunPatchRendersWorkingDiff(t *testing.T) {
 	write := func(name, body string) {
 		t.Helper()
 		path := filepath.Join(checkout, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
+		if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+			t.Fatal(mkdirErr)
 		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(path, []byte(body), 0o644); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
 
 	// A committed change, so the patch has to reach past HEAD to the base.
 	write("keep.txt", "one\ntwo\n")
-	if _, err := e.CommitAll(ctx, "run1", "wip: edit", domain.GitIdentity{}, nil); err != nil {
-		t.Fatalf("CommitAll: %v", err)
+	if _, commitAllErr := e.CommitAll(ctx, "run1", "wip: edit", domain.GitIdentity{}, nil); commitAllErr != nil {
+		t.Fatalf("CommitAll: %v", commitAllErr)
 	}
 	// Then uncommitted work: a further tracked edit, a brand new file, the
 	// deletion of a file the base carried, and something git is told to
@@ -81,8 +81,8 @@ func TestRunPatchRendersWorkingDiff(t *testing.T) {
 	write("café.txt", "unicode\n")
 	write(".gitignore", "*.log\n")
 	write("build.log", "noise\n")
-	if err := os.Remove(filepath.Join(checkout, "file.txt")); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(filepath.Join(checkout, "file.txt")); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 
 	before, err := e.git(ctx, checkout, "status", "--porcelain")
@@ -174,8 +174,8 @@ func TestRunPatchColonInDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "file.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "file.txt"), []byte("one\ntwo\nthree\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	patch, err := e.RunPatch(ctx, "run1", PatchRequest{})
 	if err != nil {

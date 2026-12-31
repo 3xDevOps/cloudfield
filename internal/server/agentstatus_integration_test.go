@@ -127,10 +127,10 @@ func TestIntegrationAgentStatusReporterInContainer(t *testing.T) {
 	}
 
 	// And it comes back on the agent's own next turn, not on the steer.
-	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+	if callErr := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: run.ID, Message: "keep going", IdempotencyKey: "agentstatus-keep-going-1",
-	}, nil); err != nil {
-		t.Fatalf("run.inject: %v", err)
+	}, nil); callErr != nil {
+		t.Fatalf("run.inject: %v", callErr)
 	}
 	att.waitOutput(t, "reported:prompt")
 	resumed := waitEvent(t, sub, &seen, "run.status back to running", func(ev events.Event) bool {
@@ -334,7 +334,7 @@ func TestIntegrationRunInputReports(t *testing.T) {
 		coordAgent{release: release}.run(ctx, c)
 	})
 	ctrl, client := srv.control(t, e.ada.key)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	sub := srv.subscribe(ctx, t)
 	var seen []events.Event
 	run := e.launch(t, ctrl, task, "fake")
@@ -477,7 +477,7 @@ func TestIntegrationRunInputReports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("subscribe durable replay: %v", err)
 	}
-	defer replay.Close()
+	defer func() { _ = replay.Close() }()
 	var replayed []events.Event
 	waitEvent(t, replay, &replayed, "durable idle barrier", func(ev events.Event) bool {
 		return ev.Seq == idle.Seq

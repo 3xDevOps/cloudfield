@@ -83,33 +83,33 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 			s := &Scheduler{cfg: Config{Runtime: docker}}
 			swap := func(nonce, body string, settle time.Duration) error {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(dir, coordtransport.NextCommandName), []byte("# "+nonce+"\n"+body), 0o644); err != nil {
-					t.Fatal(err)
+				if writeErr := os.WriteFile(filepath.Join(dir, coordtransport.NextCommandName), []byte("# "+nonce+"\n"+body), 0o644); writeErr != nil {
+					t.Fatal(writeErr)
 				}
 				return s.swapChild(ctx, cid, nonce, settle)
 			}
 
 			state := func() string {
 				t.Helper()
-				got, err := s.supervisorState(ctx, cid)
-				if err != nil {
-					t.Fatal(err)
+				got, supervisorStateErr := s.supervisorState(ctx, cid)
+				if supervisorStateErr != nil {
+					t.Fatal(supervisorStateErr)
 				}
 				return strings.TrimSpace(got)
 			}
 			job := func() string {
 				t.Helper()
-				got, err := s.terminalJob(ctx, cid)
-				if err != nil {
-					t.Fatal(err)
+				got, terminalJobErr := s.terminalJob(ctx, cid)
+				if terminalJobErr != nil {
+					t.Fatal(terminalJobErr)
 				}
 				return got
 			}
 			if got := state(); got != "" || !agentRuns(got) {
 				t.Fatalf("state while the launch command runs = %q, want none", got)
 			}
-			if err := swap("n1", "exec sleep 3602\n", time.Second); err != nil {
-				t.Fatalf("swap to a resumed command: %v", err)
+			if swapErr := swap("n1", "exec sleep 3602\n", time.Second); swapErr != nil {
+				t.Fatalf("swap to a resumed command: %v", swapErr)
 			}
 			if got := state(); got != "n1 started" || !agentRuns(got) {
 				t.Fatalf("state after a swap to a command = %q", got)
@@ -120,24 +120,24 @@ func TestIntegrationSupervisorSwapsInContainer(t *testing.T) {
 
 			// The container's /dev/shm, filled, stands in for a full /tmp.
 			fill := "ln -sf /dev/shm/state " + supervisorStateFile + "; cat /dev/zero > /dev/shm/fill"
-			if _, _, _, err := docker.Exec(ctx, cid, []string{"/bin/sh", "-c", fill}, ""); err != nil {
-				t.Fatal(err)
+			if _, _, _, execErr := docker.Exec(ctx, cid, []string{"/bin/sh", "-c", fill}, ""); execErr != nil {
+				t.Fatal(execErr)
 			}
-			if err := swap("n2", "exec sleep 3603\n", time.Second); err == nil || !strings.Contains(err.Error(), supervisorStateFile) || !strings.Contains(err.Error(), "No space left on device") {
-				t.Errorf("swap with no room for the supervisor's state file: %v", err)
+			if swapErr := swap("n2", "exec sleep 3603\n", time.Second); swapErr == nil || !strings.Contains(swapErr.Error(), supervisorStateFile) || !strings.Contains(swapErr.Error(), "No space left on device") {
+				t.Errorf("swap with no room for the supervisor's state file: %v", swapErr)
 			}
 			if ps := processes(t, docker, cid); !running(ps, "sleep 3602") || running(ps, "sleep 3603") {
 				t.Fatalf("processes after a swap the supervisor could not record:\n%s", ps)
 			}
-			if _, _, _, err := docker.Exec(ctx, cid, []string{"rm", "/dev/shm/fill"}, ""); err != nil {
-				t.Fatal(err)
+			if _, _, _, execErr := docker.Exec(ctx, cid, []string{"rm", "/dev/shm/fill"}, ""); execErr != nil {
+				t.Fatal(execErr)
 			}
-			if err := swap("n3", "exec sleep 3603\n", time.Second); err != nil {
-				t.Fatalf("swap once the state file has room again: %v", err)
+			if swapErr := swap("n3", "exec sleep 3603\n", time.Second); swapErr != nil {
+				t.Fatalf("swap once the state file has room again: %v", swapErr)
 			}
 
-			if err := swap("n4", "exit 5\n", time.Second); err == nil || !strings.Contains(err.Error(), "exited with code 5") {
-				t.Fatalf("swap to a command that exits: %v", err)
+			if swapErr := swap("n4", "exit 5\n", time.Second); swapErr == nil || !strings.Contains(swapErr.Error(), "exited with code 5") {
+				t.Fatalf("swap to a command that exits: %v", swapErr)
 			}
 			if code, exited := agentExit(state()); state() != "n4 exited 5" || agentRuns(state()) || !exited || code != 5 {
 				t.Fatalf("state after the command exited = %q, want its exit and a shell", state())

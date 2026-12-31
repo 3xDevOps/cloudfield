@@ -65,11 +65,11 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		strings.Contains(done.Reply, "Elm") || len(done.Reply) > 4096 || !strings.Contains(done.Reply, "[reply cut here, at byte ") {
 		t.Fatalf("prompt = %+v, %v, want done with the preference withheld and the reply cut at 4 KiB", done, perr)
 	}
-	if again, perr := ask(conA, protocol.AssistantAskParams{Prompt: reply, IdempotencyKey: "k1"}); perr != nil || again.TurnID != done.TurnID {
-		t.Fatalf("retry with the same key = %+v, %v, want turn %s again", again, perr, done.TurnID)
+	if again, askErr := ask(conA, protocol.AssistantAskParams{Prompt: reply, IdempotencyKey: "k1"}); askErr != nil || again.TurnID != done.TurnID {
+		t.Fatalf("retry with the same key = %+v, %v, want turn %s again", again, askErr, done.TurnID)
 	}
-	if _, perr := ask(conB, protocol.AssistantAskParams{TurnID: done.TurnID}); perr == nil || perr.Code != protocol.CodeNotFound {
-		t.Fatalf("another connector polling %s = %v, want not found", done.TurnID, perr)
+	if _, askErr := ask(conB, protocol.AssistantAskParams{TurnID: done.TurnID}); askErr == nil || askErr.Code != protocol.CodeNotFound {
+		t.Fatalf("another connector polling %s = %v, want not found", done.TurnID, askErr)
 	}
 
 	turn, err := env.srv.assistant.Prompt(ctx, env.member.ID, acpmock.PromptWait, "connector:"+a+":wait", nil,
@@ -87,15 +87,15 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		t.Helper()
 		raw, _ := json.Marshal(params)
 		req, _ := json.Marshal(protocol.Request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: method, Params: raw})
-		if _, err := conn.Write(append(req, '\n')); err != nil {
-			t.Fatal(err)
+		if _, writeErr := conn.Write(append(req, '\n')); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		line, err := protocol.ReadLine(r)
-		if err != nil {
-			t.Fatal(err)
+		line, readLineErr := protocol.ReadLine(r)
+		if readLineErr != nil {
+			t.Fatal(readLineErr)
 		}
 		var resp protocol.Response
-		if err = json.Unmarshal(line, &resp); err != nil || resp.Error == nil || !strings.Contains(resp.Error.Message, "Waiting for approval as card ") {
+		if readLineErr = json.Unmarshal(line, &resp); readLineErr != nil || resp.Error == nil || !strings.Contains(resp.Error.Message, "Waiting for approval as card ") {
 			t.Fatalf("%s answered %s, want it parked", method, line)
 		}
 		_, id, _ := strings.Cut(resp.Error.Message, "Waiting for approval as card ")
@@ -107,7 +107,7 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 	long := park(protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(ws.ID), Task: strings.Repeat("long task ", 250), Harness: "fake", Mode: string(domain.LaunchHeadless)})
 	save := park(protocol.MethodEnvSave, struct{}{})
 	for _, method := range []string{protocol.MethodAssistantAsk, protocol.MethodAssistantConfirm} {
-		if perr, line := env.toolCall(conn, r, method); perr == nil {
+		if toolCallErr, line := env.toolCall(conn, r, method); toolCallErr == nil {
 			t.Fatalf("the tool socket called %s: %s", method, line)
 		}
 	}
@@ -131,8 +131,8 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if perr := env.call(protocol.MethodAssistantCancel, struct{}{}, nil); perr != nil {
-		t.Fatal(perr)
+	if callErr := env.call(protocol.MethodAssistantCancel, struct{}{}, nil); callErr != nil {
+		t.Fatal(callErr)
 	}
 	stopped, perr := ask(conA, protocol.AssistantAskParams{TurnID: turn.ID})
 	if perr != nil || stopped.State != protocol.AssistantAskFailed || len(stopped.PendingCards) != 4 {
@@ -173,8 +173,8 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		{"the assistant", env.srv.ssh.AssistantLocal(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
 			protocol.CodeDenied, "assistant.ask is for remote MCP connectors"},
 	} {
-		if _, perr := ask(tc.caller, tc.p); perr == nil || perr.Code != tc.code || !strings.HasPrefix(perr.Message, tc.want) {
-			t.Errorf("%s: assistant.ask = %v, want %d %q", tc.name, perr, tc.code, tc.want)
+		if _, askErr := ask(tc.caller, tc.p); askErr == nil || askErr.Code != tc.code || !strings.HasPrefix(askErr.Message, tc.want) {
+			t.Errorf("%s: assistant.ask = %v, want %d %q", tc.name, askErr, tc.code, tc.want)
 		}
 	}
 	for _, id := range []string{launch, other, long, save, "card-dashboard", "card-orphan"} {
@@ -285,16 +285,16 @@ func TestIntegrationAssistantAskRevoked(t *testing.T) {
 		t.Helper()
 		params, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: string(ws.ID), Task: task, Harness: "fake", Mode: string(domain.LaunchHeadless)})
 		req, _ := json.Marshal(protocol.Request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: protocol.MethodRunLaunch, Params: params})
-		if _, err := conn.Write(append(req, '\n')); err != nil {
-			t.Fatal(err)
+		if _, writeErr := conn.Write(append(req, '\n')); writeErr != nil {
+			t.Fatal(writeErr)
 		}
-		line, err := protocol.ReadLine(r)
-		if err != nil {
-			t.Fatal(err)
+		line, readLineErr := protocol.ReadLine(r)
+		if readLineErr != nil {
+			t.Fatal(readLineErr)
 		}
 		var resp protocol.Response
-		if err = json.Unmarshal(line, &resp); err != nil {
-			t.Fatal(err)
+		if readLineErr = json.Unmarshal(line, &resp); readLineErr != nil {
+			t.Fatal(readLineErr)
 		}
 		return resp
 	}

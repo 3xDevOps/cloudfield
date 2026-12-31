@@ -143,9 +143,9 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 	t.Cleanup(func() { _ = e.sched.StopTerminal(context.Background(), e.member.ID) })
 	exec := func(cid runtime.ID, script string) {
 		t.Helper()
-		code, stdout, stderr, err := docker.Exec(ctx, cid, []string{"sh", "-c", script}, "/root")
-		if err != nil || code != 0 {
-			t.Fatalf("cache shell: code=%d stdout=%s stderr=%s err=%v", code, stdout, stderr, err)
+		code, stdout, stderr, execErr := docker.Exec(ctx, cid, []string{"sh", "-c", script}, "/root")
+		if execErr != nil || code != 0 {
+			t.Fatalf("cache shell: code=%d stdout=%s stderr=%s err=%v", code, stdout, stderr, execErr)
 		}
 	}
 	exec(runtime.ID(terminal.ContainerID), `test "$CLOUDFIELD_CACHE_DIR" = /cloudfield-cache &&
@@ -173,8 +173,8 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 	e.sched.sweepCaches(ctx, true)
 	requireCacheExists(t, runsPath, true)
 	requireCacheExists(t, terminalPath, true)
-	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err != nil {
-		t.Fatal(err)
+	if closeRunErr := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); closeRunErr != nil {
+		t.Fatal(closeRunErr)
 	}
 	e.sched.sweepCaches(ctx, true)
 	requireCacheExists(t, runsPath, false)
@@ -182,8 +182,8 @@ func TestIntegrationAutomaticCachePoolsDocker(t *testing.T) {
 	exec(runtime.ID(terminal.ContainerID), `test "$(cat /cloudfield-cache/build)" = terminal-cache &&
 		test "$(cat "$HOME/.local/bin/cache-survival")" = installed &&
 		test "$(cat "$HOME/.ssh/cache-survival")" = signing`)
-	if err := e.sched.StopTerminal(ctx, e.member.ID); err != nil {
-		t.Fatal(err)
+	if stopTerminalErr := e.sched.StopTerminal(ctx, e.member.ID); stopTerminalErr != nil {
+		t.Fatal(stopTerminalErr)
 	}
 	e.sched.sweepCaches(ctx, true)
 	requireCacheExists(t, terminalPath, false)

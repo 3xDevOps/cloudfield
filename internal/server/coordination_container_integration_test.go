@@ -74,7 +74,7 @@ func TestIntegrationCoordinationInContainer(t *testing.T) {
 	// them as the container's non-root user.
 	cli := newDockerCLI(t)
 	for _, run := range []protocol.Run{runA, runB} {
-		e.assertRealizedMounts(ctx, t, cli, run.ID, user)
+		e.assertRealizedMounts(ctx, t, cli, run.ID)
 	}
 
 	// The fixture invokes the staged MCP bridge itself. No harness receives an
@@ -122,7 +122,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 	if !dockerReachable(t) {
 		t.Skip("the shell coordination scenario needs a reachable Docker daemon")
 	}
-	image, user := buildCoordAgentImage(t)
+	image, _ := buildCoordAgentImage(t)
 	docker, _, ok := dockerRuntime(t)
 	if !ok {
 		t.Fatal("the Docker daemon went away after the image was built")
@@ -151,7 +151,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 	cli := newDockerCLI(t)
 	mountsOK := true
 	for _, run := range []protocol.Run{runA, runB} {
-		if !e.assertRealizedMounts(ctx, t, cli, run.ID, user) {
+		if !e.assertRealizedMounts(ctx, t, cli, run.ID) {
 			mountsOK = false
 			notes := collectCoordinationTimeline(t, sub, &seen, run.ID)
 			t.Errorf("run %s coordination mounts unavailable; timeline notes: %v", run.ID, notes)
@@ -237,7 +237,7 @@ func TestIntegrationCoordinationCLIFromShellHarnesses(t *testing.T) {
 // assertRealizedMounts reads the coordination binds back off the live
 // container. The bridge source must be the staged copy of the very binary
 // the server was told to stage, named by its own content hash.
-func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *client.Client, run, user string) bool {
+func (e *coordEnv) assertRealizedMounts(ctx context.Context, t *testing.T, cli *client.Client, run string) bool {
 	t.Helper()
 	insp, err := cli.ContainerInspect(ctx, containerName(run), client.ContainerInspectOptions{})
 	if err != nil {
@@ -339,8 +339,8 @@ func TestIntegrationCoordinationCLIWhenDisabled(t *testing.T) {
 		OK     bool                       `json:"ok"`
 		Result protocol.CoordStatusResult `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil || !envelope.OK {
-		t.Fatalf("disabled CLI status = %s, decode error %v", stdout, err)
+	if unmarshalErr := json.Unmarshal([]byte(stdout), &envelope); unmarshalErr != nil || !envelope.OK {
+		t.Fatalf("disabled CLI status = %s, decode error %v", stdout, unmarshalErr)
 	}
 	assertDevelopmentDiscovery(t, envelope.Result, run, true, protocol.MethodDevTerminalList, protocol.MethodDevBrowserOpen)
 	e.assertRunAuthority(ctx, t, run, true, run.ID)

@@ -30,23 +30,23 @@ func TestRunPatchRendersSnapshotInterval(t *testing.T) {
 	}
 	write := func(name, body string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(checkout, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(filepath.Join(checkout, name), []byte(body), 0o644); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
 	snap := func() string {
 		t.Helper()
-		tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
-		if err != nil {
-			t.Fatalf("writeSnapshotTreeLocked: %v", err)
+		tree, writeSnapshotTreeLockedErr := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
+		if writeSnapshotTreeLockedErr != nil {
+			t.Fatalf("writeSnapshotTreeLocked: %v", writeSnapshotTreeLockedErr)
 		}
 		return tree
 	}
 	rangePatch := func(from, to string) Patch {
 		t.Helper()
-		p, err := e.RunPatch(ctx, "run1", PatchRequest{From: from, To: to})
-		if err != nil {
-			t.Fatalf("RunPatch %s..%s: %v", from, to, err)
+		p, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: from, To: to})
+		if patchErr != nil {
+			t.Fatalf("RunPatch %s..%s: %v", from, to, patchErr)
 		}
 		return p
 	}
@@ -115,17 +115,17 @@ func TestRunPatchRendersSnapshotInterval(t *testing.T) {
 	// Client-supplied ids reach git only after validation, and only resolve
 	// inside this run's own store.
 	unknown := strings.Repeat("0", len(tree1))
-	if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: tree1, To: unknown}); !errors.Is(err, ErrSnapshotTreeMissing) {
-		t.Errorf("unknown tree error = %v, want ErrSnapshotTreeMissing", err)
+	if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: tree1, To: unknown}); !errors.Is(patchErr, ErrSnapshotTreeMissing) {
+		t.Errorf("unknown tree error = %v, want ErrSnapshotTreeMissing", patchErr)
 	}
 	for _, bad := range []string{"HEAD", "../../etc", strings.ToUpper(tree1), tree1[:10]} {
-		if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: tree1, To: bad}); !errors.Is(err, ErrInvalidObjectID) {
-			t.Errorf("to=%q error = %v, want ErrInvalidObjectID", bad, err)
+		if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: tree1, To: bad}); !errors.Is(patchErr, ErrInvalidObjectID) {
+			t.Errorf("to=%q error = %v, want ErrInvalidObjectID", bad, patchErr)
 		}
 	}
 	// A range needs both ends.
-	if _, err := e.RunPatch(ctx, "run1", PatchRequest{To: tree2}); !errors.Is(err, ErrInvalidObjectID) {
-		t.Errorf("half a range error = %v, want ErrInvalidObjectID", err)
+	if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{To: tree2}); !errors.Is(patchErr, ErrInvalidObjectID) {
+		t.Errorf("half a range error = %v, want ErrInvalidObjectID", patchErr)
 	}
 
 	// Checkout cleanup preserves recorded intervals and a last-recorded view.
@@ -133,14 +133,14 @@ func TestRunPatchRendersSnapshotInterval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(store); err != nil {
-		t.Fatalf("snapshot store missing after snapshots: %v", err)
+	if _, statErr := os.Stat(store); statErr != nil {
+		t.Fatalf("snapshot store missing after snapshots: %v", statErr)
 	}
-	if err := e.RemoveRunCheckout(ctx, "run1"); err != nil {
-		t.Fatalf("RemoveRunCheckout: %v", err)
+	if removeRunCheckoutErr := e.RemoveRunCheckout(ctx, "run1"); removeRunCheckoutErr != nil {
+		t.Fatalf("RemoveRunCheckout: %v", removeRunCheckoutErr)
 	}
-	if _, err := os.Stat(store); err != nil {
-		t.Errorf("snapshot store lost during RemoveRunCheckout: %v", err)
+	if _, statErr := os.Stat(store); statErr != nil {
+		t.Errorf("snapshot store lost during RemoveRunCheckout: %v", statErr)
 	}
 	if p := rangePatch(tree1, tree2); !strings.Contains(p.Text, "+second") {
 		t.Fatalf("interval lost after checkout cleanup: %+v", p)
@@ -172,8 +172,8 @@ func TestSnapshotStoreSurvivesAStaleIndexLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("one\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	first, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 	if err != nil {
@@ -185,11 +185,11 @@ func TestSnapshotStoreSurvivesAStaleIndexLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock := filepath.Join(store, "index.lock")
-	if err := os.WriteFile(lock, []byte("stale\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(lock, []byte("stale\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("one\ntwo\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	second, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 	if err != nil {
@@ -258,8 +258,8 @@ func TestRangePatchRefusesACommitID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRunCheckout: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("one\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
 	if err != nil {
@@ -269,8 +269,8 @@ func TestRangePatchRefusesACommitID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rev-parse HEAD: %v", err)
 	}
-	if _, err := e.RunPatch(ctx, "run1", PatchRequest{From: head, To: tree}); !errors.Is(err, ErrInvalidObjectID) {
-		t.Errorf("commit id as a range end = %v, want ErrInvalidObjectID", err)
+	if _, patchErr := e.RunPatch(ctx, "run1", PatchRequest{From: head, To: tree}); !errors.Is(patchErr, ErrInvalidObjectID) {
+		t.Errorf("commit id as a range end = %v, want ErrInvalidObjectID", patchErr)
 	}
 
 	// Rendering is a read: a request that arrives after the store was
@@ -315,12 +315,12 @@ func TestDiffWatchResumesItsIntervalChainAfterARestart(t *testing.T) {
 	}
 	notes := filepath.Join(checkout, "notes.txt")
 	diffs := subscribeTypes(t, bus, events.TypeRunDiff)
-	if err := e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
-		t.Fatalf("StartDiffWatch: %v", err)
+	if startDiffWatchErr := e.StartDiffWatch(ctx, "ws1", "run1"); startDiffWatchErr != nil {
+		t.Fatalf("StartDiffWatch: %v", startDiffWatchErr)
 	}
 
-	if err := os.WriteFile(notes, []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if writeErr := os.WriteFile(notes, []byte("one\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	ev, ok := nextEvent(t, diffs, 5*time.Second)
 	if !ok {

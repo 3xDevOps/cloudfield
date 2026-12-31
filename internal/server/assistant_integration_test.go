@@ -227,7 +227,8 @@ type assistantFrames struct {
 	frames chan protocol.AssistantFrame
 }
 
-func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFrames {
+func (e *assistantEnv) watch(ctx context.Context) *assistantFrames {
+	var afterSeq int64
 	e.t.Helper()
 	stream, ack, err := e.srv.ssh.Local(e.member.ID).Assistant(ctx, protocol.AssistantStreamRequest{AfterSeq: afterSeq})
 	if err != nil {
@@ -243,8 +244,8 @@ func (e *assistantEnv) watch(ctx context.Context, afterSeq int64) *assistantFram
 		for {
 			r := bufio.NewReader(stream)
 			for {
-				line, err := protocol.ReadLine(r)
-				if err != nil {
+				line, readLineErr := protocol.ReadLine(r)
+				if readLineErr != nil {
 					break
 				}
 				var f protocol.AssistantFrame
@@ -377,7 +378,7 @@ func TestIntegrationAssistant(t *testing.T) {
 		t.Fatalf("new assistant session mode = %q, want bypassPermissions", mode)
 	}
 
-	frames := env.watch(ctx, 0)
+	frames := env.watch(ctx)
 	if first := frames.until(t, "the first status", func(f protocol.AssistantFrame) bool { return f.Status != nil }); first.Status.State != protocol.AssistantStateIdle {
 		t.Fatalf("first status frame = %+v, want idle", first.Status)
 	}
@@ -569,14 +570,14 @@ func TestIntegrationAssistant(t *testing.T) {
 		t.Fatalf("%d adapters started since the restart, want the one that resumed the session", len(execs))
 	}
 	methods := execs[1].agent.Methods()
-	if slices.Contains(methods, "session/new") || !(slices.Contains(methods, "session/resume") || slices.Contains(methods, "session/load")) {
+	if slices.Contains(methods, "session/new") || (!slices.Contains(methods, "session/resume") && !slices.Contains(methods, "session/load")) {
 		t.Fatalf("restarted adapter received %v, want a resume of the stored session", methods)
 	}
 	if !slices.Contains(methods, "session/set_mode") {
 		t.Fatalf("restarted adapter received %v, want the session mode set", methods)
 	}
 
-	viewer := env.watch(ctx, 0)
+	viewer := env.watch(ctx)
 	viewer.until(t, "the first status", func(f protocol.AssistantFrame) bool { return f.Status != nil })
 	var reset protocol.AssistantStatus
 	if perr := env.call(protocol.MethodAssistantReset, struct{}{}, &reset); perr != nil || reset.State != protocol.AssistantStateIdle {
@@ -700,7 +701,7 @@ func TestIntegrationAssistantRefusesTimers(t *testing.T) {
 	if b, err := os.ReadFile(settings); err != nil || string(b) != `{"cleanupPeriodDays":3650,"permissions":{"deny":["ScheduleWakeup","CronCreate"]}}` {
 		t.Fatalf("managed settings = %s, %v", b, err)
 	}
-	frames := env.watch(ctx, 0)
+	frames := env.watch(ctx)
 	if perr := env.call(protocol.MethodAssistantPrompt, protocol.AssistantPromptParams{Text: acpmock.PromptSetTimers, IdempotencyKey: "timers"}, nil); perr != nil {
 		t.Fatalf("assistant.prompt: %v", perr)
 	}
@@ -751,8 +752,8 @@ func TestIntegrationAssistantCrash(t *testing.T) {
 		t.Fatalf("row after the old session's cleanup = %+v, %v, want the new adapter's identity %s", row, err, identity)
 	}
 
-	if _, err := adapters[1].Stop(ctx, 0); err != nil {
-		t.Fatal(err)
+	if _, stopErr := adapters[1].Stop(ctx, 0); stopErr != nil {
+		t.Fatal(stopErr)
 	}
 	if perr := env.call(protocol.MethodAssistantReset, struct{}{}, nil); perr != nil {
 		t.Fatalf("assistant.reset after a crash: %v", perr)
@@ -775,7 +776,7 @@ func TestIntegrationAssistantKeptCards(t *testing.T) {
 	if perr := env.call(protocol.MethodAssistantStart, protocol.AssistantStartParams{}, nil); perr != nil {
 		t.Fatal(perr)
 	}
-	frames := env.watch(ctx, 0)
+	frames := env.watch(ctx)
 	// leave asks to save launch defaults at revision and hangs up once its
 	// card shows.
 	leave := func(revision int) protocol.AssistantConfirmation {

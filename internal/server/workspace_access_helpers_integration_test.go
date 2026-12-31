@@ -101,8 +101,8 @@ func observe(t *testing.T, client *ssh.Client, runID string) protocol.AttachResp
 		t.Fatalf("observer session: %v", err)
 	}
 	defer func() { _ = sess.Close() }()
-	if err := sess.RequestPty("xterm-256color", 30, 120, ssh.TerminalModes{}); err != nil {
-		t.Fatalf("observer pty-req: %v", err)
+	if requestPtyErr := sess.RequestPty("xterm-256color", 30, 120, ssh.TerminalModes{}); requestPtyErr != nil {
+		t.Fatalf("observer pty-req: %v", requestPtyErr)
 	}
 	stdin, err := sess.StdinPipe()
 	if err != nil {
@@ -112,8 +112,8 @@ func observe(t *testing.T, client *ssh.Client, runID string) protocol.AttachResp
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sess.RequestSubsystem(protocol.SubsystemAttach); err != nil {
-		t.Fatalf("observer subsystem: %v", err)
+	if requestSubsystemErr := sess.RequestSubsystem(protocol.SubsystemAttach); requestSubsystemErr != nil {
+		t.Fatalf("observer subsystem: %v", requestSubsystemErr)
 	}
 	header, err := json.Marshal(protocol.AttachRequest{
 		RunID: runID, ReadOnly: true, Cols: 120, Rows: 30,
@@ -122,8 +122,8 @@ func observe(t *testing.T, client *ssh.Client, runID string) protocol.AttachResp
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stdin.Write(append(header, '\n')); err != nil {
-		t.Fatalf("write observer request: %v", err)
+	if _, writeErr := stdin.Write(append(header, '\n')); writeErr != nil {
+		t.Fatalf("write observer request: %v", writeErr)
 	}
 	line, err := protocol.ReadLine(bufio.NewReader(stdout))
 	if err != nil {
@@ -160,15 +160,15 @@ func subscribe(t *testing.T, client *ssh.Client, req protocol.SubscribeRequest) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sess.RequestSubsystem(protocol.SubsystemEvents); err != nil {
-		t.Fatalf("cloudfield-events subsystem: %v", err)
+	if requestSubsystemErr := sess.RequestSubsystem(protocol.SubsystemEvents); requestSubsystemErr != nil {
+		t.Fatalf("cloudfield-events subsystem: %v", requestSubsystemErr)
 	}
 	header, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stdin.Write(append(header, '\n')); err != nil {
-		t.Fatalf("write subscribe request: %v", err)
+	if _, writeErr := stdin.Write(append(header, '\n')); writeErr != nil {
+		t.Fatalf("write subscribe request: %v", writeErr)
 	}
 	r := bufio.NewReader(stdout)
 	line, err := protocol.ReadLine(r)

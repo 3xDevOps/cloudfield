@@ -54,9 +54,9 @@ func TestIntegrationResumeInANewSandbox(t *testing.T) {
 	}
 	recorded, branch, fork := row.HarnessSessionID, row.Branch, row.BaseCommit
 	checkout := filepath.Join(env.data, "checkouts", id)
-	hostGit := func(args ...string) string {
+	hostGit := func(args ...string) {
 		t.Helper()
-		return runGit(t, checkout, nil, append([]string{"-c", "safe.directory=*", "-c", "user.name=Person", "-c", "user.email=person@localhost"}, args...)...)
+		runGit(t, checkout, nil, append([]string{"-c", "safe.directory=*", "-c", "user.name=Person", "-c", "user.email=person@localhost"}, args...)...)
 	}
 	writeFile(t, filepath.Join(checkout, "parked.txt"), "parked\n")
 	hostGit("add", "parked.txt")

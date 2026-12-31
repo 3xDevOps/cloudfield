@@ -188,9 +188,9 @@ func TestIntegrationASignInKeepsNoPastedCode(t *testing.T) {
 	defer func() {
 		stop()
 		select {
-		case err := <-ran:
-			if err != nil {
-				t.Errorf("server.Run: %v", err)
+		case ranErr := <-ran:
+			if ranErr != nil {
+				t.Errorf("server.Run: %v", ranErr)
 			}
 		case <-time.After(30 * time.Second):
 			t.Error("server did not shut down")
@@ -207,25 +207,25 @@ func TestIntegrationASignInKeepsNoPastedCode(t *testing.T) {
 
 	var said []string
 	call := func(method string, params, out any) error {
-		err := ctrl.Call(method, params, out)
-		if err != nil {
-			said = append(said, err.Error())
+		callErr := ctrl.Call(method, params, out)
+		if callErr != nil {
+			said = append(said, callErr.Error())
 		}
-		return err
+		return callErr
 	}
 	listed := func() protocol.AgentLoginListResult {
 		t.Helper()
 		var list protocol.AgentLoginListResult
-		if err := call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: "claude"}, &list); err != nil {
-			t.Fatalf("agent.login.list: %v", err)
+		if callErr := call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: "claude"}, &list); callErr != nil {
+			t.Fatalf("agent.login.list: %v", callErr)
 		}
 		return list
 	}
 	paste := func(name string) (string, *attachConn) {
 		t.Helper()
 		var added protocol.AgentLoginAddResult
-		if err := call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: name}, &added); err != nil {
-			t.Fatalf("agent.login.add %s: %v", name, err)
+		if callErr := call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: name}, &added); callErr != nil {
+			t.Fatalf("agent.login.add %s: %v", name, callErr)
 		}
 		if running := listed().SignIn; running == nil || running.LoginID != added.LoginID || running.Name != name {
 			t.Fatalf("sign_in = %+v; want %s's", running, name)
@@ -235,8 +235,8 @@ func TestIntegrationASignInKeepsNoPastedCode(t *testing.T) {
 			t.Fatalf("the sign-in terminal of %s was refused: %s", name, refusal)
 		}
 		term.waitOutput(t, "Paste code here")
-		if _, err := term.stdin.Write([]byte(pastedCode)); err != nil {
-			t.Fatal(err)
+		if _, writeErr := term.stdin.Write([]byte(pastedCode)); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		term.waitOutput(t, pastedCode)
 		return added.LoginID, term
@@ -261,49 +261,49 @@ func TestIntegrationASignInKeepsNoPastedCode(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if _, err := term.stdin.Write([]byte("\r")); err != nil {
-		t.Fatal(err)
+	if _, writeErr := term.stdin.Write([]byte("\r")); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	var login protocol.AgentLogin
-	if err := call(protocol.MethodAgentLoginResult, protocol.AgentLoginParams{Agent: "claude", LoginID: finished}, &login); err != nil || login.ID != finished {
-		t.Fatalf("agent.login.result = %+v, %v; want work added", login, err)
+	if callErr := call(protocol.MethodAgentLoginResult, protocol.AgentLoginParams{Agent: "claude", LoginID: finished}, &login); callErr != nil || login.ID != finished {
+		t.Fatalf("agent.login.result = %+v, %v; want work added", login, callErr)
 	}
 
 	cancelled, _ := paste("spare")
-	if err := call(protocol.MethodAgentLoginCancel, protocol.AgentLoginParams{Agent: "claude", LoginID: cancelled}, nil); err != nil {
-		t.Fatalf("agent.login.cancel: %v", err)
+	if callErr := call(protocol.MethodAgentLoginCancel, protocol.AgentLoginParams{Agent: "claude", LoginID: cancelled}, nil); callErr != nil {
+		t.Fatalf("agent.login.cancel: %v", callErr)
 	}
-	if err := call(protocol.MethodAgentLoginResult, protocol.AgentLoginParams{Agent: "claude", LoginID: cancelled}, nil); err == nil || !strings.Contains(err.Error(), "the sign-in was cancelled; nothing was added") {
-		t.Fatalf("agent.login.result of the cancelled sign-in = %v", err)
+	if callErr := call(protocol.MethodAgentLoginResult, protocol.AgentLoginParams{Agent: "claude", LoginID: cancelled}, nil); callErr == nil || !strings.Contains(callErr.Error(), "the sign-in was cancelled; nothing was added") {
+		t.Fatalf("agent.login.result of the cancelled sign-in = %v", callErr)
 	}
 	if _, refusal := openSignInTerminal(t, client, cancelled); refusal == "" {
 		t.Fatal("the cancelled sign-in's terminal opened again")
 	} else {
 		said = append(said, refusal)
 	}
-	if err := call(protocol.MethodAgentLoginCancel, protocol.AgentLoginParams{Agent: "claude", LoginID: finished}, nil); err == nil {
+	if callErr := call(protocol.MethodAgentLoginCancel, protocol.AgentLoginParams{Agent: "claude", LoginID: finished}, nil); callErr == nil {
 		t.Fatal("cancelling the sign-in that added work succeeded")
 	}
 
 	var unopened protocol.AgentLoginAddResult
-	if err := call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "unopened"}, &unopened); err != nil {
-		t.Fatal(err)
+	if callErr := call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "unopened"}, &unopened); callErr != nil {
+		t.Fatal(callErr)
 	}
-	if err := call(protocol.MethodAgentLoginCancel, protocol.AgentLoginParams{Agent: "claude", LoginID: unopened.LoginID}, nil); err != nil {
-		t.Fatalf("cancelling a sign-in whose terminal never opened: %v", err)
+	if callErr := call(protocol.MethodAgentLoginCancel, protocol.AgentLoginParams{Agent: "claude", LoginID: unopened.LoginID}, nil); callErr != nil {
+		t.Fatalf("cancelling a sign-in whose terminal never opened: %v", callErr)
 	}
 	if list := listed(); list.SignIn != nil || len(list.Logins) != 2 || list.Logins[1].ID != finished {
 		t.Fatalf("logins after the sign-ins = %+v; want default and work, no sign-in running", list)
 	}
 	for _, id := range []string{cancelled, unopened.LoginID} {
-		if _, err := os.Lstat(filepath.Join(data, "logins", string(ada.ID), "claude", id)); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("login directory %s after cancel: %v; want it gone", id, err)
+		if _, statErr := os.Lstat(filepath.Join(data, "logins", string(ada.ID), "claude", id)); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Errorf("login directory %s after cancel: %v; want it gone", id, statErr)
 		}
 	}
 
 	var audit protocol.AuditListResult
-	if err := call(protocol.MethodAuditList, protocol.AuditListParams{}, &audit); err != nil {
-		t.Fatal(err)
+	if callErr := call(protocol.MethodAuditList, protocol.AuditListParams{}, &audit); callErr != nil {
+		t.Fatal(callErr)
 	}
 	var added []string
 	for _, entry := range audit.Entries {

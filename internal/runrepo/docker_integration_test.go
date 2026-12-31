@@ -60,12 +60,12 @@ func TestIntegrationRootContainerTrustsUnprivilegedCheckout(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := d.Destroy(ctx, id); err != nil {
-			t.Errorf("Destroy: %v", err)
+		if destroyErr := d.Destroy(ctx, id); destroyErr != nil {
+			t.Errorf("Destroy: %v", destroyErr)
 		}
 	})
-	if err := d.Start(t.Context(), id); err != nil {
-		t.Fatalf("Start: %v", err)
+	if startErr := d.Start(t.Context(), id); startErr != nil {
+		t.Fatalf("Start: %v", startErr)
 	}
 
 	code, _, stderr, err := d.Exec(t.Context(), id, []string{"env", "GIT_CONFIG_COUNT=0", "git", "-C", "/workspace", "status"}, "")

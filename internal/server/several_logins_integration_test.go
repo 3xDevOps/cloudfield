@@ -297,8 +297,7 @@ func TestIntegrationSeveralLoginsModelUsage(t *testing.T) {
 	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
 	srv := e.seed(ctx, t, false)
 	signInDefault(t, e.dataDir, e.ada.id)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	second := addSecondLogin(ctx, t, srv, e.dataDir, e.ada.id)
 	usage.used[domain.AccountOf(e.ada.id)] = map[string]float64{"": 10, "Opus": 100, "Sonnet": 20}
 	usage.used[domain.Account{Member: e.ada.id, Login: second}] = map[string]float64{"Opus": 10}
 	ada := newCLIUser(t, buildCLIBinary(t), srv.addr, e.keyPath)

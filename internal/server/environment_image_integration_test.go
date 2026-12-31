@@ -121,8 +121,8 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 
 	// Saving needs an open terminal.
 	var pe *protocol.Error
-	if err := ctrlA.Call(protocol.MethodEnvSave, struct{}{}, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeInvalidState {
-		t.Fatalf("env.save without a terminal = %v, want CodeInvalidState", err)
+	if callErr := ctrlA.Call(protocol.MethodEnvSave, struct{}{}, nil); !errors.As(callErr, &pe) || pe.Code != protocol.CodeInvalidState {
+		t.Fatalf("env.save without a terminal = %v, want CodeInvalidState", callErr)
 	}
 
 	// Install something outside the home in the terminal. Runs do not see
@@ -139,9 +139,11 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 			t.Fatalf("make /opt writable: %v: %s", execErr, out)
 		}
 	}
-	term.stdin.Write([]byte("mkdir -p /opt && printf 'installed\\n' > /opt/cloudfield-marker.txt && echo step-$((1+1))\n"))
+	if _, writeErr := term.stdin.Write([]byte("mkdir -p /opt && printf 'installed\\n' > /opt/cloudfield-marker.txt && echo step-$((1+1))\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	term.waitOutput(t, "step-2")
-	if got := markerSeen(ctrlA, launchRun(t, ctrlA, string(ws.ID), "before save", "claude")); got != "absent\n" {
+	if got := markerSeen(ctrlA, launchRun(t, ctrlA, string(ws.ID), "before save")); got != "absent\n" {
 		t.Fatalf("run before save saw %q, want absent", got)
 	}
 
@@ -178,10 +180,10 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 
 	// The member's runs now start from the saved image; another member's
 	// runs do not.
-	if got := markerSeen(ctrlA, launchRun(t, ctrlA, string(ws.ID), "after save", "claude")); got != "installed\n" {
+	if got := markerSeen(ctrlA, launchRun(t, ctrlA, string(ws.ID), "after save")); got != "installed\n" {
 		t.Fatalf("run after save saw %q, want the installed marker", got)
 	}
-	if got := markerSeen(ctrlB, launchRun(t, ctrlB, string(ws.ID), "other member", "claude")); got != "absent\n" {
+	if got := markerSeen(ctrlB, launchRun(t, ctrlB, string(ws.ID), "other member")); got != "absent\n" {
 		t.Fatalf("other member's run saw %q, want absent", got)
 	}
 
@@ -192,7 +194,9 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 		t.Fatalf("terminal.stop: %v", err)
 	}
 	term = openTerminal(t, clientA, "main")
-	term.stdin.Write([]byte("cat /opt/cloudfield-marker.txt; echo step-$((2+1))\n"))
+	if _, writeErr := term.stdin.Write([]byte("cat /opt/cloudfield-marker.txt; echo step-$((2+1))\n")); writeErr != nil {
+		t.Fatal(writeErr)
+	}
 	term.waitOutput(t, "installed")
 	term.waitOutput(t, "step-3")
 	if err := ctrlA.Call(protocol.MethodTerminalStatus, struct{}{}, &status); err != nil {
@@ -218,7 +222,7 @@ func TestIntegrationMemberEnvironmentImage(t *testing.T) {
 	if exists, err := rt.ImageExists(ctx, saved.Image); err != nil || exists {
 		t.Fatalf("saved image after reset exists=%v (err %v), want removed", exists, err)
 	}
-	if got := markerSeen(ctrlA, launchRun(t, ctrlA, string(ws.ID), "after reset", "claude")); got != "absent\n" {
+	if got := markerSeen(ctrlA, launchRun(t, ctrlA, string(ws.ID), "after reset")); got != "absent\n" {
 		t.Fatalf("run after reset saw %q, want absent", got)
 	}
 

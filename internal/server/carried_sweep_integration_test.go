@@ -854,8 +854,8 @@ func TestCarriedTextSweep(t *testing.T) {
 	}
 	call := func(socket, method string, params, out any) {
 		t.Helper()
-		if err := coordtransport.Call(ctx, socket, method, params, out); err != nil {
-			t.Fatalf("%s: %v", method, err)
+		if callErr := coordtransport.Call(ctx, socket, method, params, out); callErr != nil {
+			t.Fatalf("%s: %v", method, callErr)
 		}
 	}
 
@@ -918,12 +918,12 @@ func TestCarriedTextSweep(t *testing.T) {
 	// The report's evidence packet copies the terminal output it finds.
 	for deadline := time.Now().Add(time.Minute); ; {
 		var page protocol.TerminalHistoryResult
-		err := ada.Call(protocol.MethodTerminalHistory, protocol.TerminalHistoryParams{RunID: child.RunID}, &page)
-		if err == nil && slices.ContainsFunc(page.Lines, func(l protocol.TerminalHistoryLine) bool { return strings.Contains(l.Text, transcript+"terminal") }) {
+		callErr := ada.Call(protocol.MethodTerminalHistory, protocol.TerminalHistoryParams{RunID: child.RunID}, &page)
+		if callErr == nil && slices.ContainsFunc(page.Lines, func(l protocol.TerminalHistoryLine) bool { return strings.Contains(l.Text, transcript+"terminal") }) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the subsession's terminal output never reached its history: %v %+v", err, page)
+			t.Fatalf("the subsession's terminal output never reached its history: %v %+v", callErr, page)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -939,8 +939,8 @@ func TestCarriedTextSweep(t *testing.T) {
 	if coordSvc == nil {
 		t.Fatal("the server runs no coordination service")
 	}
-	if err := coordSvc.ProvisionalReport(ctx, domain.RunID(child2.RunID), time.Now().Add(-time.Minute), provisional); err != nil {
-		t.Fatalf("provisional report: %v", err)
+	if provisionalReportErr := coordSvc.ProvisionalReport(ctx, domain.RunID(child2.RunID), time.Now().Add(-time.Minute), provisional); provisionalReportErr != nil {
+		t.Fatalf("provisional report: %v", provisionalReportErr)
 	}
 	call(child2Socket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeNeedsInput, Summary: notice,
 		IdempotencyKey: "sweep-needs-input"}, &protocol.CoordReportResult{})
@@ -967,17 +967,17 @@ func TestCarriedTextSweep(t *testing.T) {
 	}
 	askedID, defaultedID := asked.QuestionIDs[0], asked.QuestionIDs[1]
 	// The controller's Assistant recommended the agent's option on it.
-	if err := srv.srv.db.AddPresentRequest(ctx, &store.PresentRequest{MemberID: di.ID, WorkspaceID: string(e.ws.ID), Kind: "recommend",
+	if addPresentRequestErr := srv.srv.db.AddPresentRequest(ctx, &store.PresentRequest{MemberID: di.ID, WorkspaceID: string(e.ws.ID), Kind: "recommend",
 		Key: "sweep-recommend", Subject: "{}", Body: fmt.Sprintf(`{"question":%q,"version":1,"option":"quokkago"}`, askedID),
-		State: "shown", Origin: "conversation", ContextLevel: "own", QuestionID: askedID, CreatedAt: time.Now()}); err != nil {
-		t.Fatalf("record the controller's recommend: %v", err)
+		State: "shown", Origin: "conversation", ContextLevel: "own", QuestionID: askedID, CreatedAt: time.Now()}); addPresentRequestErr != nil {
+		t.Fatalf("record the controller's recommend: %v", addPresentRequestErr)
 	}
 	for _, to := range []string{cySession.ID, other.ID} {
 		call(rootSocket, protocol.MethodCoordSend, protocol.CoordSendParams{ToRunID: to, Body: mail, IdempotencyKey: "sweep-mail-" + to}, &protocol.CoordSendResult{})
 	}
-	if _, _, err := srv.srv.db.CloseQuestion(ctx, store.QuestionClose{ID: defaultedID, To: protocol.QuestionDefaulted, Answer: "quokkalater",
-		Kind: protocol.AnswerKindDefault, OptionID: "quokkalater", At: time.Now()}); err != nil {
-		t.Fatalf("take the question's default: %v", err)
+	if _, _, closeQuestionErr := srv.srv.db.CloseQuestion(ctx, store.QuestionClose{ID: defaultedID, To: protocol.QuestionDefaulted, Answer: "quokkalater",
+		Kind: protocol.AnswerKindDefault, OptionID: "quokkalater", At: time.Now()}); closeQuestionErr != nil {
+		t.Fatalf("take the question's default: %v", closeQuestionErr)
 	}
 	rootRun, err := srv.srv.db.GetRun(ctx, domain.RunID(root.ID))
 	if err != nil {
@@ -1003,8 +1003,8 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("raise a request to start: %v", err)
 	}
-	if raised, err := srv.srv.db.GetCarryRequest(ctx, request); err != nil || raised.Failed != "reset "+transcript+"start" {
-		t.Fatalf("the request to start %+v, %v; want it to carry the failed start's error", raised, err)
+	if raised, getCarryRequestErr := srv.srv.db.GetCarryRequest(ctx, request); getCarryRequestErr != nil || raised.Failed != "reset "+transcript+"start" {
+		t.Fatalf("the request to start %+v, %v; want it to carry the failed start's error", raised, getCarryRequestErr)
 	}
 	// A sudo request lists for every workspace admin, its title the
 	// agent's command.
@@ -1156,9 +1156,9 @@ func TestCarriedTextSweep(t *testing.T) {
 	// the call was refused.
 	read := func(client *sshd.Local, person bool, method string, params any) (string, bool) {
 		t.Helper()
-		raw, err := json.Marshal(params)
-		if err != nil {
-			t.Fatal(err)
+		raw, marshalErr := json.Marshal(params)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
 		}
 		callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
 		defer callCancel()
@@ -1194,9 +1194,9 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Helper()
 		drainCtx, drainCancel := context.WithTimeout(ctx, 5*time.Second)
 		defer drainCancel()
-		stream, err := client.Events(drainCtx, protocol.SubscribeRequest{WorkspaceID: string(e.ws.ID), Replay: true})
-		if err != nil {
-			t.Fatalf("events: %v", err)
+		stream, eventsErr := client.Events(drainCtx, protocol.SubscribeRequest{WorkspaceID: string(e.ws.ID), Replay: true})
+		if eventsErr != nil {
+			t.Fatalf("events: %v", eventsErr)
 		}
 		var buf bytes.Buffer
 		done := make(chan struct{})
@@ -1247,8 +1247,8 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Errorf("the owner does not read the default's label in question.history: %s", history)
 	}
 	var controlled protocol.AttentionListResult
-	if err := json.Unmarshal([]byte(local(di.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})), &controlled); err != nil {
-		t.Fatalf("the controller's attention.list: %v", err)
+	if unmarshalErr := json.Unmarshal([]byte(local(di.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})), &controlled); unmarshalErr != nil {
+		t.Fatalf("the controller's attention.list: %v", unmarshalErr)
 	}
 	if !slices.ContainsFunc(controlled.Defaulted, func(it protocol.AttentionItem) bool {
 		return it.Question != nil && it.Question.ID == defaultedID && strings.HasPrefix(it.Reason, "Went ahead on its default: ")
@@ -1279,8 +1279,8 @@ func TestCarriedTextSweep(t *testing.T) {
 	}
 	for q, run := range map[string]string{branchWord: child.RunID, "quokkatask": child.RunID, "quokkatitle": root.ID} {
 		var found protocol.RunListResult
-		if err := ada.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: q, Any: true}, &found); err != nil {
-			t.Fatalf("the owner's run.list by %q: %v", q, err)
+		if callErr := ada.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: q, Any: true}, &found); callErr != nil {
+			t.Fatalf("the owner's run.list by %q: %v", q, callErr)
 		}
 		if !slices.ContainsFunc(found.Runs, func(r protocol.Run) bool { return r.ID == run }) {
 			t.Errorf("the owner's run.list by %q does not find %s", q, run)
@@ -1359,9 +1359,9 @@ func TestCarriedTextSweep(t *testing.T) {
 	ownerReadsHold := func(pass string) {
 		t.Helper()
 		var got protocol.RunResult
-		if err := ada.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: child2.RunID}, &got); err != nil ||
+		if callErr := ada.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: child2.RunID}, &got); callErr != nil ||
 			got.Run.StatusChangedAt == nil || *got.Run.StatusChangedAt != heldAt {
-			t.Fatalf("%s: the owner reads the held subsession's status time %v, %v; want its hold time %s", pass, got.Run.StatusChangedAt, err, heldAt)
+			t.Fatalf("%s: the owner reads the held subsession's status time %v, %v; want its hold time %s", pass, got.Run.StatusChangedAt, callErr, heldAt)
 		}
 	}
 	// heldTimeRead is whether a run.get or run.list reply gives the held
@@ -1400,15 +1400,15 @@ func TestCarriedTextSweep(t *testing.T) {
 		{"running", "", "running"},
 	} {
 		var got string
-		if err := raw.QueryRowContext(ctx, `SELECT `+sweepDigestStatus+` FROM (SELECT ? AS status, ? AS reason) r`, c.status, c.reason).Scan(&got); err != nil || got != c.want {
-			t.Fatalf("the digest reads status %q with reason %q as %q, %v; want %q", c.status, c.reason, got, err, c.want)
+		if scanErr := raw.QueryRowContext(ctx, `SELECT `+sweepDigestStatus+` FROM (SELECT ? AS status, ? AS reason) r`, c.status, c.reason).Scan(&got); scanErr != nil || got != c.want {
+			t.Fatalf("the digest reads status %q with reason %q as %q, %v; want %q", c.status, c.reason, got, scanErr, c.want)
 		}
 	}
 	digest := func() string {
 		t.Helper()
 		var d string
-		if err := raw.QueryRowContext(ctx, sweepDigestQuery, root.ID, child.RunID, child2.RunID, other.ID, cySession.ID).Scan(&d); err != nil {
-			t.Fatalf("read the planted sessions: %v", err)
+		if scanErr := raw.QueryRowContext(ctx, sweepDigestQuery, root.ID, child.RunID, child2.RunID, other.ID, cySession.ID).Scan(&d); scanErr != nil {
+			t.Fatalf("read the planted sessions: %v", scanErr)
 		}
 		return d
 	}
@@ -1574,7 +1574,7 @@ func TestCarriedTextSweep(t *testing.T) {
 			for q, run := range map[string]string{branchWord: child.RunID, "quokkatask": child.RunID, "quokkatitle": root.ID} {
 				var found protocol.RunListResult
 				text, _ := read(r.client, r.person, protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: q, Any: true})
-				if err := json.Unmarshal([]byte(text), &found); err != nil {
+				if unmarshalErr := json.Unmarshal([]byte(text), &found); unmarshalErr != nil {
 					t.Fatalf("%s: run.list by %q: %s", r.name, q, text)
 				}
 				if finds := slices.ContainsFunc(found.Runs, func(f protocol.Run) bool { return f.ID == run }); finds != r.person {
@@ -1583,7 +1583,7 @@ func TestCarriedTextSweep(t *testing.T) {
 			}
 			var found protocol.RunListResult
 			text, _ := read(r.client, r.person, protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: transcript + "orphantask", Any: true})
-			if err := json.Unmarshal([]byte(text), &found); err != nil {
+			if unmarshalErr := json.Unmarshal([]byte(text), &found); unmarshalErr != nil {
 				t.Fatalf("%s: run.list by the gone session's task: %s", r.name, text)
 			}
 			if finds := slices.ContainsFunc(found.Runs, func(f protocol.Run) bool { return f.ID == string(orphan.RunID) }); finds != r.person {

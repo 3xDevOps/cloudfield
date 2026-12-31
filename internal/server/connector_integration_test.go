@@ -89,9 +89,9 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: clientID},
 		RedirectURL:                    redirect,
 		AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
-			resp, err := browser.Get(args.URL)
-			if err != nil {
-				return nil, err
+			resp, getErr := browser.Get(args.URL)
+			if getErr != nil {
+				return nil, getErr
 			}
 			page, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
@@ -99,13 +99,13 @@ func TestIntegrationConnectorFlows(t *testing.T) {
 			if m == nil {
 				return nil, fmt.Errorf("consent page %s: %s", resp.Status, page)
 			}
-			if resp, err = browser.PostForm(args.URL, url.Values{"request": {string(m[1])}, "code": {code.Code}, "scope": {"write", "control"}}); err != nil {
-				return nil, err
+			if resp, getErr = browser.PostForm(args.URL, url.Values{"request": {string(m[1])}, "code": {code.Code}, "scope": {"write", "control"}}); getErr != nil {
+				return nil, getErr
 			}
 			_ = resp.Body.Close()
-			loc, err := resp.Location()
-			if err != nil {
-				return nil, fmt.Errorf("allow %s: %w", resp.Status, err)
+			loc, getErr := resp.Location()
+			if getErr != nil {
+				return nil, fmt.Errorf("allow %s: %w", resp.Status, getErr)
 			}
 			q := loc.Query()
 			return &auth.AuthorizationResult{Code: q.Get("code"), State: q.Get("state"), Iss: q.Get("iss")}, nil

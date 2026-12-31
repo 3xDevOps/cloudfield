@@ -44,9 +44,11 @@ func (u *stubLoginUsage) ReadLogin(_ context.Context, account domain.Account, _ 
 	}}}, nil
 }
 
-// addLogin settles an added login for member as a finished sign-in would,
+// addSecondLogin settles an added login for member as a finished sign-in would,
 // with made-up values.
-func addLogin(ctx context.Context, t *testing.T, srv *coordServer, dataDir string, member domain.MemberID, id domain.LoginID, name string) {
+func addSecondLogin(ctx context.Context, t *testing.T, srv *coordServer, dataDir string, member domain.MemberID) domain.LoginID {
+	const id domain.LoginID = "lgn-second0000"
+	const name = "second"
 	t.Helper()
 	logins, err := memberhome.NewLogins(filepath.Join(dataDir, "logins"))
 	if err != nil {
@@ -65,6 +67,7 @@ func addLogin(ctx context.Context, t *testing.T, srv *coordServer, dataDir strin
 	if _, err := srv.srv.Store().AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
+	return id
 }
 
 // signInDefault signs member's default login in with made-up values, so
@@ -87,14 +90,13 @@ func TestIntegrationExplicitLoginIgnoresOtherQuota(t *testing.T) {
 	rt := newE2ERuntime()
 	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
 	srv := e.seed(ctx, t, false)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	second := addSecondLogin(ctx, t, srv, e.dataDir, e.ada.id)
 	signInDefault(t, e.dataDir, e.ada.id)
 	usage.set(domain.AccountOf(e.ada.id), 100)
 	usage.set(domain.Account{Member: e.ada.id, Login: second}, 10)
 
 	ctrl, client := srv.control(t, e.ada.key)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var launched protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: string(e.ws.ID), Task: "second login launch", Harness: "claude", Mode: string(domain.LaunchHeadless), Login: string(second),
@@ -124,7 +126,7 @@ func TestIntegrationExplicitLoginIgnoresOtherQuota(t *testing.T) {
 		t.Fatalf("the container does not mount login second's credentials as a subpath; mounts %+v", c.spec.Mounts)
 	}
 	boCtrl, boClient := srv.control(t, e.bo.key)
-	defer boClient.Close()
+	defer func() { _ = boClient.Close() }()
 	for _, login := range []string{"", string(second)} {
 		if err := boCtrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 			WorkspaceID: string(e.ws.ID), Task: "foreign account", Harness: "claude", Mode: string(domain.LaunchHeadless),
@@ -179,15 +181,14 @@ func TestIntegrationHeadlessLimitKeepsLogin(t *testing.T) {
 	rt := newE2ERuntime()
 	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
 	srv := e.seed(ctx, t, false)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	second := addSecondLogin(ctx, t, srv, e.dataDir, e.ada.id)
 	usage.set(domain.AccountOf(e.ada.id), 50)
 	usage.set(domain.Account{Member: e.ada.id, Login: second}, 10)
 	const task = "run until the first login runs out"
 	headlessLimit(t, rt, task, "")
 
 	ctrl, client := srv.control(t, e.ada.key)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var launched protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: string(e.ws.ID), Task: task, Harness: "claude", Mode: string(domain.LaunchHeadless), Login: "default",
@@ -214,12 +215,11 @@ func TestIntegrationSeatLimitStays(t *testing.T) {
 	rt := newE2ERuntime()
 	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
 	srv := e.seed(ctx, t, false)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	addSecondLogin(ctx, t, srv, e.dataDir, e.ada.id)
 	const task = "run until a seat restriction"
 	headlessLimit(t, rt, task, "Your seat type doesn't include usage")
 	ctrl, client := srv.control(t, e.ada.key)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var launched protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: string(e.ws.ID), Task: task, Harness: "claude", Mode: string(domain.LaunchHeadless), Login: "default",
@@ -238,8 +238,7 @@ func TestIntegrationTemplateKeepsDefaultLoginAtLimit(t *testing.T) {
 	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
 	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", usage: usage}
 	srv := e.seed(ctx, t, false)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	second := addSecondLogin(ctx, t, srv, e.dataDir, e.ada.id)
 	signInDefault(t, e.dataDir, e.ada.id)
 	usage.set(domain.AccountOf(e.ada.id), 100)
 	usage.set(domain.Account{Member: e.ada.id, Login: second}, 10)
@@ -247,7 +246,7 @@ func TestIntegrationTemplateKeepsDefaultLoginAtLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctrl, client := srv.control(t, e.ada.key)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	var launched protocol.TemplateLaunchResult
 	if err := ctrl.Call(protocol.MethodTemplateLaunch, protocol.TemplateLaunchParams{WorkspaceID: string(e.ws.ID), Name: "nightly"}, &launched); err != nil {
 		t.Fatalf("template.launch: %v", err)

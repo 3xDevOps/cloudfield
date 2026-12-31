@@ -38,9 +38,9 @@ func TestServerCompactsStoredOverlapEventsAfterItStarts(t *testing.T) {
 	largest := func() int {
 		t.Helper()
 		var n int
-		if err := raw.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(octet_length(payload)), 0) FROM events WHERE type = 'run.overlap'`).Scan(&n); err != nil {
-			t.Fatalf("read the largest stored overlap event: %v", err)
+		if scanErr := raw.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(octet_length(payload)), 0) FROM events WHERE type = 'run.overlap'`).Scan(&n); scanErr != nil {
+			t.Fatalf("read the largest stored overlap event: %v", scanErr)
 		}
 		return n
 	}
@@ -60,8 +60,8 @@ func TestServerCompactsStoredOverlapEventsAfterItStarts(t *testing.T) {
 	go func() { runDone <- srv.Run(runCtx) }()
 	defer func() {
 		stop()
-		if err := <-runDone; err != nil {
-			t.Errorf("server.Run: %v", err)
+		if runDoneErr := <-runDone; runDoneErr != nil {
+			t.Errorf("server.Run: %v", runDoneErr)
 		}
 	}()
 	select {

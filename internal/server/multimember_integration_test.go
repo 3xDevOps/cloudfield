@@ -129,8 +129,8 @@ func TestIntegrationMultiMember(t *testing.T) {
 		{DisplayName: "Ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleSuperAdmin},
 		{DisplayName: "Bo", TailnetLogin: "bo@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator},
 	} {
-		if err := srv.db.CreateMember(ctx, m); err != nil {
-			t.Fatal(err)
+		if createMemberErr := srv.db.CreateMember(ctx, m); createMemberErr != nil {
+			t.Fatal(createMemberErr)
 		}
 	}
 	adaClient, err := dialNoAuth(addr, "ada", nil)
@@ -171,9 +171,9 @@ func TestIntegrationMultiMember(t *testing.T) {
 	if !strings.Contains(refused.String(), "this server signs people in with GitHub") {
 		t.Fatalf("invite code refusal = %q, want the way in", refused.String())
 	}
-	if err := storetest.GitHubMember(ctx, srv.db, &domain.Member{DisplayName: "Cam", Color: "#f58231", Role: domain.RoleCollaborator},
-		camSigner.PublicKey()); err != nil {
-		t.Fatal(err)
+	if gitHubMemberErr := storetest.GitHubMember(ctx, srv.db, &domain.Member{DisplayName: "Cam", Color: "#f58231", Role: domain.RoleCollaborator},
+		camSigner.PublicKey()); gitHubMemberErr != nil {
+		t.Fatal(gitHubMemberErr)
 	}
 	camClient := dialSSH(t, addr, camSigner)
 	camCtrl := openControl(t, camClient)
@@ -193,17 +193,17 @@ func TestIntegrationMultiMember(t *testing.T) {
 	// The working workspace is administered remotely, over the control
 	// channel: Ada registers it, base branch and all.
 	var addedWS protocol.WorkspaceAddResult
-	if err := adaCtrl.Call(protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{
+	if callErr := adaCtrl.Call(protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{
 		Name:        "team",
 		Environment: protocol.WorkspaceEnvironment{},
-	}, &addedWS); err != nil {
-		t.Fatalf("workspace.add: %v", err)
+	}, &addedWS); callErr != nil {
+		t.Fatalf("workspace.add: %v", callErr)
 	}
 	wsID := addedWS.Workspace.ID
-	if err := adaCtrl.Call(protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{
+	if callErr := adaCtrl.Call(protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{
 		WorkspaceID: wsID, MemberIDs: []string{bo.ID, cam.ID},
-	}, nil); err != nil {
-		t.Fatalf("workspace.access.grant: %v", err)
+	}, nil); callErr != nil {
+		t.Fatalf("workspace.access.grant: %v", callErr)
 	}
 
 	// Cam seeds the base branch over the SSH git transport with their key.
@@ -230,10 +230,10 @@ func TestIntegrationMultiMember(t *testing.T) {
 		{camCtrl, "Cam Diaz", "cam@example.com"},
 	} {
 		var set protocol.MemberGitResult
-		if err := who.ctrl.Call(protocol.MethodMemberGit, protocol.MemberGitParams{
+		if callErr := who.ctrl.Call(protocol.MethodMemberGit, protocol.MemberGitParams{
 			Name: who.name, Email: who.email,
-		}, &set); err != nil {
-			t.Fatalf("member.git for %s: %v", who.name, err)
+		}, &set); callErr != nil {
+			t.Fatalf("member.git for %s: %v", who.name, callErr)
 		}
 		if set.Member.GitName != who.name || set.Member.GitEmail != who.email {
 			t.Fatalf("member.git result = %+v, want %s <%s>", set.Member, who.name, who.email)
@@ -243,26 +243,26 @@ func TestIntegrationMultiMember(t *testing.T) {
 	// Bo launches; the run shows on Cam's board; Cam watches the terminal
 	// and steers Bo's run - collaborators steer each other by default.
 	var launched protocol.RunResult
-	if err := boCtrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
+	if callErr := boCtrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
 		WorkspaceID: wsID, Task: "collab", Harness: "fake",
 		Mode: string(domain.LaunchTUI),
-	}, &launched); err != nil {
-		t.Fatalf("bo run.launch: %v", err)
+	}, &launched); callErr != nil {
+		t.Fatalf("bo run.launch: %v", callErr)
 	}
 	collab := launched.Run
 	var board protocol.RunListResult
-	if err := camCtrl.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: wsID}, &board); err != nil {
-		t.Fatalf("cam run.list: %v", err)
+	if callErr := camCtrl.Call(protocol.MethodRunList, protocol.RunListParams{WorkspaceID: wsID}, &board); callErr != nil {
+		t.Fatalf("cam run.list: %v", callErr)
 	}
 	if len(board.Runs) != 1 || board.Runs[0].ID != collab.ID {
 		t.Fatalf("cam's board = %+v, want bo's run", board.Runs)
 	}
 	camAtt := openAttach(t, camClient, collab.ID)
 	camAtt.waitOutput(t, "agent-ready")
-	if err := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
+	if callErr := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: collab.ID, Message: "steer-from-cam", IdempotencyKey: "multimember-cam-steer",
-	}, nil); err != nil {
-		t.Fatalf("cam run.inject into bo's run: %v", err)
+	}, nil); callErr != nil {
+		t.Fatalf("cam run.inject into bo's run: %v", callErr)
 	}
 	camAtt.waitOutput(t, "got:steer-from-cam")
 	if !strings.Contains(camAtt.output(), "Cam injects") {
@@ -276,8 +276,8 @@ func TestIntegrationMultiMember(t *testing.T) {
 
 	// Presence: Bo heartbeats, Cam holds the attach; the roster reports
 	// Bo online and Cam watching the run.
-	if err := boCtrl.Call(protocol.MethodPresenceHeartbeat, protocol.PresenceHeartbeatParams{WorkspaceID: wsID}, nil); err != nil {
-		t.Fatalf("presence.heartbeat: %v", err)
+	if callErr := boCtrl.Call(protocol.MethodPresenceHeartbeat, protocol.PresenceHeartbeatParams{WorkspaceID: wsID}, nil); callErr != nil {
+		t.Fatalf("presence.heartbeat: %v", callErr)
 	}
 	waitRoster(t, adaCtrl, wsID, func(entries []protocol.PresenceEntry) bool {
 		var boOnline, camWatching bool
@@ -290,14 +290,14 @@ func TestIntegrationMultiMember(t *testing.T) {
 
 	// Handoff: Bo transfers the run to Cam; ownership and the attributed
 	// timeline entry both land.
-	if err := boCtrl.Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{
+	if callErr := boCtrl.Call(protocol.MethodRunHandoff, protocol.RunHandoffParams{
 		RunID: collab.ID, ToMemberID: cam.ID,
-	}, nil); err != nil {
-		t.Fatalf("run.handoff: %v", err)
+	}, nil); callErr != nil {
+		t.Fatalf("run.handoff: %v", callErr)
 	}
 	var after protocol.RunResult
-	if err := adaCtrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: collab.ID}, &after); err != nil {
-		t.Fatalf("run.get after handoff: %v", err)
+	if callErr := adaCtrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: collab.ID}, &after); callErr != nil {
+		t.Fatalf("run.get after handoff: %v", callErr)
 	}
 	if after.Run.MemberID != cam.ID {
 		t.Fatalf("run owner after handoff = %s, want %s", after.Run.MemberID, cam.ID)

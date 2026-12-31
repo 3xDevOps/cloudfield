@@ -83,7 +83,7 @@ func TestSessionBranchesTakeTheWorkspacePrefix(t *testing.T) {
 	seedWorkspace(t, e, url, "ws1")
 	ctx := t.Context()
 	base := bareRevParse(t, e, "ws1", "refs/heads/main")
-	before, _ := publishRun(t, e, "ws1", "run-before1", "fix login")
+	before, _ := publishRun(t, e, "run-before1", "fix login")
 	if before != "cloudfield/fix-login" {
 		t.Fatalf("branch under the default prefix = %q", before)
 	}
@@ -92,20 +92,20 @@ func TestSessionBranchesTakeTheWorkspacePrefix(t *testing.T) {
 	if err != nil || branch != "Team/fix-login" {
 		t.Fatalf("CreateRunCheckoutAt under Team/ = %q, %v", branch, err)
 	}
-	if !ownedMarkerExists(t, e, "ws1", branch) {
+	if !ownedMarkerExists(t, e, branch) {
 		t.Fatal("the launch's branch has no owned marker")
 	}
 	if renamed, renameErr := e.RenameRunBranch(ctx, "run-team1", "Team/", "auth/redirect", false, renameInCheckout(t, e, "run-team1")); renameErr != nil || renamed != "Team/auth/redirect" {
 		t.Fatalf("RenameRunBranch under Team/ = %q, %v", renamed, renameErr)
 	}
-	if !ownedMarkerExists(t, e, "ws1", "Team/auth/redirect") {
+	if !ownedMarkerExists(t, e, "Team/auth/redirect") {
 		t.Fatal("the renamed branch has no owned marker")
 	}
 	if _, _, err = e.CreateSpareCheckoutAt(ctx, "ws1", "run-spare1", base, "main", "team-", "", false); err != nil {
 		t.Fatal(err)
 	}
 	claimed, err := e.NameRunBranch(ctx, "run-spare1", "pr-", "add tests", "")
-	if err != nil || claimed != "pr-add-tests" || !ownedMarkerExists(t, e, "ws1", claimed) {
+	if err != nil || claimed != "pr-add-tests" || !ownedMarkerExists(t, e, claimed) {
 		t.Fatalf("NameRunBranch under pr- = %q, %v", claimed, err)
 	}
 
@@ -161,7 +161,7 @@ func TestSessionBranchesWithNoPrefix(t *testing.T) {
 		t.Fatalf("develop moved to %s", got)
 	}
 	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-dddd4", base, "main", "", "fix login", "", false)
-	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
+	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, branch) {
 		t.Fatalf("launch with no prefix = %q, %v", branch, err)
 	}
 	for name, why := range map[string]string{"main": "it is a protected branch name", "refs/cloudfield/x": "it starts with refs/"} {
@@ -210,7 +210,7 @@ func TestAnUnusablePrefixFallsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-team1", base, "main", "team/x-", "fix login", "", false)
-	if err != nil || branch != "cloudfield/run-fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
+	if err != nil || branch != "cloudfield/run-fix-login" || !ownedMarkerExists(t, e, branch) {
 		t.Fatalf("launch under a blocked prefix = %q, %v; want cloudfield/run-fix-login", branch, err)
 	}
 	renamed, err := e.RenameRunBranch(ctx, "run-team1", "team/", "auth", false, renameInCheckout(t, e, "run-team1"))
@@ -235,7 +235,7 @@ func TestABlockedFallbackPrefixGivesNoPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-blocked", base, "main", "cloudfield/", "fix login", "", false)
-	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, "ws1", branch) {
+	if err != nil || branch != "fix-login" || !ownedMarkerExists(t, e, branch) {
 		t.Fatalf("launch under a blocked prefix and fallback = %q, %v; want fix-login", branch, err)
 	}
 	renamed, err := e.RenameRunBranch(ctx, "run-blocked", "cloudfield/", "auth", false, renameInCheckout(t, e, "run-blocked"))
