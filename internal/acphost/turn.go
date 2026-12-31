@@ -815,15 +815,15 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	s.ended++
 	s.turnEnded.Broadcast()
 	// A lost connection whose input broke ends too: its output was closed.
-	if err != nil && (s.conn.closed() || s.lost) {
+	if err != nil && (s.conn.closed() || s.conn.inputBroken() || s.lost) {
 		// Record what the agent sent before it went away ahead of the
 		// interruption. Its answer barrier, released above, is among it.
 		s.mu.Unlock()
 		s.conn.delivered()
 		s.mu.Lock()
-	}
-	if err != nil && s.detached && (s.conn.closed() || s.lost) {
-		s.silent = true
+		if s.detached {
+			s.silent = true
+		}
 	}
 	s.resolveLocked(ack, err)
 	if s.starting == ack {
