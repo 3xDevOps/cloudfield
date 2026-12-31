@@ -23,7 +23,7 @@ On the Ubuntu server (local or SSH), run
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
 ```
 
-Use an empty spare disk (16 GiB minimum) for XFS. For testing, the installer offers an XFS file instead (46 GiB free).
+Use an empty spare disk (16 GiB minimum) for XFS. Without an eligible disk, the installer offers an XFS file for testing (46 GiB free).
 
 Scans can take minutes and skip nonempty disks.
 
