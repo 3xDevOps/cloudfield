@@ -492,6 +492,9 @@ Check `cloudfield sessions ID` for `completed` or `failed` and read the reason.
 On VM servers a spare is a prepared sandbox with an agent but no open
 conversation. It can consume memory before launch. Check **Spare sessions**
 in server settings and **Other sandboxes** under **Insights → System**.
+Before the agent gets your task, Cloudfield renames the spare’s branch
+and records the session branch in `git config cloudfield.branch`.
+
 
 | Question | What to check |
 | --- | --- |

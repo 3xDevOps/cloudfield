@@ -150,7 +150,7 @@ func TestAClaimWhoseCheckoutCannotBeRenamedFailsTheSession(t *testing.T) {
 	}
 	rt.fakeRuntime.mu.Unlock()
 	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
-	if err == nil || !strings.Contains(err.Error(), "session "+string(spare)+" failed") || !strings.Contains(err.Error(), "git branch -m exited 128") {
+	if err == nil || !strings.Contains(err.Error(), "session "+string(spare)+" failed") || !strings.Contains(err.Error(), "git branch in the session's checkout exited 128") {
 		t.Fatalf("the launch = %v, want the claimed session's failure to rename its checkout", err)
 	}
 	if row := e.waitTerminal(t, spare); row.Task != "say pong again" || row.Spare {

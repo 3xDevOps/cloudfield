@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -229,12 +228,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		// The checkout in the VM takes the branch's name before the task
 		// reaches the agent.
 		if run.Branch != made {
-			var code int
-			var stderr string
-			code, _, stderr, err = s.cfg.Runtime.Exec(ctx, cid, []string{"git", "branch", "-m", made, run.Branch}, s.cfg.WorktreeMount)
-			if err == nil && code != 0 {
-				err = fmt.Errorf("git branch -m exited %d: %s", code, strings.TrimSpace(stderr))
-			}
+			err = s.renameInCheckout(ctx, cid, made, run.Branch)
 		}
 		if err == nil {
 			err = s.claimPack(ctx, entry, run, ws, profile)
