@@ -77,8 +77,12 @@ digits, omitting trailing zeros. Keep exact Unix nanoseconds. References
 to signed records hash the whole envelope in lowercase SHA-256 hex.
 The worker image digest includes the `sha256:` prefix.
 
-For each live observation send a new challenge of 32 random bytes encoded
-as unpadded base64url. Check the nonce and the 30-second clock tolerance.
+For each attempt send one fresh challenge of 32 random bytes encoded as
+unpadded base64url. Enrolment, attachment and fence must all echo that
+nonce and each meet the 30-second clock tolerance. Use separate keys for
+the requester, enrolment, storage, fence and commit. The same storage
+key signs disk creation and attachment. The disk keeps its original
+creation authorization.
 Enrolment identifies the host through its current boot and certificate.
 Check a retained disk against its creation record. The attachment observer
 checks both the host and the disk for a single attachment. The worker

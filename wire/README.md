@@ -55,9 +55,10 @@ These vectors pin bytes for other implementations:
   with the Ed25519 key whose seed is 32 bytes of `0x01`.
 - `fleet/v1/testdata/vectors.json`: example messages, signed documents
   and signing seeds.
-- `provider/v1/testdata/vectors.jsonl` pins each payload and its signed
-  envelope's SHA-256. On line N, starting at 1, the test signing seed
-  consists of 32 copies of the byte N.
+- `provider/v1/testdata/vectors.jsonl` pins the payloads and signed
+  envelope hashes for one writer change. The test signing seeds contain
+  32 copies of byte 1 for enrolment, 2 for both storage records, 3 for
+  the fence and 5 for the commit.
 - `admission/v1/testdata/snapshot.json` holds three controller snapshots:
   each payload, its envelope and the envelope's SHA-256. The identity key
   has a seed of 32 bytes of `0x01`.

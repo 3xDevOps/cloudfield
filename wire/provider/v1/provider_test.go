@@ -75,7 +75,7 @@ func TestVectors(t *testing.T) {
 	e := check[p.Enrolment](t, v[0], 1, "provider-enrolment", h)
 	d := check[p.Disk](t, v[1], 2, "provider-disk", h)
 	f := check[p.Fence](t, v[2], 3, "provider-fence", h)
-	a := check[p.Attachment](t, v[3], 4, "provider-attachment", h)
+	a := check[p.Attachment](t, v[3], 2, "provider-attachment", h)
 	c := check[p.Cutover](t, v[4], 5, "provider-cutover", h)
 	doc, err := p.Sign(key(5), c)
 	if err != nil {
@@ -87,7 +87,7 @@ func TestVectors(t *testing.T) {
 	if _, err = p.OpenCutover(doc, public(5), h, a.Writer, f.Source); err == nil {
 		t.Fatal("expected ordered writer pair")
 	}
-	if c.Prior != f.Source || c.Destination != a.Writer || e.Host != a.Writer.Host || d.VolumeID != a.Writer.VolumeID ||
+	if e.Nonce != a.Nonce || e.Nonce != f.Nonce || c.Prior != f.Source || c.Destination != a.Writer || e.Host != a.Writer.Host || d.VolumeID != a.Writer.VolumeID ||
 		a.DiskDigest != v[1].SHA256 || c.FenceDigest != v[2].SHA256 || c.AttachmentDigest != v[3].SHA256 || c.CommittedAt.Nanosecond() != 721 {
 		t.Fatal("different writer, linked evidence or accounting boundary")
 	}
