@@ -34,7 +34,11 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
-const quick = () => screen.findByRole('button', { name: /Launch again/ })
+const quick = () => waitFor(() => {
+  const button = screen.getByRole('button', { name: /Launch again/ })
+  expect(button.getAttribute('aria-disabled')).not.toBe('true')
+  return button
+})
 
 it('relaunches on the saved permission tier', async () => {
   vi.mocked(api.launchDefaultsGet).mockResolvedValue(saved('acp', { permission: 'isolated' }))
@@ -100,7 +104,7 @@ it('does nothing on either half while launching is blocked', async () => {
   const onOpen = vi.fn()
   render(<SplitNewRun blocked="Server is offline" shortcut="n" onOpen={onOpen} />)
   fireEvent.click(screen.getByRole('button', { name: 'New session' }))
-  fireEvent.click(await quick())
+  fireEvent.click(await screen.findByRole('button', { name: /Launch again/ }))
   expect(onOpen).not.toHaveBeenCalled()
   expect(api.runLaunch).not.toHaveBeenCalled()
 })
