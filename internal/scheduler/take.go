@@ -42,7 +42,13 @@ func (s *Scheduler) confirm(id string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), takeTimeout)
 	defer cancel()
-	if err := s.cfg.Store.ConfirmRoomMessage(ctx, id); err != nil {
+	err := s.cfg.Store.ConfirmRoomMessage(ctx, id)
+	// Only the receipt is retried. A committed write no longer matches
+	// the store's taken-message condition.
+	if err != nil && ctx.Err() == nil {
+		err = s.cfg.Store.ConfirmRoomMessage(ctx, id)
+	}
+	if err != nil {
 		slog.Warn("scheduler: record a message written to its agent", "message", id, "error", err)
 	}
 }

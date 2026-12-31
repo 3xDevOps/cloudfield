@@ -36,7 +36,7 @@ function realpathOver(...existing) {
   }
 }
 
-const argv = ['/opt/app/cloudfield-desktop', '--ozone-platform-hint=auto', '--no-sandbox', 'cloudfield://run/run-7k2m9q4xbd']
+const argv = ['/opt/app/cloudfield-desktop', '--ozone-platform=wayland', '--no-sandbox', 'cloudfield://run/run-7k2m9q4xbd']
 
 test('relaunching this shell keeps its whole command line', () => {
   const realpath = realpathOver('/opt/app/cloudfield-desktop')
@@ -57,7 +57,7 @@ test('relaunching another app passes this shell its arguments', () => {
   const realpath = realpathOver('/opt/app/cloudfield-desktop', other)
   assert.deepEqual(relaunchOptions(other, '/opt/app/cloudfield-desktop', argv, 'linux', realpath), {
     execPath: other,
-    args: ['--ozone-platform-hint=auto', '--no-sandbox', 'cloudfield://run/run-7k2m9q4xbd'],
+    args: ['--ozone-platform=wayland', '--no-sandbox', 'cloudfield://run/run-7k2m9q4xbd'],
   })
 })
 

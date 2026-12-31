@@ -42,9 +42,26 @@ type Folder struct {
 	dir       string
 	aead      cipher.AEAD
 	team      string
+	open      func(string) (*os.File, error)
 }
 
 func Open(dir string, team string, key [32]byte) (*Folder, error) {
+	s, err := newFolder(dir, team, key, os.Open)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return nil, fmt.Errorf("artifact: create directory: %w", err)
+	}
+	for _, parent := range []string{dir, filepath.Dir(dir)} {
+		if err := syncDir(parent); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func newFolder(dir string, team string, key [32]byte, open func(string) (*os.File, error)) (*Folder, error) {
 	if team == "" || key == [32]byte{} {
 		return nil, errors.New("artifact: missing team or key")
 	}
@@ -57,15 +74,7 @@ func Open(dir string, team string, key [32]byte) (*Folder, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte(team))))
-	if err := os.MkdirAll(path, 0o700); err != nil {
-		return nil, fmt.Errorf("artifact: create directory: %w", err)
-	}
-	for _, parent := range []string{dir, filepath.Dir(dir)} {
-		if err := syncDir(parent); err != nil {
-			return nil, err
-		}
-	}
-	return &Folder{dir: path, aead: aead, team: team}, nil
+	return &Folder{dir: path, aead: aead, team: team, open: open}, nil
 }
 
 func syncDir(dir string) error {
@@ -136,7 +145,7 @@ func (s *Folder) read(ctx context.Context, path string, d Digest) ([]byte, error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	f, err := s.open(path)
 	if err != nil {
 		return nil, fmt.Errorf("artifact: open block: %w", err)
 	}

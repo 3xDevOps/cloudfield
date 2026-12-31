@@ -183,6 +183,9 @@ type Config struct {
 	// assistant-wake options, read once at start.
 	AssistantSandbox bool
 	AssistantWake    bool
+	// Installs connects isolated Assistant approvals to worker publications.
+	// A nil controller leaves both paths off.
+	Installs *InstallController
 	// CoordinationDisabled turns the conflict coordination kill switch off.
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
@@ -264,6 +267,8 @@ type Config struct {
 	// LimitNotices is limit-notices: a session's agent is told of the
 	// limits the session runs into, and run.size answers.
 	LimitNotices bool
+	// SessionSizes lists opt-in memory sizes that require restart consent.
+	SessionSizes []scheduler.Size
 	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
 	// beside the session where the scheduler places them there, at most
 	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
@@ -337,6 +342,7 @@ const (
 
 // Server is the assembled Cloudfield server.
 type Server struct {
+	installs  *installations
 	db        *store.DB
 	prefs     *preference.Service
 	log       *events.SQLiteLog
@@ -570,7 +576,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			slog.Warn("server: " + off)
 		}
 	}
+	if cfg.Installs != nil {
+		if s.installs, err = cfg.Installs.prepare(ctx, s, &cfg, stateObjects); err != nil {
+			return nil, fmt.Errorf("server: prepare Environment publication: %w", err)
+		}
+	}
 	if cfg.Workers != nil {
+		if cfg.Workers.SandboxImage != "" && !cfg.AssistantSandbox {
+			return nil, errors.New("server: worker sandboxes require the isolated Assistant")
+		}
 		if !cfg.DurableCommits || stateObjects == nil {
 			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
 		}
@@ -696,6 +710,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		},
 		OnInput: func(key ptyhost.SessionKey, member domain.MemberID) {
 			forwardRunSteer(s.sched, key, member)
+			if len(cfg.SessionSizes) != 0 && s.sched != nil {
+				if run, tab, ok := key.RunShell(); ok {
+					s.sched.NoteShellInput(run, tab, member)
+				}
+			}
 		},
 	}); err != nil {
 		return nil, err
@@ -813,7 +832,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.environments != nil {
 		environments = s.environments
 	}
+	nativeDir, nativeVM := nativeSessions(cfg, stateObjects)
 	if s.sched, err = scheduler.New(scheduler.Config{
+		NativeDir:      nativeDir,
+		NativeVM:       nativeVM,
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
 		Operator:       cfg.Operator,
@@ -857,6 +879,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
 		LimitNotices:         cfg.LimitNotices,
+		Sizes:                cfg.SessionSizes,
 		Helpers:              sharedHelpers(s.rt),
 		PlaceHelpers:         cfg.SharedHelpers,
 		HelperRoom:           cfg.HelpersPerVM,
@@ -1064,6 +1087,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.AssistantMemory {
 		assistantCfg.MemoryStore = memory
 	}
+	if s.installs != nil {
+		assistantCfg.Installs = s.installs.installs
+	}
 	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant
 	sshCfg.RewriteMemoryFiles = s.assistant.RewriteMemoryFiles
@@ -1082,6 +1108,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	sshCfg.AssistantActions = cfg.AssistantActions
 	sshCfg.AwakeSettings = cfg.AwakeSettings
+	if len(cfg.SessionSizes) > 0 {
+		sshCfg.Sizes = s.sched
+	}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

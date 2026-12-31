@@ -164,10 +164,33 @@ func (w *Worker) applySettings(ctx context.Context, envelope string, keys []ed25
 		err = w.update(func(s *State) { s.Settings = &doc })
 	}
 	w.mu.Unlock()
-	if err != nil || doc.MinReader > Version {
+	if err != nil {
 		return err
 	}
-	return w.cfg.Enforcer.CellSettings(ctx, doc.Settings)
+	return w.enforceSettings(ctx, &doc)
+}
+
+func (w *Worker) enforceSettings(ctx context.Context, doc *SettingsDocument) error {
+	w.appliedSettings = nil
+	if doc.MinReader > Version {
+		return nil
+	}
+	if err := w.cfg.Enforcer.CellSettings(ctx, doc.Settings); err != nil {
+		return err
+	}
+	w.appliedSettings = doc
+	return nil
+}
+
+// SettingsSequence is the newest settings number stored, even if applying
+// those settings failed. An earlier number can never replace it.
+func (w *Worker) SettingsSequence() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state.Settings == nil {
+		return 0
+	}
+	return w.state.Settings.Seq
 }
 
 // Reconcile puts every stored limits and settings document in force
@@ -186,8 +209,8 @@ func (w *Worker) Reconcile(ctx context.Context) error {
 	}
 	w.mu.Unlock()
 	slices.Sort(teams)
-	if settings != nil && settings.MinReader <= Version {
-		if err := w.cfg.Enforcer.CellSettings(ctx, settings.Settings); err != nil {
+	if settings != nil {
+		if err := w.enforceSettings(ctx, settings); err != nil {
 			return err
 		}
 	}

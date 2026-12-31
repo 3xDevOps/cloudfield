@@ -90,7 +90,7 @@ func (s *Service) dispatch(ctx context.Context) error {
 				}
 				return err
 			}
-			go s.launch(ctx, c, waitLimit)
+			s.launches.Go(func() { s.launch(ctx, c, waitLimit) })
 		}
 	}
 	return nil

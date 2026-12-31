@@ -462,7 +462,9 @@ proto:
 	go run github.com/bufbuild/buf/cmd/buf@v1.75.0 generate --template '$(call buf_template,wire/helper/v1)' wire/helper/v1
 
 fmt-check:
-	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
+	@set -e; root=$$(GOTOOLCHAIN=$(GO_TOOLCHAIN) go env GOROOT); \
+	out=$$("$$root/bin/gofmt" -l .); \
+	if [ -n "$$out" ]; then echo "gofmt needed on:"; echo "$$out"; exit 1; fi
 
 public-audit:
 	sh scripts/public-audit.sh
@@ -541,11 +543,11 @@ android-cli:
 		sh scripts/go-notices.sh "$$dir/cloudfield-notices.txt" android $(foreach pair,$(ANDROID_CLI_ABIS),$(word 2,$(subst :, ,$(pair)))) && \
 		cat web/dist/third-party-notices.txt >> "$$dir/cloudfield-notices.txt"'
 
-# The ChatGPT plugin directory package (docs/chatgpt-plugin.md).
+# The ChatGPT plugin directory package (engineering/chatgpt-plugin.md).
 chatgpt-plugin:
 	sh scripts/chatgpt-plugin.sh $(DIST)/cloudfield-chatgpt-plugin.zip
 
-# The Claude connector directory listing (docs/claude-connector.md).
+# The Claude connector directory listing (engineering/claude-connector.md).
 claude-connector:
 	sh scripts/claude-connector.sh $(DIST)/cloudfield-claude-connector
 

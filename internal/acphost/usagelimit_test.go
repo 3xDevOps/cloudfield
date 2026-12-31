@@ -12,13 +12,14 @@ import (
 )
 
 func TestUsageLimitFromPromptError(t *testing.T) {
+	const codexLimit = "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Jan 1st, 2100 12:00 AM."
 	for _, tc := range []struct {
 		fixture, stop, text, message string
 		ok                           bool
 	}{
 		{"claude_usage_limit", "error", "", "You've hit your weekly limit · resets Oct 14, 9am (UTC)", true},
 		{"claude_rate_limited", "error", "", "", false},
-		{"codex_usage_limit", "error", "You’ve hit your usage limit. Try again later.\n\n", "You’ve hit your usage limit. Try again later.", true},
+		{"codex_usage_limit", "error", codexLimit + "\n\n", codexLimit, true},
 		{"codex_other_error", "end_turn", "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.\n\n", "", false},
 		{"opencode_quota", "error", "", "Go usage limit exceeded", true},
 		{"opencode_rate_limited", "error", "", "", false},

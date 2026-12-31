@@ -176,6 +176,9 @@ type Config struct {
 	// Carry holds carried sessions' lifts and requests; nil, its methods
 	// answer CodeUnavailable.
 	Carry *carry.Service
+	// Sizes takes answers to requests to allow a session's size change;
+	// nil, they answer CodeUnavailable.
+	Sizes SizeRequests
 	// CarryAnswersOn reports whether assistant-carry-answers is on; nil is
 	// off, and the assistant.carry methods answer CodeUnavailable.
 	CarryAnswersOn func(context.Context) bool
@@ -218,6 +221,8 @@ type Config struct {
 	// server: the key of no such host, or of one removed or lost, signs in
 	// as no worker.
 	WorkersAreHosts bool
+	// WorkerCopies enables separate image transfers for certified workers.
+	WorkerCopies *linkwire.CopyConfig
 	// WorkerStreams takes each tunnel stream an admitted certified worker
 	// opens from a VM: it accepts or rejects nc. Nil refuses them.
 	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
@@ -270,8 +275,10 @@ type Config struct {
 }
 
 type Server struct {
-	connectionTabs map[string]connectionTab
-	cfg            Config
+	workerCopies    sync.Map        // copyMatch to *pendingCopy
+	cleanupPreviews cleanupPreviews // under mu
+	connectionTabs  map[string]connectionTab
+	cfg             Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
 	carryAsks       carryAskLocks
@@ -282,7 +289,7 @@ type Server struct {
 	// what is closed once that fetch ended.
 	landedMu        sync.Mutex
 	landedRefreshed map[domain.WorkspaceID]time.Time
-	landedFetched   map[domain.WorkspaceID]chan struct{}
+	landedFetched   map[domain.WorkspaceID]*landedFetch
 	sshCfg          *ssh.ServerConfig
 	hostKey         ssh.Signer
 	// prSearched holds, under prMu, the sessions whose pull requests were

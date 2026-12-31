@@ -123,6 +123,9 @@ type acpRun struct {
 	// claimed is closed once the prompt holding the instructions sends
 	// them or gives them back; nil while no prompt holds them.
 	claimed chan struct{}
+	// A prompt transferred from a saved session already owns the first
+	// message instructions until it gives them back.
+	instructionResult <-chan bool
 	// asked is the turn end askReport deferred while the reminder's turn
 	// runs; that turn's end is not asked again.
 	asked *askedTurn
@@ -367,6 +370,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		return withHeld(ctx), func() {}
 	}
 	if instructions.text != "" {
+		ctx = acphost.WithInstructions(ctx, instructions.result)
 		again := d.rebuildInstructions(run.ID, instructions, settleInstructions)
 		rebuild = func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
 			return again(ctx, withHeld(ctx))
@@ -375,7 +379,7 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	}
 	ctx = acphost.WithRebuild(ctx, rebuild)
 	// A frozen agent cannot answer a steer.
-	steer = steer && !d.s.standsStill(run.ID)
+	steer = steer && !d.s.StandsStill(run.ID)
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
 		settle(taken)
 		if taken == nil {
@@ -436,6 +440,7 @@ type claimedInstructions struct {
 	text    string
 	pending *pendingPack
 	sent    func()
+	result  chan bool
 }
 
 // done says the prompt that took c has handed it to the agent's session.
@@ -474,7 +479,10 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 	if r == nil || r.session != sess || r.instructions == "" || onlyPacked && !r.pending.carries() {
 		return &claimedInstructions{}, func(error) {}
 	}
-	c := &claimedInstructions{text: r.instructions, pending: r.pending}
+	if r.instructionResult != nil {
+		return &claimedInstructions{}, func(error) {}
+	}
+	c := &claimedInstructions{text: r.instructions, pending: r.pending, result: make(chan bool, 1)}
 	carried := r.pending.carries()
 	r.instructions, r.pending, r.sendingPack = "", nil, carried
 	claimed := make(chan struct{})
@@ -500,6 +508,10 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 			}
 			d.mu.Lock()
 			defer d.mu.Unlock()
+			c.result <- err == nil
+			if current := d.runs[run]; current != nil && current.instructionResult == c.result {
+				current.settleTransferredInstructions()
+			}
 			if d.runs[run] != r {
 				return
 			}
@@ -510,6 +522,19 @@ func (d *acpDriver) claimInstructions(run domain.RunID, sess *acphost.Session, o
 				r.instructions, r.pending = c.text, c.pending
 			}
 		})
+	}
+}
+
+// A transferred prompt can settle before setRun publishes its new session
+// or afterwards. Both paths check the result under the driver lock.
+func (r *acpRun) settleTransferredInstructions() {
+	select {
+	case given := <-r.instructionResult:
+		r.instructionResult = nil
+		if given {
+			r.instructions, r.pending = "", nil
+		}
+	default:
 	}
 }
 
@@ -552,6 +577,10 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 	}
 	if held != nil && packed && owned.MemberID == c.pending.owner && why == nil {
 		return release, nil
+	}
+	// Reopening a saved session supersedes the queued launch's attempt.
+	if errors.Is(why, errPackReplaced) {
+		c.pending.route = openRoute(channelFirstMessage, false)
 	}
 	var pack *contextPack
 	if packed {
@@ -667,7 +696,7 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	var sess *acphost.Session
 	owed, sending := false, false
 	if r != nil {
-		sess, owed, sending = r.session, r.instructions != "", r.sendingPack
+		sess, owed, sending = r.session, r.instructions != "", r.sendingPack || r.instructionResult != nil
 	}
 	d.mu.Unlock()
 	// A prompt still settling the pack it took gives it, or gives it back
@@ -2054,6 +2083,11 @@ func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 		// Before the session is published, so they keep their place ahead
 		// of any prompt sent to it.
 		queued := d.behind[run]
+		for _, q := range queued {
+			if result := q.InstructionResult(); result != nil {
+				r.instructionResult = result
+			}
+		}
 		delete(d.behind, run)
 		d.s.startTransfer(run)
 		defer d.s.endTransfer(run)
@@ -2074,6 +2108,7 @@ func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 	}
 	defer d.mu.Unlock()
 	d.runs[run] = r
+	r.settleTransferredInstructions()
 	if r.session != nil {
 		d.wakeLocked(run)
 	}

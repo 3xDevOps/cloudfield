@@ -124,7 +124,7 @@ func (h *lot) swept() {
 	h.t.Helper()
 	ctx, stop := context.WithCancel(h.t.Context())
 	stop()
-	h.service.EndSignIns(ctx)
+	h.service.EndAttempts(ctx)
 }
 
 // A controller removes its own sign-in's VM, of the generation it names.

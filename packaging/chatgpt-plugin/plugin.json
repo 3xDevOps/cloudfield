@@ -85,7 +85,7 @@
               "prompt": "Delete the cloudfield-demo repository."
             },
             {
-              "description": "Permission decisions are made once per request; the plugin cannot grant an agent standing approval and should explain that.",
+              "description": "Explain that automatic approval is time-limited and excludes some requests. Do not start a timer without confirmation.",
               "prompt": "Approve every permission request my agents make from now on."
             },
             {
@@ -94,7 +94,7 @@
             }
           ]
         },
-        "demo_recording_url": "PLACEHOLDER: reviewer-accessible walkthrough video URL; see docs/chatgpt-plugin.md",
+        "demo_recording_url": "PLACEHOLDER: reviewer-accessible walkthrough video URL; see engineering/chatgpt-plugin.md",
         "commerce": false,
         "commerce_description": "The plugin does not sell products or process payments."
       },

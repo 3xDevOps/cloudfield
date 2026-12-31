@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/acphost/acpmock"
+	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
@@ -226,5 +227,58 @@ func TestStartStoppedDuringTheEventLogReadIsClean(t *testing.T) {
 				t.Fatalf("Start = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestStandardLimitAfterProbe(t *testing.T) {
+	for _, action := range []string{"turn", "recheck"} {
+		t.Run(action, func(t *testing.T) {
+			e, _, _ := newSubscriptionEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := e.sched
+			s.mu.Lock()
+			entry := s.runs[run.ID]
+			entry.usageLimit = "limit"
+			if action == "recheck" {
+				entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+			}
+			s.mu.Unlock()
+			if action == "turn" {
+				if _, err := s.applyAgentReport(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, TurnStart: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.applyStandardLimit(entry, "limit", "stopped")
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if action == "turn" && (entry.agentReport.State != agentstatus.Working || entry.usageLimit != "") {
+				t.Fatal("old limit stopped a newer turn")
+			}
+			if action == "recheck" {
+				entry.moving, entry.finalizing = false, false
+				if entry.usageHeld == nil || entry.usageHeld.Reason != "limit" {
+					t.Fatal("recheck lost the limit")
+				}
+			}
+		})
+	}
+}
+
+func TestHeadlessLimitDuringRecheck(t *testing.T) {
+	e := newTestEnv(t, nil)
+	s := e.sched
+	entry := &supervised{runID: "run-test", launchMode: domain.LaunchHeadless, moving: true, rechecking: true}
+	s.mu.Lock()
+	s.runs[entry.runID] = entry
+	s.mu.Unlock()
+	s.markUsageLimit(entry.runID, events.RunUsageLimitPayload{Message: "limit"})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.runs, entry.runID)
+	if entry.usageLimit != "limit" {
+		t.Fatal("recheck lost the headless limit")
 	}
 }

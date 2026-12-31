@@ -657,4 +657,17 @@ func TestAHeldCreateIsThawedAndSentOnceMore(t *testing.T) {
 	if thaws != 3 || len(c.sent) != 1 {
 		t.Fatalf("a failed thaw: thawed %d times, sent %q", thaws, c.sent)
 	}
+	c.held, c.sent, failing = 1, nil, nil
+	expired := errors.New("grant expired")
+	calls = CheckedCreates(b.links, scope, e, func(context.Context, *hostpb.CallRequest) error {
+		if thaws > 3 {
+			return expired
+		}
+		return nil
+	})
+	_, err = calls.FirstBoot(ctx, req)
+	wantErr(t, err, expired)
+	if thaws != 4 || len(c.sent) != 1 {
+		t.Fatalf("after a change during thaw, sent %q", c.sent)
+	}
 }

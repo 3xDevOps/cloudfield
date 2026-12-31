@@ -65,7 +65,9 @@ const (
 	sessionDataDiskBytes = 16 << 30
 	dataDiskBytes        = 32 << 30
 	stateDiskBytes       = 1 << 30
-	minMemoryMiB         = 256
+	// DraftDiskBytes is the size of the private ext4 disk of a worker terminal.
+	DraftDiskBytes = 64 << 30
+	minMemoryMiB   = 256
 	// unitStopTimeout outlasts the unit's TimeoutStopSec, after which systemd
 	// kills what is left.
 	unitStopTimeout = 30 * time.Second
@@ -290,7 +292,9 @@ type options struct {
 	Browser bool
 	// OwnDisks refuses a VM any checkout of which it would share from this
 	// machine's files, or no checkout at all: each is on a disk of its own.
-	OwnDisks bool
+	OwnDisks    bool
+	Draft       bool
+	Environment *WorkerEnvironment
 }
 
 func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts options) (_ runtime.ID, err error) {
@@ -323,9 +327,14 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if _, err = os.Stat(e.dir(key)); err == nil {
 		return "", fmt.Errorf("vm runtime: a VM named %s already exists", key)
 	}
-	base, err := e.cfg.Images.BaseDisk(ctx, spec.Image)
-	if err != nil {
-		return "", fmt.Errorf("vm runtime: base disk for %s: %w", spec.Image, err)
+	var base vmimage.Base
+	if env := opts.Environment; env != nil {
+		base = vmimage.Base{ID: "local:" + env.Digest, Path: env.Base}
+	} else {
+		base, err = e.cfg.Images.BaseDisk(ctx, spec.Image)
+		if err != nil {
+			return "", fmt.Errorf("vm runtime: base disk for %s: %w", spec.Image, err)
+		}
 	}
 	runtime.Step(ctx, "image")
 	index := offline
@@ -373,7 +382,11 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		return "", fmt.Errorf("vm runtime: create %s: its checkout has no disk of its own", key)
 	}
 	runtime.Step(ctx, "checkout_disk")
-	state, err := e.stateDisk(ctx, spec.Mounts)
+	stateBytes := int64(stateDiskBytes)
+	if opts.Draft {
+		stateBytes = DraftDiskBytes
+	}
+	state, err := e.stateDisk(ctx, spec.Mounts, stateBytes)
 	if err != nil {
 		return "", err
 	}
@@ -389,10 +402,20 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
 	}
 	// Only a VM on disks of its own is one Release removes.
-	if opts.OwnDisks {
+	if opts.OwnDisks || opts.Draft {
 		if rec.Instance, err = newInstance(); err != nil {
 			return "", err
 		}
+	}
+	if env := opts.Environment; env != nil {
+		// A setup retry rebuilds the root from the VM's own pin.
+		rec.Base.Path = root.Backing
+		pin := e.path(key, programSerial(0)+".img")
+		if err = os.Link(env.Program, pin); err != nil {
+			return "", fmt.Errorf("vm runtime: pin environment program: %w", err)
+		}
+		rec.RequireProgram = true
+		rec.ProgramDisks = []programDisk{{Disk: vmimage.Disk{Path: pin, Format: vmimage.FormatRaw}, Target: env.Target}}
 	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
@@ -431,7 +454,11 @@ func unitMemoryMiB(rec *record) int64 {
 	if rec.Kind == vmkind.Rescue {
 		return rescueUnitMiB
 	}
-	return guestMiB(rec.MemoryMiB) + unitOverheadMiB
+	limit := rec.MemoryMiB
+	if rec.Growth != nil {
+		limit = max(limit, rec.Growth.TargetMiB)
+	}
+	return guestMiB(limit) + unitOverheadMiB
 }
 
 // swapBytes is the swap file of a VM whose session's limit is limitMiB: a
@@ -509,6 +536,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 		return err
 	}
 	rec.Saved = false
+	rec.Growth = nil
 	for i, m := range rec.Mounts {
 		if m.Kind == "" && e.cfg.PinnedLogin != nil && e.cfg.PinnedLogin(m) {
 			rec.Mounts[i].Kind = runtime.MountPinned
@@ -641,8 +669,8 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	rec.Helpers = (e.cfg.Helpers || rec.Helpers) && rec.session()
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
-		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
-		Helpers: rec.Helpers,
+		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(cmp.Or(rec.SwapMiB, rec.MemoryMiB), rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
+		Helpers: rec.Helpers, RequireProgram: rec.RequireProgram,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})
@@ -655,7 +683,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 		}
 	}
 	cmdline, err := guestKernelArgs(cfg)
-	if errors.Is(err, guest.ErrCmdlineTooLong) && len(programs) > 0 {
+	if errors.Is(err, guest.ErrCmdlineTooLong) && len(programs) > 0 && !rec.RequireProgram {
 		slog.Warn("vm runtime: boot without the agent programs' disks, whose mounts do not fit the kernel command line", "vm", rec.Key)
 		if err = e.releasePrograms(rec); err != nil {
 			return launch{}, err
@@ -708,7 +736,7 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 // stateDisk is the session's disk in the directory its state mounts name,
 // made empty for its first VM; a VM that replaces that one, as an account
 // move does, finds it as the last one left it.
-func (e *engine) stateDisk(ctx context.Context, mounts []runtime.Mount) (vmimage.Disk, error) {
+func (e *engine) stateDisk(ctx context.Context, mounts []runtime.Mount, size int64) (vmimage.Disk, error) {
 	i := slices.IndexFunc(mounts, func(m runtime.Mount) bool { return m.Kind == runtime.MountState })
 	if i < 0 {
 		return vmimage.Disk{}, nil
@@ -725,7 +753,7 @@ func (e *engine) stateDisk(ctx context.Context, mounts []runtime.Mount) (vmimage
 		return vmimage.Disk{}, fmt.Errorf("vm runtime: state disk: %w", err)
 	}
 	// The session's users get every block.
-	d, err := e.cfg.Images.NewDataDisk(ctx, path, stateDiskBytes, 0)
+	d, err := e.cfg.Images.NewDataDisk(ctx, path, size, 0)
 	if err != nil {
 		return vmimage.Disk{}, fmt.Errorf("vm runtime: state disk: %w", err)
 	}
@@ -765,6 +793,15 @@ func diskArgs(disks []attached) ([]string, error) {
 }
 
 func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
+	if rec.RequireProgram {
+		for _, pin := range []string{rec.Root.Backing, e.path(rec.Key, programSerial(0)+".img")} {
+			writable, visible := l.Reveal[pin]
+			info, err := os.Lstat(pin)
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o400 || !visible || writable {
+				return errors.Join(err, errors.New("vm runtime: the selected environment disks must be pinned read-only"))
+			}
+		}
+	}
 	if err := e.unitID(ctx, rec); err != nil {
 		return err
 	}

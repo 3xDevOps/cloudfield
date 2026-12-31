@@ -135,6 +135,7 @@ func TestFilesSearch(t *testing.T) {
 		"crlf.txt":    "hello crlf\r\n",
 		"dash.txt":    "-x marks the spot\n",
 		"bin.dat":     "\x00hello\n",
+		"sample.pdf":  "%PDF-1.4\nBT (hello) Tj ET\n%%EOF\n",
 		"big.txt":     strings.Repeat("hello\n", maxSearchFileBytes/6+1),
 		"many.txt":    strings.Repeat("hit\n", maxSearchMatches+500),
 		"wide.txt":    strings.Repeat("é", 1000) + "needle and more\n",

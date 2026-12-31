@@ -65,7 +65,7 @@ var keyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 type record struct {
 	Key string `json:"key"`
 	// Instance is a random name this VM alone has, fixed when it is made,
-	// for a VM made on disks of its own (OnOwnDisks). No other VM has one.
+	// for a VM made on disks of its own, including a worker terminal.
 	Instance string `json:"instance,omitempty"`
 	// Kind is the vmkind the VM was made as; empty in a record written
 	// before VMs kept it.
@@ -93,13 +93,16 @@ type record struct {
 	CPUs         int             `json:"cpus"`
 	CPULimit     float64         `json:"cpu_limit,omitempty"`
 	MemoryMiB    int64           `json:"memory_mib"`
+	SwapMiB      int64           `json:"swap_mib,omitempty"`
+	Growth       *memoryGrowth   `json:"growth,omitempty"`
 	PidsLimit    int64           `json:"pids_limit,omitempty"`
 	Checkouts    []runtime.Mount `json:"checkouts,omitempty"`
 	Mounts       []runtime.Mount `json:"mounts,omitempty"`
 	// Programs are the agent programs the VM may load from disks of their
 	// own; ProgramDisks those it booted with.
-	Programs     []runtime.Program `json:"programs,omitempty"`
-	ProgramDisks []programDisk     `json:"program_disks,omitempty"`
+	Programs       []runtime.Program `json:"programs,omitempty"`
+	ProgramDisks   []programDisk     `json:"program_disks,omitempty"`
+	RequireProgram bool              `json:"require_program,omitempty"`
 	// CheckoutDisks are the Mounts whose checkouts live on disks of their
 	// own.
 	CheckoutDisks []checkoutDisk `json:"checkout_disks,omitempty"`
@@ -152,6 +155,9 @@ type record struct {
 	// Frozen means Pause froze the session's processes, which stay frozen
 	// through a save and restore until Resume or the next boot.
 	Frozen bool `json:"frozen,omitempty"`
+	// Quiesced is the instance whose paused shutdown was confirmed at
+	// WakeCount. Only that export can be retried without a live guest.
+	Quiesced string `json:"quiesced,omitempty"`
 	// CaptureMain means the last boot ran captureMain in place of the
 	// VM's command, for a capture: its guest holds nothing of the session.
 	CaptureMain bool `json:"capture_main,omitempty"`
@@ -176,6 +182,8 @@ type record struct {
 	ExitedAt time.Time `json:"exited_at,omitzero"`
 	// Lost distinguishes a VM that vanished from a Main that exited 255.
 	Lost bool `json:"lost,omitempty"`
+	// A job may trap SIGTERM and exit zero. Its interrupted draft stays partial.
+	DraftInterrupted bool `json:"draft_interrupted,omitempty"`
 
 	// remote is the VM this describes when it runs on another machine. No
 	// such record is stored.
@@ -263,6 +271,7 @@ func (e *engine) reserveWake(rec *record) error {
 		return errors.New("vm runtime: wake counter exhausted")
 	}
 	rec.WakeCount++
+	rec.Quiesced = ""
 	if err := e.store(rec); err != nil {
 		return err
 	}

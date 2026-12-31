@@ -16,6 +16,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/docs"
 	"github.com/cloudfield-ai/cloudfield/internal/cli"
 	edgeclient "github.com/cloudfield-ai/cloudfield/internal/edge/client"
+	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 	"github.com/cloudfield-ai/cloudfield/internal/version"
 	"golang.org/x/term"
@@ -25,7 +26,11 @@ import (
 // quote what a process in a sandbox wrote, which must not drive the
 // caller's terminal.
 func printError(w io.Writer, err error) {
-	_, _ = fmt.Fprintln(w, cli.SelfCommand()+":", printableLines(err.Error()))
+	message := err.Error()
+	if protocol.IsUpgradeRequired(err) {
+		message = strings.Replace(message, "`"+protocol.UpdateCommand+"`", "`"+cli.SelfCommand()+" update`", 1)
+	}
+	_, _ = fmt.Fprintln(w, cli.SelfCommand()+":", printableLines(message))
 }
 
 func main() {

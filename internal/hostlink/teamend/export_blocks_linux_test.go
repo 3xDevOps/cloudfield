@@ -35,7 +35,7 @@ func TestBlocksAreOfferedOnlyWhereSet(t *testing.T) {
 	}{{false, fleetsession.ExportLive, false}, {false, fleetsession.ExportParked, false}, {true, fleetsession.ExportLive, true}, {true, fleetsession.ExportParked, true}} {
 		peer := &asks{Reader: strings.NewReader(`{"body":true}` + "\n" + `{"ok":true}` + "\n")}
 		x := &Export{Blocks: c.blocks, Budgets: linkwire.ExportBudgets{Idle: time.Minute, Answer: time.Minute}}
-		if err := x.send(linkwire.NewIdle(peer, time.Minute), fleetsession.Export{Kind: c.kind, Size: 4, State: strings.NewReader("disk")}); err != nil {
+		if err := x.send(linkwire.NewIdle(peer, time.Minute), fleetsession.Export{Kind: c.kind, Size: 4, State: strings.NewReader("disk")}, nil); err != nil {
 			t.Fatal(err)
 		}
 		size := binary.BigEndian.Uint32(peer.sent.Next(4))
@@ -52,7 +52,7 @@ func TestBlocksAreOfferedOnlyWhereSet(t *testing.T) {
 		}
 		if !c.want {
 			peer = &asks{Reader: strings.NewReader(`{"blocks":true}` + "\n")}
-			if err := x.send(linkwire.NewIdle(peer, time.Minute), fleetsession.Export{Kind: c.kind, Size: 4, State: strings.NewReader("disk")}); err == nil || errors.Is(err, io.EOF) {
+			if err := x.send(linkwire.NewIdle(peer, time.Minute), fleetsession.Export{Kind: c.kind, Size: 4, State: strings.NewReader("disk")}, nil); err == nil || errors.Is(err, io.EOF) {
 				t.Errorf("%+v: blocks nobody offered were asked for: %v", c, err)
 			}
 		}

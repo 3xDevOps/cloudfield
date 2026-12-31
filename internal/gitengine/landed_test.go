@@ -193,3 +193,39 @@ func TestLandedAnswersNotLandedWhenItsTimeEnds(t *testing.T) {
 		t.Fatalf("Landed with time = %v, %v, want an empty branch landed", got, err)
 	}
 }
+
+func TestLandedReportsBrokenBaseRef(t *testing.T) {
+	e := newUnitEngine(t)
+	repo, err := e.InitWorkspaceRepo(t.Context(), "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged, readErr := e.Landed(t.Context(), "ws", "deleted", strings.Repeat("a", 40), ""); merged || readErr != nil {
+		t.Fatalf("missing base = %v, %v, want not landed", merged, readErr)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "refs", "heads", "main"), []byte("broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if merged, err := e.Landed(t.Context(), "ws", "main", strings.Repeat("a", 40), ""); merged || err == nil {
+		t.Fatalf("broken base ref = %v, %v, want read error", merged, err)
+	}
+}
+
+func TestLandedDistinguishesMissingAndCorruptTip(t *testing.T) {
+	r := newLandedRepo(t, map[string]string{"base": "base"})
+	r.git("push", "-q", r.repo, "main")
+	tip := strings.Repeat("a", 40)
+	if merged, err := r.e.Landed(t.Context(), landedWS, "main", tip, ""); merged || err != nil {
+		t.Fatalf("missing tip = %v, %v, want not landed", merged, err)
+	}
+	dir := filepath.Join(r.repo, "objects", tip[:2])
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, tip[2:]), []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if merged, err := r.e.Landed(t.Context(), landedWS, "main", tip, ""); merged || err == nil {
+		t.Fatalf("corrupt tip = %v, %v, want read error", merged, err)
+	}
+}

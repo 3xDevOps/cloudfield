@@ -358,36 +358,45 @@ func (s *Server) workLanded(ctx context.Context, run *domain.Run, prs []*store.R
 		return true, ""
 	}
 	by, bounded := ctx.Value(landedByKey{}).(time.Time)
-	if !refresh || s.cfg.Services.Mirrors == nil || bounded && time.Until(by) < s.cfg.closeLimits.fetch {
+	if !refresh || s.cfg.Services.Mirrors == nil {
 		return false, doubt
+	}
+	if bounded && time.Until(by) < s.cfg.closeLimits.fetch {
+		return false, mergeNotInTime
 	}
 	fetched, started := s.refreshLanded(ctx, run.WorkspaceID)
 	// At least a millisecond, so a fetch that ended is always seen.
 	timeout := time.NewTimer(max(time.Until(started.Add(s.cfg.closeLimits.fetch)), time.Millisecond))
 	defer timeout.Stop()
 	select {
-	case <-fetched:
+	case <-fetched.done:
 		merged = landed()
+		if !merged && fetched.err != nil {
+			return false, mergeNotRead
+		}
 		return merged, doubt
 	case <-timeout.C:
-		return false, doubt
+		return false, mergeNotInTime
 	}
+}
+
+type landedFetch struct {
+	done chan struct{}
+	err  error
 }
 
 // refreshLanded starts a fetch of ws's base branch when one is due
 // (claimLandedRefresh). It returns when the last one started and what is
 // closed once it ended, which every check that runs beside it waits for.
-func (s *Server) refreshLanded(ctx context.Context, ws domain.WorkspaceID) (<-chan struct{}, time.Time) {
-	claimed := s.claimLandedRefresh(ws)
+func (s *Server) refreshLanded(ctx context.Context, ws domain.WorkspaceID) (*landedFetch, time.Time) {
 	s.landedMu.Lock()
+	claimed := s.claimLandedRefresh(ws)
 	fetched, started := s.landedFetched[ws], s.landedRefreshed[ws]
 	s.landedMu.Unlock()
 	if claimed {
 		go func() {
-			defer close(fetched)
-			// A failed fetch is kept on the workspace's mirror, where its
-			// settings show it; the check answers from what the server has.
-			_ = s.cfg.Services.Mirrors.WarmAhead(ctx, ws)
+			defer close(fetched.done)
+			fetched.err = s.cfg.Services.Mirrors.WarmAhead(ctx, ws)
 		}()
 	}
 	return fetched, started
@@ -436,18 +445,17 @@ func (s *Server) onwardBranches(ctx context.Context, run *domain.Run, prs []*sto
 }
 
 // claimLandedRefresh reports whether ws's base branch is due a fetch, and
-// counts the caller's as started: the caller closes its landedFetched.
+// counts the caller's as started: the caller holds landedMu and closes
+// the fetch's done channel.
 func (s *Server) claimLandedRefresh(ws domain.WorkspaceID) bool {
-	s.landedMu.Lock()
-	defer s.landedMu.Unlock()
 	now := time.Now()
 	if now.Sub(s.landedRefreshed[ws]) < landedRefreshEvery {
 		return false
 	}
 	if s.landedRefreshed == nil {
-		s.landedRefreshed, s.landedFetched = make(map[domain.WorkspaceID]time.Time), make(map[domain.WorkspaceID]chan struct{})
+		s.landedRefreshed, s.landedFetched = make(map[domain.WorkspaceID]time.Time), make(map[domain.WorkspaceID]*landedFetch)
 	}
-	s.landedRefreshed[ws], s.landedFetched[ws] = now, make(chan struct{})
+	s.landedRefreshed[ws], s.landedFetched[ws] = now, &landedFetch{done: make(chan struct{})}
 	return true
 }
 

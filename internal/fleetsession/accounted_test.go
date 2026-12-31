@@ -275,7 +275,7 @@ func TestARestartWeighsEachTeamFromAccountsOpenedBeforeItsLimits(t *testing.T) {
 		t.Fatal("a team with no part was given a slice")
 	}
 
-	g, err := startSettling(t.Context(), h.dir, h.joined, parts)
+	g, err := startSettling(t.Context(), h.dir, h.joined, parts, nil)
 	if err != nil || settled(g) || opened != 2 {
 		t.Fatalf("settling with a team that has no part = %v, settled: %v, accounts opened %d times", err, g != nil && settled(g), opened)
 	}

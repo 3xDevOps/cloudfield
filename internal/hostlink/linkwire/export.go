@@ -19,6 +19,9 @@ import (
 // bytes of the state disk and then of the checkout, and OK or Error ends
 // the export. The worker answers an OK with the one byte ExportEnded.
 //
+// With Copy the controller asks with Copy and sends a one-use rendezvous
+// per image. The final OK still follows the normal durable receipt.
+//
 // Where the header's Blocks is artifact.BlockSize, the controller may ask
 // with a line with Blocks in place of Body. Have digests of 32 bytes follow
 // that line, those of the blocks it keeps of the state disk, in order and
@@ -81,12 +84,14 @@ type ExportHeader struct {
 	CheckoutDigest artifact.Digest         `json:"checkout_digest"`
 	// Blocks is the size of the blocks the worker can send the disks in, 0
 	// where it sends them whole.
+	Copy    bool  `json:"copy,omitempty"`
 	Blocks  int64 `json:"blocks,omitempty"`
 	Batches bool  `json:"batches,omitempty"`
 }
 
 // ExportLine is one answer of the controller.
 type ExportLine struct {
+	Copy    bool   `json:"copy,omitempty"`
 	Body    bool   `json:"body,omitempty"`
 	Blocks  bool   `json:"blocks,omitempty"`
 	Batches bool   `json:"batches,omitempty"`

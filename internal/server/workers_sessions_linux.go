@@ -20,6 +20,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime/vm"
@@ -77,6 +78,12 @@ func (h workerHosts) OnSignIns(reach func(name string, host domain.HostID, gener
 // of a sign-in, which has no record but its one create: at must name that
 // create's generation and the worker it is made on.
 func (h workerHosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	if kind, _ := vmkind.WorkerSandbox(at.Run); kind == vmkind.Assistant {
+		if !h.s.WorkerAssistantsEnabled() || at.Generation != 1 {
+			return nil, errNoWorkerSession
+		}
+		return h.s.dial(ctx, string(at.Host), domain.RunID(at.Run), at.Generation, port)
+	}
 	if !vmkind.IsSignIn(at.Run) {
 		return h.Hosts.DialGuest(ctx, at, port)
 	}
@@ -291,12 +298,28 @@ func (h workerHosts) StateTarget() string { return h.s.state.Target }
 // agent keeps on its state disk is one of the disk's.
 func (h workerHosts) StateDirs() bool { return h.s.joined }
 
+// EmptyStateDisk keeps the worker's recovery disk away from the home
+// when the agent has no database directory of its own.
+func (h workerHosts) EmptyStateDisk() bool {
+	return !h.s.joined && h.s.launchEnvironment != nil && h.s.state.Dir == hostproto.StateDir && h.s.state.Target == hostproto.StateTarget
+}
+
 // Environment names a saved environment to the machines that hold a copy.
 func (h workerHosts) Environment(ctx context.Context, run, image string) (string, error) {
 	if h.s.environment == nil {
 		return "", nil
 	}
 	return h.s.environment(ctx, run, image)
+}
+
+func (h workerHosts) EnvironmentDefaults(ctx context.Context, run, image, digest string) ([]string, string, error) {
+	if h.s.launchEnvironment == nil {
+		return nil, "", nil
+	}
+	if h.s.environmentDefaults == nil || digest == "" {
+		return nil, "", errWorkerEnvironment
+	}
+	return h.s.environmentDefaults(ctx, run, image, digest)
 }
 
 // Serve serves the home and the sockets files and ports name to the
@@ -310,6 +333,13 @@ func (h workerHosts) Serve(ctx context.Context, run string, generation int64, sp
 	sum, err := workerplacement.SpecSum(spec)
 	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
+	}
+	if h.s.native != nil && !vmkind.IsSignIn(run) {
+		r, err := h.s.db.GetRun(ctx, domain.RunID(run))
+		if err != nil {
+			return err
+		}
+		return h.s.routes.serve(ctx, run, generation, sum, files, ports, workerProfile(r.Harness, spec, files, h.s.state.Target))
 	}
 	return h.s.streams.Serve(ctx, run, generation, sum, files, ports)
 }
@@ -402,6 +432,17 @@ func (s *workerSessions) Placed(ctx context.Context, run domain.RunID) (string, 
 func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker string, generation int64) error {
 	if err := s.eligible(ctx, worker); err != nil {
 		return err
+	}
+	if s.native != nil {
+		made, err := s.made(string(run), generation)
+		if err != nil {
+			return err
+		}
+		if made.Boot.State != hostcall.StatusDone {
+			if err = s.native.ResumeWorkerNative(ctx, run, worker, generation); err != nil {
+				return err
+			}
+		}
 	}
 	if err := s.streams.Routed(ctx, run, worker, generation); err != nil {
 		return err

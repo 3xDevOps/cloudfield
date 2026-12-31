@@ -344,6 +344,7 @@ A server whose release is newer than the CLI behind `cfd gui` refuses
 that CLI with `-32005` (upgrade required). The gateway passes the refusal
 through as HTTP 426, with `data` set to
 `{"client_version":"v0.7.0","server_version":"v0.8.0","min_client_version":"v0.8.0","command":"cloudfield update"}`.
+The CLI prints `cfd update` when `cfd` on PATH runs this client.
 A WebSocket gets the same code and `data` in its ack frame, then close
 1008. The gateway never redials or retries on `-32005`, because only an
 update fixes it. `server.info` and `server.update_status` still answer,
@@ -1471,7 +1472,7 @@ closes with the session adds its own `pull_request`, `unmerged_work`,
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
 | `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it and `observed_at` is when that was. The check first reads such pull requests of the session and of the subsessions that close with it again from GitHub, with the GitHub login of each session's home, longest untried first, at most 20 for one call and waiting 3 seconds in all. A session's pull request is read at most once every 30 seconds, by all checks together and whether or not the read succeeds, and one login makes at most 40 of these reads at once and 10 more each minute. One the check did not read, or could not, still warns with its old `observed_at`. The check does not wait for the search for pull requests the agent opened with `gh`: it starts one, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
-| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. `unconfirmed` is true when the check failed or ran out of time. |
+| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. `unconfirmed` is true when a repository read or base branch fetch failed or ran out of time. |
 | `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished` or `:reported`; `run_ids`. Closing wakes them with its outcome. |
@@ -1507,7 +1508,8 @@ subsessions' open pull requests again from GitHub, within the limits of
 `run.close_check`; `close` does not. When a pull request merged is no proof
 here: a subsession's commits count as merged only when the repository shows it. `acknowledge` has one entry for each warning: its kind,
 then `/` and the subsession it is about, then `:unconfirmed` when the warning
-is, then `#` and its count, if any.
+is, then `#` and its count, if any. Pull request warnings append `/` and the
+pull request URL, which identifies the repository and number.
 `{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages#1"]}, ...]}`,
 up to 200 sessions, each with the `status_seq` and, to close it despite its
 warnings, the `acknowledge` its check returned, closes them as `run.review`
@@ -2196,6 +2198,7 @@ The dashboard also calls these methods through the same route:
 | `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything. |
 | `system.resource_map` | `{}` | `ResourceMapResult` reports cores, memory bytes and disk bytes for session VMs. Read it only with the `resource-map` feature. Check `unavailable` before using totals. [Resource map](insights.md#resource-map) explains which details you can see. |
 | `system.stats` | `{"since_ms":1761100000000}` (optional; Unix milliseconds, 0 or absent returns the whole window) | `SystemStatsResult` - `{"interval_ms":5000,"retention_ms":3600000,"host":{"cpu_cores","memory_total_bytes","swap_total_bytes","uptime_seconds"},"host_error":"","samples":[{"t_ms","cpu_user","cpu_system","cpu_iowait","cpu_steal","memory_used_bytes","memory_available_bytes","memory_free_bytes","swap_used_bytes","load1","load5","load15","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps","pressure_cpu","pressure_memory","pressure_io"}],"containers_at_ms":0,"containers_error":"","containers":[{"owner_kind":"run"\|"browser"\|"member","owner_id","member_id","workspace_id","title","status","cpu_cores","cpu_limit_cores","cpu_throttled_percent","memory_bytes","host_memory_bytes","memory_limit_bytes","pids","pids_limit","net_rx_bps","net_tx_bps","disk_read_bps","disk_write_bps"}],"others":{"containers","cpu_cores","memory_bytes"}}`. The host is sampled every 5 s from server start and kept for an hour; CPU fields are percent of all cores over the interval, and the `pressure_*` fields (PSI `some avg10`) are absent without `/proc/pressure`. Host sampling reads `/proc` and `/sys`, so on a non-Linux server `host_error` says so. Containers are sampled only while a `system.stats` call arrived in the last 60 s; a call while idle starts sampling without waiting for it and the next sample follows 1 s later. `containers` is empty and `containers_at_ms` 0 when the latest snapshot is older than two intervals, and `containers_error` carries the Docker error when sampling failed. A session's browser sidecar is its own entry with `owner_kind` `browser`, the session's id and its own limits. `cpu_cores` and the rate fields are absent until a container has two samples; `cpu_limit_cores` is absent when unlimited. `memory_bytes` is the use `memory_limit_bytes` caps; for a VM that is the use inside the VM, and `host_memory_bytes` is what the VM holds of the host's memory, absent for a Docker container or when the VM's cgroup could not be read. A member sees only their own containers; `others` sums the rest, counting `host_memory_bytes` where present, and any container with no session or member owner, and is absent when empty |
+| `run.size.request` | `{"run_id":"...","size":"mem-32","reason":"The build needs more memory."}` | `RunSizeSetResult`. Requires the `session-sizes` feature and a person who can steer the session. An accepted request still needs [restart consent](failure-handling.md#needs-you). |
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or resume one (a handoff is not checked), and how many the member with the most owns now; an open session with no sandbox does not count. A launch or the resume of an ended session past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin`, with `data` `{"holding":[{"run_id":"...","title":"..."}]}`, the member's sessions that hold a sandbox and the caller may kill, least recently used first, the title falling back to the task; the start of a sandbox for an open session fails as a start, with that message as its sandbox error ([environments.md](environments.md#live-sessions-per-member)) |
@@ -2631,6 +2634,7 @@ revision. File reads, diffs, and editor writes carry complete content up to 64
 MiB. Binary or oversized content is read-only; an oversized response sets
 `truncated:true` and omits its `revision`. The `truncated` field remains in
 the wire shape for compatibility.
+`files.diff` shows only the requested file, even when it replaced a folder.
 
 `files.write` without `run_id` requires **Push** and creates a one-file commit
 on the workspace base branch; it does not push upstream, and it is refused
@@ -2699,9 +2703,9 @@ line's first match, with bytes that are not UTF-8 shown as U+FFFD.
 a fixed string, or with `regex:true` a regular expression in
 [RE2 syntax](https://github.com/google/re2/wiki/Syntax): `\d`, `\w` and `\b`
 work, backreferences and lookaround do not. It matches regardless of case,
-Unicode letters included, unless `case_sensitive:true`. A symlink, a file over
-8 MiB and a binary file (a NUL byte in its first 8,000 bytes, as git decides)
-are skipped. A line is searched in its first 1 MiB; a long or complex query
+Unicode letters included, unless `case_sensitive:true`. Search skips symlinks, files over
+8 MiB, files beginning with `%PDF-` and files with a NUL byte in the first
+8,000 bytes. A line is searched in its first 1 MiB; a long or complex query
 searches less of it, down to its first 16 KiB, so that no line takes more than
 a fraction of a second. Results are sorted by path, then line. At most 1,000
 lines come back; more matching lines, or more files than `files.find` returns,
@@ -2955,6 +2959,10 @@ own changes, as in a GitHub pull request. The base never moves behind the
 fork point (the `cloudfield.base` commit its identity record pins): when the
 tracking ref is missing, unreadable, or not a descendant of the fork point,
 or the checkout predates the recorded base branch, the fork point is the base.
+If Git cannot read a commit while finding the merge base, the diff reports
+Git’s error. A shallow checkout can still fall back to the fork point.
+A session can still launch or wake. The watcher reports the diff as
+not current and retries until it can read the base.
 The server reads the tracking ref as plain data and never runs Git against the
 checkout's own repository. Rendering leaves the checkout alone: the
 worktree is staged into a scratch index with its own scratch object directory,
@@ -3963,7 +3971,7 @@ the server snapshot from loading.
   app directory on its own.
 - `update.status` reports that rebuild: `phase` is `idle` before any
   rebuild has run in this process, then the `gui build --json` phases
-  (`downloading` for the prebuilt Windows app; `unpacking`, `fetching
+  (`downloading` for the prebuilt app; `unpacking`, `fetching
   node`, `installing dependencies`, `packaging` for a build from source;
   then `installing`), then `done` or `error`. `lines_tail` carries the last 20
   lines of the build's own output, and `error` the build's own message. A

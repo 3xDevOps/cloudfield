@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,10 +28,7 @@ import (
 // prints the version and URL it fetches.
 const nodeVersion = "22.23.2"
 
-// nodeMinMajor is the oldest Node the desktop build accepts from PATH.
-// electron-builder 26, the version desktop/package.json pins, needs 22 or
-// newer.
-const nodeMinMajor = 22
+const nodeMinimum = "v22.12.0"
 
 // nodeDistBase is the directory nodejs.org publishes releases under. It is
 // a variable so the tests can serve their own archive; no flag exposes it,
@@ -80,7 +76,7 @@ func nodeCacheDir() (string, error) {
 }
 
 // ensureNode returns the node and npm the desktop build should run. A node
-// of nodeMinMajor or newer on PATH, with npm beside it, is used
+// of nodeMinimum or newer on PATH, with npm beside it, is used
 // as it stands. Otherwise the pinned release is downloaded into root and
 // used for this build only: nothing outside root changes and no shell
 // profile is touched. Progress goes to out, because the first download
@@ -105,12 +101,11 @@ func systemNode(ctx context.Context) (nodeTools, string) {
 	if err != nil {
 		return nodeTools{}, fmt.Sprintf("%s does not run (%v)", node, err)
 	}
-	major, err := nodeMajor(reported)
-	if err != nil {
+	if !selfupdate.ValidTag(reported) {
 		return nodeTools{}, fmt.Sprintf("%s printed %q, not a version", node, reported)
 	}
-	if major < nodeMinMajor {
-		return nodeTools{}, fmt.Sprintf("%s is %s, older than v%d", node, reported, nodeMinMajor)
+	if selfupdate.Behind(reported, nodeMinimum) {
+		return nodeTools{}, fmt.Sprintf("%s is %s, older than %s", node, reported, nodeMinimum)
 	}
 	npm, err := exec.LookPath("npm")
 	if err != nil {
@@ -148,19 +143,6 @@ func nodeReports(ctx context.Context, node string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// nodeMajor parses the "v22.23.2" that `node --version` prints.
-func nodeMajor(reported string) (int, error) {
-	digits := strings.TrimPrefix(reported, "v")
-	if i := strings.IndexByte(digits, '.'); i >= 0 {
-		digits = digits[:i]
-	}
-	major, err := strconv.Atoi(digits)
-	if err != nil {
-		return 0, fmt.Errorf("localops: parse node version %q: %w", reported, err)
-	}
-	return major, nil
-}
-
 // nodeReleaseFor names the archive for one platform. Only the platforms
 // the desktop app itself targets are listed; anything else is an error
 // naming what the user has to install by hand, never a silent fallback to
@@ -182,7 +164,7 @@ func nodeReleaseFor(goos, goarch string) (nodeRelease, error) {
 		platform = "win-" + arch
 	}
 	if platform == "" {
-		return nodeRelease{}, fmt.Errorf("localops: nodejs.org publishes no Node.js %s build for %s/%s; install Node.js %d+ yourself (https://nodejs.org) and run this again", nodeVersion, goos, goarch, nodeMinMajor)
+		return nodeRelease{}, fmt.Errorf("localops: nodejs.org publishes no Node.js %s build for %s/%s; install Node.js %s+ yourself (https://nodejs.org) and run this again", nodeVersion, goos, goarch, nodeMinimum)
 	}
 	stem := "node-v" + nodeVersion + "-" + platform
 	if goos == "windows" {
@@ -391,7 +373,7 @@ func extractNode(archive, dir string, zipped bool) error {
 	}
 	defer func() { _ = root.Close() }()
 	if zipped {
-		return extractZip(archive, root, maxNodeTree)
+		return extractZip(archive, root, maxNodeTree, false)
 	}
 	f, err := os.Open(archive)
 	if err != nil {

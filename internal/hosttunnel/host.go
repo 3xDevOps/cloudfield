@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"sync"
@@ -42,7 +43,8 @@ type Router interface {
 
 // Host is a host's end of the tunnel: hostlink.ServeOptions.Tunnel.
 type Host struct {
-	vms VMs
+	refusals refusalLimiter
+	vms      VMs
 
 	mu sync.Mutex
 	// open opens a stream on the current link, which ends with linkCtx;
@@ -52,7 +54,9 @@ type Host struct {
 	link    uint64
 }
 
-func NewHost(vms VMs) *Host { return &Host{vms: vms} }
+func NewHost(vms VMs) *Host {
+	return &Host{vms: vms}
+}
 
 // Guest takes a guest stream the primary opened: it connects it to the
 // port in the VM itself, so the primary sends no CONNECT.
@@ -177,6 +181,9 @@ func (h *Host) accept(ln net.Listener, t Target) {
 func (h *Host) carry(conn net.Conn, t Target) {
 	ch, ctx, err := h.stream(t)
 	if err != nil {
+		if h.refusals.allow(t.RunID) {
+			slog.Warn("hosttunnel: cannot open stream to primary", "run", t.RunID, "generation", t.Generation, "port", t.Port, "error", err)
+		}
 		_ = conn.Close()
 		return
 	}

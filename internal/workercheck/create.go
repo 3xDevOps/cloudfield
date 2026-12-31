@@ -257,7 +257,7 @@ func (w *Worker) used(team, id, doc string, r Request) (UsedGrant, bool) {
 // the standing record in its place.
 func (w *Worker) next(team, session string) (int64, error) {
 	if _, spent := w.state.SpentSignIns[team+"/"+session]; spent {
-		return 0, fmt.Errorf("%w: the sign-in was removed before it was made here", ErrGrant)
+		return 0, fmt.Errorf("%w: the attempt was removed before it was made here", ErrGrant)
 	}
 	highest := w.state.Generations[team+"/"+session]
 	for _, v := range w.state.VMs {

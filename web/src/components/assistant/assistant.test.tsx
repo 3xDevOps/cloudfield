@@ -15,7 +15,7 @@ import { assistantSessionID } from '@/store/assistant'
 import { refreshAssistant } from '@/store/assistant-stream'
 import { viewSyncDelay } from '@/store/view-context'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
-import { alice, serverInfo, workspace } from '@/test/fixtures'
+import { alice, environmentInstallCard, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -697,6 +697,37 @@ describe('confirmations', () => {
     expect(within(parked).getByRole('button', { name: 'Approve' })).toBeDefined()
   })
 
+  it('keeps an Environment install on its card until the server removes it', async () => {
+    vi.mocked(api.assistantConfirm).mockResolvedValue({})
+    const aside = await openPanel()
+    acpOpen()
+    const install = { ...environmentInstallCard(), summary: 'Other action', rule: { wording: 'Always approve' } }
+    const send = (changes: Partial<AssistantConfirmation>) =>
+      assistantSocket().send({ status: status({ confirmations: [stop, { ...install, ...changes }] }) })
+    send({})
+    const label = 'Install sample-tool version 1.2.3 in your Environment draft Tools, revision 7'
+    const card = await within(aside).findByRole('group', { name: label })
+    expect(await within(aside).findByText(`Approval needed: ${label}`)).toBeDefined()
+    expect(aside.textContent).not.toContain(install.summary)
+    expect(within(card).getAllByRole('button').map((button) => button.textContent)).toEqual(['Decline', 'Approve once'])
+    await userEvent.click(within(card).getByRole('button', { name: 'Approve once' }))
+    expect(vi.mocked(api.assistantConfirm).mock.calls).toEqual([[install.id, true]])
+    expect(api.assistantApproveAlways).not.toHaveBeenCalled()
+    expect(within(card).getByRole('status').textContent).toBe('Waiting for the server…')
+    send({ state: 'approved' })
+    expect(await within(aside).findByText('2 cards: 1 waits for you')).toBeDefined()
+    expect(within(card).getByRole('status').textContent).toBe('Waiting for the server…')
+    send({ state: 'running' })
+    expect(await within(card).findByText('Approved. Installing in the draft…')).toBeDefined()
+    send({ state: 'succeeded', environment_result: { status: 'published' } })
+    expect(await within(card).findByText('Published for future sessions. Existing sessions stay unchanged.')).toBeDefined()
+    expect(within(aside).getByRole('group', { name: label })).toBe(card)
+    expect(within(aside).getByText('2 cards: 1 waits for you')).toBeDefined()
+    expect(within(card).queryByRole('button')).toBeNull()
+    assistantSocket().send({ status: status() })
+    await waitFor(() => expect(within(aside).queryByRole('group', { name: label })).toBeNull())
+  })
+
   it('approves and declines through assistant.confirm and clears on a status frame', async () => {
     vi.mocked(api.assistantConfirm).mockResolvedValue({})
     const aside = await openPanel()
@@ -795,6 +826,23 @@ describe('temporary chat', () => {
 describe('the auto-approval suggestion', () => {
   const title = 'Skip approval cards for the assistant?'
   const conversation = () => [item('turn_start', 1), say(1, 'user', 'Stop the flaky session'), item('turn_end', 1, { stop_reason: 'end_turn' })]
+
+  it('keeps a completed Environment install visible without blocking the conversation', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const install = environmentInstallCard()
+    const show = (changes: Partial<AssistantConfirmation>) =>
+      assistantSocket().send({ status: status({ suggest_auto_approve: true, confirmations: [{ ...install, ...changes }] }) })
+    show({ state: 'succeeded', environment_result: { status: 'published' } })
+    const result = await within(aside).findByText('Published for future sessions. Existing sessions stay unchanged.')
+    expect(result.closest('[data-slot="card-dock"]')).not.toBeNull()
+    expect(within(aside).getByRole('button', { name: 'Launch a session to …' })).toBeDefined()
+    assistantSocket().items(...conversation())
+    await within(aside).findByRole('group', { name: title })
+    show({ state: 'running' })
+    await within(aside).findByText('Approved. Installing in the draft…')
+    expect(within(aside).queryByRole('group', { name: title })).toBeNull()
+  })
 
   it('shows only while the assistant is idle with a conversation and nothing waiting', async () => {
     const aside = await openPanel()

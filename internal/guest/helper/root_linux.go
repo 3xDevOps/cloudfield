@@ -297,8 +297,7 @@ func bind(root string, m guest.Mount) error {
 }
 
 // bindPrograms binds each agent program from its disk over the home's copy.
-// The home's copy must still be there, and of the same type: a program
-// disk is never the only copy, so a mount it cannot make is skipped.
+// The target must already exist and have the same type as the disk's entry.
 func bindPrograms(mounts []guest.Mount) error {
 	var errs []error
 	for _, m := range mounts {

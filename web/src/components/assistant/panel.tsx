@@ -27,6 +27,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import type { Mark, Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
+import { environmentInstall, environmentInstallMethod } from '@/lib/assistant-install'
 import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { message } from '@/lib/format'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
@@ -114,7 +115,7 @@ function NotifiedCard({ confirmation, fill }: { confirmation: AssistantConfirmat
     <div
       ref={ref}
       tabIndex={notified ? -1 : undefined}
-      aria-label={notified ? `From your notification: ${confirmation.summary}. Approve or decline below.` : undefined}
+      aria-label={notified && (confirmation.method !== environmentInstallMethod || cardPending(confirmation)) ? `From your notification: ${confirmation.summary}. Approve or decline below.` : undefined}
       // The ring is drawn on the card's own edge, inside it, so a scrolling parent never clips it.
       className={cn('rounded-panel', fill && 'mt-auto', notified && 'outline-2 -outline-offset-2 outline-accent')}
       onBlur={(event) => notified && !event.currentTarget.contains(event.relatedTarget) && useStore.getState().setAssistantCard(null)}
@@ -251,7 +252,12 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   const setDraft = useStore((s) => s.setAssistantDraft)
   const waitingPrompts = useStore((s) => unsent(s.assistantStatus?.queue ?? [], undefined).length > 0)
   const hasRows = useMemo(() => (session ? assistantRows(session).length > 0 : false), [session]) || waitingPrompts
-  const waiting = confirmations.length > 0 || (session?.pending.length ?? 0) > 0
+  const pendingRequests = (session?.pending.length ?? 0) > 0
+  const waiting = pendingRequests || confirmations.some((card) => {
+    if (card.method !== environmentInstallMethod) return true
+    const state = environmentInstall(card)?.state
+    return !state || state === 'pending' || state === 'running'
+  })
   const setupClaims = useSetupClaims(waiting)
   // With carried answers on, the setup takes the approval question's place.
   const unasked = useStore((s) => s.assistantStatus?.approval_chosen === false && !s.info?.features?.includes(carryAnswersFeature))
@@ -345,7 +351,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       )}
       <SetupSlot hold={waiting} />
       <AutoApproveConfirm />
-      {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
+      {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || waiting} hasRows={hasRows} />}
       {failed ? (
         // Where the composer was, so the reason it is gone sits where a person looks for it; waiting cards stay above.
         <>
@@ -356,7 +362,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <AssistantComposer
           textarea={textarea}
           running={running}
-          dock={waiting && !fullCard && (
+          dock={(confirmations.length > 0 || pendingRequests) && !fullCard && (
             <CardDock className={hasRows ? 'max-h-[40dvh] [@media(min-height:50rem)]:max-h-[50dvh]' : 'max-h-[65dvh]'}>
               {confirmations.length > 1 && <p className="text-ui-sm text-muted">{cardsHeading(confirmations)}</p>}
               {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}

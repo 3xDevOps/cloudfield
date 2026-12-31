@@ -166,7 +166,7 @@ func TestSwapInstalledPutsTheOldAppBackWhenTheRenameFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(staging, 0o755) })
 
-	err := swapInstalled("linux", staged, target)
+	err := swapInstalled("linux", staged, target, nil)
 	if err == nil {
 		t.Fatal("swapInstalled reported success without publishing the new app")
 	}
@@ -189,5 +189,27 @@ func TestSwapInstalledPutsTheOldAppBackWhenTheRenameFails(t *testing.T) {
 	}
 	if len(aside) != 0 {
 		t.Fatalf("%v left behind after the rollback", aside)
+	}
+}
+
+func TestMacBindingFailureRestoresApp(t *testing.T) {
+	home := t.TempDir()
+	setMacSystemApplications(t, t.TempDir())
+	binding := filepath.Join(home, "Library", "Application Support", "Cloudfield", "cloudfield-cli.json")
+	if err := os.MkdirAll(binding, 0755); err != nil {
+		t.Fatal(err)
+	}
+	layout, err := desktopLayout("darwin", home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(layout.App, "old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = InstallDesktop("darwin", home, DesktopFrom(unpacked(t, "new")), "/new", nil); err == nil {
+		t.Fatal("expected binding failure")
+	}
+	if _, err = os.Stat(filepath.Join(layout.App, "old")); err != nil {
+		t.Fatal(err)
 	}
 }

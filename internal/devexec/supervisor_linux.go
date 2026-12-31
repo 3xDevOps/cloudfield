@@ -25,6 +25,7 @@ import (
 // A repeated hang-up waits long enough for a shell's exit work, which a
 // second SIGHUP cuts short, and then comes every hangUpRepeat.
 const (
+	finalDrain        = 250 * time.Millisecond
 	firstHangUpRepeat = 2 * time.Second
 	hangUpRepeat      = 500 * time.Millisecond
 )
@@ -108,7 +109,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	var child *exec.Cmd
 	var stopAt time.Time
 	var killDeadline time.Time
-	var killing bool
+	var killing, draining bool
 	var rootReaped bool
 	var rootCode int
 	var nextHangUp time.Time
@@ -130,7 +131,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 			return err
 		}
 		killing = true
-		killDeadline = time.Now().Add(reapTimeout)
+		killDeadline = time.Now().Add(reapTimeout - finalDrain)
 		return nil
 	}
 	// Any infrastructure error after Start still cleans up our descendants.
@@ -333,7 +334,14 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 				}
 			}
 			if !time.Now().Before(killDeadline) {
-				return 125, errors.New("owned descendants did not exit after SIGKILL")
+				if draining {
+					return 125, errors.New("owned descendants did not exit after SIGKILL")
+				}
+				// A delayed tick may first kill an escaped parent at the
+				// deadline. Its children become ours on later ticks. Bound
+				// this last wait even if more children keep appearing.
+				draining = true
+				killDeadline = time.Now().Add(finalDrain)
 			}
 		}
 	}

@@ -30,15 +30,22 @@ func TestAWorkerRemovesTheScratchAStopCutOff(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	host := filepath.Join(dir, "host")
+	state := filepath.Join(dir, "teams", scratchTeam, "disks", "state")
 	cutOff := []string{
 		filepath.Join(host, "stages", "received-1234"),
 		filepath.Join(host, "stages", "received-5678"),
 		filepath.Join(host, "exports", "export-1234", "disk.raw"),
 		filepath.Join(host, "exports", "export-5678", "disk.raw"),
+		filepath.Join(state, ".environment-1234", "base.raw"),
+		filepath.Join(state, ".environment-1234", "program.raw"),
 	}
 	stage := filepath.Join(dir, "teams", scratchTeam, "stage")
 	cutOff = append(cutOff, filepath.Join(stage, "packs", ".receive-1234"), filepath.Join(stage, "programs", ".receive-5678"))
 	kept := []string{
+		filepath.Join(state, ".environment-12.bak", "base.raw"),
+		filepath.Join(state, ".environment-5678"),
+		filepath.Join(state, "run-a", "1", "environment", "base.raw"),
+		filepath.Join(dir, "teams", "not-a-team", "disks", "state", ".environment-1234", "base.raw"),
 		filepath.Join(stage, "packs", "0123abcd.pack"),
 		filepath.Join(stage, "programs", "0123abcd.raw"),
 		filepath.Join(stage, "packs", ".receive-notes"),
@@ -90,7 +97,7 @@ func TestAWorkerRemovesTheScratchAStopCutOff(t *testing.T) {
 	if exporting != filepath.Join(host, "exports") || staging != filepath.Join(host, "stages") {
 		t.Fatalf("scratch is %s and %s", exporting, staging)
 	}
-	cutOff = append(cutOff, filepath.Join(host, "exports", "export-1234"), filepath.Join(host, "exports", "export-5678"))
+	cutOff = append(cutOff, filepath.Join(host, "exports", "export-1234"), filepath.Join(host, "exports", "export-5678"), filepath.Join(state, ".environment-1234"))
 	for _, path := range cutOff {
 		if _, err = os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s was left by a stop and is still there: %v", path, err)
@@ -112,6 +119,7 @@ func TestAWorkerRemovesNothingThroughALinkedDirectory(t *testing.T) {
 	for _, linked := range []string{
 		"host", filepath.Join("host", "stages"), filepath.Join("host", "exports"),
 		"teams", team, filepath.Join(team, "stage"), filepath.Join(team, "stage", "packs"), filepath.Join(team, "stage", "programs"),
+		filepath.Join(team, "disks"), filepath.Join(team, "disks", "state"),
 	} {
 		dir := t.TempDir()
 		for _, left := range []string{
@@ -119,6 +127,7 @@ func TestAWorkerRemovesNothingThroughALinkedDirectory(t *testing.T) {
 			filepath.Join("host", "exports", "export-1234", "disk.raw"),
 			filepath.Join(team, "stage", "packs", ".receive-1234"),
 			filepath.Join(team, "stage", "programs", ".receive-1234"),
+			filepath.Join(team, "disks", "state", ".environment-1234", "base.raw"),
 		} {
 			writeScratch(t, filepath.Join(dir, left))
 		}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -43,31 +44,35 @@ func endedDuringPrompt(t *testing.T) *mockAgent {
 func TestTaskEndingDuringAPromptKeepsTheRunWorkingForItsFollowUp(t *testing.T) {
 	shortenFollowUp(t, 400*time.Millisecond)
 	t.Run("follow-up", func(t *testing.T) {
-		m := endedDuringPrompt(t)
-		s, rec := startMock(t, m, Config{ClaudeCode: true})
-		if _, err := s.Prompt(context.Background(), textPrompt("go"), false, nil); err != nil {
-			t.Fatal(err)
-		}
-		rec.waitStates(t, "working:prompt", "working:background")
-		rec.noMoreStates(t, "working:prompt", "working:background")
-		m.chunk("report")
-		rec.waitStates(t, "working:prompt", "working:background", "working:autonomous")
-		m.marker()
-		rec.waitStates(t, "working:prompt", "working:background", "working:autonomous", "idle:end_turn")
+		synctest.Test(t, func(t *testing.T) {
+			m := endedDuringPrompt(t)
+			s, rec := startMock(t, m, Config{ClaudeCode: true})
+			if _, err := s.Prompt(context.Background(), textPrompt("go"), false, nil); err != nil {
+				t.Fatal(err)
+			}
+			rec.waitStates(t, "working:prompt", "working:background")
+			rec.noMoreStates(t, "working:prompt", "working:background")
+			m.chunk("report")
+			rec.waitStates(t, "working:prompt", "working:background", "working:autonomous")
+			m.marker()
+			rec.waitStates(t, "working:prompt", "working:background", "working:autonomous", "idle:end_turn")
+		})
 	})
 
 	t.Run("none", func(t *testing.T) {
-		m := endedDuringPrompt(t)
-		s, rec := startMock(t, m, Config{ClaudeCode: true})
-		if _, err := s.Prompt(context.Background(), textPrompt("go"), false, nil); err != nil {
-			t.Fatal(err)
-		}
-		rec.waitStates(t, "working:prompt", "working:background")
-		ended := time.Now()
-		rec.waitStates(t, "working:prompt", "working:background", "idle:end_turn")
-		if waited := time.Since(ended); waited > 3*followUpGrace {
-			t.Fatalf("idle came after %v, want about the %v grace", waited, followUpGrace)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			m := endedDuringPrompt(t)
+			s, rec := startMock(t, m, Config{ClaudeCode: true})
+			if _, err := s.Prompt(context.Background(), textPrompt("go"), false, nil); err != nil {
+				t.Fatal(err)
+			}
+			rec.waitStates(t, "working:prompt", "working:background")
+			ended := time.Now()
+			rec.waitStates(t, "working:prompt", "working:background", "idle:end_turn")
+			if waited := time.Since(ended); waited > 3*followUpGrace {
+				t.Fatalf("idle came after %v, want about the %v grace", waited, followUpGrace)
+			}
+		})
 	})
 }
 

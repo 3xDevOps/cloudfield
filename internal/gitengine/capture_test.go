@@ -283,6 +283,9 @@ func TestAStaleOrIncompleteProofPublishesNothing(t *testing.T) {
 	leaveUncommitted(t, s.checkout)
 	older := mustCapture(t, s.e, run, 2)
 	newer := mustCapture(t, s.e, run, 3)
+	if err := s.e.VerifyCaptured(ctx, run, newer); err != nil {
+		t.Fatal(err)
+	}
 	edit := func(change func(r []artifact.Receipt)) []artifact.Receipt {
 		r := append([]artifact.Receipt(nil), newer...)
 		change(r)
@@ -312,6 +315,9 @@ func TestAStaleOrIncompleteProofPublishesNothing(t *testing.T) {
 		"no proofs":                    {run, nil},
 		"another generation":           {run, edit(func(r []artifact.Receipt) { r[0].Generation, r[1].Generation = 4, 4 })},
 	} {
+		if err := s.e.VerifyCaptured(ctx, c.run, c.receipts); err == nil {
+			t.Fatalf("%s: accepted checkout proof", name)
+		}
 		if commit, err := s.e.PublishCaptured(ctx, c.run, c.receipts, "wip: a task", captureAuthor, nil); err == nil {
 			t.Fatalf("%s: PublishCaptured = %s, want it refused", name, commit)
 		}

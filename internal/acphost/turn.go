@@ -68,7 +68,8 @@ type queuedPrompt struct {
 	// clears only a warning a state carried before then.
 	shown int
 	// rebuild is WithRebuild's for the prompt's sender, nil for none.
-	rebuild Rebuild
+	rebuild           Rebuild
+	instructionResult <-chan bool
 	// steer has the prompt join the turn once the agent's open requests are
 	// answered.
 	steer bool
@@ -88,6 +89,18 @@ type rebuildKey struct{}
 func WithRebuild(ctx context.Context, r Rebuild) context.Context {
 	return context.WithValue(ctx, rebuildKey{}, r)
 }
+
+type instructionResultKey struct{}
+
+// WithInstructions marks a prompt carrying first-message instructions.
+// result reports whether the prompt delivered them.
+func WithInstructions(ctx context.Context, result <-chan bool) context.Context {
+	return context.WithValue(ctx, instructionResultKey{}, result)
+}
+
+// InstructionResult is the signal from WithInstructions, nil for a prompt
+// without the instructions.
+func (q Queued) InstructionResult() <-chan bool { return q.prompt.instructionResult }
 
 // Queued is a prompt that waited for a turn to end when its session was
 // detached.
@@ -277,7 +290,8 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return awaitAccept(ctx, ack)
 	}
 	rebuild, _ := ctx.Value(rebuildKey{}).(Rebuild)
-	q := queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
+	result, _ := ctx.Value(instructionResultKey{}).(<-chan bool)
+	q := queuedPrompt{instructionResult: result, blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
 	if !steer || !s.conn.Info().Steering {
 		s.queue = append(s.queue, q)
 		s.mu.Unlock()
@@ -339,6 +353,17 @@ func (s *Session) steerWaitingLocked() {
 // ErrPromptUnsent says the session is closing: the prompt is settled as
 // queued prompts are then, or as unsent when it was out of the queue.
 func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) {
+	// Wait outside s.mu so the turn can drain the queue. A timeout here
+	// must leave the prompt queued and its delivery record untouched.
+	if err := s.conn.steerWrite.LockContext(ctx); err != nil {
+		return Receipt{}, err
+	}
+	reserved := true
+	defer func() {
+		if reserved {
+			s.conn.steerWrite.Unlock()
+		}
+	}()
 	s.mu.Lock()
 	if s.closingLocked() {
 		s.mu.Unlock()
@@ -359,9 +384,14 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 		s.mu.Unlock()
 		return Receipt{}, ErrRequestOpen
 	}
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return Receipt{}, err
+	}
 	q := s.queue[i]
 	q.steer = false
 	s.queue = slices.Delete(s.queue, i, i+1)
+	reserved = false
 	r, err := s.steerLocked(ctx, q, q.delivered, true)
 	switch {
 	case q.delivered == nil:
@@ -422,7 +452,14 @@ func (s *Session) SteerNotice(ctx context.Context, text string) (bool, error) {
 // next turn, at the front of the queue when front is set.
 func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(error), front bool) (Receipt, error) {
 	blocks, tag := q.blocks, q.tag
+	steer := s.conn.steer
+	if front {
+		steer = s.conn.steerReserved
+	}
 	if err := s.takeLocked(tag); err != nil {
+		if front {
+			s.conn.steerWrite.Unlock()
+		}
 		s.mu.Unlock()
 		return Receipt{}, err
 	}
@@ -437,7 +474,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 	if front && q.rebuild != nil {
 		blocks, done = q.rebuild(ctx, blocks)
 	}
-	outcome, err := s.conn.steer(ctx, blocks, tag)
+	outcome, err := steer(ctx, blocks, tag)
 	done()
 	if err != nil {
 		return Receipt{}, err

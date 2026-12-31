@@ -234,6 +234,7 @@ name in a link or submodule can run a local command on vulnerable clients.
 Check `ssh -V` first. See [SSH security](security.md#ssh-into-a-session).
 
 **SSH commands and their background jobs stop on exit or disconnect.**
+If a subsession shares a paused VM, cleanup waits until the VM resumes.
 Use a session shell for long jobs. On your linked computer, this rewrites
 `~/.ssh/cloudfield_config` and adds an
 Include at the top of `~/.ssh/config` if needed.

@@ -1,533 +1,208 @@
 # Networking and identity
-
-Choose how teammates reach a Cloudfield server and how they sign in.
-The CLI and desktop app use SSH for Git, sessions and
-[terminals](terminal.md#ssh-and-editors). The server's default SSH port
-is `2222`. An edge relay lets you keep that port off the public internet.
-
-```mermaid
-flowchart LR
-    C["Cloudfield client"] -->|GitHub sign-in| E[Edge relay]
-    C -->|Signed-in device| T[Tailscale]
-    C -->|Signed-in device| D["LAN or VPN"]
-    E -->|server dials out| S["Cloudfield server :2222"]
-    T --> S
-    D --> S
-```
+As a team member or server admin, choose how to reach Cloudfield and check which account gets access.
 
 ## Which path to use
 
-New members join with GitHub, through the edge. A tailnet or direct
-connection can then shorten the route to the server.
+Join with GitHub through an **edge**, a public relay that both machines
+dial out to. A **device** is one signed-in client installation with its own
+key. Your link saves the server ID derived from its SSH host key. Cloudfield
+checks that key on every route.
 
-| Path | What you need | How to use it |
+| You have | Use | Network access |
 | --- | --- | --- |
-| [Edge](#through-an-edge) | A GitHub account and an invitation | [Join with your invitation](teams.md#join-with-your-invitation). |
-| [Tailscale](#tailscale) | Client and server on the same private Tailscale network (tailnet) | Join through the edge. The link finds the server on the tailnet by itself. |
-| [Direct address](#a-direct-address) | A reachable server on a LAN or VPN | Join through the edge, then link by server ID with `--addr`. |
+| An invitation | [Edge](#through-an-edge) | Outbound HTTPS from both machines. No inbound port. |
+| Both machines on one private Tailscale network (tailnet) | [Tailscale](#tailscale) | Allow SSH to the server on the tailnet. |
+| A reachable LAN, VPN or TCP tunnel | [A direct address](#a-direct-address) | Allow SSH from trusted clients only. |
 
-For all three, [check workspace access](teams.md#check-your-workspace)
-after joining.
-
-## Tailscale
-
-[Tailscale](https://tailscale.com) is a private network between your devices.
-On a server that is on your tailnet, it is a shorter route for members who
-signed in with GitHub and are on the tailnet too. It admits nobody new.
-
-1. On the server box, join the tailnet:
-
-   ```sh
-   curl -fsSL https://tailscale.com/install.sh | sh
-   sudo tailscale up
-   ```
-
-2. [Set up the server](quickstart.md#2-start-the-server), which turns the
-   edge on. `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
-   `sudo cloudfield-server setup` where `cfd-server` is not found, does too.
-   With setup, a server where no member signs in by a tailnet login, which
-   includes every new one, gets `tailnet-sign-in = false` with no question.
-   Where some do and tailscaled runs, setup asks `Keep signing in members by
-   their Tailscale login`: Enter keeps the config file's `tailnet-sign-in`
-   (on when it sets none), no writes `false`, and a yes also asks for the
-   [dashboard](#the-dashboard)'s port.
-   The route below works either way.
-
-3. On each computer, run `sudo tailscale up`, then claim or join the server
-   through the edge as usual ([teams.md](teams.md#join-the-server)).
-
-   `server.info` announces `tailnet_addr`, the server's MagicDNS name and SSH
-   port, whenever the SSH listener answers on the tailnet. The link records
-   it, and on every connection the client gives it two seconds, to connect
-   and sign in, before the edge. It signs in there as the SSH user `device`:
-   the device key signs in, never the tailnet login of the computer. Off the
-   tailnet it does not answer, and the edge carries the connection with
-   nothing printed. A computer linked before the server announced it, such
-   as one linked before this release, takes the route after `cfd link
-   <server-id>` once.
-
-> [!WARNING]
-> The server looks for the tailscaled socket once, at startup. Start
-> Tailscale before the server, and run `sudo systemctl restart cloudfield-server`
-> if you add it later. Until then it announces no tailnet address and serves
-> no dashboard; signed-in devices still connect through the edge.
-
-### Who is let in
-
-People are let in by GitHub alone: the claim code from setup makes the first
-super admin, and an invitation adds everyone else
-([teams.md](teams.md#join-the-server)). The server asks the local Tailscale
-daemon who is on the other end of each connection, as Tailscale SSH does, but
-a tailnet login signs in only a member who already has it. One no member has
-is refused on the SSH port with
-
-```
-the tailnet login eve@example.com is not a member of this server, and a tailnet login alone admits nobody: sign in with GitHub, run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
-```
-
-and on the server-hosted dashboard with a plain page that says the same.
-On a server with no members yet and `edge-url` empty, nobody can be invited,
-so the refusal and the server's start-up log name the claim instead:
-
-```
-the tailnet login eve@example.com is not a member of this server, which has no members yet and no edge (edge-url is empty): on the server run `sudo cloudfield-server config set edge-url https://edge.cloudfield.ai`, `sudo systemctl restart cloudfield-server` and `sudo cloudfield-server edge claim-code`, then here `cloudfield login` and `cloudfield link --claim <code>`
-```
-
-Only members who joined by tailnet login, in a release before GitHub sign-in,
-have one; nothing gives a member a new one now. A [member
-merge](teams.md#link-or-merge-sign-ins) moves the absorbed member's login to
-the survivor when the survivor has none. They keep signing in with it, over
-SSH and on the dashboard, while `tailnet-sign-in` is on: the grace path for
-teams that set up on a tailnet with the edge off. One who also has a GitHub
-account keeps both. The server logs each who has the login
-alone at start, `cfd-server edge status` lists them under `sign in by a
-tailnet login alone`, and a later release will require a GitHub account. A
-super admin links one with `sudo cfd-server member link <member-id> --github
-<login>`, or the member runs `cfd member link --github <login>`; signing in
-through the link keeps their member and sessions.
-
-A member, or a super admin, removes a member's tailnet login with
-`cfd member unlink <member-id> tailnet:<login>` (`cfd member identities
-<member-id>` lists it). The connections it signed in close, the
-server-hosted dashboard's open terminals and streams included. A member
-cannot remove their own only sign-in this way; a super admin can, which locks
-the member out until a GitHub account is linked.
-
-Removing someone from the tailnet, or denying them the server in your
-Tailscale ACLs, takes this route away. Their GitHub sign-in stays until
-`cfd member remove <member-id>`.
-
-### What an attacker can and cannot do
-
-The lookup names the owner of the device, not the person at the keyboard. Any
-process or OS user on a tailnet machine whose login a member has connects as
-that member. That is fine for a single-user laptop and wrong for a shared
-box. Two guards:
-
-- A tagged node (CI runners, shared machines) gets no identity. It is refused
-  with ``tagged tailnet node; sign in with GitHub instead: run `cloudfield
-  login` ``: run `cfd login` on it once, then link by server id.
-- `tailnet-sign-in false` turns sign-in by tailnet login off: no tailnet
-  login signs anyone in, and there is no server-hosted dashboard. Signed-in
-  devices still connect at every address, the tailnet one included. Use it
-  when you cannot guarantee single-user devices.
-
-When the lookup fails, a device signed in with GitHub still connects with its
-key. A member with only a tailnet login cannot open new connections while
-tailscaled is down.
-
-| Message on the client | What happened |
-| --- | --- |
-| ``tailnet identity unavailable; sign in with GitHub instead: run `cloudfield login` `` | The connection did not arrive over the tailnet, or tailscaled is down. Routine on LAN connections, where a signed-in device's key signs in |
-
-`tailnet-require-key` and `tailnet-auto-join`, the options that demanded an
-SSH key beside a tailnet login and let an unknown one join, are retired:
-[Upgrading to GitHub sign-in](install.md#upgrading-to-github-sign-in) says
-what an upgraded config or unit needs.
-
-A release from before SSH key sign-in was removed does not know
-`tailnet-sign-in` and does not start where it is set: `serversetup: unknown
-option "tailnet-sign-in"` from the config file, `flag provided but not
-defined: -tailnet-sign-in` from the unit. Before a downgrade to one, edit the
-file the unit's `--config` names (`/etc/cloudfield/server.conf` in the shipped
-unit) and the unit's `ExecStart`: replace `tailnet-sign-in = false` with
-`tailnet-require-key = true` and `--tailnet-sign-in=false` with
-`--tailnet-require-key`, and delete `tailnet-sign-in = true` or
-`--tailnet-sign-in=true`.
-
-The server's user must be able to read `/var/run/tailscale/tailscaled.sock`.
-The shipped unit runs as root. For another user, run `sudo tailscale set
---operator=<user>`.
-
-### Joined machines on a tailnet
-
-A [joined machine](machines.md) signs in to the main machine with its own SSH
-key, never by its tailnet identity. When the main machine can ask tailscaled
-about the connection, the machine's node must be tagged, at the join and at
-every connection; an untagged one is refused with `a host on a tailnet must
-be a tagged node`, so a joined machine cannot be a person's device. Tag it in
-your Tailscale ACLs, for example `tag:cloudfield-host`.
-
-The main machine also gives no tailnet identity to the address a joined
-machine last connected from: a person on that machine gets the refusal above
-and signs in with GitHub. A server that started without tailscaled checks
-none of this, as for members.
+SSH carries Git, agent sessions and [terminals](terminal.md#ssh-and-editors).
+Members can run code on the host in sandboxes. Keep the SSH port
+(default TCP 2222) off the public internet.
 
 ## Through an edge
 
-An edge is a relay on the public internet, and where people sign in with
-GitHub. The server and the client both dial out to it, so neither needs an
-open port or a tailnet. The project runs one at
-`https://edge.cloudfield.ai`. `cfd-server setup` and `cfd-server install`
-turn it on; `sudo cfd-server config set edge-url ""` turns it off, and then
-nobody new can join, and only tailnet logins and, for 24 hours after their
-last connection through the edge, devices that signed in before reach the
-server, at its address ([edge.md](edge.md#device-lease)). You can also [run your
-own](edge.md#running-your-own-edge).
+The edge sees who connects, where and when. SSH stays encrypted between
+your computer and the server. Anyone controlling your GitHub account or
+the edge can sign in with your permissions from another device.
 
-```sh
-cfd login                        # sign in with GitHub; --json prints the address and code as JSON
-cfd link --claim '<claim link>'  # the owner, with the claim link or code the server printed
-cfd status                       # what this computer is linked to, and the next step
-```
+1. On your computer, run `cfd login`. Sign in with GitHub at the printed
+   address. Confirm only your own device and code. Check `Signed in as`.
+2. Replace the example with the whole invitation, including the fragment.
+   Linking changes your default server. On Windows use `cloudfield` to preserve `&` and `%`.
 
-On Windows, run `link --claim` with a claim link as `cloudfield`:
-`cfd.cmd` splits a link at its `&`. An invited member joins as in
-[Join the server](teams.md#join-the-server).
+   ```sh
+   cfd link '<invite link>'
+   ```
 
-`cfd link` takes a server id, a claim code or link after `--claim`, or a join
-link. A claim link or code given without `--claim`, or any other value with
-`://`, fails with the form to use. A bare address such as `my-server`, which
-signs in by a tailnet login, only links again a server this computer already
-links at that address; a new one is refused before any dial with `cli: a link
-by address signs in by a tailnet login, which admits nobody new: sign in with
-GitHub, run cloudfield login, then cloudfield servers; to reach a server at
-this address, link it by its id: cloudfield link <server id> --addr
-my-server:2222`.
+   Check `Connected to server` for your name and role. Then
+   [check your workspace](teams.md#check-your-workspace).
 
-An invited GitHub account reaches the server from every device it signs in
-on. SSH is end to end, so the edge cannot read it, but it sees who connects to
-which server and when. The [edge guide](edge.md) covers what an attacker needs
-and claiming. Devices are in [teams.md](teams.md#devices).
+If you run the server, [enable the edge](edge.md#turning-it-on) and
+[claim it](edge.md#server-id-and-claiming) first. The claim makes you
+the first super admin. Cloudfield uses `https://edge.cloudfield.ai` on
+new setups. Allow outbound TCP 443 to the relay and sign-in hosts and
+any [regional relays](edge.md#regional-relays). Clients and servers can
+use `HTTPS_PROXY`. If a regional relay fails, the client reports the
+error and retries through the edge.
 
-An edge can also list [regional relays](edge.md#regional-relays), hosts
-that carry connections on a shorter path. The server then sends HTTPS
-requests to each relay's host to time it
-([How a server chooses](edge.md#how-a-server-chooses)), and attaches its
-side of a connection at the relay it chose, so it needs outbound TCP 443 to
-each relay's host, through `HTTPS_PROXY` when that is set. A relay it cannot
-reach is never chosen, and one it cannot attach at is left until its next
-measurement.
+If you use a different edge, add `--edge '<edge-url>'` to the link commands
+below. Use the saved `edge_url` in `config.json` and check the printed host.
 
-When an edge names a regional relay for a connection, the client also needs
-outbound TCP 443 to that relay's host. If it cannot use the relay, the
-connection goes through the edge and the client says why on stderr.
+## Tailscale
+
+1. Join both machines to the same [tailnet](https://tailscale.com).
+   On the server, check `test -S /var/run/tailscale/tailscaled.sock`
+   succeeds before you [start Cloudfield](quickstart.md#1-install-the-server).
+   If Tailscale starts later, restart Cloudfield. This interrupts connections.
+
+   ```sh
+   sudo systemctl restart cloudfield-server && systemctl is-active cloudfield-server
+   ```
+
+   Expect `active`.
+2. On your computer, [join through the edge](#through-an-edge). For an
+   existing link, run `cfd link '<server-id>'` once to refresh it. In your
+   [client config](client-install.md#client-files-and-variables), check
+   `config.json` for `tailnet_addr` with the server's MagicDNS name and
+   SSH port. The server advertises it only when its listener covers the tailnet.
+
+On subsequent connections without a saved direct address, the client gives this address
+two seconds to connect and authenticate as SSH user `device`, then silently
+tries the edge. This works with `tailnet-sign-in` off.
 
 ## A direct address
 
-A link by server id can also name the server's address, so the device
-reaches it there before trying the edge (on a tailnet the link finds the
-server's tailnet name by itself, [above](#tailscale)):
+On your linked computer, replace the server ID and private address.
 
 ```sh
-cfd link <server-id> --addr 192.168.1.50:2222
+cfd link '<server-id>' --addr 192.168.1.50:2222
 ```
 
-The device key from `cfd login` signs in at the address exactly as through
-the edge, and the host key must derive the server id on both paths. This is
-the shorter path on a LAN or VPN, and the way in while the edge is down, for
-24 hours after the device last connected through the edge
-([edge.md](edge.md#device-lease)). Anything else, such as an SSH key or invite code from before GitHub sign-in,
-is refused, on a fresh server too, with
-
-```
-this server signs people in with GitHub, not SSH keys or invite codes: run `cloudfield login`, then `cloudfield link '<invite link>'` with the link an admin sends you
-```
-
-A member who signed in by SSH key before GitHub sign-in keeps their member
-and sessions once a super admin links them a GitHub account
-([teams.md](teams.md#link-or-merge-sign-ins)).
-
-A member can run code in sandboxes on the host, so keep the port behind a
-firewall or a VPN, and do not open it to the whole internet on a cloud box.
-
-## The dashboard
-
-There are two dashboards, and they are independent.
-
-| | `cfd gui` | Server-hosted |
-| --- | --- | --- |
-| Runs on | Your own machine, on `127.0.0.1` | The server |
-| Reaches the server | Over the same SSH link as the CLI | Directly, over HTTPS |
-| Works with | Every path above | Tailscale only |
-| Good for | Computers: has the directory picker and other local actions ([local-gateway.md](local-gateway.md)) | Phones and borrowed laptops of members who sign in by tailnet login: open a URL, already signed in |
-
-`cfd gui` changes nothing about the server's network shape. The
-server-hosted dashboard is the server's only HTTP port, and it listens on the
-host's tailnet addresses only. It needs tailscaled running before the server,
-MagicDNS and HTTPS certificates enabled for the tailnet (Tailscale admin
-console, DNS page), and root or the tailscaled operator to fetch the
-certificate. Plain HTTP is never offered. Turn it on:
-
-```sh
-sudo cfd-server config set web-port 443
-sudo systemctl restart cloudfield-server
-```
-
-A device on the tailnet whose login a member has then opens the server's
-MagicDNS name, already signed in as that member, with no token or install:
-`https://my-server.tailnet-name.ts.net/` (other ports append `:<port>`). Only
-members who joined by tailnet login before GitHub sign-in have one
-([Who is let in](#who-is-let-in)). Any other login gets a plain page that says
-so, and that everyone else signs in with GitHub and uses the Cloudfield app or
-`cfd link <server-id>`. Members who sign in with GitHub reach the server from
-the [desktop app](install.md#desktop-app), the CLI, and the
-[Android app](install.md#android-app) in **Cloudfield Edge** mode. `web-port`
-defaults to `0`, SSH only. `cfd-server setup` offers `443` after you answer
-yes to its Tailscale login question, and `cfd-server install --web-port 443`
-sets it without questions.
-
-Requests are identified by the same tailnet lookup as SSH, on every request
-with no session or token. The rules of [Who is let in](#who-is-let-in) apply,
-and the same trust boundary: the lookup names the device owner, and tagged
-nodes are refused. The dashboard is for a person's own machines: a request
-from the server's own tailnet node is refused too. `tailnet-sign-in false` and
-`web-port` exclude each other, because the dashboard identifies each request
-by its tailnet login. A server
-with no tailscaled, including one reached through an edge, has no
-server-hosted dashboard. The
-[Android app](install.md#android-app) in Tailscale mode wraps this URL, so it
-too serves only members who sign in by tailnet login, and cannot receive
-[notifications](#notifications). Its Edge mode needs no tailnet
-and no `web-port`: it runs the local gateway on the phone and reaches the server
-through the [edge](edge.md).
-
-### Add it to your home screen
-
-A phone can keep the dashboard as an app that opens full screen.
-
-- On Android, open the server URL in Chrome and pick **Install app** from the
-  ⋮ menu.
-- On an iPhone, open the server URL in Safari (Chrome on iOS can add it too)
-  and pick **Share → Add to Home Screen**.
-
-On iOS, Web Push works only for the installed app, and has these limits:
-
-- iOS 16.4 or later, and the app opened from the home-screen icon. In a Safari
-  tab **Settings → Push notifications** shows an install note that links to
-  these steps instead of the switch; **Dismiss** hides the note on that
-  browser.
-- The permission prompt appears when you turn the switch on, because iOS asks
-  only after a tap.
-- The icon badge shows the **Needs you** count while the app is open and push
-  is on, and clears at 0. The push carries no count, so a closed app keeps
-  the badge it last had until you open it.
-
-Install the server URL, not a `cfd gui` one. A `cfd gui` URL carries a
-per-process token that the home-screen icon drops, so the app opens
-unauthenticated. There is no offline mode: away from the tailnet the app shows
-the same connection error as the browser.
-
-### Notifications
-
-The server-hosted dashboard can notify a device when a session of yours needs you.
-On that device open **Settings** and turn on **Notify this device when a session
-needs me**. The browser asks for permission once. **Send test notification**
-tests the whole path and shows the push service's own error when it fails.
-To hear about sessions on Slack instead, including on Android, see
-[slack.md](slack.md).
-
-A notification goes to a session's owner when the session starts needing them, by the
-rule behind **Needs you** ([failure-handling.md](failure-handling.md#session-activity)),
-and to every admin when a workspace's spend rises past its
-[budget](teams.md#budgets):
-
-| The session | The notification says |
-| --- | --- |
-| asks for a permission | `Permission: <action>`, or `Permission requested` |
-| asks a question | `Question from the agent` |
-| reports that it is blocked | `Blocked: <summary>` |
-| asks you with `report --outcome needs-input` | the question |
-| needs you another way | `Waiting for your reply`, or the usage-limit reason |
-| loses its Enhanced session | `Enhanced could not start: <error>`, `Conversation not restored: <error>` or `Agent disconnected: <cause>` |
-| fails a turn or reports failure | `Turn failed: <error>`, `Agent failed` or `Agent reported failure, review the result`; never for an attached subsession |
-| *(admins, titled with the workspace)* spend reaches the budget's warning or cap | `Budget warning: $8.50 of $10.00 spent` or `Budget reached: $21.00 of $20.00 spent, new sessions are refused` |
-
-A working or waiting session does not notify. A Background session does not notify for a
-question. One notification per
-session or workspace budget: a newer one replaces the older, and tapping it opens
-the session or the workspace's budget. When a session stops needing you, its
-notification is replaced, silently, by `No longer needs you`; a push must
-show something or Safari drops the subscription. While you use a dashboard on any device,
-notifications wait until you have left every dashboard alone for a minute and
-the session still needs you, or the budget is still where it was.
-How often you are notified is your [notification level](watches.md#notification-levels)
-in **Settings → Notifications**: by default what needs you is pushed at once
-and other notices wait for a digest every 30 minutes. Pushes
-within 2 minutes of another join it as one quiet summary, and
-[quiet hours](watches.md#notification-preferences) hold every push for a digest
-sent when they end. A session's [question to its owner](coordination.md#where-a-person-sees-a-question)
-notifies its recipient only if it needs a decision. Optional questions are
-not pushed or added to a digest. An [assistant card](watches.md#assistant-cards) is pushed with
-**Review…**, which opens the card where you approve it, and **Decline**,
-where the device shows them. For a notification on completion, set a
-[watch](watches.md). Successes, interruptions and retained checkouts
-do not notify on their own.
-
-A message that mentions you notifies you as soon as it is sent, whoever owns
-the session, even while the message still waits for the agent. It is titled
-`<name> mentioned you` and shows the session's title and the start of the
-message; tapping it opens the session at that message. Every level pushes
-it at once, and quiet hours and an open dashboard hold it as they hold what
-needs you. Each message has a notification of its own, beside the session's.
-It is not sent, or is replaced by `No longer needs you`, once you have seen
-the message on any device, its author took it back, its note is done or
-deleted, or you can no longer open the session.
-
-It needs:
-
-- The server-hosted dashboard. `cfd gui` does not offer the switch. The
-  [desktop app](install.md#desktop-app) shows its own notification while open.
-- A browser with Web Push: Chrome, Edge and Firefox on a computer or Android,
-  Safari on a Mac. On an iPhone or iPad it works only in the dashboard added to
-  the home screen, on iOS 16.4 or later. The
-  [Android app](install.md#android-app) needs a UnifiedPush distributor
-  ([below](#in-the-android-app)).
-- Outbound HTTPS from the server on port 443 to the browser vendors' push
-  services: `fcm.googleapis.com` (Chrome), `updates.push.services.mozilla.com`
-  (Firefox), `web.push.apple.com` (Safari) and `*.notify.windows.com` (Edge).
-  The server connects directly, ignoring `HTTPS_PROXY`, and only to public
-  addresses.
-
-The server signs messages with a key it creates on first start,
-`<data-dir>/push/vapid_key.pem`. If that file is lost, turn the switch off and
-on again on each device. A refused message is logged as `push: notification not
-delivered` with the service's answer. What the push service receives is in
-[privacy.md](privacy.md#push-notifications).
-
-### In the Android app
-
-The app's WebView has no Web Push, so the app subscribes itself through
-[UnifiedPush](https://unifiedpush.org): a distributor app on the phone, such
-as [ntfy](https://ntfy.sh) from Google Play or F-Droid, holds one connection
-to its push server for every app that uses it. The switch is the same
-**Settings → Notify this device when a session needs me**, in either
-connection mode, `cfd gui`'s Edge gateway included.
-
-Turning it on asks Android for permission to notify, then asks the
-distributor for an address and Web Push keys, picking the default
-distributor or showing Android's picker when there are several. The app hands
-the address and keys to `push.subscribe` itself, as the dashboard would. The
-server encrypts and signs exactly as it does for Chrome; the connector library
-in the app decrypts, and the app drops any message not encrypted to its keys.
-
-With no distributor installed the switch row says `The app gets notifications
-through a UnifiedPush distributor, and this phone has none.` Install ntfy and
-turn the switch on, or, in **Tailscale** mode, open the dashboard in Chrome
-and install it there.
-A distributor that refuses shows its reason, such as `The push distributor
-refused to register Cloudfield: ACTION_REQUIRED` (sign in to it, then try
-again).
-
-An assistant card's notification follows the dashboard's rules: **Review…**
-opens the card, where you approve it, **Decline** declines it without opening
-the app, and a private card or one over 240 characters has no buttons. **Decline** needs
-**Tailscale** mode and Android 12 or later: it calls `assistant.confirm` on
-the server's dashboard, identified by the phone's tailnet login like any
-dashboard request, and Android asks you to unlock the phone before it runs
-when you tap it. A card with buttons is not bridged to a watch, but an app
-you have given notification access can still press **Decline** for you.
-**Decline** refuses a card from a server other than the one chosen under
-**Connection** now, with the error `This card is from <old>, and the app now
-connects to <new>.`
-Older Android cannot require that, so there, and in **Cloudfield Edge** mode,
-where the identity is the CLI the app runs only while it is open, a card's
-notification only opens it. While it runs the notification reads
-`Declining…` with no buttons; then `Declined` with the card's text, or
-`Couldn't decline` with the server's own error, which alerts and opens the
-card. Tapping a notification while the dashboard is open opens its page in
-place, keeping unsent drafts; a card opens over the page you are on, so Back
-still returns where it did. When a session stops needing you, its
-notification goes away; a card
-decided or withdrawn elsewhere is replaced, silently, by how it ended, such as
-`Approved: <summary>`.
-
-Sessions, watches, cards and mentions that need you, and summaries of them, arrive on
-the **Sessions that need you** channel; assistant notices, budgets and test
-notifications on **Assistant updates**, which you can quiet separately in
-Android's settings for the app.
-The notifications are marked private. Whether the lock screen shows their
-text is Android's setting for sensitive notifications; with it off, the lock
-screen shows only what kind each one is: `A session needs you`, `New update`,
-or `Assistant card` for a card with buttons, how a card ended, and the
-outcome of declining it.
-
-In **Tailscale** mode, when you choose another server under **Connection**,
-the app drops its registration at the distributor, tells the previous server
-to forget the phone, and registers a new address for the new server, so
-nothing the previous server sends reaches the phone.
-
-Limits:
-
-- The server posts only to public addresses. A self-hosted ntfy reachable
-  only on the tailnet or LAN fails with `refusing to connect to <ip>: not a
-  public address` in the server's `push: notification not delivered` log
-  line. Use ntfy.sh or an ntfy server with a public address.
-- In **Cloudfield Edge** mode, switching to another server through the gateway
-  keeps the registration on the first one, which goes on notifying the
-  phone. Turn notifications off before you switch, and on again after.
-- In **Cloudfield Edge** mode the server learns a new address from the
-  distributor only while the app is open; until then notifications go to the
-  old one, which the server drops once the push service reports it gone.
-- ntfy keeps a connection open, which its authors measure at about 0-1% of
-  battery over 17 hours. ntfy from Google Play delivers ntfy.sh messages
-  through Firebase unless instant delivery is on.
-
-### When it does not start
-
-If the dashboard cannot identify or encrypt, it does not start. The server keeps
-serving SSH and the edge, and says why in `journalctl -u cloudfield-server`
-(`server: the tailnet dashboard is not serving; the server runs without it`)
-and in **Settings → Server** of a dashboard opened another way. The first two
-reasons are checked once at startup: fix them, then `sudo systemctl restart
-cloudfield-server`. For the others the server retries, up to every 5 minutes, so a
-server that starts before tailscaled or before HTTPS certificates are on starts
-the dashboard by itself.
-
-| Message | What to do |
-| --- | --- |
-| `the dashboard identifies members by tailnet WhoIs and tailscaled was not running when the server started (no /var/run/tailscale/tailscaled.sock); start Tailscale before the server, or set web-port to 0` | Start tailscaled, then restart the server |
-| `tailnet-sign-in is false and the dashboard identifies members by their tailnet login; set tailnet-sign-in to true, or web-port to 0` | Pick one |
-| `tailscaled did not report this node: status has no DNS name` | Enable MagicDNS |
-| `servergw: tailscaled reports no tailnet address for <name>` | The node is not up. Run `tailscale status --self` |
-| `servergw: HTTPS certificate for <name>: <error>; enable MagicDNS and HTTPS certificates for the tailnet in the Tailscale admin console (DNS page), or set web-port to 0` | Enable HTTPS certificates, or run as root or the tailscaled operator |
-| `servergw: listen: no tailnet address could be bound: <errors>` | The port is taken on every tailnet address, or binding needs privileges the server lacks. One address that will not bind (IPv6 on a host with IPv6 off) is only a warning |
-
-Once it serves, a request it cannot identify is refused with a JSON error:
-`403` `the tailnet login <login> is not a member of this server, ...` (a page a
-browser opens gets that as plain text, with who the dashboard is for), `403`
-`tagged tailnet node; the dashboard identifies members by their tailnet login
-and a tagged node has none` (a tagged node signs in with GitHub over SSH),
-`403` `the server's own tailnet node; the tailnet dashboard is for a person's
-own machines: open it from another machine signed in to the tailnet as you`
-(a page a browser opens gets that as plain text too), or
-`503` `tailnet identity unavailable: <error>` (tailscaled is down, or the source
-is not on the tailnet).
-
-`web-port` is off by default because it needs tailscaled, MagicDNS and HTTPS
-certificates that an existing install may lack. On a fresh config `cfd-server
-setup` checks that tailscaled answers, that HTTPS certificates are on, that the
-host holds its tailnet addresses (tailscaled with `--tun=userspace-networking`
-does not) and that nothing listens on port 443. If a check fails it offers `0`
-and prints the fix. Typing `443` anyway still sets it, and the dashboard starts
-once the tailnet is ready.
+Check for `Connected to server` and your role. The output lists both
+routes whichever succeeds. The client tries your address first (three
+seconds to connect) and reports fallback to the edge. A bare address
+only relinks an existing address-only link using a tailnet login.
 
 ## Limits
 
-- A tailnet login admits nobody new, and names a device owner, not a person.
-- A server without tailscaled, or reached through an edge, has no
-  server-hosted dashboard.
-- Any other tunnel that gets a TCP port to the server carries a signed-in
-  device, and only a link by server id with `--addr` finds it.
+Your device key works directly or over the tailnet for 24 hours after
+the last connection through the edge. Only another relayed connection
+renews this [lease](edge.md#device-lease). Turning off the edge stops
+new joins and renewals. Keep console access. Existing tailnet logins
+still work. [Revoke access](edge.md#revoking-access) on the server
+to end device access immediately.
 
-Next: [Edge](edge.md).
+### Who is let in
+
+Tailnet login requires a stored identity. New members do not receive
+one. A [member merge](teams.md#link-or-merge-sign-ins) can transfer a
+tailnet login to a member without one.
+
+| Task | Action and check |
+| --- | --- |
+| Preserve access before disabling tailnet login | If the edge is off or the server is unclaimed, [enable and claim it](teams.md#recover-access-from-the-server) first. On the server, run `sudo cfd-server edge status`. Link only members listed under `sign in by a tailnet login alone`. Review who still needs access under `cannot sign in`. Linking someone listed under `never admitted` grants access. |
+| Link a tailnet member | Verify the GitHub login with the member. On the server, run `sudo cfd-server member link '<member-id>' --github '<login>'`. Have them join with that link. Check they leave the tailnet-only list and keep their sessions. Members can also run `cfd member link --github '<login>'` themselves. |
+| Remove a login | On a linked computer check `cfd member identities '<member-id>'`. Unlinking closes its connections, terminals and dashboard streams. Unlinking GitHub also revokes the devices that signed in with it. Only a super admin can unlink someone else's login. Confirm another way in first. Cloudfield only stops you from unlinking your own tailnet login when no GitHub account is linked. Unlinking your only GitHub account can lock you out, and a super admin can lock someone else out. Run `cfd member unlink '<member-id>' '<identity>'` with `tailnet:<login>` or `github:<user-id>` from the list and check identities again. |
+| Remove a person | Tailnet removal or ACL changes leave GitHub access intact. As a super admin, run `cfd member remove '<member-id>'` and check `cfd member list`. |
+
+### What an attacker can and cannot do
+
+Tailscale identifies the device owner. Any user or process on that
+computer can act as that member. Tag shared nodes or disable login by
+tailnet identity. Tagged nodes get no personal identity. If the lookup
+fails, only device keys still work over that route.
+
+| Setting or message | Action |
+| --- | --- |
+| `Keep signing in members by their Tailscale login` | In `sudo cfd-server setup`, Enter keeps the configured choice (default on). Setup writes `tailnet-sign-in = false` on new servers. To disable later, set `web-port` to 0 and `tailnet-sign-in` to `false` with `sudo cfd-server config set`, then restart. |
+| `tagged tailnet node`, `tailnet identity unavailable` or `a tailnet login alone admits nobody` | Run `cfd login`, then link by ID or invitation. With no members and no edge, enable the edge and claim first. |
+
+### Joined machines on a tailnet
+
+A [joined machine](machines.md) authenticates with its own SSH key.
+Tag its node before joining and keep the tag for reconnects. The main
+server denies personal identity to its last address. Without a Tailscale
+resolver it skips tag checks unless tailscaled starts later. For
+`a host on a tailnet must be a tagged node`, check the tag and lookup.
+If tailscaled started late, restart Cloudfield.
+
+## The dashboard
+
+On your computer run `cfd gui`. Open the printed loopback URL and check
+your server name. This [local dashboard](local-gateway.md) uses your
+SSH link and can access local directories. Its token lasts for that
+process. On Android use **Cloudfield Edge** without a tailnet or web port.
+
+For existing tailnet logins only, you can serve a dashboard over HTTPS
+on the server's tailnet addresses. Every request uses the device owner's
+identity. Use only personal devices. Tagged nodes and the server itself
+get HTTP 403.
+
+1. On the server, check `tailnet-sign-in` is enabled. Enable MagicDNS and
+   HTTPS certificates on the tailnet's DNS page. The service needs access
+   to tailscaled as root or its operator (`sudo tailscale set --operator='<user>'`).
+2. The restart interrupts connections. On the server run
+
+   ```sh
+   sudo cfd-server config set web-port 443 &&
+     sudo systemctl restart cloudfield-server
+   ```
+
+   On another device, open `https://my-server.tailnet-name.ts.net/` with
+   your server's MagicDNS name. Check your member name. Append `:<port>`
+   for another port. Set `web-port` back to `0` and restart to disable it.
+
+### Add it to your home screen
+
+Install the server URL. A local dashboard shortcut loses its token.
+On iPhone or iPad use Safari's **Share → Add to Home Screen** and
+open the icon. Push requires iOS 16.4 or later. On Android use
+Chrome's **Install app**. Check the dashboard opens on the tailnet.
+There is no offline access. The **Needs you** badge updates while open
+with push enabled and can stay stale while closed.
+
+### Notifications
+
+In the server-hosted dashboard, open **Settings → Notifications**.
+Turn on **Notify this device when a session needs me** and grant permission.
+Select **Send test notification**. Check for `Sent. It appears in a few seconds.`
+and the notification itself. Desktop sends its own notices while open.
+
+| Notice | When to expect it |
+| --- | --- |
+| Your session | **Needs you** can say `Permission requested`, `Question from the agent`, `Blocked: <summary>`, `Agent disconnected` or `Agent failed`. Background questions and ordinary waiting stay quiet. [Owner questions](coordination.md#where-a-person-sees-a-question) go to their recipient when a decision is needed. Set a [watch](watches.md) for completion. |
+| Session or workspace budget | New notices replace earlier ones. A resolved session clears or shows `No longer needs you`. Workspace admins get budget warnings and caps. Tap to open the session or budget. |
+| [Size change](failure-handling.md#needs-you) | Each person asked to approve the restart gets a **Needs you** card. Web push shows only its title. Open the card to review what will stop and answer. Slack skips these requests. |
+| Mention | Each message can show its opening text even before delivery to the agent. Tap to open it. Reading anywhere, withdrawal, closing or deleting the note, or losing access clears it. |
+| Timing | Leave all dashboards idle for a minute. Needs, mentions and assistant cards normally arrive promptly. Bursts within two minutes can combine. Other notices default to half-hour digests. [Quiet hours](watches.md#notification-preferences) defer delivery. Budget notices skip digests and quiet hours but still wait for inactivity. |
+
+### In the Android app
+
+In either mode install a UnifiedPush distributor such as [ntfy](https://ntfy.sh).
+Use the same switch, choose a distributor if prompted and send a test.
+The app drops messages it cannot decrypt. If registration fails, check
+the distributor’s error, sign in there if required and try again.
+
+| Before you act | Consequence |
+| --- | --- |
+| Switch servers in **Cloudfield Edge** | Turn notifications off first, then on again afterwards. Otherwise the old server can keep notifying you. Reopen the app to register changed addresses. In **Tailscale**, switching URLs replaces the registration and attempts to unsubscribe the previous server. |
+| Allow sensitive lock-screen text or notification access | Android can show private text. Apps with notification access can press **Decline**. Adjust **Sessions that need you** and **Assistant updates** separately. |
+| Decide an [assistant card](watches.md#assistant-cards) | Approve in the app. On Android 12+ in Tailscale mode, **Decline** requires unlocking and checks the selected server. Private cards and cards over 240 characters have no buttons. Cards with actions stay off watches. For `Couldn't decline`, open the card and check the error. |
+
+### When it does not start
+
+Check **Settings → Server** or `sudo journalctl -u cloudfield-server -n 50`
+on the server. SSH continues. Restart after fixing socket or sign-in
+settings. Other dashboard startup failures retry at intervals up to five minutes.
+
+| Error or symptom | Recovery |
+| --- | --- |
+| `tailscaled was not running when the server started` or `tailnet-sign-in is false` | Start tailscaled first and allow login only on trusted devices, or disable the dashboard. |
+| `status has no DNS name`, `servergw: HTTPS certificate for` | Check MagicDNS, HTTPS and service permissions. |
+| `no tailnet address` | Check the host has a tailnet interface, outside userspace networking, and the port is free and permitted. One successful bind suffices. Setup can suggest 0 if checks fail. |
+| HTTP 503 `tailnet identity unavailable` | Restore tailscaled and connect over the tailnet. |
+| `push: notification not delivered`, `not a public address` | Allow direct outbound HTTPS on TCP 443 to your distributor or your browser's push service: `fcm.googleapis.com` (Chrome), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari) or `*.notify.windows.com` (Edge). Push bypasses `HTTPS_PROXY` and refuses LAN and tailnet destinations. Use a public endpoint. |
+| Lost `<data-dir>/push/vapid_key.pem` | Turn notifications off and on again on each device. Check site or Android permissions and repeat the test. |
+
+Where `cfd` or `cfd-server` is missing, use `cloudfield` or `cloudfield-server`.
+See [push privacy](privacy.md#push-notifications), [Slack](slack.md) and
+[running your own edge](edge.md#running-your-own-edge).

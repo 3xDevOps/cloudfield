@@ -47,7 +47,7 @@ func slowStart(t *testing.T, client *guest.Client, id string) (dir string, spawn
 	result := make(chan error, 1)
 	go func() {
 		_, err := client.Spawn(testContext(t), guest.ProcessSpec{
-			ID: t.Name() + "/" + id, User: self, Dir: dir, Argv: []string{"touch", "ran"}, Env: []string{"PATH=" + os.Getenv("PATH")},
+			ID: id, User: self, Dir: dir, Argv: []string{"touch", "ran"}, Env: []string{"PATH=" + os.Getenv("PATH")},
 		})
 		result <- err
 	}()
@@ -76,11 +76,12 @@ func slowStart(t *testing.T, client *guest.Client, id string) (dir string, spawn
 // start limit too.
 func TestASlowStartHoldsUpNoOtherProcess(t *testing.T) {
 	_, client := startHelper(t)
-	_, slow, release := slowStart(t, client, "slow")
+	slowID := commandID(t, "slow")
+	_, slow, release := slowStart(t, client, slowID)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	fast, err := client.Spawn(ctx, guest.ProcessSpec{ID: t.Name() + "/fast", User: self, Argv: []string{"true"}, Env: []string{"PATH=" + os.Getenv("PATH")}})
+	fast, err := client.Spawn(ctx, guest.ProcessSpec{ID: commandID(t, "fast"), User: self, Argv: []string{"true"}, Env: []string{"PATH=" + os.Getenv("PATH")}})
 	if err != nil {
 		t.Fatalf("a process started while another's start was slow: %v", err)
 	}
@@ -97,7 +98,7 @@ func TestASlowStartHoldsUpNoOtherProcess(t *testing.T) {
 	if err := <-slow; err != nil {
 		t.Fatalf("the slow start, once it went on: %v", err)
 	}
-	if code, err := client.Process(t.Name() + "/slow").Wait(testContext(t)); err != nil || code != 0 {
+	if code, err := client.Process(slowID).Wait(testContext(t)); err != nil || code != 0 {
 		t.Fatalf("the slowly started process exited %d, %v", code, err)
 	}
 }
@@ -109,7 +110,7 @@ func TestAStartGivenUpOnTimesOut(t *testing.T) {
 	startupTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { startupTimeout = limit })
 	_, client := startHelper(t)
-	dir, slow, release := slowStart(t, client, "slow")
+	dir, slow, release := slowStart(t, client, commandID(t, "slow"))
 
 	err := <-slow
 	var start *guest.StartError
@@ -123,7 +124,7 @@ func TestAStartGivenUpOnTimesOut(t *testing.T) {
 	}
 
 	var missing *guest.StartError
-	if _, err := client.Spawn(testContext(t), guest.ProcessSpec{ID: t.Name() + "/missing", User: self, Argv: []string{"/no/such/program"}}); !errors.As(err, &missing) || missing.TimedOut {
+	if _, err := client.Spawn(testContext(t), guest.ProcessSpec{ID: commandID(t, "missing"), User: self, Argv: []string{"/no/such/program"}}); !errors.As(err, &missing) || missing.TimedOut {
 		t.Fatalf("a missing program = %v, want a start error that did not time out", err)
 	}
 }

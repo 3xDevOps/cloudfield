@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,9 @@ func TestEnhancedRunTitleFollowsAgentAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.Initialize = bytes.Replace(fixture.Initialize, []byte(`"resume": {},`), nil, 1)
+	// The mock model does not generate a new title on reopen.
+	fixture.Prompt.Updates = append(fixture.Prompt.Updates, json.RawMessage(`{"sessionUpdate":"session_info_update","title":"Reply with exactly the word pong and nothing else; do not use tools."}`))
+	fixture.Load.Updates = append(fixture.Load.Updates, json.RawMessage(`{"sessionUpdate":"session_info_update","title":"Pong response request"}`))
 	rt.fixture = fixture
 	sub := e.subscribe(t)
 	run := e.launchACP(t, "say pong")

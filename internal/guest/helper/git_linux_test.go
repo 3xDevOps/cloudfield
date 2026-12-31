@@ -64,9 +64,11 @@ type gitPair struct {
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@localhost"}, args...)...)
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
+		t.Fatalf("git %v: %v: %s%s", args, err, out, stderr.String())
 	}
 	return strings.TrimSpace(string(out))
 }
@@ -941,12 +943,12 @@ func TestFilesWriteStallDoesNotBlockTheEngine(t *testing.T) {
 
 func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 	p := newGitPair(t, nil)
-	ctx := testContext(t)
 	if err := os.WriteFile(filepath.Join(p.checkout, "work.txt"), []byte("work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	t.Run("files", func(t *testing.T) {
+		ctx := testContext(t)
 		entries, err := p.host.FilesTree(ctx, testWorkspace, testRun, "", "")
 		if err != nil || len(entries) != 2 || entries[0].Name != "README" || entries[1].Name != "work.txt" {
 			t.Fatalf("tree = %+v, %v", entries, err)
@@ -982,6 +984,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 	})
 
 	t.Run("evidence", func(t *testing.T) {
+		ctx := testContext(t)
 		revision, err := p.host.CaptureEvidence(ctx, testRun, "packet1")
 		if err != nil {
 			t.Fatal(err)
@@ -992,6 +995,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 	})
 
 	t.Run("commit", func(t *testing.T) {
+		ctx := testContext(t)
 		if _, err := exec.LookPath("ssh-keygen"); err != nil {
 			t.Skip("ssh-keygen is not on PATH")
 		}
@@ -1033,24 +1037,27 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 	})
 
 	t.Run("commit past the snapshot bound", func(t *testing.T) {
+		pair := newGitPair(t, nil)
+		ctx := heavyContext(t)
 		// commitAll has no size bound, so neither has a VM's.
-		big, err := os.Create(filepath.Join(p.checkout, "big.bin"))
+		big, err := os.Create(filepath.Join(pair.checkout, "big.bin"))
 		if err == nil {
 			err = errors.Join(big.Truncate(gitengine.MaxSnapshotInputBytes+(2<<20)), big.Close())
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		commit, err := p.host.CommitAll(ctx, testRun, "wip: big", domain.GitIdentity{}, nil)
+		commit, err := pair.host.CommitAll(ctx, testRun, "wip: big", domain.GitIdentity{}, nil)
 		if err != nil || commit == "" {
 			t.Fatalf("commit of a checkout over %d bytes = %q, %v", gitengine.MaxSnapshotInputBytes, commit, err)
 		}
-		if got := runGit(t, p.checkout, "ls-tree", "--name-only", "HEAD", "big.bin"); got != "big.bin" {
+		if got := runGit(t, pair.checkout, "ls-tree", "--name-only", "HEAD", "big.bin"); got != "big.bin" {
 			t.Fatalf("the commit lacks big.bin: %q", got)
 		}
 	})
 
 	t.Run("subsession fetch", func(t *testing.T) {
+		ctx := testContext(t)
 		child := filepath.Join(t.TempDir(), "child")
 		runGit(t, filepath.Dir(child), "clone", "--quiet", p.repo, child)
 		if err := os.WriteFile(filepath.Join(child, "child.txt"), []byte("child\n"), 0o644); err != nil {
@@ -1058,14 +1065,19 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 		}
 		runGit(t, child, "add", "child.txt")
 		runGit(t, child, "commit", "--quiet", "-m", "child work")
-		runGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/cloudfield/run-child")
-		want := runGit(t, child, "rev-parse", "HEAD")
-		got, err := p.host.FetchRunBranch(ctx, testWorkspace, "cloudfield/run-child", testRun, "refs/remotes/children/c1")
-		if err != nil || got != want {
-			t.Fatalf("fetch = %s, %v; want %s", got, err, want)
-		}
-		if ref := runGit(t, p.checkout, "rev-parse", "refs/remotes/children/c1"); ref != want {
-			t.Fatalf("checkout's children ref is %s, want %s", ref, want)
+		for i := range 2 {
+			if i > 0 {
+				runGit(t, child, "commit", "--quiet", "--allow-empty", "-m", "more child work")
+			}
+			runGit(t, child, "push", "--quiet", "origin", "HEAD:refs/heads/cloudfield/run-child")
+			want := runGit(t, child, "rev-parse", "HEAD")
+			got, err := p.host.FetchRunBranch(ctx, testWorkspace, "cloudfield/run-child", testRun, "refs/remotes/children/c1")
+			if err != nil || got != want {
+				t.Fatalf("fetch = %s, %v; want %s", got, err, want)
+			}
+			if ref := runGit(t, p.checkout, "rev-parse", "refs/remotes/children/c1"); ref != want {
+				t.Fatalf("checkout's children ref is %s, want %s", ref, want)
+			}
 		}
 	})
 
@@ -1110,6 +1122,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 	})
 
 	t.Run("a sync client that goes away", func(t *testing.T) {
+		ctx := testContext(t)
 		server, client := net.Pipe()
 		served := make(chan error, 1)
 		go func() { served <- p.host.ServeVMSync(ctx, testRun, server) }()

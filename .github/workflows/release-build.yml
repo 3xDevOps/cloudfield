@@ -734,7 +734,53 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # Each architecture packages and launches on a native Windows runner.
+  desktop-unix:
+    needs: release-inputs
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: linux, arch: amd64, runner: ubuntu-24.04}
+          - {os: linux, arch: arm64, runner: ubuntu-24.04-arm}
+          - {os: darwin, arch: amd64, runner: macos-15-intel}
+          - {os: darwin, arch: arm64, runner: macos-15}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.commit }}
+          path: source
+          persist-credentials: false
+      # A promoted release can predate the ZIP extraction test and smoke script.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.tools-commit }}
+          path: tools
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+      - name: Package and open the desktop app
+        working-directory: source/desktop
+        shell: bash
+        env:
+          VERSION: ${{ inputs.tag }}
+          ASSET: cloudfield-desktop-${{ matrix.os }}-${{ matrix.arch }}.zip
+        run: bash "$GITHUB_WORKSPACE/tools/scripts/package-desktop.sh"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: binaries-desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: cloudfield-desktop-${{ matrix.os }}-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          overwrite: true
+
   desktop-windows:
     needs: release-inputs
     permissions:
@@ -1084,7 +1130,7 @@ jobs:
   # downloaded back and matches the signed manifest, so installers never
   # see a release without its assets.
   release:
-    needs: [release-inputs, release-values, release-binaries, kernel, desktop-windows, windows-defender, android, browser-manifest, edge-manifest, edge-qualify, standard-manifest]
+    needs: [release-inputs, release-values, release-binaries, kernel, desktop-unix, desktop-windows, windows-defender, android, browser-manifest, edge-manifest, edge-qualify, standard-manifest]
     environment: ${{ inputs.signing-environment }}
     permissions:
       contents: write
@@ -1157,7 +1203,7 @@ jobs:
           path: ${{ runner.temp }}/dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: binaries-desktop-windows-*
+          pattern: binaries-desktop-*
           merge-multiple: true
           path: ${{ runner.temp }}/dist
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -1177,6 +1223,8 @@ jobs:
           assets=(
             "${go_binaries[@]}"
             cloudfield-desktop-windows-amd64.zip cloudfield-desktop-windows-arm64.zip
+            cloudfield-desktop-linux-amd64.zip cloudfield-desktop-linux-arm64.zip
+            cloudfield-desktop-darwin-amd64.zip cloudfield-desktop-darwin-arm64.zip
             cloudfield-android.apk cloudfield-android.aab
             cloudfield-vmlinux-x86_64 cloudfield-vmlinux-x86_64-source.tar
             cloudfield-notices.txt

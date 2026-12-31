@@ -106,7 +106,7 @@ adds a line. On touch screens Enter adds a line.
 | Pending suggestion | If they release control first, choose **Take control to decide**, then **Approve** or **Deny**. Taking control alone leaves the timer running. |
 | **Steer** | Adds input to a supported running turn. A pending request can delay it. |
 | **Queue** | Waits for the turn to end. Use Cmd+Shift+Enter on macOS or Ctrl+Shift+Enter elsewhere except for `/btw`. Slash commands can queue subsequent messages. |
-| **Deliver now** | Moves a queued message into a steerable turn. You need steering permission and control, or ownership when nobody controls it. Check the row before retrying. A fresh CLI message can duplicate it. |
+| **Deliver now** | Moves a queued message into a steerable turn. You need steering permission and control, or ownership when nobody controls it. Cancelling while waiting for control leaves the message queued. Check the row before retrying. A fresh CLI message can duplicate it. |
 | **Interrupt** | Stops the turn and cancels its pending request. Enter never interrupts. Check for commands already run. |
 | **Resume** | Reopens a paused session. Check the current conversation before sending. |
 | **Quote** | Appends a Chat selection to your draft. Check the text or use **Remove quote**. **Ask in /btw** shares the selection with a side question. |
@@ -283,7 +283,7 @@ decide whether the agent needs a message, a decision or recovery.
 | the summary of an `answered` report | `answered` | The agent replied with nothing pending. It never needs you |
 | `turn cancelled` | `waiting` | You or the agent cancelled the turn |
 | `turn interrupted` | `waiting` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
-| `turn ended: <stop reason>` | `needs-you` | Check `max_tokens` or `refusal`. A known exact refusal from Codex with no tool use also counts. |
+| `turn ended: <stop reason>` | `needs-you` | Check `max_tokens` or `refusal`. A known exact refusal from Codex with no tool use also counts. The reason survives a server restart while the session stays idle. |
 | `The model provider refused <n> turns in a row` | `needs-you` | 3 or more prompt turns in a row ended with `refusal`. Mail starts no turn. Start a new conversation or change the model ([below](#a-conversation-the-provider-keeps-refusing)) |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
 | `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
@@ -492,6 +492,9 @@ Check `cloudfield sessions ID` for `completed` or `failed` and read the reason.
 On VM servers a spare is a prepared sandbox with an agent but no open
 conversation. It can consume memory before launch. Check **Spare sessions**
 in server settings and **Other sandboxes** under **Insights → System**.
+Before the agent gets your task, Cloudfield renames the spare’s branch
+and records the session branch in `git config cloudfield.branch`.
+
 
 | Question | What to check |
 | --- | --- |
@@ -521,6 +524,7 @@ session directory; helpers with a copied directory use the first message
 instead. Custom commands get no agent-specific flags or files.
 Codex and Claude Code can keep the previous instructions on resume
 until the next compaction. Start a new conversation to apply changes now.
+A queued first message keeps its instructions across a VM save.
 The first message can disappear during compaction. Recover with
 `cloudfield-internal skill` and `cloudfield-internal memory brief`.
 The session log shows your message without the added instructions.

@@ -122,6 +122,42 @@ func TestServiceTakesOnlyAWholeSelectionForAnAnswer(t *testing.T) {
 	}
 }
 
+func TestEditorHoldReleaseRequiresExactReply(t *testing.T) {
+	req := Reservation{Request: asked(), Spec: refY}.holdRequest()
+	for name, body := range map[string]string{
+		"empty": "", "incomplete": "{", "null": "null", "array": "[]",
+		"field": `{"released":true}`, "two objects": "{}{}", "junk": "{}x",
+		"closing brace": "{}}", "closing bracket": "{}]",
+		"leading space": " {}", "inner space": "{ }", "newline": "{}\n",
+		"oversize": "{}" + strings.Repeat(" ", maxReply),
+	} {
+		service, _ := answering(t, http.StatusOK, body)
+		holder := editorHoldService{Service: service, release: service.url}
+		if err := holder.releaseEditorHold(t.Context(), req); !errors.Is(err, ErrUnanswered) {
+			t.Errorf("release answered with %s = %v", name, err)
+		}
+	}
+	for status, want := range map[int]error{
+		http.StatusForbidden: ErrDenied, http.StatusConflict: ErrConflict, http.StatusServiceUnavailable: ErrUnavailable,
+		http.StatusAccepted: ErrUnanswered, http.StatusNoContent: ErrUnanswered, http.StatusFound: ErrUnanswered,
+	} {
+		service, _ := answering(t, status, "{}")
+		holder := editorHoldService{Service: service, release: service.url}
+		if err := holder.releaseEditorHold(t.Context(), req); !errors.Is(err, want) {
+			t.Errorf("release answered HTTP %d = %v", status, err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "3")
+		_, _ = io.WriteString(w, "{}")
+	}))
+	t.Cleanup(srv.Close)
+	holder := editorHoldService{Service: Service{client: srv.Client()}, release: srv.URL}
+	if err := holder.releaseEditorHold(t.Context(), req); !errors.Is(err, ErrUnanswered) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("release with a truncated reply = %v", err)
+	}
+}
+
 // shown is a certificate of key's own making, as a controller shows one.
 func shown(t *testing.T, key ed25519.PrivateKey) tls.Certificate {
 	t.Helper()
@@ -131,6 +167,16 @@ func shown(t *testing.T, key ed25519.PrivateKey) tls.Certificate {
 		t.Fatal(err)
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func pinnedService(t *testing.T, handler http.Handler) fleetlink.Endpoint {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(handler)
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	return fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(sum[:])}
 }
 
 // A service made with At shows the controller's certificate to the
@@ -150,12 +196,7 @@ func TestAtAsksOnlyThePinnedServiceAndShowsItsCertificate(t *testing.T) {
 		_, _ = w.Write(body)
 	})
 	mux.Handle("/test/moved", http.RedirectHandler("/test/select", http.StatusTemporaryRedirect))
-	srv := httptest.NewUnstartedServer(mux)
-	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
-	e := fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(sum[:])}
+	e := pinnedService(t, mux)
 
 	service, err := At(e, shown(t, key), "/test/select")
 	if err != nil {

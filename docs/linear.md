@@ -1,152 +1,97 @@
-# Linear
-
-To link a session to a Linear issue, paste the issue URL into the task
-before you launch it. Check the session header for the issue. You can
-also [supply the URL from the CLI](#link-a-session-to-an-issue).
-
-[Save a personal API key](#save-your-api-key) only if you want Cloudfield
-to read issues for you. This adds **Linear** to the dashboard navigation,
-where you can [start a session from an issue](#start-a-session-from-an-issue).
-Cloudfield does not create or update issues.
-
-## Connect Linear's GitHub integration
-
-Linear links a pull request to its issue and moves the issue's status when the
-pull request opens and merges. Cloudfield does not do this; turn it on in
-Linear under **Settings**, **Integrations**, **GitHub**.
+# Link an agent session to a Linear issue
+If you launch work in Cloudfield, you can put the issue ID in the session header without an API key.
 
 ## Link a session to an issue
 
-Replace the example workspace and issue URL with yours. This example
-uses a configured Claude Code agent.
+On your computer, list your coding agents.
 
 ```sh
-cloudfield session "fix the flaky retry" --workspace web --agent claude \
+cloudfield agent list
+```
+
+Choose your agent from the **AGENT** column. Check for `yes` under
+**INSTALLED**. If **LOGIN** says `signed out`, follow the sign-in command
+below the table. For `not found`, [sign in to the agent](agents.md)
+unless a configured API key already gives it access.
+
+The link is fixed at launch. On the same computer, replace `AGENT` with
+the name you chose, `web` with the name shown in Cloudfield for your
+repository and the example URL with your issue URL.
+
+```sh
+cloudfield session "fix the flaky retry" --workspace web --agent AGENT \
   --linear-issue https://linear.app/acme/issue/ENG-123
 ```
 
-Without `--linear-issue`, the first Linear issue link in the task is used. The
-link is fixed at launch. [Agents](agents.md) covers the form of the URL and the
-error a malformed one gives. A pull request opened by a linked session gets a
-`Fixes <ID>` line in its body, which Linear's integration uses to link it.
+Open the session in the dashboard. Your issue ID in the header and **Details →
+Linear** should open the issue, even before you have a pull request.
 
 ## Save your API key
 
-1. In Linear, open **Settings**, **Account**, **Security & access**, **Personal API keys**
-   and choose **New API key**. Linear shows the key, which starts with
-   `lin_api_`, once.
-2. Paste it into **Settings**, **Connections**, **Linear** and choose **Save**.
-   [Linear's API guide](https://linear.app/docs/api-and-webhooks) shows where
-   the keys are.
+Only do this to read issues in Cloudfield. Your server administrator can read
+the key. Cloudfield uses your own key and never creates or updates issues.
 
-The server checks the key with Linear's `viewer` query before it saves it, and
-returns Linear's own error if Linear refuses it. A key the server saved stays
-saved if your connection drops before the reply. Disconnecting deletes the
-key. Revoke the key in Linear as well if it leaked.
-
-`cfd import --logins` also saves the key of a sign-ins file when you have
-none, without asking Linear first
-([Import sign-ins](privacy.md#import-sign-ins)). A key you saved between
-the preview and the start of the import makes the import refuse and add
-nothing; preview again.
-
-The key belongs to you. Each member's key is separate, and the server reads
-issues with the key of whoever asks.
+1. In Linear, open **Settings → Account → Security & access**. Create a
+   [personal API key](https://linear.app/docs/api-and-webhooks) with read
+   access to the teams you need. Copy the `lin_api_` key while it's visible.
+2. In the dashboard, paste it into **Settings → Connections → Linear**.
+   Choose **Save**. Cloudfield checks Linear's `viewer` query first.
+   Look for **Connected as** with your name and **View issues**. If you lose
+   the reply, check here before trying again. A saved key stays saved.
 
 ## Start a session from an issue
 
-The **Linear** page lists up to 50 open issues assigned to you: identifier,
-title, status, team and last update. Search matches the title, and
-the team filter narrows the list to one team; when nothing matches,
-**Clear filters** empties both. Without a saved key the page says
-**Linear is not connected** and points to **Settings > Connections >
-Linear**. A refused key shows Linear's own error. Both offer **Open Linear
-settings**, which opens that page.
-
-**Start session** on a row opens the **New session** page with the task
-`<ID> <title>` and a chip, `<ID> · will be linked`, with an **Unlink** button.
-The task holds no URL: the link travels only as `linear_issue_url`, so the
-dashboard sends no link after **Unlink**. A Linear issue URL you type into the
-task still links the session, because without `linear_issue_url` the server
-links the first Linear URL in the task. The `<ID>` in the chip opens the issue
-in Linear. **Open in Linear** opens the issue in a new tab. An issue
-that already has a live session shows **Open session** instead.
-
-**New session** saves its draft, and the draft carries its linked issue. A
-restored draft shows its own chip. If a draft is open when you press **Start
-session**, the page keeps the draft and says `Your unfinished <ID or session>
-draft was kept. <ID> was not loaded.` with **Use <ID> instead**, which replaces
-the task and the link. After **Unlink**, **Start session** for the same issue
-offers it the same way and never launches unlinked on its own.
-
-The agent learns the link from its role card, not the task: harnesses that
-carry Cloudfield's instructions (Claude Code, Codex, opencode) are told the
-issue and to put `Fixes <ID>` in a pull request. Gemini, Cursor, Antigravity
-and custom harnesses are not told; the link still shows in the dashboard and
-[Agents](agents.md#6-launch-the-first-session) covers how `publish` adds the line for
-them.
-
-A linked session shows the identifier with the Linear mark in its header,
-after the state on a wide screen and at the end of the status line on a phone,
-and in the **Linear** row of its Details panel next to **Branch**. It links to
-the issue and appears before any pull request exists. The headers show the
-identifier only. With a saved key the Details panel adds the issue's status,
-and the whole `<ID> <status>` is one link titled with the issue title. If
-Linear refuses the status read, the status is left out and Linear's error is
-the link's tooltip.
-
-**Settings**, **Connections**, **Linear** shows `Connected as <name>` with
-**View issues** and **Disconnect**. `linear.status` answers an empty status
-when you have no key, so any failure that carries the server's own `linear: `
-error text means a key is saved: the **Linear** entry stays in the navigation
-and the section shows the error in red with a key field and **Replace key**
-beside **Disconnect**. `Linear refused your saved key` is an authentication
-failure (a 401 or 403, or `Authentication required`). `Could not reach Linear`
-is any other Linear failure, such as a timeout or a 5xx, and adds **Retry**.
-If the server has no Linear service (`linear service not configured`) or the
-error is not the server's (a proxy's 401, a dropped connection), the dashboard
-cannot tell whether a key exists: it shows the error, `Cloudfield could not
-check the connection. Your key is unchanged.` and **Retry**, with no
-**Disconnect** and no **Linear** entry in the navigation.
+1. Choose **View issues**. Look for your open issues. Filter by team and
+   title. If nothing matches, choose **Clear filters**. **Open in Linear** checks the original.
+2. Choose **Start session**. An existing live session offers **Open session**
+   instead. Check **New session** for the task `<ID> <title>` and
+   `<ID> will be linked`. Drafts retain their own links.
+3. Check the ID before launching. **Unlink** removes the explicit link
+   (`linear_issue_url`). Remove issue URLs from the task too. Without an
+   explicit link, Cloudfield takes the first valid one there. After launch,
+   check the header. **Details** adds status or shows the lookup error on hover.
 
 ## Where the key is stored
 
-The server keeps one file per member, `linear/<member-id>.key` under its data
-directory (`/var/lib/cloudfield` by default). The directory is mode `0700` and each
-file `0600`. The key is outside `cloudfield.db` and is not a workspace secret:
-nothing under `linear/` is mounted into a session or environment container, set
-as an environment variable there, or reachable through the session's
-coordination socket. An agent in a session cannot read your key or call the
-Linear methods below. The server administrator can read the files. No call
-returns the key but a sign-ins export you make, encrypted
-([privacy.md](privacy.md#sign-ins)).
-
-`cfd member remove` and a member merge delete the key of the removed or
-absorbed member from the server. That does not revoke it in Linear: revoke it
-there too if the file may have been copied or backed up.
+| Access | What happens |
+| --- | --- |
+| Server | `<data-dir>/linear/<member-id>.key` (0600, directory 0700, default base `/var/lib/cloudfield`), outside `cloudfield.db`. No workspace secret, container mount, agent environment variable or session socket access. |
+| Removal | **Disconnect**, member removal and merging away a member delete that member's copy. Revoke in Linear too if exposed or backed up. |
+| Transfer | [Encrypted sign-in exports](privacy.md#sign-ins) include the key. On your computer, [`cfd import --logins`](privacy.md#import-sign-ins) saves it without validation only if absent. If you saved one after preview, preview again. |
 
 ## RPC methods
 
-These methods use the caller's own key. The member's own control channel
-reaches every one (the dashboard uses it; no CLI command calls them). With the
-server's `assistant-access` option on, the member's assistant also reaches
-`linear.status`, `linear.teams`, `linear.issues` and `linear.issue` through its
-tool socket ([assistant.md](assistant.md#what-it-reads)), never
-`linear.connect` or `linear.disconnect`. A [connector](connectors.md) is
-refused every one. None returns the key.
+Your dashboard control connection can call all six. Sessions and remote
+connectors cannot call them. With `assistant-access`, your Assistant can
+read. Adding `assistant-actions` permits [disconnect by approval
+card](assistant-actions.md#your-own-settings). No method returns the key.
 
-| Method | Parameters | Result |
-| --- | --- | --- |
-| `linear.status` | none | `connected`, `name`, `organization`, `url_key` |
-| `linear.connect` | `api_key` | the same as `linear.status`; saves the key only if Linear accepts it |
-| `linear.disconnect` | none | empty |
-| `linear.teams` | none | `teams`: `key`, `name` |
-| `linear.issues` | `team` (key such as `CLO`), `query` (title text), both optional | up to 50 open issues assigned to you, newest update first: `identifier`, `title`, `url`, `state` (`name`, `type`, `color`), `team`, `assignee`, `updated_at`. Completed and canceled issues are left out. |
-| `linear.issue` | `identifier`, such as `CLO-6` | one issue with `identifier`, `title`, `url` and `state` |
+| Method | Input → result |
+| --- | --- |
+| `linear.status` | No input → `{"connected":false}` if disconnected. When connected, check `connected`, `name`, `organization` and `url_key`. |
+| `linear.connect` | `api_key` → status |
+| `linear.disconnect` | No input → empty |
+| `linear.teams` | No input → teams with `key`, `name` |
+| `linear.issue` | `identifier` → `identifier`, `title`, `url`, `state` (name, type, color) |
+| `linear.issues` | Optional `team` key and `query` title substring → up to 50 assigned to you, latest update first, excluding completed and canceled. Same fields plus `team`, `assignee`, `updated_at`. |
 
-Without a saved key, every method but `linear.status`, `linear.connect` and
-`linear.disconnect` fails with:
+## Recovery
 
-```
-Linear is not connected: save a personal API key in Settings → Connections → Linear
-```
+| You see | What to do |
+| --- | --- |
+| `Your unfinished … draft was kept.` | **Use &lt;ID&gt; instead** replaces the task and link. Keep the draft if you need either. |
+| `Linear is not connected: save a personal API key in Settings → Connections → Linear` | Choose **Open Linear settings** from the issue list. The last three methods require a key. |
+| `Linear refused your saved key` | Read Linear's error. Choose **Replace key** or **Disconnect**. |
+| `Could not reach Linear` | Your key stays saved. **Retry** after a timeout or server error. |
+| `Cloudfield could not check the connection. Your key is unchanged.` | A dropped connection, proxy error or `linear service not configured` hides navigation and **Disconnect**. Restore service and choose **Retry**. |
+
+## Connect Linear's GitHub integration
+
+For automatic status changes on open and merge, configure
+[Linear's GitHub integration](https://linear.app/docs/github). Check the pull
+request description for `Fixes ENG-123` with your ID. Cloudfield includes
+this instruction in the agent's session instructions. For agents without
+those instructions, use [publish](agents.md#6-launch-the-first-session).
+
+For a dashboard launch without a key, paste the issue URL into the task.
+See [accepted links and URL errors](agents.md#6-launch-the-first-session).

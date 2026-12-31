@@ -14,15 +14,17 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostvm"
 	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
+	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 )
 
-// The steps of a stage: disks are staged for a create, a checkout is made
-// anew for it, or what was staged for it is discarded.
+// The steps of a stage for one reserved create.
 const (
-	StageStep   = "stage"
-	FreshStep   = "fresh"
-	DiscardStep = "discard"
+	StageStep       = "stage"
+	FreshStep       = "fresh"
+	DiscardStep     = "discard"
+	EnvironmentStep = "environment"
+	DraftStep       = "draft"
 )
 
 var (
@@ -75,6 +77,7 @@ var (
 func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Binding, step string, keep func() error) error {
 	ctx = WithLink(ctx, l)
 	team, err := r.sessions.Team(ctx)
+	kind, sandbox := vmkind.WorkerSandbox(b.Run)
 	switch {
 	case err != nil:
 		return refused(err)
@@ -82,7 +85,11 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 		return fmt.Errorf("%w: the create is not of this link's team", ErrStageRefused)
 	case b.Run == "" || b.Generation < 1 || b.Create == "":
 		return fmt.Errorf("%w: the request names no session, generation or create", ErrStageRefused)
-	case step != StageStep && step != FreshStep && step != DiscardStep:
+	case sandbox || step == DraftStep:
+		if kind != vmkind.Terminal || step != DraftStep && step != DiscardStep || !r.teams.WorkerSandboxes() {
+			return fmt.Errorf("%w: invalid terminal stage", ErrStageRefused)
+		}
+	case step != StageStep && step != FreshStep && step != DiscardStep && step != EnvironmentStep:
 		return fmt.Errorf("%w: no such step", ErrStageRefused)
 	}
 	leave, err := r.turn(ctx, team.String()+"/"+b.Run)
@@ -90,6 +97,9 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 		return err
 	}
 	defer leave()
+	if step == DraftStep && r.sessions.worker.Retired(l, b.Run, b.Generation) {
+		return fmt.Errorf("%w: this terminal generation has ended", ErrStageRefused)
+	}
 	retire, err := r.unmade(ctx, l, b, step == DiscardStep)
 	if err != nil {
 		if step == DiscardStep {
@@ -104,7 +114,8 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 	kept := r.stages
 	r.mu.Unlock()
 	request, _ := ctx.Value(stageRequestKey{}).(string)
-	if kept == nil {
+	// Checkout readiness says nothing about environment or draft disks.
+	if kept == nil || step == EnvironmentStep || sandbox {
 		request = ""
 	}
 	// A step this machine kept before, asked again as it was asked then, is

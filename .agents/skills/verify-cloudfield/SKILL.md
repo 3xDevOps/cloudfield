@@ -43,6 +43,28 @@ Use a machine or sandbox whose Docker daemon you know holds nothing else. An idl
 
 `cleanup` removes, after the run's containers and images, only the Docker volumes labelled `cloudfield.managed=true` whose `device` option (the bind path) lies under the run directory; an added login's sign-in leaves one per base directory. It never prunes volumes globally. A prior process or Docker failure skips volume removal. A partial removal may leave fewer volumes to retry.
 
+### VM verification on a dedicated host
+
+`launch` uses Docker. For a VM-specific run, use a disposable checkout and
+pass `args: ['--session-runtime', 'vm', '--vm-kernel', kernelPath]` and
+`standardImage: 'buildpack-deps:bookworm-scm'` in the options to
+`startServer` in `cfv.ts`. Set `kernelPath` to the absolute path to the
+installed guest kernel. Keep any existing `env` options. The image needs
+Git. Put `export PATH="$HOME/.local/bin:$PATH"` in the test member's
+`~/.profile` before starting a session with a stand-in.
+
+Use a dedicated systemd host with [the VM prerequisites](../../../docs/server-admin.md#hosts-for-vm-sessions).
+Check `test -r /dev/kvm && test -w /dev/kvm`, `xfs_info /tmp` for
+`reflink=1`, and `df -h /tmp` for more than 10 GiB free plus image space.
+The helper creates its data directory under `/tmp`.
+
+After `$H cleanup "$RUN"`, check `systemctl list-units 'cloudfield-vm-*.service'`
+for remaining monitors. Cleanup checks each local VM's systemd command for
+the exact run directory before stopping its unit. If ownership cannot be
+confirmed or a stop fails, it keeps the run. Inspect the reported unit with
+`systemctl show --property=ExecStart <unit>`, resolve the failure and repeat
+cleanup. Never stop units by wildcard.
+
 ## Surfaces
 
 - **Dashboard** (primary): the web UI served by `cloudfield gui`.

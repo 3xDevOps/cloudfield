@@ -3,6 +3,7 @@ package acphost
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -124,16 +125,18 @@ func TestAnEndedAutonomousTurnLeavesItsSubagentsTaskHeld(t *testing.T) {
 // announced with no status. Once the launch completes its output holds the
 // turn no longer.
 func TestAwaitedSubagentOutputHoldsTheAutonomousTurnOpen(t *testing.T) {
-	shortenWaits(t, testQuiet, 2*testQuiet)
-	s, m := streamingSubagent(t, func(m *mockAgent) {
-		m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "toolu_1", "title": "Agent", "kind": "other"})
+	synctest.Test(t, func(t *testing.T) {
+		shortenWaits(t, testQuiet, 2*testQuiet)
+		s, m := streamingSubagent(t, func(m *mockAgent) {
+			m.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "toolu_1", "title": "Agent", "kind": "other"})
+		})
+		time.Sleep(3 * autonomousStale)
+		if !s.State().TurnInFlight {
+			t.Fatal("the autonomous turn ended while the subagent its main agent waits on was streaming")
+		}
+		m.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "toolu_1", "status": "completed"})
+		quietTurnEnds(t, s)
 	})
-	time.Sleep(3 * autonomousStale)
-	if !s.State().TurnInFlight {
-		t.Fatal("the autonomous turn ended while the subagent its main agent waits on was streaming")
-	}
-	m.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "toolu_1", "status": "completed"})
-	quietTurnEnds(t, s)
 }
 
 // A subagent that sends nothing while its own tool call runs still works: a
@@ -182,39 +185,41 @@ func TestAMainToolCallReusingASubagentsCallIDOpensATurn(t *testing.T) {
 // it as every update and open call did before. The turns after it are not
 // held by a background subagent.
 func TestAnAdoptedAutonomousTurnIsHeldAsBefore(t *testing.T) {
-	shortenWaits(t, testQuiet, 15*time.Minute)
-	path := t.TempDir() + "/run.items.jsonl"
-	log, err := OpenLog(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := log.Append(&Item{Kind: KindTurnStart, Turn: 1, Autonomous: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	m := newMockAgent(t, loadFixture(t, "claude"))
-	s, _ := startMock(t, m, Config{ClaudeCode: true, LogPath: path, Adopt: &Adoption{
-		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(),
-	}})
-	for range 30 {
-		m.update(subagentChunk())
-		time.Sleep(testQuiet / 10)
-	}
-	if !s.State().TurnInFlight {
-		t.Fatal("the adopted autonomous turn ended while a subagent it may wait on was streaming")
-	}
-	m.update(subagentUpdate("tool_call", map[string]any{"toolCallId": "sub-1", "title": "Bash", "kind": "execute", "status": "in_progress"}))
-	time.Sleep(3 * autonomousQuiet)
-	if !s.State().TurnInFlight {
-		t.Fatal("the adopted autonomous turn ended while a tool call of a subagent it may wait on was open")
-	}
-	m.update(subagentUpdate("tool_call_update", map[string]any{"toolCallId": "sub-1", "status": "completed"}))
-	waitFor(t, "the adopted turn's end", func() bool { return !s.State().TurnInFlight })
+	synctest.Test(t, func(t *testing.T) {
+		shortenWaits(t, testQuiet, 15*time.Minute)
+		path := t.TempDir() + "/run.items.jsonl"
+		log, err := OpenLog(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := log.Append(&Item{Kind: KindTurnStart, Turn: 1, Autonomous: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := log.Close(); err != nil {
+			t.Fatal(err)
+		}
+		m := newMockAgent(t, loadFixture(t, "claude"))
+		s, _ := startMock(t, m, Config{ClaudeCode: true, LogPath: path, Adopt: &Adoption{
+			Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(),
+		}})
+		for range 30 {
+			m.update(subagentChunk())
+			time.Sleep(testQuiet / 10)
+		}
+		if !s.State().TurnInFlight {
+			t.Fatal("the adopted autonomous turn ended while a subagent it may wait on was streaming")
+		}
+		m.update(subagentUpdate("tool_call", map[string]any{"toolCallId": "sub-1", "title": "Bash", "kind": "execute", "status": "in_progress"}))
+		time.Sleep(3 * autonomousQuiet)
+		if !s.State().TurnInFlight {
+			t.Fatal("the adopted autonomous turn ended while a tool call of a subagent it may wait on was open")
+		}
+		m.update(subagentUpdate("tool_call_update", map[string]any{"toolCallId": "sub-1", "status": "completed"}))
+		waitFor(t, "the adopted turn's end", func() bool { return !s.State().TurnInFlight })
 
-	m.chunk("one more thing")
-	waitFor(t, "the next autonomous turn", func() bool { return s.State().TurnInFlight })
-	stream(t, m, subagentChunk)
-	quietTurnEnds(t, s)
+		m.chunk("one more thing")
+		waitFor(t, "the next autonomous turn", func() bool { return s.State().TurnInFlight })
+		stream(t, m, subagentChunk)
+		quietTurnEnds(t, s)
+	})
 }

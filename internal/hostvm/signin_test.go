@@ -65,17 +65,17 @@ func TestASignInsVMGetsItsHomeAndNothingOfASession(t *testing.T) {
 		t.Errorf("listened for %+v", streams.bindings)
 	}
 
-	if err := f.teams.RemoveSignIn(t.Context(), disksTeam, "run-1", 1); err == nil {
+	if err := f.teams.RemoveAttempt(t.Context(), disksTeam, "run-1", 1); err == nil {
 		t.Error("a session was removed as a sign-in")
 	}
-	if err := f.teams.RemoveSignIn(t.Context(), disksTeam, signInName, 2); err == nil {
+	if err := f.teams.RemoveAttempt(t.Context(), disksTeam, signInName, 2); err == nil {
 		t.Error("another generation was removed")
 	}
 	if made, err := f.teams.Made(t.Context(), signInName); err != nil || made != 1 {
 		t.Fatalf("after the refused removals the VM is of generation %d, %v", made, err)
 	}
 	for range 2 {
-		if err := f.teams.RemoveSignIn(t.Context(), disksTeam, signInName, 1); err != nil {
+		if err := f.teams.RemoveAttempt(t.Context(), disksTeam, signInName, 1); err != nil {
 			t.Fatal(err)
 		}
 		if made, err := f.teams.Made(t.Context(), signInName); err != nil || made != 0 {

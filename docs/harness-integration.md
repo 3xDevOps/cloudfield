@@ -2,26 +2,25 @@
 
 This guide connects an agent CLI that Cloudfield does not ship to Cloudfield's
 durable mailbox. A **session** is one agent that Cloudfield launches in a
-sandbox (a container or virtual machine) for one task. Other sessions and people
-send it messages, which Cloudfield stores until the agent reads them. Read
+sandbox (a container or virtual machine) for a task. The mailbox holds
+agent messages until acknowledgement or mailbox cleanup. Read
 [Agents](harnesses.md#custom-and-unlisted-agents) first to register the CLI as a
 custom agent. For a shipped agent, you do not need this guide.
 
 The levels build on each other. Stop at the first one that is enough.
 
-1. Explicit inbox reads. Works for any agent with no integration.
+1. Explicit inbox reads for an agent that can run shell commands.
 2. A boundary hook, which tells the agent about mail at a moment the CLI chooses.
 3. Native idle wake, which starts a turn in a session that is waiting.
 
-Native tools run in the agent's container in every mode. Enhanced mode does not
-move them elsewhere ([Enhanced sessions](enhanced-sessions.md#limits)).
+The agent runs its native tools in its sandbox, including in
+[Enhanced sessions](enhanced-sessions.md#limits).
 
 ## Get a working session
 
-Every managed session mounts `/usr/local/bin/cloudfield-internal` and its own socket,
-`/run/cloudfield/coord3.sock`. The socket identifies the session, so the CLI needs no
-session ID, token or credential. Member terminals get the CLI but no socket, so the
-commands below work only inside a session.
+In a new coordinated session, use `/usr/local/bin/cloudfield-internal`.
+The session socket `/run/cloudfield/coord3.sock` supplies the identity.
+Member terminals get the CLI without a session socket.
 
 1. Register the agent:
 
@@ -31,11 +30,12 @@ commands below work only inside a session.
 
 2. Install the executable into `~/.local/bin` and sign in
    ([Agents](harnesses.md#set-up-an-agent)).
-3. Launch it with `cfd session "<task>" --agent <name>`.
+3. Launch it with `cfd session "<task>" --agent <name> --mode standard`.
 
-Cloudfield gives the agent its [instructions](coordination.md#agent-instructions) after
-the task prompt. A launch with no task gets none, so tell the agent's own startup
-mechanism to run `cloudfield-internal skill` and `cloudfield-internal memory brief`.
+With the Standard template above, Cloudfield appends
+[instructions](coordination.md#agent-instructions) to a nonempty task.
+For a taskless start, use the agent's startup mechanism to run
+`cloudfield-internal skill` and `cloudfield-internal memory brief`.
 
 ## Explicit inbox reads
 
@@ -48,16 +48,16 @@ Inside a coordinated session:
 ```
 
 `skill` prints the role card and the task summary. `status` lists the session's peers and what it
-may do. `inbox --wait 30` is one server-side wait, not a polling loop. It returns
-the messages and an `ack_token`. The agent's next `inbox` read acknowledges that
-batch; to acknowledge it without reading on:
+may do. `inbox --wait 30` requests one bounded server wait. A nonempty
+batch includes an `ack_token`. The CLI saves it after printing the response
+and sends it on the next read. To acknowledge without reading on:
 
 ```sh
 /usr/local/bin/cloudfield-internal ack <ack_token>
 ```
 
-Until acknowledged, the batch stays frozen and new mail, including mail from
-people, waits behind it. An unacknowledged batch can be delivered again after an
+Until acknowledged, the batch stays frozen and newer mail waits behind
+it. An unacknowledged batch can be delivered again after an
 error or restart. A successful send means the message is stored, not that the
 other agent read it ([delivery](coordination.md#delivery-acknowledgement-and-retries)).
 Never run `inbox` or `ack` from a hook, since a read acknowledges the agent's
@@ -77,12 +77,11 @@ adapter_dir=$(mktemp -d)
 /usr/local/bin/cloudfield-internal hook file generic.sh > "$adapter_dir/cloudfield-context.sh"
 chmod +x "$adapter_dir/cloudfield-context.sh"
 "$adapter_dir/cloudfield-context.sh"
-rm -rf "$adapter_dir"
 ```
 
 It calls `cloudfield-internal hook generic context` and prints only Cloudfield's own
-guidance: an instruction to read the inbox, plus any overlap notes. It
-prints nothing when there is no mail. Peer message bodies are never in the output.
+guidance when mail or overlaps need attention. With neither, stdout is
+empty. Peer message bodies never appear in the output.
 They stay in the inbox as attributed data.
 
 - Outside a session, a missing socket is a successful no-op, so a user-level hook can
@@ -103,8 +102,8 @@ run it on a timer.
 Add wake only if the agent has a supported API to start a turn in a specific live
 session, and lifecycle events that let you cancel on Stop, shutdown and session
 replacement. Do not write to the agent's terminal: an integration has no
-terminal-input fallback. For Copilot, Gemini and Cursor, whose CLIs have no
-such API, the server itself types one inbox line into an idle Standard
+terminal-input fallback. For Copilot, Gemini and Cursor the server
+can type an inbox line into an eligible idle Standard
 session's terminal ([harnesses.md](harnesses.md#typed-wake)).
 
 One call performs one bounded, non-consuming check of the mailbox:
@@ -154,7 +153,7 @@ The receiver follows these rules:
   settlement, then start the next check with `wait_seconds: 0`.
 - The server decides eligibility (protection, takeover). A hold the
   server applies later cannot revoke a wake it already accepted.
-- A restart can cause one duplicate hint. It must not lose mail or acknowledge it.
+- A receiver restart may repeat a hint. It must not lose or acknowledge mail.
 
 Working references: [pi](../internal/coordhooks/pi.ts),
 [oh-my-pi](../internal/coordhooks/omp.ts),
@@ -169,8 +168,8 @@ Test with the real agent in a coordinated session:
 
 1. Check the CLI version and its hook or plugin load errors and trust state.
 2. Have a peer send a message while `inbox --wait 30` is active. The call should
-   return the body and token. Read again without acknowledging and confirm the
-   batch repeats.
+   return the body and token. Run the context hook twice before the next
+   inbox read. Both checks should still announce mail.
 3. After a turn completes, send another message. A native integration starts a
    turn with no terminal write. A boundary-only integration waits for its next event.
 4. Leave a batch unacknowledged across another check. It must not start repeated
@@ -178,12 +177,13 @@ Test with the real agent in a coordinated session:
 5. Try a busy turn, an approval wait, a human Stop, session replacement,
    protection or takeover, and process exit. No stale receiver wakes anything, and
    suppressed mail stays readable.
-6. Break the helper on purpose. Errors must show, with no retry loop, leaked
+6. Simulate helper failure. Errors must show, with no unbounded retry loop, leaked
    helper process, automatic acknowledgement or terminal fallback.
 
 ## Limits
 
-- Hooks and wake apply only to Standard sessions, with or without a task.
-  Background sessions get neither.
+- Cloudfield installs native mail hooks for supported Standard launches,
+  including taskless ones. Do not install this receiver for Background or
+  Enhanced launches. Enhanced sessions have their own prompt path.
 - A Background or exited process is never restarted by mail.
 - Keep credentials and session state out of checked-in examples and tests.

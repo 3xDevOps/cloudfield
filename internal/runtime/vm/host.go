@@ -8,12 +8,15 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 	"github.com/cloudfield-ai/cloudfield/internal/vmkind"
 )
 
@@ -51,6 +54,27 @@ func End(ctx context.Context) time.Time {
 	return end
 }
 
+// WorkerEnvironment names immutable raw disks verified for one create by
+// the worker. Only Target is a path in the guest.
+type WorkerEnvironment struct {
+	Digest, Base, Program, Target string
+}
+
+type workerEnvironmentKey struct{}
+
+// WithWorkerEnvironment keeps worker-local paths out of the controller's spec.
+func WithWorkerEnvironment(ctx context.Context, env WorkerEnvironment) context.Context {
+	return context.WithValue(ctx, workerEnvironmentKey{}, env)
+}
+
+// OverlapsWorkerState reports whether a guest mount would cover or be
+// covered by the recovery disk at the standard worker target.
+func OverlapsWorkerState(target string) bool {
+	target = path.Clean(target)
+	const state = hostproto.StateTarget
+	return target == "/" || target == state || strings.HasPrefix(target, state+"/") || strings.HasPrefix(state, target+"/")
+}
+
 type ownDisksKey struct{}
 
 // OnOwnDisks is ctx for a Create of a session VM whose checkout is on a
@@ -60,7 +84,7 @@ func OnOwnDisks(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ownDisksKey{}, true)
 }
 
-// Create makes the VM of a session's spec; a host runs nothing else. The
+// Create makes a session, sign-in, or team sandbox VM. The
 // guest of a session carries its run ID, which is the VM's key and, on a
 // host that keeps teams apart, the key of a team's VM without its team.
 // The VM has the end EndingAt gave ctx, which has not passed, or none.
@@ -70,8 +94,9 @@ func OnOwnDisks(ctx context.Context) context.Context {
 func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 	at := h.e.place(spec.CreationKey)
 	signIn := at.team != "" && vmkind.IsSignIn(at.name)
+	kind, sandbox := vmkind.WorkerSandbox(at.name)
 	run := at.name
-	if signIn {
+	if signIn || sandbox {
 		run = ""
 	}
 	if at.name == "" || spec.Env[coordtransport.RunIDEnv] != run {
@@ -84,6 +109,26 @@ func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 	if !end.IsZero() && !end.After(time.Now()) {
 		return fmt.Errorf("vm runtime: session %q ended at %s", spec.CreationKey, end.UTC().Format(time.RFC3339))
 	}
+	env, selected := ctx.Value(workerEnvironmentKey{}).(WorkerEnvironment)
+	onOwnDisks, _ := ctx.Value(ownDisksKey{}).(bool)
+	if selected && (at.team == "" || signIn || sandbox || !onOwnDisks || !vmimage.ValidDigest(env.Digest) || len(spec.Programs) != 0) {
+		return errors.New("vm runtime: expected a selected environment for a team session on its own disks")
+	}
+	if sandbox {
+		if at.team == "" || end.IsZero() || !spec.Offline || onOwnDisks || spec.WorktreeHostPath != "" || len(spec.ExtraWorktrees) != 0 || len(spec.Programs) != 0 {
+			return errors.New("vm runtime: expected a bounded offline team sandbox")
+		}
+		opts := options{Kind: kind, EndsAt: end}
+		if kind == vmkind.Terminal {
+			if len(spec.Mounts) != 1 || spec.Mounts[0].Kind != runtime.MountState || spec.Mounts[0].Subpath != "0" || spec.Mounts[0].ContainerPath != "/draft" {
+				return errors.New("vm runtime: expected a private draft disk")
+			}
+			opts.Draft = true
+			opts.OwnedDirs = []string{"/draft"}
+		}
+		_, err := h.e.create(ctx, spec.CreationKey, spec, opts)
+		return err
+	}
 	if signIn {
 		if end.IsZero() {
 			return fmt.Errorf("vm runtime: sign-in %q has no end", spec.CreationKey)
@@ -92,7 +137,10 @@ func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 		return err
 	}
 	opts := options{Kind: vmkind.Session, Browser: true, EndsAt: end}
-	if onOwnDisks, _ := ctx.Value(ownDisksKey{}).(bool); onOwnDisks {
+	if selected {
+		opts.Environment = &env
+	}
+	if onOwnDisks {
 		opts.OwnDisks = true
 		// A host has no home to give a state mount's target its owner.
 		for _, m := range spec.Mounts {

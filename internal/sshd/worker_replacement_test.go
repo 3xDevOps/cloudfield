@@ -45,7 +45,7 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		return
 	}
 	b.mu.Lock()
-	full, fullAtCommit := b.noRoom, b.noRoomAtCommit
+	full, fullAtCommit, disabled := b.noRoom, b.noRoomAtCommit, b.noStage
 	b.mu.Unlock()
 	if full {
 		_, _ = io.ReadFull(ch, make([]byte, 1))
@@ -53,12 +53,27 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		return
 	}
 	step := stagedStep{header: h}
-	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
+	if h.Op == linkwire.OpEnvironment {
+		if disabled {
+			_ = linkwire.WriteLine(ch, linkwire.Refused)
+			return
+		}
+		if linkwire.WriteLine(ch, linkwire.Ready) != nil {
+			return
+		}
+	}
+	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack, h.Base, h.Program} {
 		if image == nil {
 			continue
 		}
 		var body io.Reader = ch
-		if h.Blocks != 0 && i < 2 {
+		if h.Copy {
+			body, err = b.copies.dial(ch).Receive(context.Background(), h.StageImage([...]string{"state", "park", "pack", "base", "program"}[i]))
+			if err != nil {
+				_ = linkwire.WriteLine(ch, linkwire.Refused)
+				return
+			}
+		} else if h.Blocks != 0 && i < 2 {
 			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
 		}
 		read := make([]byte, image.Size)

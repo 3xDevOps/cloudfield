@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -49,6 +50,8 @@ type Conn struct {
 	// its end. A link with none is served nothing.
 	Guard   func(*workercheck.Link) (hostlink.Guard, error)
 	Streams Streams
+	// Copies enables a separate connection for each stage and export image.
+	Copies *linkwire.CopyConfig
 }
 
 // Serve dials c.Target, has the controller admit the connection and
@@ -70,9 +73,18 @@ func Serve(ctx context.Context, c Conn) error {
 	}
 	defer context.AfterFunc(ctx, func() { _ = raw.Close() })()
 	_ = raw.SetDeadline(time.Now().Add(dialTimeout))
+	var host ssh.PublicKey
+	var first sync.Once
+	check := func(address string, remote net.Addr, key ssh.PublicKey) error {
+		if keyErr := c.HostKey(address, remote, key); keyErr != nil {
+			return keyErr
+		}
+		first.Do(func() { host = key })
+		return nil
+	}
 	sconn, chans, reqs, err := ssh.NewClientConn(raw, c.Target.Address, &ssh.ClientConfig{
 		User: linkwire.UserWorker, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyCallback: c.HostKey, HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
+		HostKeyCallback: check, HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 	})
 	if err != nil {
 		_ = raw.Close()
@@ -113,6 +125,7 @@ func Serve(ctx context.Context, c Conn) error {
 	if err != nil {
 		return fmt.Errorf("this machine has no fence for the link: %w", err)
 	}
+	c.Streams.copies = c.CopyDialer(link, signer, host)
 	tunnel := c.Streams.Tunnel(link)
 	tunnels <- tunnel
 

@@ -87,14 +87,16 @@ export interface AttentionRequest {
   id: string
   kind: string
   title?: string
+  /** Plain text showing what a requested session size change would stop. */
+  body?: string
   options?: { id: string; label: string; kind?: string }[]
   schema?: unknown
   url?: string
   /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
   tool_kind?: string
-  /** Set by the server on a carried session's request to its person (internal/carry): its options are the answers. */
+  /** A request for a specific member, with answers supplied by the server. */
   carry?: boolean
-  /** A carried session's request's kind (internal/carry RequestKind), such as `merge` or `unconfined_start`. */
+  /** `size` for a restart at another size, otherwise a carried session's request kind (internal/carry). */
   carry_kind?: string
   /** A start request's title in parts, on a person's own read: the question, why the session cannot start carried, and
    * the error of the start allowed before, which is text from git or a tool. */
@@ -3928,6 +3930,30 @@ export const resumeBackgroundFeature = 'resume-background'
 
 /** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
 export const discardFeature = 'discard'
+
+export const sessionCleanupFeature = 'session-cleanup'
+export const sessionCleanupPreviewFeature = 'session-cleanup-preview'
+
+export interface RunCleanupSession {
+  id: string
+  title: string
+  last_used: string
+  held_reason?: string
+}
+
+export interface RunCleanupList {
+  revision: string
+  /** Oldest first, including the server's tie-break for equal timestamps. */
+  sessions: RunCleanupSession[]
+}
+
+export type RunCleanupSelection = { ids: string[] } | { target_bytes: number }
+
+export interface RunCleanupEstimate {
+  ids: string[]
+  reclaimable_bytes: number
+  review?: string
+}
 
 /** The `server.info` feature of a server that parks a checkout it could not verify and serves run.parks to the session's own member. */
 export const parkedCheckoutsFeature = 'parked-checkouts'

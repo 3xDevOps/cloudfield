@@ -77,6 +77,8 @@ func inventoryDigest(t *testing.T, inv Inventory) artifact.Digest {
 func eachField(t *testing.T, v reflect.Value, path string, changed func(path string)) {
 	t.Helper()
 	switch {
+	case v.Kind() == reflect.Pointer:
+		eachField(t, v.Elem(), path, changed)
 	case v.Type() == reflect.TypeFor[time.Time]():
 		old := v.Interface().(time.Time)
 		v.Set(reflect.ValueOf(old.Add(time.Nanosecond)))
@@ -145,6 +147,7 @@ func TestDigestsAreTheSameEverywhere(t *testing.T) {
 
 func TestOperationDigestBindsEveryField(t *testing.T) {
 	op, _ := captured()
+	op.Frozen = &Frozen{Instance: "vm", Checkout: artifact.Digest{8}}
 	base := operationDigest(t, op)
 	seen := map[artifact.Digest]string{base: "the unchanged operation"}
 	eachField(t, reflect.ValueOf(&op).Elem(), "Operation", func(path string) {
@@ -156,6 +159,32 @@ func TestOperationDigestBindsEveryField(t *testing.T) {
 	})
 	if operationDigest(t, op) != base {
 		t.Fatal("the walk did not put every field back")
+	}
+}
+
+func TestStoppedInventory(t *testing.T) {
+	op, inv := captured()
+	original := op.InventoryDigest
+	op.Frozen = &Frozen{Instance: "vm", Checkout: artifact.Digest{8}}
+	var err error
+	op.InventoryDigest, err = op.BindInventory(inv)
+	if err != nil || op.InventoryDigest == original {
+		t.Fatalf("bind stopped checkout: %v", err)
+	}
+	raw, err := operationBytes(op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := operationOf(raw)
+	if err != nil || operationDigest(t, got) != operationDigest(t, op) {
+		t.Fatalf("read back: %v", err)
+	}
+	if err = VerifyInventory(got, inv); err != nil {
+		t.Fatal(err)
+	}
+	got.Frozen = nil
+	if VerifyInventory(got, inv) == nil {
+		t.Fatal("accepted with ordinary inventory")
 	}
 }
 

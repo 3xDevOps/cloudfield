@@ -175,8 +175,17 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 			lastTree, _ = e.gitCheckout(ctx, run, checkout, "rev-parse", meta.Base+"^{tree}")
 		}
 		// Republish even an unchanged tree when the base has moved.
-		lastBase = e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
-		if prior := e.publishedBaseTree(ctx, run); prior != "" {
+		lastBase, err = e.effectiveBase(ctx, run, checkout, head, meta.Base, meta.BaseBranch)
+		var prior string
+		if err == nil {
+			prior, err = e.publishedBaseTree(ctx, run)
+		}
+		if err != nil {
+			// Leave the watch dirty so the snapshot reports and retries
+			// the error without blocking a launch or wake.
+			slog.Warn("gitengine: read initial diff base", "run", string(run), "error", err)
+			lastBase = ""
+		} else if prior != "" {
 			if tree, _ := e.gitCheckout(ctx, run, checkout, "rev-parse", lastBase+"^{tree}"); tree != prior {
 				lastBase = ""
 			}
@@ -1048,21 +1057,24 @@ func (w *diffWatch) snapshot() {
 	if head != "" && head == w.subjectHead {
 		headSubject = w.subject
 	}
-	base := w.e.effectiveBase(ctx, w.run, w.checkout, head, w.base, w.baseBranch)
+	base, err := w.e.effectiveBase(ctx, w.run, w.checkout, head, w.base, w.baseBranch)
+	if err == nil && w.e.cfg.Relay == nil && w.lastBase == "" {
+		_, err = w.e.publishedBaseTree(ctx, w.run)
+	}
 	// In a VM the server computes the file set from the tree and drops the
 	// one sent.
 	var files []events.FileDiffStat
 	var truncated bool
-	if w.e.cfg.Relay == nil {
-		var err error
-		if files, truncated, err = w.e.diffStats(ctx, w.run, w.checkout, base); err != nil {
-			w.warnSnapshot(err)
-			w.dirty, w.lastEvent = true, time.Now()
-			if !w.awaitsCheck(err) {
-				w.publishNotCurrent(err)
-			}
-			return
+	if err == nil && w.e.cfg.Relay == nil {
+		files, truncated, err = w.e.diffStats(ctx, w.run, w.checkout, base)
+	}
+	if err != nil {
+		w.warnSnapshot(err)
+		w.dirty, w.lastEvent = true, time.Now()
+		if !w.awaitsCheck(err) {
+			w.publishNotCurrent(err)
 		}
+		return
 	}
 	publish := func(payload events.RunDiffPayload) error {
 		if w.polling {

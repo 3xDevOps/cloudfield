@@ -2,11 +2,13 @@
 package control
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/ctxlock"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
 
@@ -137,7 +139,7 @@ func (l *lease) revoke(reason RevocationReason) {
 }
 
 type runState struct {
-	mu sync.Mutex
+	mu ctxlock.Mutex
 	// surfaceGate linearizes run-wide revocation against surface admission.
 	surfaceGate sync.RWMutex
 	generation  uint64
@@ -388,6 +390,11 @@ func (s *Service) TryAdmitSnapshot(run string, fn func(Snapshot, bool) error) er
 // the run admission lock is held. The boolean is false when no controller is
 // present. The callback must not call back into this Service.
 func (s *Service) AdmitSnapshot(run string, fn func(Snapshot, bool) error) error {
+	return s.AdmitSnapshotContext(context.Background(), run, fn)
+}
+
+// AdmitSnapshotContext waits for admission only while ctx is live.
+func (s *Service) AdmitSnapshotContext(ctx context.Context, run string, fn func(Snapshot, bool) error) error {
 	if err := s.validateRun(run); err != nil {
 		return err
 	}
@@ -395,7 +402,9 @@ func (s *Service) AdmitSnapshot(run string, fn func(Snapshot, bool) error) error
 		return ErrInvalid
 	}
 	state := s.stateFor(domain.RunID(run), true)
-	state.mu.Lock()
+	if err := state.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer state.mu.Unlock()
 	s.expireLocked(state, s.now())
 	if state.current == nil {

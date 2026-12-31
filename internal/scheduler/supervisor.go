@@ -153,7 +153,7 @@ run_child() {
 		exit "$pending_status"
 	fi
 	[ -z "$terminal_child" ] || set -- "$reporter" "` + TerminalChildCommand + `" "$@"
-	{ : > "$state_file.ending"; } 2>/dev/null || :
+	{ true > "$state_file.ending"; } 2>/dev/null || :
 	"$@" <&3 &
 	child=$!
 	if [ -n "$pending_signal" ]; then

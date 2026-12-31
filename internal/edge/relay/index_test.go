@@ -2,7 +2,6 @@ package relay
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"maps"
 	"math/rand/v2"
@@ -23,7 +22,7 @@ import (
 // the device's limits, cancels and checks them, and lists them as
 // carried.
 func TestConnectionPathsReadTheIndex(t *testing.T) {
-	e, g := indexEnv(t)
+	e, g := carriedEnv(t, 0, &fakeEgress{months: map[string]int64{}})
 	signer := newSigner(t)
 	a := claimedAgentWith(t, e, signer)
 	go drain(a)
@@ -129,7 +128,7 @@ func TestConnIndexMatchesScan(t *testing.T) {
 
 // connIndexRun counts in refused the opens refused for each limit.
 func connIndexRun(t *testing.T, seed uint64, refused map[string]int) {
-	e, g := indexEnv(t)
+	e, g := carriedEnv(t, 0, &fakeEgress{months: map[string]int64{}})
 	rng := rand.New(rand.NewPCG(seed, 0))
 	var signers []ssh.Signer
 	var servers []string
@@ -364,25 +363,6 @@ func checkIndex(t *testing.T, r *Relay, live []*relayConn) {
 	if !reflect.DeepEqual(r.byServer, byServer) || !reflect.DeepEqual(r.byDevice, byDevice) {
 		t.Fatalf("index by server %v and by device %v, a scan builds %v and %v", r.byServer, r.byDevice, byServer, byDevice)
 	}
-}
-
-// indexEnv is carriedEnv with the regional relay answering from before the
-// edge's first probe, so that probe cannot report it down after it is up.
-func indexEnv(t *testing.T) (*env, *regionalStub) {
-	t.Helper()
-	_, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g := newRegionalStub(t)
-	fp := edgeproto.EdgeKeyFingerprint(key.Public().(ed25519.PublicKey))
-	g.fingerprint.Store(&fp)
-	e := newEnvKeyed(t, key, 0, &fakeEgress{months: map[string]int64{}}, g.url)
-	e.r.probeRegionals()
-	if got := e.r.Metrics().Regionals[0]; got.State != RegionalUp {
-		t.Fatalf("regional relay %+v", got)
-	}
-	return e, g
 }
 
 // drain reads what a's server receives, so its channel never fills.

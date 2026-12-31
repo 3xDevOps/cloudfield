@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -26,11 +27,13 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/chanconn"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/teamend"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
 	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
+	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 	fleetv1 "github.com/cloudfield-ai/cloudfield/wire/fleet/v1"
 	placementv1 "github.com/cloudfield-ai/cloudfield/wire/placement/v1"
@@ -48,6 +51,7 @@ type residentBed struct {
 	row    workeradmission.Entry
 	client *ssh.Client
 	state  []byte
+	copies bedCopies
 
 	mu sync.Mutex
 	// refuse has the worker refuse the next release, and size is the
@@ -125,7 +129,11 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 	b.asks = append(b.asks, ask)
 	size := b.size
 	b.mu.Unlock()
-	head, err := json.Marshal(linkwire.ExportHeader{Kind: ask.Kind, Instance: "instance-1", Size: size, Blocks: artifact.BlockSize, StateName: "var/lib/state", StateTarget: "/var/lib/state"})
+	h := linkwire.ExportHeader{Kind: ask.Kind, Instance: "instance-1", Size: size, Blocks: artifact.BlockSize, StateName: "var/lib/state", StateTarget: "/var/lib/state"}
+	if b.copies.dial != nil {
+		h.Copy, h.Blocks, h.Inventory.Disk = true, 0, sha256.Sum256(b.state)
+	}
+	head, err := json.Marshal(h)
 	if err != nil || binary.Write(ch, binary.BigEndian, uint32(len(head))) != nil {
 		return
 	}
@@ -134,13 +142,18 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 	}
 	lines := bufio.NewReader(ch)
 	line, err := linkwire.ReadExportLine(lines)
-	if err != nil || !line.Body {
+	if err != nil || line.Copy != h.Copy || line.Body == h.Copy {
 		return
 	}
 	b.mu.Lock()
 	b.bodies++
 	b.mu.Unlock()
-	if _, err = ch.Write(b.state); err != nil {
+	if line.Copy {
+		err = b.copies.dial(lines).Send(context.Background(), h.ExportImage(ask, false), bytes.NewReader(b.state))
+	} else {
+		_, err = ch.Write(b.state)
+	}
+	if err != nil {
 		return
 	}
 	if line, err = linkwire.ReadExportLine(lines); err == nil && line.OK {
@@ -152,7 +165,7 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 // real Links and one admitted worker, whose end of the streams the
 // controller opens is guest and whose down channel serves host. It
 // returns once the controller has the worker's down channel.
-func newWorkerBed(t *testing.T, guest func(ssh.NewChannel), host hostpb.HostServer) (
+func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), host hostpb.HostServer) (
 	links *workeradmission.Links[*sshd.HostConn], scope workeradmission.Scope, row workeradmission.Entry, client *ssh.Client,
 ) {
 	t.Helper()
@@ -166,7 +179,11 @@ func newWorkerBed(t *testing.T, guest func(ssh.NewChannel), host hostpb.HostServ
 		}
 		return "team-certificate", func() { links.Close(link) }, nil
 	}
-	addr, hostKey := sshd.NewWorkerEnv(t, admit)
+	var cfg *linkwire.CopyConfig
+	if copies != nil {
+		cfg = copies.controller
+	}
+	addr, hostKey := sshd.NewWorkerEnv(t, cfg, admit)
 	scope = workeradmission.Scope{
 		Operator: "op", Cell: "cell-1", Team: "taaaaaaaaaaaa",
 		ControllerKey: placementv1.ControllerName(ed25519Key(t, hostKey)), Epoch: 3,
@@ -225,6 +242,39 @@ func newWorkerBed(t *testing.T, guest func(ssh.NewChannel), host hostpb.HostServ
 	if err != nil {
 		t.Fatal(err)
 	}
+	if copies != nil {
+		end := teamend.Conn{Key: private, Target: workercheck.DialTarget{Address: addr}, Copies: copies.worker}
+		link := &workercheck.Link{Team: stageTeam, Epoch: int64(scope.Epoch)}
+		dial := end.CopyDialer(link, signer, hostKey)
+		_, other, keyErr := ed25519.GenerateKey(rand.Reader)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		second, keyErr := ssh.NewSignerFromKey(other)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		end.Key = other
+		copies.other = end.CopyDialer(link, second, hostKey)
+		copies.dial = func(ch io.Reader) *linkwire.Copies {
+			c := dial(ch)
+			open := c.Open
+			c.Open = func(ctx context.Context) (linkwire.CopyStream, error) {
+				if copies.stop.Load() {
+					if _, readErr := io.CopyN(io.Discard, ch, 32); readErr != nil {
+						return linkwire.CopyStream{}, readErr
+					}
+					return linkwire.CopyStream{}, io.ErrUnexpectedEOF
+				}
+				s, openErr := open(ctx)
+				if openErr == nil {
+					s.Conn = measuredCopy{s.Conn, &copies.bytes}
+				}
+				return s, openErr
+			}
+			return c
+		}
+	}
 	client, err = ssh.Dial("tcp", addr, &ssh.ClientConfig{
 		User: linkwire.UserWorker, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.FixedHostKey(hostKey), Timeout: 30 * time.Second,
@@ -280,7 +330,7 @@ func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
 	t.Helper()
 	b := &residentBed{state: bytes.Repeat([]byte("state disk\n"), 512)}
 	b.size = int64(len(b.state))
-	b.links, b.scope, b.row, b.client = newWorkerBed(t, b.guest, b)
+	b.links, b.scope, b.row, b.client = newWorkerBed(t, nil, b.guest, b)
 	budgets := linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute, Answer: time.Minute}
 	return b, workerlink.Resident{Links: b.links, Scope: b.scope, Worker: b.row.Worker, Budgets: budgets}
 }
@@ -412,7 +462,7 @@ func TestResidentCheckoutBatches(t *testing.T) {
 				_, _ = ch.Write([]byte{linkwire.ExportEnded})
 			}
 		}
-		links, scope, row, client := newWorkerBed(t, guest, &residentBed{})
+		links, scope, row, client := newWorkerBed(t, nil, guest, &residentBed{})
 		r := workerlink.Resident{Links: links, Scope: scope, Worker: row.Worker, Blocks: true, Budgets: linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute}}
 		req := fleetsession.ExportRequest{Run: "run-1", Generation: 2, CreateID: "create-1", Epoch: 3, Kind: fleetsession.ExportParked}
 		err := r.Export(t.Context(), req, func(e fleetsession.Export) error {

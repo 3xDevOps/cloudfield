@@ -710,6 +710,32 @@ func main() {
     $normalizedBin = Get-CloudfieldNormalizedPathEntry $freshBin
     Assert-CloudfieldEqual 1 (@($normalizedEntries | Where-Object { $_ -eq $normalizedBin }).Count) 'reinstall duplicated the install directory in PATH'
 
+    # A disappearing installed file leaves Get-FileHash with no output.
+    $wrapper = Join-Path $root 'unreadable.ps1'
+    [IO.File]::WriteAllText($wrapper, @'
+Set-StrictMode -Version 2.0
+# Load the Windows PowerShell function before defining its test override.
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
+function Get-FileHash {
+    [CmdletBinding()]
+    param($LiteralPath, $Algorithm)
+    if ($LiteralPath -eq $env:UNREADABLE_CLI) { return }
+    Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+}
+& $env:TEST_INSTALLER -Version $env:TEST_VERSION -Role none -BinDir (Split-Path $env:UNREADABLE_CLI)
+'@
+    )
+    [IO.File]::WriteAllText($requestLog, '')
+    $result = Invoke-CloudfieldPowerShellFile $wrapper @() @{
+        TEST_INSTALLER = $installer
+        TEST_VERSION = $version
+        UNREADABLE_CLI = $freshCli
+        CLOUDFIELD_BASE_URL = $baseUrl
+        CLOUDFIELD_FIXTURE_LOG = $reinstallLog
+    }
+    Assert-CloudfieldEqual 0 $result.ExitCode ("unreadable reinstall failed: " + $result.Output)
+    Assert-CloudfieldTest ([IO.File]::ReadAllText($requestLog).Contains('cloudfield-windows-amd64.exe')) 'unreadable CLI was not downloaded again'
+
     # The documented one-line install pipes the script into Invoke-Expression:
     # options come from the environment, and a failure must not exit the
     # caller's session, so PowerShell's own error record follows the error line.

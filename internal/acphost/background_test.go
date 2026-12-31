@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -217,52 +218,54 @@ func startReal(t *testing.T, cfg Config) (*Session, *recorder) {
 }
 
 func TestConcurrentWorkflowsKeepTheRunWorkingUntilTheLastFollowUp(t *testing.T) {
-	mockDelay(t, 150*time.Millisecond)
-	s, rec := startReal(t, Config{ClaudeCode: true})
-	if _, err := s.Prompt(context.Background(), textPrompt(acpmock.PromptBackgroundPair), false, nil); err != nil {
-		t.Fatal(err)
-	}
-	rec.waitStates(t, "working:prompt", "working:background")
-	if st := rec.reports()[1]; st.Tasks != 2 {
-		t.Fatalf("background state %+v, want 2 tasks", st)
-	}
-	states := rec.waitFinished(t)
-	rec.noMoreStates(t, states...)
-	if states[len(states)-1] != "idle:end_turn" || slices.Contains(states[:len(states)-1], "idle:end_turn") {
-		t.Fatalf("states %v, want exactly one idle:end_turn, last", states)
-	}
-	var left []int
-	for _, st := range rec.reports()[1 : len(states)-1] {
-		if !st.Working || st.Reason != "background" {
-			t.Fatalf("states %v: %+v is not background work", states, st)
+	synctest.Test(t, func(t *testing.T) {
+		mockDelay(t, 150*time.Millisecond)
+		s, rec := startReal(t, Config{ClaudeCode: true})
+		if _, err := s.Prompt(context.Background(), textPrompt(acpmock.PromptBackgroundPair), false, nil); err != nil {
+			t.Fatal(err)
 		}
-		left = append(left, st.Tasks)
-	}
-	if left[0] != 2 || !slices.Contains(left, 1) || !nonIncreasing(left) {
-		t.Fatalf("task counts %v, want 2 then 1", left)
-	}
+		rec.waitStates(t, "working:prompt", "working:background")
+		if st := rec.reports()[1]; st.Tasks != 2 {
+			t.Fatalf("background state %+v, want 2 tasks", st)
+		}
+		states := rec.waitFinished(t)
+		rec.noMoreStates(t, states...)
+		if states[len(states)-1] != "idle:end_turn" || slices.Contains(states[:len(states)-1], "idle:end_turn") {
+			t.Fatalf("states %v, want exactly one idle:end_turn, last", states)
+		}
+		var left []int
+		for _, st := range rec.reports()[1 : len(states)-1] {
+			if !st.Working || st.Reason != "background" {
+				t.Fatalf("states %v: %+v is not background work", states, st)
+			}
+			left = append(left, st.Tasks)
+		}
+		if left[0] != 2 || !slices.Contains(left, 1) || !nonIncreasing(left) {
+			t.Fatalf("task counts %v, want 2 then 1", left)
+		}
 
-	its := items(t, s)
-	autonomous := func(it Item) bool { return it.Autonomous }
-	if n := len(slices.DeleteFunc(ofKind(its, KindTurnStart), func(it Item) bool { return !autonomous(it) })); n != 2 {
-		t.Fatalf("%d autonomous turn starts, want 2", n)
-	}
-	ends := ofKind(its, KindTurnEnd)
-	if len(ends) != 3 || ends[0].Autonomous || !ends[1].Autonomous || !ends[2].Autonomous ||
-		ends[1].Origin != "task-notification" || ends[2].Origin != "task-notification" {
-		t.Fatalf("turn ends %+v", ends)
-	}
-	var holds []int
-	for _, it := range ofKind(its, KindBackground) {
-		holds = append(holds, holding(it))
-	}
-	peak := slices.Index(holds, 2)
-	if peak < 0 || !nonIncreasing(holds[peak:]) || !slices.Contains(holds, 1) || holds[len(holds)-1] != 0 {
-		t.Fatalf("held tasks over the background items %v, want 2 shrinking to 0", holds)
-	}
-	if got := messageText(its, "assistant"); !strings.Contains(got, "background done: "+acpmock.BackgroundTaskID+"-2") {
-		t.Fatalf("assistant text %q", got)
-	}
+		its := items(t, s)
+		autonomous := func(it Item) bool { return it.Autonomous }
+		if n := len(slices.DeleteFunc(ofKind(its, KindTurnStart), func(it Item) bool { return !autonomous(it) })); n != 2 {
+			t.Fatalf("%d autonomous turn starts, want 2", n)
+		}
+		ends := ofKind(its, KindTurnEnd)
+		if len(ends) != 3 || ends[0].Autonomous || !ends[1].Autonomous || !ends[2].Autonomous ||
+			ends[1].Origin != "task-notification" || ends[2].Origin != "task-notification" {
+			t.Fatalf("turn ends %+v", ends)
+		}
+		var holds []int
+		for _, it := range ofKind(its, KindBackground) {
+			holds = append(holds, holding(it))
+		}
+		peak := slices.Index(holds, 2)
+		if peak < 0 || !nonIncreasing(holds[peak:]) || !slices.Contains(holds, 1) || holds[len(holds)-1] != 0 {
+			t.Fatalf("held tasks over the background items %v, want 2 shrinking to 0", holds)
+		}
+		if got := messageText(its, "assistant"); !strings.Contains(got, "background done: "+acpmock.BackgroundTaskID+"-2") {
+			t.Fatalf("assistant text %q", got)
+		}
+	})
 }
 
 func TestWorkflowToolCallCarriesItsTask(t *testing.T) {
@@ -748,47 +751,49 @@ func TestUpdatesRightBehindThePromptAnswerOpenAnAutonomousTurn(t *testing.T) {
 }
 
 func TestAnsweringAnAutonomousQuestionRestartsTheQuietWait(t *testing.T) {
-	shortenWaits(t, 300*time.Millisecond, 15*time.Minute)
-	m := newMockAgent(t, loadFixture(t, "claude"))
-	m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
-		return map[string]any{"stopReason": "end_turn"}, nil
-	}
-	s, rec := startMock(t, m, Config{ClaudeCode: true})
-	if _, err := s.Prompt(context.Background(), textPrompt("go"), false, nil); err != nil {
-		t.Fatal(err)
-	}
-	rec.waitStates(t, "working:prompt", "idle:end_turn")
-	m.chunk("hello")
-	rec.waitStates(t, "working:prompt", "idle:end_turn", "working:autonomous")
-
-	replied := make(chan string, 1)
-	go func() {
-		res, err := m.request(context.Background(), acp.ClientMethodElicitationCreate, map[string]any{
-			"sessionId": m.sessionID(), "mode": "form", "message": "Which branch?",
-			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"branch": map[string]any{"type": "string"}}},
-		})
-		if err != nil {
-			replied <- err.Error()
-			return
+	synctest.Test(t, func(t *testing.T) {
+		shortenWaits(t, 300*time.Millisecond, 15*time.Minute)
+		m := newMockAgent(t, loadFixture(t, "claude"))
+		m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
+			return map[string]any{"stopReason": "end_turn"}, nil
 		}
-		replied <- string(res)
-	}()
-	q := rec.waitInputs(t, 1)[0]
-	time.Sleep(2 * autonomousQuiet)
-	if st := s.State(); !st.TurnInFlight {
-		t.Fatal("the autonomous turn ended with a question open")
-	}
-	if err := s.Answer(q.ID, "accept", map[string]any{"branch": "main"}); err != nil {
-		t.Fatal(err)
-	}
-	if res := <-replied; res != `{"action":"accept","content":{"branch":"main"}}` {
-		t.Fatalf("agent got %s", res)
-	}
-	time.Sleep(autonomousQuiet / 3)
-	if n := len(turnEnds(s, t)); n != 1 {
-		t.Fatalf("%d turn ends %v after the answer, want only the first prompt's", n, autonomousQuiet/3)
-	}
-	rec.waitStates(t, "working:prompt", "idle:end_turn", "working:autonomous", "idle:end_turn")
+		s, rec := startMock(t, m, Config{ClaudeCode: true})
+		if _, err := s.Prompt(context.Background(), textPrompt("go"), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		rec.waitStates(t, "working:prompt", "idle:end_turn")
+		m.chunk("hello")
+		rec.waitStates(t, "working:prompt", "idle:end_turn", "working:autonomous")
+
+		replied := make(chan string, 1)
+		go func() {
+			res, err := m.request(context.Background(), acp.ClientMethodElicitationCreate, map[string]any{
+				"sessionId": m.sessionID(), "mode": "form", "message": "Which branch?",
+				"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"branch": map[string]any{"type": "string"}}},
+			})
+			if err != nil {
+				replied <- err.Error()
+				return
+			}
+			replied <- string(res)
+		}()
+		q := rec.waitInputs(t, 1)[0]
+		time.Sleep(2 * autonomousQuiet)
+		if st := s.State(); !st.TurnInFlight {
+			t.Fatal("the autonomous turn ended with a question open")
+		}
+		if err := s.Answer(q.ID, "accept", map[string]any{"branch": "main"}); err != nil {
+			t.Fatal(err)
+		}
+		if res := <-replied; res != `{"action":"accept","content":{"branch":"main"}}` {
+			t.Fatalf("agent got %s", res)
+		}
+		time.Sleep(autonomousQuiet / 3)
+		if n := len(turnEnds(s, t)); n != 1 {
+			t.Fatalf("%d turn ends %v after the answer, want only the first prompt's", n, autonomousQuiet/3)
+		}
+		rec.waitStates(t, "working:prompt", "idle:end_turn", "working:autonomous", "idle:end_turn")
+	})
 }
 
 func TestRestoreReportsAnInterruptedTurn(t *testing.T) {

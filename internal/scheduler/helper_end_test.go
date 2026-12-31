@@ -451,3 +451,22 @@ func (f *fakeHelperGuest) WriteHomeFiles(ctx context.Context, home string, files
 	f.wrote = got
 	return written, f.held, err
 }
+
+func TestCleanHelperWithLockedBranchKeepsItsWork(t *testing.T) {
+	c := newHelperEndCase(store.HelperPlaced)
+	c.guest.fail = func(call string, _ int) error {
+		if call == "park main" {
+			return &guest.GitError{Reason: guest.ReasonCheckoutNotTaken, Message: "branch locked"}
+		}
+		return nil
+	}
+	c.guest.parked = guest.Parked{Head: "c0ffee", Kept: "refs/cloudfield/helpers/run-helper/life/work"}
+	ended, err := c.end(t, true)
+	if err != nil || ended.Discarded || ended.KeptRef == "" || !slices.Contains(c.guest.made(), "park-discard main") {
+		t.Fatalf("park beside locked branch = %+v, %v", ended, err)
+	}
+	note := helperEndNote("run-parent", ended, true)
+	if !strings.Contains(note, ended.Head) || !strings.Contains(note, ended.KeptRef) || strings.Contains(note, "moved or removed") || strings.Contains(note, "was not kept") {
+		t.Fatalf("note for a locked branch = %q", note)
+	}
+}

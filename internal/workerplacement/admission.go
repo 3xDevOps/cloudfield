@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 )
 
@@ -34,7 +35,30 @@ func Admitted[C workeradmission.Calls](cfg Config, links *workeradmission.Links[
 		if err != nil {
 			return nil, err
 		}
-		return workeradmission.Creates(links, s, e), nil
+		if cfg.check == nil {
+			return workeradmission.Creates(links, s, e), nil
+		}
+		return workeradmission.CheckedCreates(links, s, e, func(ctx context.Context, req *hostpb.CallRequest) error {
+			r, ok, err := cfg.Reservations.Load(scope.key(req.GetRunId(), req.GetGeneration()))
+			if err != nil {
+				return err
+			}
+			if !ok || scope.refuses(r) != nil || r.Worker != a.Worker || r.Seq != a.Seq || r.OrderRef != a.Ref {
+				return ErrReserved
+			}
+			call := r.Boot
+			if req.GetOp() == "create" {
+				call = r.Create
+				sum, err := SpecSum(req.GetSpec())
+				if err != nil || r.Closed || sum != r.Spec || req.GetSpec().GetImageDigest() != r.ImageDigest {
+					return ErrReserved
+				}
+			}
+			if call.ID != req.GetOpId() || call.Seq != req.GetSeq() {
+				return ErrReserved
+			}
+			return cfg.check(ctx, r)
+		}), nil
 	}
 	return cfg
 }

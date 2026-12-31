@@ -20,7 +20,8 @@ import (
 
 // The entries of an added login's directory. Credentials and Anthropic are
 // what a session on the login mounts; Config and Backups are the sign-in's
-// scratch, removed when it ends.
+// scratch, removed when it ends. loginAPIKeyFile is a Console API key's,
+// which no container mounts.
 const (
 	CodexHome        = ".codex"
 	LoginCredentials = "credentials.json"
@@ -29,6 +30,7 @@ const (
 	LoginBackups     = "backups"
 	loginLegacyMask  = "legacy-mask"
 	loginIdentity    = "identity.json"
+	loginAPIKeyFile  = "api-key.json"
 	// loginKeptSuffix names the directory beside a login, never inside it,
 	// where Replace keeps the profile directories it moved out of the login
 	// while a container may still mount them; '.' is never in a login id.
@@ -218,7 +220,7 @@ func (l *Logins) Stamp(member domain.MemberID, agent string, id domain.LoginID) 
 		return "", err
 	}
 	defer func() { _ = dir.Close() }()
-	paths := []string{LoginCredentials, LoginAnthropic}
+	paths := []string{LoginCredentials, LoginAnthropic, loginAPIKeyFile}
 	if agent == "codex" {
 		paths = []string{codexCredentialPath}
 	}
@@ -349,7 +351,7 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 }
 
 // Replace renames the settled sign-in in login from over login to: its
-// credentials file, Anthropic profile directory and recorded identity, each
+// credentials file, Anthropic profile directory, API key and recorded identity, each
 // into to's directory, never written into a file there. A container that
 // mounted one of to's entries keeps the one it mounted. To's own profile
 // directory, which a rename cannot replace while it holds anything, is
@@ -383,8 +385,9 @@ func (l *Logins) Replace(member domain.MemberID, agent string, from, to domain.L
 	if err := root.Rename(path.Join(src, LoginAnthropic), old); err != nil {
 		return fmt.Errorf("memberhome: replace login %s: %w", to, errors.Join(err, root.Rename(aside, old)))
 	}
-	for _, name := range []string{LoginCredentials, loginIdentity} {
-		if err := root.Rename(path.Join(src, name), path.Join(dst, name)); err != nil {
+	for _, name := range []string{LoginCredentials, loginAPIKeyFile, loginIdentity} {
+		err := root.Rename(path.Join(src, name), path.Join(dst, name))
+		if err != nil && (name != loginAPIKeyFile || !errors.Is(err, fs.ErrNotExist)) {
 			return fmt.Errorf("memberhome: replace login %s: %w", to, err)
 		}
 	}
@@ -504,8 +507,8 @@ func (l *Logins) WriteCredential(member domain.MemberID, agent string, id domain
 }
 
 // Inspect reads what a sign-in left in the login's directory: a
-// subscription sign-in, a keyless Console sign-in, or a Console API key in
-// the scratch configuration. An empty Kind means the login never signed in.
+// subscription sign-in, a keyless Console sign-in, or a Console API key, in
+// the scratch configuration until Settle moves it. An empty Kind means the login never signed in.
 func (l *Logins) Inspect(member domain.MemberID, agent string, id domain.LoginID) (LoginIdentity, error) {
 	dir, err := l.openLogin(member, agent, id)
 	if err != nil {
@@ -515,15 +518,56 @@ func (l *Logins) Inspect(member domain.MemberID, agent string, id domain.LoginID
 	if agent == "codex" {
 		return codexIdentity(dir)
 	}
-	identity, err := claudeIdentity(dir, LoginCredentials, []string{LoginConfig}, LoginAnthropic)
+	identity, err := claudeIdentity(dir, LoginCredentials, []string{LoginConfig, loginAPIKeyFile}, LoginAnthropic)
 	if err != nil {
 		return LoginIdentity{}, fmt.Errorf("memberhome: read login %s: %w", id, err)
 	}
 	return identity, nil
 }
 
-// Settle records identity in the login's directory and removes the
-// sign-in's scratch.
+// APIKey returns the Console API key Settle kept for a Claude Code login.
+func (l *Logins) APIKey(member domain.MemberID, id domain.LoginID) (string, error) {
+	dir, err := l.openLogin(member, "claude", id)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = dir.Close() }()
+	key, err := apiKeyIn(dir, loginAPIKeyFile)
+	if err != nil {
+		return "", fmt.Errorf("memberhome: read login %s: %w", id, err)
+	}
+	return key, nil
+}
+
+func apiKeyIn(dir *os.Root, rel string) (string, error) {
+	data, err := readStateUpTo(dir, rel, maxIdentityConfigBytes)
+	if err != nil {
+		return "", err
+	}
+	key := strings.TrimSpace(jsonString(jsonObject(data), "primaryApiKey"))
+	if key == "" {
+		return "", fmt.Errorf("%s holds no API key", rel)
+	}
+	return key, nil
+}
+
+func keepAPIKey(dir *os.Root) error {
+	key, err := apiKeyIn(dir, LoginConfig)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(map[string]string{"primaryApiKey": key})
+	if err != nil {
+		return err
+	}
+	if err := dir.RemoveAll(loginAPIKeyFile); err != nil {
+		return err
+	}
+	return writeNew(dir, loginAPIKeyFile, data, 0o600)
+}
+
+// Settle records identity in the login's directory, keeps a Claude Code
+// login's API key and removes the sign-in's scratch.
 func (l *Logins) Settle(member domain.MemberID, agent string, id domain.LoginID, identity LoginIdentity) error {
 	dir, err := l.openLogin(member, agent, id)
 	if err != nil {
@@ -533,6 +577,11 @@ func (l *Logins) Settle(member domain.MemberID, agent string, id domain.LoginID,
 	data, err := json.Marshal(identity)
 	if err != nil {
 		return err
+	}
+	if agent == "claude" && identity.Kind == LoginAPIKey {
+		if err := keepAPIKey(dir); err != nil {
+			return fmt.Errorf("memberhome: settle login %s: %w", id, err)
+		}
 	}
 	if err := dir.RemoveAll(LoginConfig); err != nil {
 		return fmt.Errorf("memberhome: settle login %s: %w", id, err)

@@ -16,7 +16,7 @@ The client command is `cloudfield` or `cfd`. On the server, use
 For the Linux machine that runs your sessions, start with
 [Install the server](quickstart.md#1-install-the-server).
 
-On your Linux or macOS computer, install the command-line client (CLI)
+On Linux or macOS 13 or newer, install the command-line client (CLI)
 and [desktop app](#desktop-app). On Windows, use [PowerShell](#windows-install-script).
 
 You need `curl` and either `sha256sum` or `shasum`. For signature checks,
@@ -175,6 +175,8 @@ directly. A `.cmd` wrapper can split the link or expand part of it.
 Windows binaries and local desktop builds lack Windows code signatures.
 A matching checksum confirms file integrity only. Keep protection on.
 Don't add exclusions or restore quarantined files.
+If the installer cannot read the existing CLI to compare its checksum, it
+downloads and verifies a fresh copy.
 
 | What you see | What to do |
 | --- | --- |
@@ -276,6 +278,9 @@ see [Build from source](../CONTRIBUTING.md#build-from-source).
 
 ## Desktop app
 
+The desktop app requires macOS 13 or newer on a Mac. On macOS 12, use
+`cloudfield gui` to open the dashboard in your browser.
+
 If you have the CLI, install or rebuild the dashboard in its own window.
 The app starts `cloudfield gui` with your CLI's access. On Linux the
 launcher runs Electron with `--no-sandbox`. The dashboard has no Node.js
@@ -315,14 +320,14 @@ While open, the app notifies you about sessions that need you and messages
 that mention you. It opens `cloudfield://run/<id>` and
 [edge join and claim links](edge.md#the-dashboard).
 
-Windows downloads the release ZIP and checks its size and SHA-256 against
-the signed manifest. For a local ZIP, compare `Get-FileHash -Algorithm SHA256
+Cloudfield downloads the release ZIP and checks its size and SHA-256 against
+the signed manifest. On Windows, for a local ZIP, compare `Get-FileHash -Algorithm SHA256
 <path>` with `checksums.txt` first. Only if they match, run
 `cloudfield gui build --zip <path>`. This option checks only the ZIP layout.
 
-Linux and macOS build from source, as does Windows with `--source` or when
+Cloudfield builds from source for development builds, with `--source` or when
 the manifest lists no ZIP. The first build downloads Electron. It uses
-Node.js 22 or newer with npm on `PATH`, or caches a pinned Node.js 22.
+Node.js 22.12.0 or newer with npm on `PATH`, or caches a pinned Node.js 22.
 Use `--build-dir <dir>` to change the build directory and `--json` for one
 JSON line per phase.
 
@@ -408,6 +413,9 @@ If you use a local clone, the optional daemon fetches every server branch
 as agents commit. On catch-up and branch changes, it updates
 `refs/remotes/<remote>/` and uses `--prune` to remove stale tracking refs,
 including old branch names. Local branches and working files stay intact.
+
+The daemon probes the SSH connection every 30 seconds. If a probe goes
+unanswered for 30 seconds, the daemon closes the connection and retries.
 
 **It also pushes your local base branch** on first connection and when
 it changes. The default is `main`. Use `--base <branch>` to change it.

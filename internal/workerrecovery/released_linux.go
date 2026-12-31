@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
+	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
@@ -199,43 +199,9 @@ func (c *Controller) released(ctx context.Context, dst Released) (stored, error)
 		return stored{}, errors.New("workerrecovery: the confirmed release is of another sandbox or another wake")
 	}
 
-	points, err := c.db.StatePoints(ctx, src.Run)
+	head, park, err := workercapture.Stored(ctx, c.db, op)
 	if err != nil {
 		return stored{}, err
-	}
-	parks, err := c.db.SelectedParks(ctx, src.Run)
-	if err != nil {
-		return stored{}, err
-	}
-	park, ok := parks[src.Run]
-	if len(points) == 0 || !ok || len(parks) != 1 {
-		return stored{}, errors.New("workerrecovery: the release's point or its parked checkout is not kept")
-	}
-	head := points[0]
-	if head.Run != src.Run || head.Generation != src.Generation || head.Wake != dst.Wake || head.Live ||
-		park.Capture != head.Capture || park.Checkout != src.Run || !park.Readable {
-		return stored{}, errors.New("workerrecovery: the session's newest point and readable parked checkout are not of the released sandbox")
-	}
-	want := []artifact.Receipt{
-		{
-			Run: head.Run, Generation: head.Generation, Wake: head.Wake, Kind: "state",
-			Manifest: head.Manifest, Size: head.Size, At: head.At, Clean: head.Clean, Disk: head.Disk,
-		},
-		{
-			Run: park.Run, Generation: park.Generation, Wake: park.Wake, Checkout: park.Checkout, Kind: "park",
-			Manifest: park.Manifest, Size: park.Size, At: park.At, Clean: park.Clean,
-		},
-	}
-	if !slices.EqualFunc(q.Receipts, want, sameReceipt) {
-		return stored{}, errors.New("workerrecovery: the kept point and parked checkout are not the ones the release's receipts name")
 	}
 	return stored{point: head, park: park}, nil
-}
-
-// sameReceipt compares the time as an instant: a stored one comes back
-// in another location.
-func sameReceipt(a, b artifact.Receipt) bool {
-	same := a.At.Equal(b.At)
-	a.At = b.At
-	return same && a == b
 }

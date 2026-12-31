@@ -314,7 +314,7 @@ func TestCloseWaitsForAFinishedSignInsReconcile(t *testing.T) {
 	}
 }
 
-// A sign-in that saved a Console API key, saved nothing, or signed in to the
+// A sign-in that saved nothing or signed in to the
 // account of a login the member already has adds no login and leaves no
 // directory.
 func TestSignInRefusals(t *testing.T) {
@@ -323,9 +323,6 @@ func TestSignInRefusals(t *testing.T) {
 		save func(dir string)
 		want string
 	}{
-		{"api key", func(dir string) {
-			writeHomeFile(t, dir, memberhome.LoginConfig, `{"primaryApiKey":"test-not-a-key"}`)
-		}, "Console API key"},
 		{"nothing", func(string) {}, "before Claude Code saved a login"},
 		{"same account as the default", func(dir string) {
 			writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
@@ -349,6 +346,96 @@ func TestSignInRefusals(t *testing.T) {
 				t.Fatalf("logins after a refused sign-in = %+v, %v; want no row", logins, listErr)
 			}
 		})
+	}
+}
+
+// A sign-in that saved a Console API key adds a login that starts sessions
+// with the key in their environment. The key is in no file a container
+// mounts or the member's home holds, and signing in again replaces it.
+func TestAConsoleAPIKeyLogin(t *testing.T) {
+	const first, second = "test-first-not-a-real-key-aaaaaaaaaaaaaaaaaaaa", "test-second-not-a-real-key-bbbbbbbbbbbbbbbbbbbb"
+	e := newSignInEnv(t)
+	e.console = true
+	saving := func(key string) func(runtime.Spec) {
+		return func(spec runtime.Spec) {
+			dir := e.signInDir(t, spec)
+			writeHomeFile(t, dir, memberhome.LoginConfig, `{"primaryApiKey":"`+key+`","oauthAccount":{"emailAddress":"ada@work.example.test","organizationUuid":"org-work"}}`)
+			writeHomeFile(t, dir, "backups/.claude.json.backup.1", `{"primaryApiKey":"`+key+`"}`)
+		}
+	}
+	_, login, err := e.signIn(t, "work", saving(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(key string) {
+		t.Helper()
+		identity, err := e.logins.Identity(e.member.ID, "claude", login.ID)
+		if err != nil || identity.Kind != memberhome.LoginAPIKey || identity.Email != "ada@work.example.test" {
+			t.Fatalf("identity = %+v, %v; want an API key login of ada@work.example.test", identity, err)
+		}
+		dir, _ := e.logins.Path(e.member.ID, "claude", login.ID)
+		if _, statErr := os.Lstat(filepath.Join(dir, memberhome.LoginBackups)); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("the sign-in's backups: %v; want them removed", statErr)
+		}
+		member, err := e.db.GetMember(t.Context(), e.member.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, _, err := e.sched.launchProfile(t.Context(), member.ID, member.ID, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionIsolated} {
+			if err := e.sched.checkAddedLogin(t.Context(), member.ID, domain.Account{Member: member.ID, Login: login.ID}, "claude", permission == domain.PermissionIsolated); err != nil {
+				t.Fatal(err)
+			}
+			run := &domain.Run{ID: domain.RunID("run-key-" + string(permission)), MemberID: member.ID, HomeMemberID: member.ID, AccountMemberID: member.ID, AccountLogin: login.ID, Harness: "claude", Permission: permission}
+			spec, err := e.sched.BuildEnvironmentPlan(t.Context(), run, ws, member, profile, EnvironmentPurposeRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if spec.Env["ANTHROPIC_API_KEY"] != key || !slices.Contains(spec.SecretEnv, "ANTHROPIC_API_KEY") {
+				t.Fatalf("the session's key matches: %v, secrets %v; want the login's key, marked secret", spec.Env["ANTHROPIC_API_KEY"] == key, spec.SecretEnv)
+			}
+			approved := false
+			for _, m := range spec.Mounts {
+				host := filepath.Join(m.HostPath, m.Subpath)
+				if (m.Subpath == memberhome.LoginCredentials || m.Subpath == memberhome.LoginAnthropic) && !m.ReadOnly {
+					t.Errorf("%s is writable; want read-only", m.ContainerPath)
+				}
+				if walkErr := filepath.WalkDir(host, func(name string, d fs.DirEntry, err error) error {
+					if err != nil || !d.Type().IsRegular() {
+						return err
+					}
+					body, err := os.ReadFile(name)
+					if strings.Contains(string(body), key) {
+						t.Errorf("%s, mounted at %s, holds the key", name, m.ContainerPath)
+					}
+					approved = approved || strings.Contains(string(body), `"approved":["`+key[len(key)-20:]+`"]`)
+					return err
+				}); walkErr != nil {
+					t.Fatal(walkErr)
+				}
+			}
+			if !approved {
+				t.Error("no mounted configuration approves the key; Claude Code would ask before using it")
+			}
+		}
+	}
+	check(first)
+	if _, again, err := e.replace(t, login.ID, saving(second)); err != nil || again.ID != login.ID {
+		t.Fatalf("signing in again = %+v, %v; want login %s kept", again, err, login.ID)
+	}
+	check(second)
+	if err := e.logins.Remove(e.member.ID, "claude", login.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.logins.APIKey(e.member.ID, login.ID); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the key of a removed login: %v; want it gone", err)
 	}
 }
 

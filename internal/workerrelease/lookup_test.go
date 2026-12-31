@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -27,6 +28,20 @@ func TestDeliveredReadsAConfirmedOperationAndSendsNothing(t *testing.T) {
 	c, err = d.Deliver(context.Background(), op, inv, l.send)
 	wantUnconfirmed(t, "a lost answer", c, err)
 	before := files(t, dir)
+	read := func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) }
+	pending, err := Pending(op.ID, read)
+	if err != nil || !reflect.DeepEqual(pending, op) {
+		t.Fatalf("pending operation changed: %v", err)
+	}
+	swap := func(name string) ([]byte, error) {
+		if filepath.Ext(name) == ".operation" {
+			return os.ReadFile(d.path(op.ID, ".operation"))
+		}
+		return read(name)
+	}
+	if _, err = Pending("other", swap); err == nil {
+		t.Fatal("read an operation under another id")
+	}
 	for _, reader := range []*Deliveries{d, open(t, dir)} {
 		_, c, err = reader.Delivered(op.ID)
 		wantUnconfirmed(t, "an operation with no answer", c, err)
@@ -38,6 +53,9 @@ func TestDeliveredReadsAConfirmedOperationAndSendsNothing(t *testing.T) {
 	l.answer = nil
 	c, err = d.Deliver(context.Background(), op, inv, l.send)
 	wantConfirmed(t, "the answer", op, c, err)
+	if _, err = Pending(op.ID, read); err == nil {
+		t.Fatal("read a confirmed release as pending")
+	}
 	before = files(t, dir)
 	for _, reader := range []*Deliveries{d, open(t, dir)} {
 		kept, got, readErr := reader.Delivered(op.ID)

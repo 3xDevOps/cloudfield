@@ -107,7 +107,14 @@ func (s *Session) adopt(openTurn bool) error {
 		// The background tasks the log left live still hold the session.
 		s.settleLocked()
 		if !s.reported.Working {
-			s.stateLocked(TurnState{})
+			var stop string
+			last, _, _ := s.log.state()
+			if started.Seq > 0 && !started.Autonomous && started.Epoch == last.Epoch {
+				if end := LastItem(s.log, KindTurnEnd); end.Seq > started.Seq && end.Turn == started.Turn && end.StopReason != "error" {
+					stop = end.StopReason
+				}
+			}
+			s.stateLocked(TurnState{RestoredStop: stop})
 		}
 	}
 	return nil

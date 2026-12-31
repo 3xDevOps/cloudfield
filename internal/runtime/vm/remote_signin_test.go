@@ -1,16 +1,46 @@
 package vm
 
 import (
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/guest/home"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
+
+func TestAssistantAttemptKeepsHostPathsOnTheController(t *testing.T) {
+	dir := socketDir(t, "assistant.sock", "one-off.sock", "egress.sock")
+	spec := runtime.Spec{Image: "standard", User: "1000:1000", Command: []string{coordtransport.BinaryPath}, Offline: true}
+	for i, target := range []string{"/home/cloudfield", "/assistant", "/opt/cloudfield-assistant", "/etc/claude-code", "/etc/codex", coordtransport.BinaryPath, coordtransport.CLIPath} {
+		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: filepath.Join("/controller", target), ContainerPath: target, ReadOnly: i != 0})
+	}
+	spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.AssistantMountDir, ReadOnly: true})
+	trusted := func(d string) bool { return d == dir }
+	hs, files, ports, err := assistantSpec(spec, trusted)
+	if err != nil || len(hs.GetHome()) != 5 || len(files.Shares) != 5 || len(hs.GetSockets()) != 3 ||
+		strings.Contains(hs.String(), "/controller") || strings.Contains(hs.String(), dir) {
+		t.Fatalf("Assistant spec = %v, %v", hs, err)
+	}
+	for _, socket := range hs.GetSockets() {
+		if ports[socket.GetPort()] != filepath.Join(dir, filepath.Base(socket.GetPath())) {
+			t.Fatal("incorrect socket binding")
+		}
+	}
+	if _, _, _, err = assistantSpec(spec, func(string) bool { return false }); err == nil {
+		t.Fatal("untrusted directory was forwarded")
+	}
+	spec.Offline = false
+	if _, _, _, err = assistantSpec(spec, trusted); err == nil {
+		t.Fatal("networked Assistant was forwarded")
+	}
+}
 
 func signInRuntimeSpec(t *testing.T, files string) runtime.Spec {
 	t.Helper()

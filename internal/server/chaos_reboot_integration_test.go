@@ -618,6 +618,7 @@ func buildServerBinary(t *testing.T) string {
 			serverBinary.err = err
 			return
 		}
+		serverBinaryDir = dir
 		path := filepath.Join(dir, "cloudfield-server")
 		cmd := exec.Command("go", "build", "-o", path, "./cmd/cloudfield-server")
 		cmd.Dir = repoRoot(t)

@@ -247,6 +247,7 @@ func TestSSHBackendReplaysOnlySafeCallsLostOnASilentConnection(t *testing.T) {
 		wantCalls int32
 	}{
 		{method: protocol.MethodRunLaunch, wantCalls: 1},
+		{method: protocol.MethodRunCleanupDelete, wantCalls: 1},
 		{method: protocol.MethodRunList, wantCalls: 2},
 	} {
 		t.Run(tc.method, func(t *testing.T) {

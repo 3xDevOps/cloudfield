@@ -2,12 +2,14 @@ package hosttunnel
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -754,5 +756,43 @@ func TestAcceptRetriesUntilClosed(t *testing.T) {
 	}
 	if len(ln.calls) != 3 {
 		t.Fatalf("Accept called %d times; want 3", len(ln.calls))
+	}
+}
+
+func TestStreamRefusalLogs(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	p := NewPrimary(nil, nil)
+	h := NewHost(nil)
+	h.Linked(t.Context(), func(extra []byte) (ssh.Channel, error) {
+		nc := &rejected{extra: extra}
+		p.Stream(t.Context(), host, nc)
+		return nil, errors.New(nc.text)
+	})
+	for _, run := range []string{"run-a", "run-b"} {
+		target := Target{RunID: run, Generation: 3, Port: 1025}
+		p.Route(run, host, 3, map[uint32]string{1025: filepath.Join(shortDir(t), "missing.sock")})
+		for range 10 {
+			a, b := net.Pipe()
+			h.carry(a, target)
+			_ = b.Close()
+		}
+		got := logs.String()
+		for _, message := range []string{"cannot open stream to primary", "refused stream from host"} {
+			if strings.Count(got, message) != 1 {
+				t.Fatalf("want one %q, got %q", message, got)
+			}
+		}
+		for _, field := range []string{"run=" + run, "generation=3", "port=1025", "dial the socket"} {
+			if strings.Count(got, field) != 2 {
+				t.Fatalf("want %q once at each end, got %q", field, got)
+			}
+		}
+		if strings.Contains(got, "missing.sock") {
+			t.Fatal("socket path in refusal log")
+		}
+		logs.Reset()
 	}
 }

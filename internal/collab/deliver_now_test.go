@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/control"
@@ -224,5 +225,34 @@ func TestAnUnacceptedPromptStaysUncertainAfterDeliverNowSaidSo(t *testing.T) {
 	m, err := st.GetRoomMessage(context.Background(), first.Message.ID)
 	if err != nil || m.State != store.RoomMessageUncertain {
 		t.Fatalf("row = %+v (failure %+v), %v; want it still uncertain", m, m.Failure, err)
+	}
+}
+
+func TestDeliverNowCancellationDuringAdmission(t *testing.T) {
+	st, _, _, _, _, _ := setupCollab(t)
+	s := &Service{cfg: Config{Store: st, Runs: st, Workspaces: st, Control: control.New(control.Config{}), SteerQueued: func(context.Context, domain.RunID, string) (string, error) {
+		return "", errors.New("unexpected steer")
+	}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	err := s.cfg.Control.Admit("run", func() error {
+		go func() {
+			_, err := s.deliverNow(ctx, MessageInput{}, &store.RoomMessage{RunID: "run"})
+			done <- err
+		}()
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("deliver now = %v, want cancellation", err)
+			}
+		case <-time.After(time.Second):
+			t.Error("cancelled delivery still waits for admission")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

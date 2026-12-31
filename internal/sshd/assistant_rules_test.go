@@ -86,3 +86,30 @@ func TestAssistantRulesOnlyFromTheMember(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantInstallDecision(t *testing.T) {
+	t.Parallel()
+	svc := confirmsOnly{calls: make(chan string, 8)}
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	ctx := t.Context()
+	params := json.RawMessage(`{"confirmation_id":"install-one","approve":true}`)
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "Test", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	for _, caller := range []*Local{e.srv.AssistantLocal(e.member.ID), connector} {
+		if _, err := caller.Call(ctx, protocol.MethodAssistantConfirm, params); err == nil || err.Code != protocol.CodeDenied {
+			t.Fatalf("decision = %v", err)
+		}
+	}
+	member := e.srv.Local(e.member.ID)
+	if _, err := member.Call(ctx, protocol.MethodAssistantConfirm, json.RawMessage(`{"confirmation_id":"install-one","approve":true,"always":true}`)); err == nil || err.Code != protocol.CodeInvalidParams {
+		t.Fatalf("always = %v", err)
+	}
+	if len(svc.calls) != 0 {
+		t.Fatal("unexpected decision")
+	}
+	if _, err := member.Call(ctx, protocol.MethodAssistantConfirm, params); err != nil {
+		t.Fatal(err)
+	}
+	if len(svc.calls) != 1 || <-svc.calls != "approve install-one" {
+		t.Fatal("missing decision")
+	}
+}

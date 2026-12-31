@@ -888,7 +888,7 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 		return Patch{}, err
 	}
 	text, truncated, err := e.gitStaged(ctx, checkout, index, MaxPatchBytes,
-		"diff", "--cached", "--no-color", "--no-renames", meta.Base, "--", ":(literal)"+path)
+		"diff", "--cached", "--no-color", "--no-renames", meta.Base, "--", ":(literal)"+path, ":(exclude,literal)"+path+"/")
 	if err != nil {
 		return Patch{}, err
 	}

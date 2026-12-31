@@ -134,6 +134,8 @@ type Confirmer func(ctx context.Context, c protocol.AssistantConfirmation) error
 type Server struct {
 	Caller  Caller
 	Confirm Confirmer
+	// ProposeInstall waits for the member to decide a one-time card.
+	ProposeInstall func(context.Context, InstallProposal) (InstallReply, error)
 	// Member is the member the socket belongs to; "mine" in a run.list
 	// request selects their runs.
 	Member string
@@ -359,6 +361,10 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
 		return nil, s.Reachable(req.Method, req.Params), ""
+	}
+	if req.Method == MethodInstall {
+		result, rpcErr := s.install(ctx, req.Params)
+		return result, rpcErr, ""
 	}
 	if req.Method == protocol.MethodDailyDrive {
 		if rpcErr := protocol.DailyDriveRefusal(req.Method, req.Params); rpcErr != nil {

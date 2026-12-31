@@ -21,6 +21,7 @@ import { binaries, repoRoot } from '../../../web/e2e/harness/paths'
 import { dockerReachable, standardImage, startServer } from '../../../web/e2e/harness/server'
 import { join, memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
 import { cliTarget, confinedPath, exportImportArgs, playwrightLogging, rpcMethod } from './cliargs'
+import { stopRunVMs } from './vmcleanup'
 
 const skillDir = import.meta.dir
 const helper = path.join(skillDir, 'control-cloudfield')
@@ -1136,6 +1137,13 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
   ]
   for (const until = Date.now() + 5000; stillOurs().length > 0 && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 200))
   for (const pid of stillOurs()) left.push(`process ${pid} (${cmdline(pid).slice(0, 3).join(' ')})`)
+  if (!left.length) {
+    try {
+      stopRunVMs(run, root)
+    } catch (err) {
+      left.push(String(err))
+    }
+  }
 
   try {
     for (const id of listNames(['ps', '-aq', '--filter', 'label=cloudfield.managed=true'])) {

@@ -87,7 +87,7 @@ const helperAskLimit = 5 * time.Second
 // way out, so a helper can start or go on beside it. The caller holds
 // Scheduler.mu.
 func (e *supervised) runsHelpersLocked() bool {
-	return e.containerID != "" && !e.gone && !e.paused && !e.asleep() && !e.endingLocked() &&
+	return e.containerID != "" && !e.gone && !e.paused && !e.asleep() && e.resizing == nil && !e.endingLocked() &&
 		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention)
 }
 
@@ -166,10 +166,10 @@ func (s *Scheduler) hostPausedLocked(entry *supervised) error {
 	return fmt.Errorf("%w: session %s, which this subsession runs beside, is paused: resume that session first", ErrInvalidTransition, host.runID)
 }
 
-// standsStill reports run paused, or a helper whose session's VM is frozen
+// StandsStill reports run paused, or a helper whose session's VM is frozen
 // with the helper in it. The helper's own record reads as it did: its
 // session's resume runs it on.
-func (s *Scheduler) standsStill(run domain.RunID) bool {
+func (s *Scheduler) StandsStill(run domain.RunID) bool {
 	if s.Paused(run) {
 		return true
 	}

@@ -382,7 +382,12 @@ func keepalive(ctx context.Context, client *ssh.Client) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+			deadline := time.AfterFunc(keepaliveInterval, func() { _ = client.Close() })
+			_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+			if !deadline.Stop() {
+				return
+			}
+			if err != nil {
 				_ = client.Close()
 				return
 			}
