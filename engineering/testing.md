@@ -597,6 +597,22 @@ make test-integration INTEGRATION_PKGS='./internal/scheduler ./internal/server' 
   INTEGRATION_RUN='TestIntegrationEnhancedRun'
 ```
 
+To refresh the Codex replays after a pin change, install the versions of
+`@agentclientprotocol/codex-acp` and `@openai/codex` in `codexACP` in
+`internal/harness/acp.go` on your PATH. From the repository root run
+
+```sh
+RECORD_CODEX=1 go test -count=1 -tags integration -run '^TestRecordCodex$' ./internal/server
+go test ./internal/acphost
+go test ./internal/scheduler -run 'TestEnhancedRunTitleFollowsAgentAcrossReopen|TestCodexRefusedTurnIsNotAskedForAReport'
+```
+
+The recorder uses a temporary home, a fake API key and the real-agent
+suite's local mock model. Review the diff in `internal/acphost` before
+committing. It replaces `acpmock/fixtures/codex.json` and the usage-limit
+and context-window streams in `testdata`. Keep `codex_subagents.jsonl`
+synthetic. The mock model cannot script its nested tool calls and plan.
+
 Run as `claude-agent-acp --cli`, `omp --mode=rpc` or `pi --mode rpc`, acpmock answers a side question with
 `Side answer: <question>` and fails the question `fail`.
 
