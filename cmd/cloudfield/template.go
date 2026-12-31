@@ -89,7 +89,7 @@ func templateSave(args []string) error {
 	mode := fs.String("mode", "background", launchModeHelp)
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
-	permission := fs.String("permission", "", permissionHelp)
+	permission := fs.String("permission", "", permissionHelp+"; empty keeps a saved template's, or default for a new one")
 	budget := fs.Float64("budget", 0, "advisory cost hint in USD per session")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	params := kvFlag{}

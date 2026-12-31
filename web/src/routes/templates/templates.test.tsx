@@ -99,6 +99,20 @@ describe('templates view', () => {
     await waitFor(() => expect(within(detail('deploy')).getByText('Root access')).toBeDefined())
   })
 
+  it('clears a template back to Default by naming it, since a save that names no tier keeps it', async () => {
+    const root = { ...template, permission: 'root' as const }
+    const client = fakeApi({ templateList: vi.fn(async () => [root]), scheduleList: vi.fn(async () => []), templateSave: vi.fn(async () => template) })
+    seed({ info: { ...serverInfo, features: ['template-permission'] } })
+    render(<Templates client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(within(dialog.getByRole('radiogroup', { name: 'Sandbox access' })).getByRole('radio', { name: 'Default' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+
+    expect(client.templateSave).toHaveBeenCalledWith(expect.objectContaining({ name: template.name, permission: 'default' }))
+  })
+
   it('offers no sandbox access where the server would drop it', async () => {
     seed()
     render(<Templates client={fakeApi({ scheduleList: vi.fn(async () => []) })} />)

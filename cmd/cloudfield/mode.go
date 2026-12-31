@@ -12,7 +12,7 @@ const modelHelp = "agent model, passed to the agent as is; empty keeps the agent
 
 const effortHelp = "effort or thinking level, one of the agent's effort_levels in cloudfield agent list --json; empty keeps the agent's default"
 
-const permissionHelp = "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)"
+const permissionHelp = "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session"
 
 func parseLaunchMode(name string) (string, error) {
 	if mode, ok := launchModes[name]; ok {

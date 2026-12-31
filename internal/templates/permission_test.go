@@ -78,7 +78,14 @@ func TestTemplatePermissionReachesEveryLaunch(t *testing.T) {
 	if err = svc.scan(ctx, true); err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if want := []domain.Permission{domain.PermissionRoot, domain.PermissionRoot}; !slices.Equal(runs.tiers, want) {
+	old.Permission = domain.PermissionDefault
+	if err = svc.Save(ctx, old); err != nil {
+		t.Fatalf("save with default over root: %v", err)
+	}
+	if _, err = svc.Launch(ctx, ws.ID, "deploy", m.ID, nil, "", domain.LaunchOptions{}); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if want := []domain.Permission{domain.PermissionRoot, domain.PermissionRoot, ""}; !slices.Equal(runs.tiers, want) {
 		t.Fatalf("launched with %q, want %q", runs.tiers, want)
 	}
 }
