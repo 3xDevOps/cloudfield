@@ -4,7 +4,7 @@
 const { chromium } = require(process.argv[2])
 const [mode, endpoint] = process.argv.slice(3)
 const started = Date.now()
-const log = (line) => console.error(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${line}`)
+const log = (line) => console.error(`[${((Date.now() - started) / 1000).toFixed(1)}s] ${line.replace(/(https?:\/\/[^\s?]+)\?\S+/g, '$1?[redacted]')}`)
 
 // page.evaluate takes no timeout.
 function bounded(what, ms, promise) {
@@ -89,7 +89,7 @@ async function explain() {
   await bounded('browser.close', 10000, browser.close()).catch((error) => log(error.message))
 })()
   .catch(async (error) => {
-    console.error(error)
+    log(String(error.stack ?? error))
     await explain().catch((e) => log(`explain: ${e.message}`))
     process.exitCode = 1
   })
