@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/draft"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/harness/native"
@@ -17,6 +19,10 @@ import (
 // VerifySessionCapture checks the session work and profile of a timed
 // release on an immutable copy. Worker and disk checks are separate.
 func VerifySessionCapture(ctx context.Context, dataDir string, c releasev1.Capture) error {
+	return verifySessionCapture(ctx, dataDir, c, nil)
+}
+
+func verifySessionCapture(ctx context.Context, dataDir string, c releasev1.Capture, publication *draft.Result) error {
 	if !guest.ValidCheckoutKey(c.Run) || c.Challenge != ([32]byte{}) || c.PauseID == "" || c.PauseSeq <= 0 || c.OperationDigest == ([32]byte{}) || c.Tree == ([32]byte{}) || c.Carry == ([32]byte{}) {
 		return store.ErrConflict
 	}
@@ -64,6 +70,9 @@ func VerifySessionCapture(ctx context.Context, dataDir string, c releasev1.Captu
 		return err
 	}
 	if ref.Pin != c.Native || ref.Scope.Attempt != c.PauseSeq {
+		return store.ErrConflict
+	}
+	if publication != nil && (string(run.MemberID) != publication.Member || hex.EncodeToString(ref.Scope.Image[:]) != publication.Digest) {
 		return store.ErrConflict
 	}
 	open := func(rel string) (*os.File, error) { return OpenCutFile(root, filepath.Join("native", c.Run, rel)) }

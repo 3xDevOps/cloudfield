@@ -123,6 +123,13 @@ func (i *installations) destination(ctx context.Context, r workerplacement.Reser
 	if err = i.currentDestination(r, staging != nil); err != nil {
 		return err
 	}
+	if err = matchInstallDestination(ctx, tx, r, p, bind); err != nil {
+		return err
+	}
+	return p.commit(tx)
+}
+
+func matchInstallDestination(ctx context.Context, tx *sql.Tx, r workerplacement.Reservation, p installSelection, bind bool) error {
 	raw, err := json.Marshal(struct {
 		Worker    workerplacement.Reservation
 		Selection installSelection
@@ -138,10 +145,7 @@ func (i *installations) destination(ctx context.Context, r workerplacement.Reser
 		}
 	}
 	var n int
-	if err = tx.QueryRowContext(ctx, "SELECT 1 FROM install_destinations WHERE session=? AND generation=? AND selection=?", args...).Scan(&n); err != nil {
-		return err
-	}
-	return p.commit(tx)
+	return tx.QueryRowContext(ctx, "SELECT 1 FROM install_destinations WHERE session=? AND generation=? AND selection=?", args...).Scan(&n)
 }
 
 func (p installSelection) commit(tx *sql.Tx) error {
