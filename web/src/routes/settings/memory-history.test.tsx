@@ -4,6 +4,14 @@ import { EntryHistory } from '@/routes/settings/memory-history'
 import { fakeApi } from '@/test/fixtures'
 import { memoryServer, sampleEntries } from '@/test/memory-fake'
 
+// Dates of another year show it, so the clock stays in the fixtures' year.
+beforeEach(() => {
+  vi.setSystemTime('2026-12-16T12:00:00Z')
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 const entry = sampleEntries().find((e) => e.id === 'mem-rel')!
 
 function show(version?: number, phone = false, onVersion = vi.fn()) {

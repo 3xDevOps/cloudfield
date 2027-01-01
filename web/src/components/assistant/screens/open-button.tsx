@@ -10,7 +10,7 @@ const pageLabel: Record<string, string> = {
   memory: 'Open Memory',
   settings: 'Open Settings',
   insights: 'Open Insights',
-  templates: 'Open Templates',
+  templates: 'Open Automations',
   workspace: 'Open workspace',
 }
 

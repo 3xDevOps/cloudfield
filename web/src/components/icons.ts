@@ -174,6 +174,7 @@ import {
   Move as LucideMove,
   type LucideIcon,
   type LucideProps,
+  Zap as LucideZap,
 } from 'lucide-react'
 
 export type { LucideIcon }
@@ -383,3 +384,4 @@ export const AppWindow = icon(LucideAppWindow)
 export const Tablet = icon(LucideTablet)
 export const Bug = icon(LucideBug)
 export const FileSymlink = icon(LucideFileSymlink)
+export const Zap = icon(LucideZap)

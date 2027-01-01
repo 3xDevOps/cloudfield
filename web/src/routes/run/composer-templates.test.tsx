@@ -77,7 +77,7 @@ describe('Insert a template', () => {
     expect(api.runInject).not.toHaveBeenCalled()
   })
 
-  it('marks a scheduled template without a visit to the Templates page', async () => {
+  it('marks a scheduled template without a visit to the Automations page', async () => {
     vi.mocked(api.templateList).mockResolvedValue([template])
     mount()
 

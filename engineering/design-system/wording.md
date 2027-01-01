@@ -43,6 +43,7 @@ Finished: review and the rest) are in [status-identity.md](status-identity.md#se
 | --- | --- | --- |
 | session | One agent working on its own branch in its own sandbox. | the noun run or runs (the code's name) |
 | launch | Starting a session, by hand or on a schedule: Launch, Launch now, the next launch, the last launches. The verb run is for commands, tests and an agent CLI (Run tests), never for a session. | run, for a session |
+| Automations | The page that lists a workspace's templates and what launches each one. One entry is a template. | Templates, for the page |
 | schedule | When a template launches on its own. A template's schedule shows on its card and in its panel. | cron job, timer |
 | subsession | A session another session started. | subagent |
 | subagent | A helper an agent runs inside its own session, such as a Claude Code subagent. | subsession |

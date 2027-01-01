@@ -41,7 +41,7 @@ describe('top bar', () => {
   it('lists every page as a tab in order, Home first, with no menu for the ones that do not fit', () => {
     render(<TopBar />)
     expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(
-      ['Home', 'Needs you', 'Review', 'Agents', 'Environment', 'Files', 'Memory', 'Templates', 'Insights', 'Activity'],
+      ['Home', 'Needs you', 'Review', 'Agents', 'Environment', 'Files', 'Memory', 'Automations', 'Insights', 'Activity'],
     )
     expect(screen.queryByRole('button', { name: 'More navigation' })).toBeNull()
   })

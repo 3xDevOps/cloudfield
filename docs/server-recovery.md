@@ -65,6 +65,8 @@ If you can't stop the service, [back up a running server](#back-up-a-running-ser
 To recover, stop the service and restore this backup as a set at the
 original path. Preserve ownership, permissions, links and sparse files
 (`cp --sparse=always` for disk copies). Don't mix servers' files.
+Before you start the server, decide whether to [keep old
+finished sessions' agent state](#keep-finished-sessions-from-an-old-backup).
 Check the original ID and a known conversation before reopening access.
 The `restore` command below expects an archive from `backup`.
 
@@ -95,7 +97,7 @@ delete the session.
 | `workspace-secrets/`, `trigger-keys/` | Plaintext variables, and the keys and signing secrets of [web request triggers](web-requests.md). Keep these and Linear keys readable only by the server user. Without `trigger-keys/` every trigger refuses requests until you set it again. |
 | `mirrors/`, `merged/` | Per-workspace deploy keys and `known_hosts` (mirror settings live in SQLite), plus homes and signing keys from [merged members](teams.md#link-or-merge-sign-ins). |
 | `evidence/`, `assistant/` | Evidence transcripts and captures (30 days by default). Each [Assistant](assistant.md) has a conversation in `<member>/items.jsonl` and a home with its login and resume files. |
-| `scheduler/vm-databases/`, `artifacts/`, `artifact.key` | Session state disks, encrypted recovery points and their local key. Keep the key on the controlling server and in its protected backup. |
+| `scheduler/vm-databases/`, `artifacts/`, `artifact.key` | Session state disks, encrypted recovery points and their local key. An ended session's go [90 days after its last use](failure-handling.md#stored-agent-state-expires). Keep the key on the controlling server and in its protected backup. |
 | `vm/images/tags.json`, `vm/images/bases/local-*/` | Saved VM environments. Copy these sparse disks together. |
 
 #### Session recovery points
@@ -110,7 +112,7 @@ Removing a carried sandbox discards its separate scratch disk.
 | `artifact: restore artifact.key with the artifacts directory` | Restore the matching key. A replacement can't decrypt existing files. |
 | No local session state directory | Cloudfield tries the newest recovery point, then the preceding one. If neither verifies, the session stays stopped. Check for `scheduler: restore session state disk`. |
 | `scheduler: missing disk.img in <path>` | Stop the server, move the named directory aside intact, start the server and retry the session. Confirm the conversation opens. |
-| Disk use persists after session deletion | Deletion drops recovery records. Shared blocks stay. An unused block is removed once two scans at least 24 hours apart find it unused. Existing backups retain their copies. |
+| Disk use persists after session deletion or [expiry](failure-handling.md#stored-agent-state-expires) | Both drop recovery records. Shared blocks stay. An unused block is removed once two scans at least 24 hours apart find it unused. Existing backups retain their copies. |
 
 #### Back up saved Docker images
 
@@ -217,7 +219,9 @@ Substitute your target throughout.
 
    Check for `data-dir = /var/lib/recovered`. Confirm the unit has no
    override and the path meets the [VM requirements](server-admin.md#hosts-for-vm-sessions)
-   if applicable. Keep the replacement isolated. Run
+   if applicable. First decide whether to
+   [keep old finished sessions' agent state](#keep-finished-sessions-from-an-old-backup).
+   Keep the replacement isolated. Run
    `sudo systemctl start cloudfield-server` and check
    `systemctl is-active cloudfield-server` for `active`.
    Reapply member removals and credential changes since the snapshot
@@ -232,6 +236,20 @@ Substitute your target throughout.
 | `restore requires worker reconciliation: an enrolled host or a remote session is in this backup` | Stop. Resolve enrolled hosts and remote placements before taking another backup. |
 | Open session | Resume in a new sandbox. Sessions you paused stay paused. Saved branches and carried Git work use the restored workspace's objects, so the original tree can stay offline. |
 | `the backup was taken before checkout finished. Start a new session.` | A checkout lacked a branch. Start a new session. A Background session without a resumable conversation also returns interrupted. |
+
+#### Keep finished sessions from an old backup
+
+At startup the server [removes the agent state](failure-handling.md#stored-agent-state-expires)
+of finished sessions last used over 90 days ago, counted from today and
+not from the backup. In a backup older than that, this is every finished
+session. To keep the restored state, turn expiry off before the first start.
+
+```sh
+sudo cfd-server config set finished-state-expire-after 0 --config /etc/cloudfield/server.conf
+```
+
+Check for `finished-state-expire-after = 0`. Start the server and resume
+the sessions you need. Then set the option back to `2160h` and restart.
 
 ### If files are missing
 

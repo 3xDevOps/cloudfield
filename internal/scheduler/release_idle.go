@@ -24,6 +24,10 @@ const (
 	DefaultHelperReleaseAfter   = 15 * time.Minute
 )
 
+// DefaultStateExpireAfter is cloudfield-server's
+// --finished-state-expire-after default.
+const DefaultStateExpireAfter = 90 * 24 * time.Hour
+
 // endKindReleasing is the kind of an end that saves an open session's work
 // and removes its sandbox, and leaves the session open where it was.
 const endKindReleasing = "releasing"

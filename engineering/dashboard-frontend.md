@@ -681,7 +681,7 @@ menu.
 
 `top-bar.tsx` is a `banner` at every window width, padded by `--safe-top`.
 Its first row, 44px tall, starts with **Home**, **Agents**, **Environment**,
-**Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
+**Files**, **Memory**, **Automations**, **Insights**, **Activity** and **Linear**
 (once the member saved a Linear key) in `nav` "Main navigation", then,
 while the sidebar is hidden, the **Needs you** and **Assistant** buttons. The
 Cloudfield mark ([Top bar](design-system/layout.md#top-bar)) and the server's release tag sit
@@ -755,7 +755,7 @@ note**, and the Changes view's **Publish…**.
 
 **More** holds the workspace switcher, whose needs-you counts come from
 `attention.list` too, every page the desktop header and sidebar link to
-(Board, Activity, Insights, Memory, Files, Environment, Agents, Templates,
+(Board, Activity, Insights, Memory, Files, Environment, Agents, Automations,
 Members, Settings, Manage workspaces) in a list that scrolls, the
 update notice and the profile footer. A tap outside, Escape or any navigation
 closes it, and navigation moves focus to the new view's heading. `Mod+B` opens
@@ -1839,7 +1839,7 @@ Removal also repairs the selection and open route before any refresh awaits.
   and the refresh replaces it in place: Memory's notes and brief and
   Insights' numbers through `useKept` (`src/store/kept.ts`), keyed by what
   was read; the Activity feed, which keeps the rows inside the window it
-  re-reads; Templates in its own list store; and the Docker offer's status
+  re-reads; Automations in its own list store; and the Docker offer's status
   in `sysboxStatus`. Kept answers go when the member or the server changes.
   Loading shows only for a page that has never had an answer.
 - **A failed hydration retries** on the same backoff, and the affected panes
@@ -3529,7 +3529,7 @@ and Review opening its newest. A launch or a link to another page replaces the
 kept page. The template form's open state lives with
 `CommandPalette` in `index.tsx` instead, because the store's dialog union
 does not include it. Its body is the composer's template library (see
-[Templates](#templates)) with **Launch** as the primary action: it starts the
+[Automations](#automations)) with **Launch** as the primary action: it starts the
 session with `template.launch`, sending the name and the filled-in parameters,
 then reveals it. A refusal shows the server's error and any setup output.
 
@@ -9012,7 +9012,7 @@ plain. `editorHighlight` (`document.tsx`) colours keywords, strings,
 literals, comments, names being defined, properties, types and functions,
 tags, operators and Markdown headings from the theme's tokens.
 
-## Templates
+## Automations
 
 `src/routes/templates/` is a two-pane library of the active workspace's
 templates (`template.list`). The list, sorted by name, has a search over
@@ -9046,7 +9046,7 @@ reads "Launching…", with every **Launch** held, until the server answers so
 one click starts one session, and opens the new session; a refusal toasts the
 server's error. Typed values last, per workspace, while the page is open.
 On a phone the list and the detail are one pane at a time, with
-**Templates** to go back. A failed `template.list` read shows the
+**Automations** to go back. A failed `template.list` read shows the
 server's error with **Retry**.
 
 **Schedule** opens the schedule editor in a dialog
@@ -9100,8 +9100,8 @@ signed-in member changes, the toast is dismissed, its **Retry** and
 **Reopen** do nothing, a later failure of that action is not shown, and its
 late answer or rollback leaves the lists alone.
 The same toast shows a failure that arrives after you
-left Templates, or after a workspace switch, and its **Reopen** opens
-Templates in the workspace the action was sent from, with the dialog as it
+left Automations, or after a workspace switch, and its **Reopen** opens
+Automations in the workspace the action was sent from, with the dialog as it
 was. A form reopened before the first `template.list` read answers keeps
 what it saves.
 **Retry** in a dialog sends what the dialog shows now, so edits made after
@@ -9111,7 +9111,7 @@ too, offers no **Launch**, **Delete** or **Schedule**, since
 task. **Unschedule** reads "Unscheduling…", then
 "Still waiting for the server…" past the deadline; while a schedule save for
 that template in that workspace is unanswered it reads "Saving…" and is disabled, so the delete
-cannot land before the save. Both holds last across leaving Templates and
+cannot land before the save. Both holds last across leaving Automations and
 coming back, and so do the lists, kept per workspace in
 `src/store/templates.ts`: coming back shows them at once, an answer or
 rollback that arrives after you left still lands on them, and the composer

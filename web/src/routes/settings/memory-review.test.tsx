@@ -5,6 +5,14 @@ import { fakeApi, serverInfo } from '@/test/fixtures'
 import { listEntries, reviewKey, unusedDays } from '@/routes/settings/memory-folders'
 import { memoryEntry, memoryServer } from '@/test/memory-fake'
 
+// Dates of another year show it, and entries unused for 60 days get a row, so the clock stays in the fixtures' year.
+beforeEach(() => {
+  vi.setSystemTime('2026-12-16T12:00:00Z')
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 function show(entry: string) {
   useStore.setState({
     ...useStore.getInitialState(),

@@ -28,6 +28,8 @@ const (
 	// currentCache names, in a pool's directory, the link to its newest
 	// cache.
 	currentCache = "current"
+	// cachePrefix starts the ID of every cache.
+	cachePrefix = "cache:"
 	// cacheIdleAge is how long a pool's newest cache stays after a session
 	// last started from it or a sweep last found a disk reading through it.
 	cacheIdleAge = 7 * 24 * time.Hour
@@ -77,6 +79,16 @@ func (s *Store) NewCacheDisk(ctx context.Context, pool, path string) (Disk, erro
 	return Disk{Path: path, Format: FormatRaw}, nil
 }
 
+// CacheSince is the Unix time the cache under a disk NewCacheDisk made was
+// taken, from its name: files on the disk born before it came with that
+// cache, later ones are the session's. It is 0 for a disk over no cache.
+func (d Disk) CacheSince() int64 {
+	_, name, _ := strings.Cut(filepath.Base(d.Backing), "."+dirName(cachePrefix))
+	digits, _, _ := strings.Cut(name, "-")
+	seq, _ := strconv.ParseInt(digits, 10, 64)
+	return seq / int64(time.Second)
+}
+
 // DropCacheDisk removes the cache disk at path and the link to the cache it
 // was made over. A snapshot SnapshotCache took of it stays whole.
 func DropCacheDisk(path string) error {
@@ -92,7 +104,7 @@ func (s *Store) readNewest(dir string) (Base, error) {
 	if err != nil {
 		return Base{}, err
 	}
-	return Base{ID: "cache:" + strings.TrimSuffix(name, ".raw"), Path: filepath.Join(dir, name)}, nil
+	return Base{ID: cachePrefix + strings.TrimSuffix(name, ".raw"), Path: filepath.Join(dir, name)}, nil
 }
 
 // publishCacheLocked moves disk, a session's cache as of seq, into dir as
@@ -115,7 +127,7 @@ func (s *Store) publishCacheLocked(dir, disk string, seq int64) (Base, error) {
 	if err = linkNewest(dir, name); err != nil {
 		return Base{}, fmt.Errorf("vmimage: cache: %w", err)
 	}
-	return Base{ID: "cache:" + strings.TrimSuffix(name, ".raw"), Path: filepath.Join(dir, name)}, nil
+	return Base{ID: cachePrefix + strings.TrimSuffix(name, ".raw"), Path: filepath.Join(dir, name)}, nil
 }
 
 func linkNewest(dir, name string) error {

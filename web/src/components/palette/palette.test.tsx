@@ -835,7 +835,7 @@ describe('command palette', () => {
 
     await screen.findByText('rewrite the checkout flow')
     expect(screen.getByText('Members')).toBeDefined()
-    expect(screen.queryByText('Templates')).toBeNull()
+    expect(screen.queryByText('Automations')).toBeNull()
     expect(screen.queryByText('Agents')).toBeNull()
   })
 

@@ -274,7 +274,7 @@ func serve() error {
 	record("listen on loopback ports", listenLoopbacks(cfg.Loopbacks))
 	go trimPageCache("/sys/fs/cgroup")
 	if slices.ContainsFunc(cfg.Mounts, func(m guest.Mount) bool { return m.Volume == guest.VolumeCache }) {
-		go trimCacheDisk(cacheRoot)
+		go trimCacheDisk(cacheRoot, cfg.CacheSince)
 	}
 
 	bootError := ""
@@ -282,7 +282,7 @@ func serve() error {
 		bootError = failures[0].Error()
 	}
 	svc := newService(procs, cgroup, rand.Text(), bootError)
-	svc.mounts = cfg.Mounts
+	svc.mounts, svc.cacheSince = cfg.Mounts, cfg.CacheSince
 	svc.steps = boot
 	// Nothing the host does before Boot needs swap, so the swap file is
 	// made beside that, and Boot waits for it.

@@ -159,7 +159,7 @@ describe('OpenTarget', () => {
     expect(defaultLabel({ kind: 'pr', run: 'run_a' })).toBe('Open pull request')
     expect(defaultLabel({ kind: 'question', question: 'q-1' })).toBe('Open question')
     expect(['needs-you', 'memory', 'settings', 'insights', 'templates', 'workspace'].map((page) => defaultLabel({ kind: 'page', page })))
-      .toEqual(['Open Needs you', 'Open Memory', 'Open Settings', 'Open Insights', 'Open Templates', 'Open workspace'])
+      .toEqual(['Open Needs you', 'Open Memory', 'Open Settings', 'Open Insights', 'Open Automations', 'Open workspace'])
   })
 
   it('opens a session view, and on a phone closes the Assistant first', () => {
