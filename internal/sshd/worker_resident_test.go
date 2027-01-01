@@ -174,6 +174,13 @@ func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), h
 	links *workeradmission.Links[*sshd.HostConn], scope workeradmission.Scope, row workeradmission.Entry, client *ssh.Client,
 ) {
 	t.Helper()
+	return newWorkerBedVia(t, copies, guest, host, nil)
+}
+
+func newWorkerBedVia(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), host hostpb.HostServer, via func(string) string) (
+	links *workeradmission.Links[*sshd.HostConn], scope workeradmission.Scope, row workeradmission.Entry, client *ssh.Client,
+) {
+	t.Helper()
 	var err error
 	identity := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	now := time.Now()
@@ -195,6 +202,9 @@ func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), h
 		}
 	}
 	addr, hostKey := sshd.NewWorkerEnvAt(t, keyPath, cfg, admit)
+	if via != nil {
+		addr = via(addr)
+	}
 	scope = workeradmission.Scope{
 		Operator: "op", Cell: "cell-1", Team: "taaaaaaaaaaaa",
 		ControllerKey: placementv1.ControllerName(ed25519Key(t, hostKey)), Epoch: row.OrderEpoch,

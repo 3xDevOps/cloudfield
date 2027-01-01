@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
@@ -47,9 +48,34 @@ func (x Resident) LookupRelease(ctx context.Context, op workerrelease.Operation)
 	if err != nil {
 		return none, err
 	}
-	got, err := exchangeRelease(ctx, link.Conn, linkwire.LookupReleaseStream, op)
-	if err != nil {
-		return none, fmt.Errorf("%w: lookup: %v", workerrelease.ErrUnconfirmed, err)
+	// A channel close can itself wait for SSH traffic. The read-only
+	// exchange owns its request until the peer or the link closes.
+	op.Request.Receipts = slices.Clone(op.Request.Receipts)
+	if op.Frozen != nil {
+		frozen := *op.Frozen
+		op.Frozen = &frozen
+	}
+	type result struct {
+		confirmation workerrelease.Confirmation
+		err          error
+	}
+	done := make(chan result, 1)
+	go func() {
+		c, lookupErr := exchangeRelease(ctx, link.Conn, linkwire.LookupReleaseStream, op)
+		done <- result{c, lookupErr}
+	}()
+	var got workerrelease.Confirmation
+	select {
+	case <-ctx.Done():
+		return none, ctx.Err()
+	case answer := <-done:
+		if err = ctx.Err(); err != nil {
+			return none, err
+		}
+		if answer.err != nil {
+			return none, fmt.Errorf("%w: lookup: %v", workerrelease.ErrUnconfirmed, answer.err)
+		}
+		got = answer.confirmation
 	}
 	if got.ID != op.ID || got.OperationDigest != digest {
 		return none, workerrelease.ErrUnconfirmed

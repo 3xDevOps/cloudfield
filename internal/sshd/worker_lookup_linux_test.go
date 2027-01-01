@@ -11,6 +11,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linktest"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/teamend"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
@@ -26,6 +27,8 @@ func TestWorkerReleaseLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var requests atomic.Int32
+	var proxy *linktest.Proxy
+	stalled := make(chan struct{})
 	guest := func(nc ssh.NewChannel) {
 		if string(nc.ExtraData()) != linkwire.LookupReleaseStream {
 			t.Errorf("unexpected stream %q", nc.ExtraData())
@@ -63,11 +66,18 @@ func TestWorkerReleaseLookup(t *testing.T) {
 			c.OperationDigest[0] ^= 1
 		case 5:
 			answer.Refused = true
+		case 9:
+			proxy.SetDrop(true)
+			close(stalled)
 		}
 		_ = linkwire.WriteFrame(ch, answer)
 	}
-	links, scope, row, client := newWorkerBed(t, nil, guest, &residentBed{})
+	links, scope, row, client := newWorkerBedVia(t, nil, guest, &residentBed{}, func(addr string) string {
+		proxy = linktest.New(t, addr)
+		return proxy.Addr()
+	})
 	defer func() { _ = client.Close() }()
+	defer proxy.SetDrop(false)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	resident := workerlink.Resident{Links: links, Scope: scope, Worker: row.Worker}
@@ -125,14 +135,42 @@ func TestWorkerReleaseLookup(t *testing.T) {
 			t.Fatalf("lookup = %+v, %v, want %+v", got, lookupErr, want)
 		}
 	}
+	call, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		got, lookupErr := resident.LookupRelease(call, op)
+		if got != (workerrelease.Confirmation{}) {
+			lookupErr = errors.New("unexpected confirmation")
+		}
+		done <- lookupErr
+	}()
+	select {
+	case <-stalled:
+		stop()
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case lookupErr := <-done:
+		if !errors.Is(lookupErr, context.Canceled) {
+			t.Fatalf("canceled lookup: %v", lookupErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("lookup waited for its peer after cancellation")
+	}
+	proxy.SetDrop(false)
+	if _, err = resident.List(ctx); err != nil {
+		t.Fatalf("control after canceled lookup: %v", err)
+	}
 	link, _, err := links.ForResident(scope, row.Worker)
 	if err != nil {
 		t.Fatal(err)
 	}
 	links.Close(link)
 	unknown(op)
-	if requests.Load() != 8 {
-		t.Fatalf("got %d lookup streams, want 8", requests.Load())
+	if requests.Load() != 9 {
+		t.Fatalf("got %d lookup streams, want 9", requests.Load())
 	}
 }
 
