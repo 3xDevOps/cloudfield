@@ -8,6 +8,7 @@ import { Heatmap } from '@/routes/insights/heatmap'
 import { useStore } from '@/store'
 import { useKeptAnswers } from '@/store/kept'
 import { alice, fakeApi, insights, insightsRun, otherWorkspace, serverInfo, teamInsights, workspace } from '@/test/fixtures'
+import { atViewport } from '@/test/viewport'
 
 function seed() {
   useKeptAnswers.setState({}, true)
@@ -292,12 +293,16 @@ describe('insights page', () => {
     expect(document.activeElement).toBe(screen.getByRole('img', { name: 'Wednesday, October 14, 2026: 6 sessions' }))
   })
 
-  it('keeps the name of a month that starts in the last week inside the heatmap', () => {
-    render(<Heatmap days={['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01'].map((date) => ({ date, runs: 0 }))} />)
+  it.each([
+    ['in the last week', 1280, '2027-01-01'],
+    ['a week earlier, on a phone', 390, '2027-01-08'],
+  ])('keeps the name of a month that starts %s inside the heatmap', (_, width, end) => {
+    atViewport(width)
+    render(<Heatmap days={Array.from({ length: 21 }, (_, i) => ({ date: new Date(Date.parse(end) - (20 - i) * 86_400_000).toISOString().slice(0, 10), runs: 0 }))} />)
     const name = screen.getByText('Jan')
-    const [left, , width] = name.closest('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
+    const [left, , size] = name.closest('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
     expect(name.getAttribute('text-anchor')).toBe('end')
-    expect(Number(name.getAttribute('x'))).toBe(left + width)
+    expect(Number(name.getAttribute('x'))).toBe(left + size)
   })
 
   it('shows the cost floor on the Usage fold and its detail inside', async () => {
