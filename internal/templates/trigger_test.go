@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,11 +33,14 @@ type storedLauncher struct {
 	during func()
 	tasks  []string
 	links  []string
+	// retries says of each try whether it was a retry.
+	retries []bool
 }
 
 func (l *storedLauncher) LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, _ domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
 	l.mu.Lock()
 	err, during := l.err, l.during
+	l.retries = append(l.retries, opts.Retry)
 	l.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -386,6 +390,15 @@ func TestWaitingRequestsCountUntilTheyStart(t *testing.T) {
 	e.launchQueued()
 	e.clock.set(e.clock.now().Add(3 * time.Hour))
 	e.want(g.ID, bearer(key), `{"group":"c"}`, "limited")
+	e.runs.err = nil
+	e.launchQueued()
+	// The first try is somebody's launch; the scheduler frees disk for it.
+	if want := []bool{false, false, true, true}; !slices.Equal(e.runs.retries, want) {
+		t.Fatalf("retries = %v, want %v", e.runs.retries, want)
+	}
+	e.want(g.ID, bearer(key), `{"group":"d"}`, "limited")
+	e.clock.set(e.clock.now().Add(time.Hour + time.Second))
+	e.want(g.ID, bearer(key), `{"group":"d"}`, "launching")
 }
 
 // A database that does not answer leaves an accepted request queued, and
@@ -494,6 +507,12 @@ func TestAQueuedRequestSurvivesARestart(t *testing.T) {
 		if r.State != want || (r.RunID != before[r.Title]) != (r.Title == "cut off") {
 			t.Errorf("request %s is %s for %s (was %s), want %s", r.Title, r.State, r.RunID, before[r.Title], want)
 		}
+	}
+	e.clock.set(e.clock.now().Add(maxStarting + time.Second))
+	e.launchQueued()
+	r, err := e.db.LatestTriggerRequest(t.Context(), g.ID, "starts")
+	if err != nil || r.State != store.TriggerFailed || !strings.Contains(r.Error, "never did") {
+		t.Fatalf("a request whose session never started = %+v, %v; want it failed", r, err)
 	}
 }
 

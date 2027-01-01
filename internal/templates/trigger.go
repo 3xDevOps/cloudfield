@@ -20,7 +20,12 @@ const (
 	maxHourlyLimit     = 60
 	// maxSecretBytes bounds a tool's signing secret.
 	maxSecretBytes = 256
+	// maxStarting is how long a request waits for a session a stopped
+	// server left starting, as long as any start waits.
+	maxStarting = 24 * time.Hour
 )
+
+var errNeverStarted = errors.New("the server stopped while its session was starting, and the session never did")
 
 // TriggerSave is what a member sets of a trigger.
 type TriggerSave struct {
@@ -217,6 +222,9 @@ func (s *Service) startQueued(ctx context.Context) error {
 // tool was told that Cloudfield has it.
 func (s *Service) startOne(ctx context.Context, r *store.TriggerRequest) error {
 	g, t, launched, err := s.startable(ctx, r)
+	if errors.Is(err, errNeverStarted) {
+		return s.settle(ctx, g, r, err)
+	}
 	if err != nil || g == nil {
 		s.triggerMu.Lock()
 		s.starting = ""
@@ -258,6 +266,8 @@ func (s *Service) startable(ctx context.Context, r *store.TriggerRequest) (*stor
 		return nil, nil, false, err
 	case run.StartedAt != nil:
 		return g, t, true, nil
+	case !run.Status.Terminal() && s.now().Sub(r.CreatedAt) > maxStarting:
+		return g, nil, false, errNeverStarted
 	case !run.Status.Terminal():
 		return nil, nil, false, nil
 	}
@@ -274,7 +284,7 @@ func (s *Service) start(ctx context.Context, g *store.Trigger, t *store.Template
 		return err
 	}
 	_, err := s.launch(ctx, t, g.MemberID, nil, requestNote(providers[g.Provider].label, r.Details),
-		domain.LaunchOptions{Scheduled: true, AskedAt: r.CreatedAt, ReservedRunID: r.RunID})
+		domain.LaunchOptions{Scheduled: true, AskedAt: r.CreatedAt, ReservedRunID: r.RunID, Retry: r.Error != ""})
 	return err
 }
 
@@ -293,7 +303,7 @@ func (s *Service) settle(ctx context.Context, g *store.Trigger, r *store.Trigger
 	case startErr != nil:
 		state, text = store.TriggerFailed, startErr.Error()
 	}
-	now, err := s.store.SettleTriggerRequest(ctx, r.ID, state, text)
+	now, err := s.store.SettleTriggerRequest(ctx, r.ID, state, text, s.now())
 	if errors.Is(err, store.ErrNotFound) {
 		return nil // The trigger was deleted meanwhile, and its requests with it.
 	}

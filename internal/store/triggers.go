@@ -103,13 +103,14 @@ type TriggerStore interface {
 	ReserveTriggerRun(ctx context.Context, id string, run domain.RunID) error
 	// SettleTriggerRequest writes how a request's start ended, dropping its
 	// details unless it still waits, and returns it. A request resolved
-	// while it waits is withdrawn.
-	SettleTriggerRequest(ctx context.Context, id string, state TriggerState, text string) (*TriggerRequest, error)
+	// while it waits is withdrawn. at is when the limit counts the session
+	// of a launched one from.
+	SettleTriggerRequest(ctx context.Context, id string, state TriggerState, text string, at time.Time) (*TriggerRequest, error)
 	// LatestTriggerRequest is the trigger's newest request of group.
 	LatestTriggerRequest(ctx context.Context, trigger, group string) (*TriggerRequest, error)
 	// CountTriggerRequests counts the trigger's limited requests first made
 	// after since with limited, and otherwise what its limit counts: every
-	// other request made after since, and each queued one however old.
+	// queued one, each launched after since and any other made after it.
 	CountTriggerRequests(ctx context.Context, trigger string, since time.Time, limited bool) (int, error)
 	// QueuedTriggerRequests returns every queued request, oldest first.
 	QueuedTriggerRequests(ctx context.Context) ([]*TriggerRequest, error)
@@ -264,12 +265,17 @@ func (d *DB) ReserveTriggerRun(ctx context.Context, id string, run domain.RunID)
 	return err
 }
 
-func (d *DB) SettleTriggerRequest(ctx context.Context, id string, state TriggerState, text string) (*TriggerRequest, error) {
+func (d *DB) SettleTriggerRequest(ctx context.Context, id string, state TriggerState, text string, at time.Time) (*TriggerRequest, error) {
+	started, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: settle trigger request: %w", err)
+	}
 	r, err := scanTriggerRequest(d.db.QueryRowContext(ctx,
 		`UPDATE trigger_requests SET error = ?2,
 		   state = CASE WHEN ?1 = 'queued' AND resolved = 1 THEN 'withdrawn' ELSE ?1 END,
-		   details = CASE WHEN ?1 = 'queued' AND resolved = 0 THEN details ELSE '' END
-		 WHERE id = ?3 RETURNING `+triggerRequestCols, state, text, id))
+		   details = CASE WHEN ?1 = 'queued' AND resolved = 0 THEN details ELSE '' END,
+		   started_at = CASE WHEN ?1 = 'launched' THEN ?4 END
+		 WHERE id = ?3 RETURNING `+triggerRequestCols, state, text, id, started))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -299,7 +305,7 @@ func (d *DB) CountTriggerRequests(ctx context.Context, trigger string, since tim
 	}
 	var n int
 	if err = d.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM trigger_requests WHERE trigger_id = ? AND (created_at > ? OR state = 'queued') AND (state = 'limited') = ?`,
+		`SELECT COUNT(*) FROM trigger_requests WHERE trigger_id = ? AND (COALESCE(started_at, created_at) > ? OR state = 'queued') AND (state = 'limited') = ?`,
 		trigger, after, limited).Scan(&n); err != nil {
 		return 0, fmt.Errorf("store: count trigger requests: %w", err)
 	}

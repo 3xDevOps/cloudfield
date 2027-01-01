@@ -134,8 +134,9 @@ when the address last took a request. The session appears on **Home**.
 | The problem comes back after that, with its session still open | Sends the agent a message that wakes it. |
 | Over the limit | Listed, starts nothing. The workspace's **Activity** says so once an hour. The limit is 5 sessions an hour for each trigger. Set 1 to 60 with `--limit`. A session that failed to start counts too. |
 
-The agent gets at most 32 KiB of a request. Cloudfield keeps the last 100
-requests of a trigger: title, link, time and session.
+The agent gets at most 32 KiB of a request. Cloudfield keeps a
+trigger's last 100 requests and its last 100 over the limit: title, link,
+time and session.
 
 ## Change or remove a trigger
 

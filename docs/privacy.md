@@ -388,7 +388,8 @@ sends, which can hold your users' data. The request passes through your edge.
 Up to 32 KiB of it becomes part of the session's task, which your agent's
 provider receives and the session keeps. Until the session starts, your server
 keeps that text in `cloudfield.db`. After that it keeps the title, link, times
-and session of a trigger's last 100 requests. Keys and signing secrets stay in
+and session of a trigger's last 100 requests, and of its last 100 over the
+limit. Keys and signing secrets stay in
 mode `0600` files under `<data-dir>/trigger-keys`. Deleting a trigger deletes
 its key and requests. Delete its sessions to remove their tasks.
 
