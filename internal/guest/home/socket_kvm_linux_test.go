@@ -17,7 +17,7 @@ import (
 // binds one it forwards, is reached by every connection after the host
 // replaced its own, as a server restart does. It needs no VM, only root for
 // the FUSE mount, so it runs in make test-kvm.
-func TestKVMSocketOverAReadOnlyShareOutlivesTheHostsOne(t *testing.T) {
+func TestKVMSocketReplacedByTheHost(t *testing.T) {
 	dir := t.TempDir()
 	share, mnt, socket := filepath.Join(dir, "share"), filepath.Join(dir, "mnt"), filepath.Join(dir, "home.sock")
 	for _, d := range []string{share, mnt} {
