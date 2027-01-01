@@ -78,7 +78,7 @@ function TaskExcerpt({ template, typed }: { template: Template; typed: Typed }) 
 
 /**
  * The searchable listbox of a workspace's templates, sorted as given. The arrow keys, Home and End move the
- * selection and focus together; ArrowDown in the search enters the list. On the Templates page (`page`) it adds the
+ * selection and focus together; ArrowDown in the search enters the list. On the Automations page (`page`) it adds the
  * All / Scheduled / By hand filter and, beside a phone's rows, shows each template as a card.
  */
 export function TemplateList({
