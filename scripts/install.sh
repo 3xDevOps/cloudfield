@@ -371,7 +371,7 @@ fi
 # The ed25519 keys a release manifest may be signed with. Keep this list
 # identical to releaseKeys in internal/selfupdate/keys.go; install-test.sh
 # fails when they differ.
-RELEASE_KEYS="J+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8="
+RELEASE_KEYS="J+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8= qBaLDY6+CjWM7/ClE0Ij2dkkWKhLzcUoqPLWXf+Je0Y="
 # The keys nightly manifests are signed with. A nightly key verifies only a
 # manifest that signs channel nightly for the -nightly.N tag the person
 # named with --version or CLOUDFIELD_VERSION, never on the default path.

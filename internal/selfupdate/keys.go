@@ -12,6 +12,7 @@ import (
 // ships the next key here one release before releases are signed with it.
 var releaseKeys = mustDecodeKeys(
 	"J+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8=",
+	"qBaLDY6+CjWM7/ClE0Ij2dkkWKhLzcUoqPLWXf+Je0Y=",
 )
 
 // nightlyKeys sign nightly releases, which publish unattended. A nightly
