@@ -794,6 +794,12 @@ func (s *Scheduler) reconcileRetainedSidecarForDelete(ctx context.Context, run d
 		}
 		return nil, false, fmt.Errorf("scheduler: inspect retained sidecar: %w", err)
 	}
+	if sc.Ending != nil && sc.Ending.WorkerEnd != nil {
+		err = s.adoptWorkerEndLocked(ctx, current, sc)
+		entry := s.runs[run]
+		s.mu.Unlock()
+		return entry, true, err
+	}
 	if sc.DestroyPending {
 		s.mu.Unlock()
 		s.recoverDestroyMetadata(ctx, runtime.ID(sc.ContainerID), &sc)

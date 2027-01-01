@@ -530,7 +530,7 @@ func (s *workerSessions) hosts() vm.Hosts {
 			Life: s.lifecycle, Class: s.class,
 			EndBy: func(now time.Time) time.Time { return now.Add(s.lifetime) },
 			Dial:  s.dial,
-			Ends:  s.joined,
+			Ends:  s.joined, TerminalEnds: s.TimedReleaseEnabled(),
 		},
 		s: s,
 	}

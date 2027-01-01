@@ -194,7 +194,7 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		return nil, err
 	}
 	entry := s.runs[run]
-	if entry != nil && (entry.end == nil || entry.endDone != nil) || s.pending[run] != nil {
+	if entry != nil && (entry.end == nil || entry.endDone != nil || entry.end.WorkerEnd != nil) || s.pending[run] != nil {
 		return refuse(fmt.Errorf("%w: session %s is still ending; try again", ErrInvalidTransition, run))
 	}
 	// Under the lock the build's start is recorded under, so a hold set

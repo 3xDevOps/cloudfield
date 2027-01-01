@@ -69,6 +69,7 @@ type endIntent struct {
 	// WorkerStopping records the last reversible check before the worker
 	// powers down the frozen guest. Removal still needs verified receipts.
 	WorkerStopping bool         `json:"worker_stopping,omitempty"`
+	WorkerEnd      *workerEnd   `json:"worker_end,omitempty"`
 	Park           *parkRequest `json:"park,omitempty"`
 	// Captured marks a timed release made from captured work
 	// (captured_release.go).
@@ -984,6 +985,21 @@ func (s *Scheduler) writeEndOnce(ctx context.Context, entry *supervised) error {
 		return nil
 	}
 	intent := *entry.end
+	if intent.WorkerEnd == nil && entry.containerID != "" && entry.helper == nil && s.timedTarget() != nil {
+		r, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			return err
+		}
+		if elsewhere(r) && r.Machine != store.WorkersNone {
+			// Keep the exact placement before the status becomes terminal.
+			// A restart must never pick up an end against a later sandbox.
+			if err := s.persistEndLocked(entry, func(e *endIntent) {
+				e.WorkerEnd = &workerEnd{Worker: r.Machine, Generation: r.VMGeneration}
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	if from := entry.status; from != intent.Outcome && legalTransition(from, intent.Outcome) {
 		err := s.transitionOutcomeLocked(ctx, run, entry.workspaceID, from, intent.Outcome, intent.Reason, intent.Actor, intent.Cause)
 		// Once the agent stopped, a parent's end stands though the child
