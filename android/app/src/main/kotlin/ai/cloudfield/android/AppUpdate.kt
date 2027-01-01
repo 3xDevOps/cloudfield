@@ -162,7 +162,7 @@ object AppUpdate {
                             main.post { if (state is UpdateState.Downloading) state = UpdateState.Downloading(percent) }
                         }
                         val got = ApkDigest(digest.digest().joinToString("") { "%02x".format(it) }, written)
-                        if (got != want) throw IOException("the download is not the APK that $tag signed: got $got, want $want")
+                        if (got != want) throw IOException("the download is not the APK the signed $tag release lists: SHA-256 ${got.sha256}, want ${want.sha256}")
                     }
                     open.fsync(out)
                 }
