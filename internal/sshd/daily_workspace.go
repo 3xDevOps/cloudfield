@@ -645,8 +645,8 @@ func (s *Server) accessRevokeCard(ctx context.Context, a *adminCard, p protocol.
 		uses = append(uses, fmt.Sprintf("%d sessions in workspaces you cannot see", hidden))
 	}
 	if ts, ok := s.cfg.Store.(store.TemplateStore); ok {
-		schedules, err := ts.ListSchedules(ctx, a.workspace)
-		if err != nil {
+		var schedules []*store.Schedule
+		if schedules, err = ts.ListSchedules(ctx, a.workspace); err != nil {
 			return protocol.DailyCard{}, rpcError(err)
 		}
 		for _, sc := range schedules {

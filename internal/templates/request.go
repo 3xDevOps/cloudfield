@@ -156,8 +156,8 @@ func (s *Service) take(ctx context.Context, g *store.Trigger, a alert, body []by
 			last.LastAt = now
 			return "limited", s.store.UpdateTriggerRequest(ctx, last)
 		}
-		limited, err := s.store.CountTriggerRequests(ctx, g.ID, hourAgo, true)
-		if err != nil {
+		var limited int
+		if limited, err = s.store.CountTriggerRequests(ctx, g.ID, hourAgo, true); err != nil {
 			return "", err
 		}
 		req.State = store.TriggerLimited

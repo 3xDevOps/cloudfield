@@ -199,8 +199,8 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 		sessions = append(sessions, fmt.Sprintf("%d in workspaces you cannot see", hidden))
 	}
 	if ts, ok := s.cfg.Store.(store.TemplateStore); ok {
-		all, err := ts.ListSchedules(ctx, ws)
-		if err != nil {
+		var all []*store.Schedule
+		if all, err = ts.ListSchedules(ctx, ws); err != nil {
 			return nil, rpcError(err)
 		}
 		for _, sc := range all {
