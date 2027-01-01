@@ -62,6 +62,9 @@ func TestWorkerGitEnd(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			ctx, f := t.Context(), newWorkerCapture(t)
 			s, run := f.s, f.run.ID
+			if phase == "notice" {
+				retainEarlierPark(t, f)
+			}
 			if err := f.db.SetRunMode(ctx, run, domain.LaunchACP, true); err != nil {
 				t.Fatal(err)
 			}
@@ -236,7 +239,7 @@ func TestWorkerGitEnd(t *testing.T) {
 			if err != nil || p.State != store.WorkerPlaced || e.gone || link.sends != 0 || e.end == nil || e.end.WorkerStopping {
 				t.Fatalf("placement %s, end %+v, error %v", p.State, e.end, err)
 			}
-			if parked, parkErr := f.db.HasParkedCheckouts(ctx, run); parkErr != nil || parked {
+			if parked, parkErr := f.db.HasParkedCheckouts(ctx, run); parkErr != nil || parked != (phase == "notice") {
 				t.Fatalf("parked %v: %v", parked, parkErr)
 			}
 			if proofs, proofErr := f.db.CapturedWork(ctx, run); proofErr != nil || len(proofs) != 0 {
@@ -254,6 +257,11 @@ func TestWorkerGitEnd(t *testing.T) {
 			}
 			if err = git.VerifyCaptured(ctx, row, candidates); err != nil {
 				t.Fatal(err)
+			}
+			if phase == "notice" {
+				checkFrozenRestart(t, f, point)
+			} else if e.end.WorkerGit.Selection != (artifact.Digest{}) {
+				t.Fatal("selected a checkout without its native profile")
 			}
 		})
 	}

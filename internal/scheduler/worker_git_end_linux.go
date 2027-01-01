@@ -152,6 +152,7 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 		}
 	}
 	var pending workerGitEnd
+	var selection artifact.Digest
 	err = w.CaptureWorkerGit(ctx, i, func(ctx context.Context, p artifact.Point) error {
 		if pending.State != (artifact.Digest{}) || p.Run != i.Run || p.Generation != i.Generation || p.Wake != i.Wake ||
 			p.Live || p.Manifest == (artifact.Digest{}) || p.Disk == (artifact.Digest{}) || p.At.IsZero() {
@@ -179,7 +180,25 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 			defer s.acp.lockOp(i.Run)()
 		}
 		c := artifact.Capture{Run: i.Run, Generation: i.Generation, Wake: i.Wake, At: target.At}
-		return capture.stage(ctx, c, counts)
+		if stageErr := capture.stage(ctx, c, counts, p); stageErr != nil {
+			return stageErr
+		}
+		if s.cfg.NativeDir == "" {
+			return nil
+		}
+		ref, proofErr := db.WorkerNative(ctx, i, artifact.Digest{})
+		if proofErr != nil {
+			return proofErr
+		}
+		if ref.Scope.CodexVM && !p.Clean {
+			return nil
+		}
+		proof, proofErr := db.FrozenWorker(ctx, i, target.At, p.Manifest)
+		if proofErr != nil {
+			return proofErr
+		}
+		selection, proofErr = frozenSelection(proof)
+		return proofErr
 	})
 	if err != nil {
 		return err
@@ -199,6 +218,7 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 		return store.ErrConflict
 	}
 	pending.Staged = true
+	pending.Selection = selection
 	return s.persistEndLocked(e, func(next *endIntent) {
 		next.WorkerGit = &pending
 		next.RemoveError, next.RetryAt = "", time.Time{}

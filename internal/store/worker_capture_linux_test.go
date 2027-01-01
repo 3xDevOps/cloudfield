@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness/native/binding"
 )
 
 func workerCandidates(run domain.RunID, id string, generation int64, wake uint64) (WorkerCaptureIntent, artifact.Capture, []artifact.Receipt) {
@@ -91,6 +93,71 @@ func TestWorkerCaptureStagesOnlyTheSameFrozenCheckout(t *testing.T) {
 	if got, kept, _, err := db.WorkerCapture(ctx, next); err != nil || got != again || !slices.Equal(kept, work) {
 		t.Fatalf("lost the fresh capture: %v", err)
 	}
+}
+
+func TestFrozenWorkerSelectsTheCurrentPause(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := openDurableDB(t, templateDBPath(t))
+	run := placedRun(t, db)
+	i, c, pair := workerCandidates(run, "capture", 1, 2)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const conversation = "00000000-0000-4000-8000-000000000001"
+	must(db.SetRunMode(ctx, run, domain.LaunchACP, true))
+	must(db.SetRunAgentSession(ctx, run, conversation))
+	pause, err := db.NextWorkerCall(ctx, run, i.Generation, 0, "pause", workerNow)
+	must(err)
+	must(db.AnswerWorkerCall(ctx, pause.ID, HostOpDone, "", workerNow))
+	ref := binding.Ref{Pin: artifact.Digest{3}, Scope: binding.Scope{
+		Run: run, Team: i.Team, Worker: i.Worker, ControllerRevision: i.Epoch, Generation: i.Generation, Wake: i.Wake,
+		Attempt: pause.Seq, Adapter: "claude", NativeID: conversation, Mode: "acp", Schema: 1, CWD: "/workspace",
+		Image: artifact.Digest{4}, Profile: artifact.Digest{5}, ACPHistory: artifact.Digest{6},
+	}}
+	objects, err := artifact.Open(t.TempDir(), i.Team, [32]byte{1})
+	must(err)
+	earlier := c
+	earlier.At = c.At.Add(-time.Second)
+	point, err := db.CaptureState(ctx, objects, earlier, []string{"home"}, strings.NewReader("state"))
+	must(err)
+	want := FrozenWorker{Intent: i, Point: point, Tree: pair[0], Carry: pair[1], Native: ref, PauseID: pause.ID}
+	for j := range pair {
+		pair[j].At = c.At.In(time.FixedZone("offset", 3600))
+	}
+	slices.Reverse(pair)
+	must(db.StageWorkerProfile(ctx, i, c, []domain.RunID{run}, pair, &ref))
+	got, err := db.FrozenWorker(ctx, i, c.At, point.Manifest)
+	if err != nil || got != want {
+		t.Fatalf("frozen selection = %+v, %v, want %+v", got, err, want)
+	}
+	refused := func(at time.Time) {
+		t.Helper()
+		if got, readErr := db.FrozenWorker(ctx, i, at, point.Manifest); !errors.Is(readErr, ErrConflict) || got != (FrozenWorker{}) {
+			t.Fatalf("unexpected selection = %+v, %v", got, readErr)
+		}
+	}
+	refused(point.At)
+	const data = "same wake checkout"
+	park := artifact.Park{Point: artifact.Point{Capture: c, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}, Checkout: run, Reason: "carry unavailable", Readable: true}
+	parkReceipt, err := db.ParkCheckout(ctx, objects, park, strings.NewReader(data))
+	must(err)
+	must(db.SelectParks(ctx, run, i.Generation, i.Wake, []domain.RunID{run}, []artifact.Receipt{parkReceipt}))
+	refused(c.At)
+	must(db.UnselectParks(ctx, run, []domain.RunID{run}))
+	_, err = db.CaptureState(ctx, objects, c, []string{"home"}, strings.NewReader("later"))
+	must(err)
+	refused(c.At)
+	must(db.KeepOnlyStatePoint(ctx, run, point.Manifest))
+	if _, err = db.FrozenWorker(ctx, i, c.At, point.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.NextWorkerCall(ctx, run, i.Generation, pause.Seq, "resume", c.At)
+	must(err)
+	refused(c.At)
 }
 
 func TestWorkerCaptureCommitsTheDecisionWithTheReceipts(t *testing.T) {

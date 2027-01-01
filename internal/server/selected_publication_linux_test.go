@@ -217,7 +217,7 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		saved.Program != disk || saved.Capture.Challenge != ([32]byte{}) {
 		t.Fatal("unexpected saved selection")
 	}
-	checkCopy := func() error {
+	checkCopy := func(prior *workerplacement.Reservation) error {
 		t.Helper()
 		root, openErr := OpenCutRoot(dir)
 		must(openErr)
@@ -225,9 +225,15 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		copyDB, closeDB, openErr := OpenCutDB(ctx, root)
 		must(openErr)
 		defer closeDB()
-		return saved.checkSelection(ctx, copyDB)
+		return saved.checkPublication(ctx, copyDB, prior)
 	}
-	must(checkCopy())
+	must(checkCopy(&chosen))
+	other := chosen
+	other.Worker = "different"
+	if checkCopy(&other) == nil {
+		t.Fatal("read another worker selection")
+	}
+	must(checkCopy(nil))
 	for want, stream := range map[string]io.Reader{raw: got.Image, program: got.Program} {
 		data, readErr := io.ReadAll(stream)
 		must(readErr)
@@ -267,7 +273,7 @@ func testSelectedPublication(t *testing.T, revoke string) {
 	live = chosen
 	save()
 	exec("UPDATE draft_programs SET digest=?", sum("other"))
-	if checkCopy() == nil {
+	if checkCopy(nil) == nil {
 		t.Fatal("accepted another saved program")
 	}
 	if workers.CheckEnvironment(ctx, live) == nil {
@@ -304,13 +310,16 @@ func testSelectedPublication(t *testing.T, revoke string) {
 		t.Fatal("recorded a new selection after revocation")
 	}
 	deny("revoked grant", launch.Image, digest)
-	must(checkCopy())
+	if checkCopy(&chosen) == nil {
+		t.Fatal("used a revoked grant for staging")
+	}
+	must(checkCopy(nil))
 	if revoke == "launch" {
 		exec("DELETE FROM draft_programs WHERE session=?", pin.Session)
 	} else {
 		exec("DELETE FROM draft_operations WHERE operation=?", pin.Operation)
 	}
-	if checkCopy() == nil {
+	if checkCopy(nil) == nil {
 		t.Fatal("expected the original saved selection and receipt")
 	}
 }

@@ -83,9 +83,10 @@ type endIntent struct {
 // to delete the source.
 type workerGitEnd struct {
 	timedWorker
-	State  artifact.Digest `json:"state,omitzero"`
-	Staged bool            `json:"staged,omitempty"`
-	Exited bool            `json:"exited,omitempty"`
+	State     artifact.Digest `json:"state,omitzero"`
+	Selection artifact.Digest `json:"selection,omitzero"`
+	Staged    bool            `json:"staged,omitempty"`
+	Exited    bool            `json:"exited,omitempty"`
 }
 
 func (end *endIntent) gitStaged() bool {

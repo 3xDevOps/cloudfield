@@ -6,6 +6,16 @@ import (
 	"os"
 )
 
+// OperationRecord returns the canonical name and bytes for an independent
+// snapshot. It writes nothing, records no result and never sends a request.
+func OperationRecord(op Operation) (string, []byte, error) {
+	b, err := operationBytes(op)
+	if err != nil {
+		return "", nil, err
+	}
+	return (folder{}).path(op.ID, ".operation"), b, nil
+}
+
 // Pending reads the exact operation from a snapshot of the deliveries
 // directory. Even an unreadable confirmation prevents treating it as pending.
 func Pending(id string, read func(string) ([]byte, error)) (Operation, error) {

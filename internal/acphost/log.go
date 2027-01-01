@@ -93,28 +93,85 @@ type logRecord struct {
 // SealedHistoryDigest hashes a complete, immutable item log from sequence one.
 // Unlike live replay, a sealed copy cannot omit a prefix or a torn last line.
 func SealedHistoryDigest(history io.Reader) ([sha256.Size]byte, error) {
-	var digest [sha256.Size]byte
 	h := sha256.New()
-	r := bufio.NewReaderSize(io.TeeReader(history, h), MaxItemBytes+1)
+	if err := scanSealedHistory(history, func(_ Item, line []byte) error {
+		_, _ = h.Write(line)
+		return nil
+	}); err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return [sha256.Size]byte(h.Sum(nil)), nil
+}
+
+// A disconnected controller writes these notices outside a conversation turn.
+const (
+	AgentFailedNotice = "Enhanced agent failed"
+	NotRestoredNotice = "Conversation not restored"
+)
+
+// FrozenHistory opens the exact independently recorded prefix of an
+// immutable log. The controller may append disconnect notices after a
+// freeze. Preserve those for viewers without treating them as agent work.
+func FrozenHistory(history io.ReaderAt, want [sha256.Size]byte) (*io.SectionReader, error) {
+	if history == nil || want == ([sha256.Size]byte{}) {
+		return nil, errItemPayload
+	}
+	h := sha256.New()
+	var length, epoch int64
+	sealed := false
+	err := scanSealedHistory(io.NewSectionReader(history, 0, math.MaxInt64), func(it Item, line []byte) error {
+		if !sealed && length > 0 && it.Kind == KindNotice && bytes.Equal(h.Sum(nil), want[:]) {
+			sealed = true
+		}
+		if sealed {
+			if it.Kind != KindNotice || it.Notice == nil || it.Notice.Severity != "error" || it.Notice.Action != nil || it.Time.IsZero() ||
+				it.Notice.Title != AgentFailedNotice && it.Notice.Title != NotRestoredNotice {
+				return errItemPayload
+			}
+			notice := Item{Seq: it.Seq, Epoch: epoch, Time: it.Time, Kind: KindNotice, Notice: it.Notice}
+			b, err := notice.encode()
+			if err != nil || !bytes.Equal(line[:len(line)-1], b) {
+				return errItemPayload
+			}
+			return nil
+		}
+		_, _ = h.Write(line)
+		length += int64(len(line))
+		epoch = it.Epoch
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(h.Sum(nil), want[:]) {
+		return nil, errItemPayload
+	}
+	return io.NewSectionReader(history, 0, length), nil
+}
+
+func scanSealedHistory(history io.Reader, visit func(Item, []byte) error) error {
+	r := bufio.NewReaderSize(history, MaxItemBytes+1)
 	var seq int64
 	for {
 		line, err := r.ReadSlice('\n')
 		if err == io.EOF {
 			if len(line) != 0 || seq == 0 {
-				return digest, errItemPayload
+				return errItemPayload
 			}
-			copy(digest[:], h.Sum(nil))
-			return digest, nil
+			return nil
 		}
 		if err != nil {
-			return digest, fmt.Errorf("acphost: read sealed history: %w", err)
+			return fmt.Errorf("acphost: read sealed history: %w", err)
 		}
 		// Both the index and a subsequent item read must see a public item.
 		var record logRecord
 		var item Item
 		if json.Unmarshal(line, &record) != nil || record.Checkpoint != nil || record.Continues != nil ||
 			json.Unmarshal(line, &item) != nil || item.Seq != seq+1 || item.Kind == "" {
-			return digest, errItemPayload
+			return errItemPayload
+		}
+		if err = visit(item, line); err != nil {
+			return err
 		}
 		seq = item.Seq
 	}

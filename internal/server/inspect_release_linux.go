@@ -41,21 +41,7 @@ func inspectRelease(ctx context.Context, dataDir, operationID, imageDigest strin
 		}
 		return OpenCutFile(root, rel)
 	}
-	read := func(rel string) ([]byte, error) {
-		f, err := open(rel)
-		if err != nil {
-			return nil, err
-		}
-		const limit = 16 << 20
-		b, err := io.ReadAll(io.LimitReader(f, limit+1))
-		if err = errors.Join(err, f.Close()); err != nil {
-			return nil, err
-		}
-		if len(b) > limit {
-			return nil, errors.New("server: oversized release record")
-		}
-		return b, nil
-	}
+	read := cutReader(open)
 	op, err := workerrelease.Pending(operationID, func(name string) ([]byte, error) {
 		return read("workers/releases/" + name)
 	})
@@ -170,4 +156,22 @@ func releaseScope(ctx context.Context, root *os.File, op workerrelease.Operation
 		return scope, workerplacement.ErrNoSelection
 	}
 	return scope, nil
+}
+
+func cutReader(open func(string) (*os.File, error)) func(string) ([]byte, error) {
+	return func(rel string) ([]byte, error) {
+		f, err := open(rel)
+		if err != nil {
+			return nil, err
+		}
+		const limit = 16 << 20
+		b, err := io.ReadAll(io.LimitReader(f, limit+1))
+		if err = errors.Join(err, f.Close()); err != nil {
+			return nil, err
+		}
+		if len(b) > limit {
+			return nil, errors.New("server: oversized release record")
+		}
+		return b, nil
+	}
 }

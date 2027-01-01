@@ -15,6 +15,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 // Saves tells the point of the state disk that goes with the checkout
@@ -30,6 +31,10 @@ var _ Saves = (*gitengine.Engine)(nil)
 // that reads back. On failure the caller must discard any partial
 // installation before retrying.
 func (c *Controller) Restore(ctx context.Context, dst Target, saves Saves, install Install) (point artifact.Point, err error) {
+	return c.restore(ctx, dst, saves, install, false)
+}
+
+func (c *Controller) restore(ctx context.Context, dst Target, saves Saves, install Install, frozen bool) (point artifact.Point, err error) {
 	if install == nil {
 		return point, errors.New("workerrecovery: missing installer")
 	}
@@ -57,6 +62,16 @@ func (c *Controller) Restore(ctx context.Context, dst Target, saves Saves, insta
 	parks, err := c.db.SelectedParks(ctx, dst.Source.Run)
 	if err != nil {
 		return point, err
+	}
+	if frozen {
+		// A verified carry supersedes no park in its own generation.
+		// Older selections remain available for their original point.
+		for key, park := range parks {
+			if park.Generation >= dst.Source.Generation {
+				return point, store.ErrConflict
+			}
+			delete(parks, key)
+		}
 	}
 	var disks Restore
 	if len(parks) > 0 {
