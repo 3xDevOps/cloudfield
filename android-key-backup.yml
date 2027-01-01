@@ -1,0 +1,76 @@
+name: Back up the Android signing key
+
+# One run, from a throwaway branch. It never reaches main. The output can be
+# opened only with the private key of the person whose certificate is below.
+on:
+  push:
+    branches: [one-time/android-key-backup]
+
+permissions: {}
+
+jobs:
+  backup:
+    if: github.actor == 'ilovecrayons' && github.triggering_actor == 'ilovecrayons'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the key, then encrypt it
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED: 2d7e0777aa8a24ac0090dcdd4c620910c9ef13c7775b1576ed69230f1dd37c3a
+          CERTIFICATE: |
+            -----BEGIN CERTIFICATE-----
+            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
+            tuhAZ8VwjNK3/xsWjbTN
+            -----END CERTIFICATE-----
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$dir/cloudfield-android.jks"
+          got=$(keytool -exportcert -keystore "$dir/cloudfield-android.jks" -alias "$KEY_ALIAS" \
+            -storepass:env KEYSTORE_PASSWORD 2>/dev/null | sha256sum | cut -d' ' -f1)
+          [ "$got" = "$EXPECTED" ] || { echo "::error::this is not the key the releases are signed with"; exit 1; }
+          printf 'keystore password: %s\nkey alias: %s\nkey password: %s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > "$dir/passwords.txt"
+          printf '%s\n' "$CERTIFICATE" > "$dir/backup.crt"
+          tar -C "$dir" -cf - cloudfield-android.jks passwords.txt |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+              -recip "$dir/backup.crt" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 \
+              -out "$RUNNER_TEMP/android-key-backup.cms"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-key-backup
+          path: ${{ runner.temp }}/android-key-backup.cms
+          if-no-files-found: error
+          retention-days: 1
