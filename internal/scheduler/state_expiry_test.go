@@ -23,7 +23,7 @@ const expireAfter = 90 * 24 * time.Hour
 // pastExpiry makes every session of e long unused by moving the clock on.
 func (e *testEnv) pastExpiry() {
 	e.sched.cfg.StateExpireAfter = expireAfter
-	e.sched.cfg.Now = func() time.Time { return time.Now().Add(expireAfter + time.Hour) }
+	e.ahead.Store(int64(expireAfter + time.Hour))
 }
 
 func gone(t *testing.T, path string) bool {
@@ -101,35 +101,42 @@ func TestExpirySkipsASessionTheSchedulerHolds(t *testing.T) {
 }
 
 // expiryStore calls listed between the list and the first removal, and
-// removing within a removal.
+// removing within a removal. A test that launches installs it as the
+// scheduler is made: work that outlives an end still reads the store.
 type expiryStore struct {
 	storetest.Unscoped
 	listed, removing func()
 }
 
-func (s expiryStore) UnusedRuns(ctx context.Context, before time.Time) ([]store.UnusedRun, error) {
+func (s *expiryStore) UnusedRuns(ctx context.Context, before time.Time) ([]store.UnusedRun, error) {
 	runs, err := s.Unscoped.UnusedRuns(ctx, before)
 	s.listed()
 	return runs, err
 }
 
-func (s expiryStore) ExpireRunState(ctx context.Context, run domain.RunID, before time.Time) (bool, error) {
+func (s *expiryStore) ExpireRunState(ctx context.Context, run domain.RunID, before time.Time) (bool, error) {
 	s.removing()
 	return s.Unscoped.ExpireRunState(ctx, run, before)
+}
+
+func (s *expiryStore) install(cfg *Config) {
+	s.Unscoped = cfg.Store.(storetest.Unscoped)
+	cfg.Store = s
 }
 
 func TestAResumeRacingAnExpiry(t *testing.T) {
 	t.Parallel()
 	t.Run("resume first", func(t *testing.T) {
 		t.Parallel()
-		e, ended := endedWithNoSandbox(t)
+		db := &expiryStore{removing: func() {}}
+		e, ended := endedWithNoSandbox(t, db.install)
 		disk := e.makeStateDisk(t, ended.ID)
 		e.pastExpiry()
-		e.sched.cfg.Store = expiryStore{Unscoped: storetest.Unscoped{DB: e.db}, removing: func() {}, listed: func() {
+		db.listed = func() {
 			if _, err := e.sched.ResumeSession(t.Context(), ended.ID, e.member.ID, ResumeOptions{}); err != nil {
 				t.Errorf("ResumeSession: %v", err)
 			}
-		}}
+		}
 		if err := e.sched.expireStates(t.Context()); err != nil || gone(t, disk) {
 			t.Fatalf("expired the state a resume took: %v", err)
 		}
@@ -137,11 +144,12 @@ func TestAResumeRacingAnExpiry(t *testing.T) {
 	})
 	t.Run("expiry first", func(t *testing.T) {
 		t.Parallel()
-		e, ended := endedWithNoSandbox(t)
+		db := &expiryStore{listed: func() {}}
+		e, ended := endedWithNoSandbox(t, db.install)
 		disk := e.makeStateDisk(t, ended.ID)
 		e.pastExpiry()
 		resumed := make(chan error, 1)
-		e.sched.cfg.Store = expiryStore{Unscoped: storetest.Unscoped{DB: e.db}, listed: func() {}, removing: func() {
+		db.removing = func() {
 			go func() {
 				_, err := e.sched.ResumeSession(context.WithoutCancel(t.Context()), ended.ID, e.member.ID, ResumeOptions{})
 				resumed <- err
@@ -152,7 +160,7 @@ func TestAResumeRacingAnExpiry(t *testing.T) {
 				resumed <- err
 			case <-time.After(200 * time.Millisecond):
 			}
-		}}
+		}
 		if err := e.sched.expireStates(t.Context()); err != nil || !gone(t, disk) {
 			t.Fatalf("the state is still there: %v", err)
 		}
@@ -302,7 +310,7 @@ func TestAnExpiryCutShortLosesNothingAndIsFinished(t *testing.T) {
 	t.Run("the move fails", func(t *testing.T) {
 		t.Parallel()
 		e, run, disk, notes := expiryEnv(t)
-		e.sched.cfg.Store = expiryStore{Unscoped: storetest.Unscoped{DB: e.db}, listed: func() {}, removing: func() {
+		e.sched.cfg.Store = &expiryStore{Unscoped: storetest.Unscoped{DB: e.db}, listed: func() {}, removing: func() {
 			if err := os.WriteFile(filepath.Join(e.sched.expiredDir(run), expiredDisk), nil, 0o600); err != nil {
 				t.Error(err)
 			}
