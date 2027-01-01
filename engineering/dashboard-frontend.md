@@ -9025,10 +9025,10 @@ selection is the address's `id`; with none, or a name the workspace lacks
 or duplicated template is selected once saved, and deleting the selected one
 selects the next.
 
-The detail shows the name, the mode, **Edit**, **Schedule** and a menu with
-**Duplicate** and **Delete**; a meta line with the agent, the model or
-"agent default", the effort when set, the schedule or
-when it was saved, and the advisory budget; then the task. The schedule
+The detail shows the name, the mode, **Edit** and a menu with
+**Duplicate** and **Delete**; what launches it, with **Web request** and
+**Schedule**; the task; the newest requests tools sent it; then the model or
+"agent default", the effort when set and the advisory budget. The schedule
 reads in words when the editor's fields can show its rule (`Scheduled
 weekdays at 09:30 Europe/Berlin, next in 3 hours`), with the time in the
 browser's locale format, and as the rule otherwise (`Scheduled */15 * * * *
@@ -9048,6 +9048,17 @@ server's error. Typed values last, per workspace, while the page is open.
 On a phone the list and the detail are one pane at a time, with
 **Automations** to go back. A failed `template.list` read shows the
 server's error with **Retry**.
+
+**Trigger on web request** shows when the server lists `trigger.save`.
+`triggers.ts` reads `trigger.list` every 30 seconds, every 3 while the
+connect dialog waits for a tool's first request, and `trigger.requests` of
+the open template every 10, all only while the window is visible: no event
+carries them. `trigger-steps.tsx` holds each tool's steps and must say what
+[web-requests.md](../docs/web-requests.md) says. A key made by
+`trigger.save` lives only in the open dialog: it is never drawn, only
+copied, and closing the dialog drops it. Saving another member's trigger
+moves it to the caller and replaces its key, so the dialog offers that as
+**Make it mine** to an admin and nothing to others.
 
 **Schedule** opens the schedule editor in a dialog
 (`schedule-editor.tsx`, rules in `schedule.ts`). **Repeats** picks Daily,

@@ -208,6 +208,15 @@ for colour views and renders monochrome paths in the UI colour elsewhere.
 Text and theme colours can differ from the original files. See [NOTICE](../NOTICE)
 for the oh-my-pi, Octicons and Lucide notices.
 
+The Automations page shows the logos of two tools, only to name what
+launches a template. Each is its owner's trademark, and the files in
+`web/public/tools/` are unchanged:
+
+| Tool | Source | Licence of the file |
+| --- | --- | --- |
+| Sentry | the wordmark, light and dark, from [sentry.io/branding](https://sentry.io/branding/) | none stated |
+| PagerDuty | the white and black logos from [PagerDuty's brand files](https://brandfolder.com/pagerduty/external) | none stated |
+
 The terminal uses [xterm.js](https://github.com/xtermjs/xterm.js), including its
 fit, search and web-links addons, under the
 [MIT license](https://github.com/xtermjs/xterm.js/blob/6.0.0/LICENSE).

@@ -685,28 +685,40 @@ Team memory: the notes agents and people write, and what the next session gets.
 
 ## Automations
 
-Templates: reusable tasks a person launches by hand or on a schedule.
+Templates: reusable tasks launched by hand, on a schedule or by another tool's web request.
 
 - **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Automations" and
-  holds **New template**. A line under the title ties the page to what it lists: "Templates your agents launch by hand
-  or on a schedule." The controls row holds the search, All / Scheduled / By hand as a segmented control with a
-  count on each, and "3 of 9" while either narrows the list.
+  holds **New template**. A line under the title ties the page to what it lists: "Templates your agents launch by hand,
+  on a schedule or when another tool asks." The controls row holds the search, All / On web request / Scheduled / By
+  hand as a segmented control with a count on each (one that counts none is left out, except By hand), and "3 of 9" while either narrows the list.
+- **Trigger on web request:** above the controls row, one 72px tile per tool: its
+  [logo or name](status-identity.md#tool-logos), then **Connect** in the accent, "1 template" with a check, or "Finish
+  setup" in the Needs you colour. Five to a row, three in a narrow column, two on a phone; the last tile takes the room
+  left. A server no tool can reach shows its reason in a neutral callout in place of the tiles.
 - **Card:** the templates are cards in a grid of at most three columns. A card holds the agent's logo in colour and the
   name, on two lines at most, with the mode at the right; the task in two lines with its blanks as chips (a value in
   `--accent-text` on its soft fill, an empty blank outlined); then when it launches next and the schedule in words
-  ("Launches tomorrow / Mondays at 06:00 Europe/Berlin"; a narrow card cuts the rule), or "By hand". The whole card is
+  ("Launches tomorrow / Mondays at 06:00 Europe/Berlin"; a narrow card cuts the rule), the tools that launch it with when the last request came, or "By hand". The whole card is
   one option of the list: a click or the arrow keys open it in the side panel, and the selected card takes
   `bg-selection`.
-- **Side panel:** the agent and mode, the name in `text-title`, "Saved 3 weeks ago"; **Edit**, **Schedule** and `⋯`
-  (Duplicate…, Delete…); the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
+- **Side panel:** the agent and mode, the name in `text-title`, "Saved 3 weeks ago"; **Edit** and `⋯`
+  (Duplicate…, Delete…); "Launches when", a list with a row for each tool and the schedule ("Mondays at 06:00
+  Europe/Berlin, launches tomorrow"), each opening its dialog, over **Web request** and **Schedule**; the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
   `--control-border` before) and "1 of 2 filled", the sentence with a field at each blank, the Preview, the status line
   (the token estimate, the focused blank's default, "Fill 1 more to launch", "Copied to clipboard"), **Copy** and
-  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then the facts: Model, Effort, Sandbox
-  access when it is not Default, Schedule with the rule first ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), Budget ("a hint, not a cap").
+  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then, where a tool launches it, "Recent
+  requests", five rows and **Show 3 more**: the problem's title, which opens its session, the session's state badge or
+  what became of the request, "seen 14 times", the time, and a link to the problem in the tool; then the facts: Model,
+  Effort, Sandbox access when it is not Default, Budget ("a hint, not a cap").
 - **Dialogs:** New, Edit and Duplicate template: Name, Task, the default of each parameter, Agent with its logo, Mode
   as a segmented control with its line, Model, Effort and Sandbox access as New session shows it. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
   segmented control, days as checkboxes, a time and a time zone, the rule it saves and, once saved, the next launch in
-  your own time; **Unschedule** beside **Schedule**. Delete is an alert.
+  your own time; **Unschedule** beside **Schedule**. Delete is an alert. A tool: first the template it
+  launches, with its task in a well and "The task decides how far the agent goes", and **Connect**; then that tool's
+  own steps, numbered, each value with **Copy**, a key behind dots that Copy takes whole, and a line that listens for
+  the first request and turns to "Connected" when it arrives; the hourly limit; **New key, and stop the old one**;
+  **Disconnect…**, an alert. Another member's connection shows whose it is and, to an admin, **Make it mine** with what
+  that stops.
 - **Empty:** "No templates yet", one line, **New template**.
 - **Phone:** the same search and filter over the templates as rows; a template opens as its own page with
   **Automations** to go back.

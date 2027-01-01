@@ -429,6 +429,24 @@ robot for an agent the dashboard knows.
   state, warning, accent or action colour. Judge it beside the status marks: teal sits near sky and lavender near mauve, and
   `web/src/design-system.test.ts` only rejects an exact match. Add its row here.
 
+### Tool logos
+
+A tool that launches templates, such as Sentry, is shown by its maker's logo only where the maker publishes the file
+and asks for no permission first, or agreed in writing. Every other tool is lucide `Webhook` and its name.
+
+| Tool | Shown as | Why |
+| --- | --- | --- |
+| Sentry | Its wordmark with glyph | It publishes the files; no terms of use found on 2026-12-31 |
+| PagerDuty | Its wordmark, never under 80px wide | It publishes the files and sets that width |
+| Datadog, Grafana | Name | Their terms ask for written permission first |
+| Any other tool | "Another tool" | |
+
+- **The maker's file, as it is.** No recolouring, cropping or redrawing. The white file is for dark themes, the black
+  one for light: `web/public/tools/{provider}-light.svg` and `-dark.svg`. `docs/notices.md` lists where each is from.
+- **The logo is the name.** It is `role="img"` labelled with the tool's name, with no name beside it.
+- **Adding one.** Read the maker's rules, add the files and sizes to `tools`
+  (`web/src/components/templates/tool-name.tsx`), and a row here and in `docs/notices.md`.
+
 ### The Assistant
 
 The Cloudfield Assistant is not a coding agent. Its mark is lucide `Sparkles`, never an agent logo, and no agent takes

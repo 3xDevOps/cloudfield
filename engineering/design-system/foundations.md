@@ -318,6 +318,7 @@ two things belong, the smaller the gap.
 | Done | `CircleCheck` | The Assistant | `Sparkles` |
 | Overlap, shared files | `Layers2` | A mention | `AtSign` |
 | Automations | `Zap` | A template | `FileText` |
+| A web request, a tool with no logo here | `Webhook` | Launched by hand | `Hand` |
 
 ## Separators
 
