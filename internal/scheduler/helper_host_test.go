@@ -1076,7 +1076,7 @@ func TestATimedReleaseTakesNoSessionThatSharesAVM(t *testing.T) {
 		activity, timed, used, asleep, session := entry.activity, entry.timed, entry.lastUsed, entry.asleepSince, entry.agentSessionID
 		entry.activity, entry.timed, entry.lastUsed, entry.asleepSince = domain.ActivityFinished, timedClock{Finished: at}, at, at
 		entry.agentSessionID = "conversation-1"
-		due, hold := judgeTimed(e.sched.timedFactsLocked(entry, timedRead{rule: timedFinished, after: time.Hour, resumes: true}), now)
+		due, hold := judgeTimed(e.sched.timedFactsLocked(entry, timedRead{rule: timedFinished, after: time.Hour, reopens: true}), now)
 		entry.activity, entry.timed, entry.lastUsed, entry.asleepSince, entry.agentSessionID = activity, timed, used, asleep, session
 		e.sched.mu.Unlock()
 		if due.IsZero() || now.Before(due) || hold != want {

@@ -36,9 +36,13 @@ func (s *claimHookStore) ClaimRunSandbox(ctx context.Context, r *domain.Run) err
 }
 
 // endedWithNoSandbox launches a Standard session and closes it as merged.
-func endedWithNoSandbox(t *testing.T) (*testEnv, *domain.Run) {
+func endedWithNoSandbox(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run) {
 	t.Helper()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, func(cfg *Config) {
+		for _, m := range mutate {
+			m(cfg)
+		}
+	})
 	run, _ := e.launchFake(t, "resume in a new sandbox")
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)

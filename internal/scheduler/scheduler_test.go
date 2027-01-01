@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -51,6 +52,8 @@ type testEnv struct {
 	cfg    Config
 	ws     *domain.Workspace
 	member *domain.Member
+	// ahead is how far the clock of sched is ahead, in nanoseconds.
+	ahead atomic.Int64
 }
 
 const testBaseCommit = "0123456789abcdef0123456789abcdef01234567"
@@ -185,6 +188,7 @@ func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 		StateDir:      filepath.Join(dir, "scheduler"),
 		Homes:         homes,
 		StandardImage: "busybox:1.36",
+		Now:           func() time.Time { return time.Now().Add(time.Duration(e.ahead.Load())) },
 		// Tests must not depend on the free space of the host's temp dir.
 		filesystemCapacity: healthyAdmissionData,
 		// The fake runtime never needs the default two-second window, and a short

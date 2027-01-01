@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +25,7 @@ func passingFacts(base time.Time) timedFacts {
 	return timedFacts{
 		after: time.Hour, base: base,
 		live: true, interactive: true, activity: domain.ActivityFinished,
-		asleep: true, conversation: true, proof: true, returns: true,
+		asleep: true, reopens: true, conversation: true, proof: true, returns: true,
 	}
 }
 
@@ -44,8 +46,9 @@ func TestATimedReleaseNeedsAllSixConditionsAtOneCheck(t *testing.T) {
 		"F3: the sandbox is awake":              func(f *timedFacts) { f.asleep = false },
 		"F3: an operation in flight":            func(f *timedFacts) { f.change = "an operation in flight" },
 		"F3: a request waits for a person":      func(f *timedFacts) { f.request = true },
+		"F4: the agent is not known to reopen":  func(f *timedFacts) { f.reopens = false },
 		"F4: no recorded conversation":          func(f *timedFacts) { f.conversation = false },
-		"F4: an Isolated session":               func(f *timedFacts) { f.isolated = true },
+		"F4: the only copy":                     func(f *timedFacts) { f.goes = true },
 		"F5: this server cannot prove":          func(f *timedFacts) { f.proof = false },
 		"F5: the sandbox is on another machine": func(f *timedFacts) { f.remote = true },
 		"F6: the sandbox's last wake failed":    func(f *timedFacts) { f.latch = "the sandbox's last wake failed" },
@@ -288,10 +291,14 @@ func TestATimedReleaseNeedsNoAwakeLimit(t *testing.T) {
 		cfg.WorkProof = p
 	})
 	run := e.finishedAsleep(t, 2*time.Hour)
+	state := e.makeStateDisk(t, run)
 	e.releasePasses(t, run)
 	e.waitReleased(t, run)
 	if p.asked() != 1 {
 		t.Fatalf("verified %d sandboxes, want one", p.asked())
+	}
+	if _, err := os.Stat(filepath.Join(state, "disk.img")); err != nil {
+		t.Fatalf("the state disk the next sandbox mounts: %v", err)
 	}
 }
 
@@ -752,10 +759,10 @@ func TestARestartedTimedReleaseGoesOn(t *testing.T) {
 	waitFor(t, "the release to finish", func() bool { return s2.Sandbox(run).State == protocol.SandboxNone })
 }
 
-// F4 for a Standard session asks for the agent's resume command and a
-// recorded conversation id that command takes, not for what an Enhanced
-// session needs to sleep.
-func TestAStandardAgentWithAResumeCommandReturnsItsConversation(t *testing.T) {
+// F4 asks for a recorded conversation id and, of a Standard session, the
+// agent's resume command, of an Enhanced one, that the agent reopens its
+// conversation in a new sandbox, not that it may sleep.
+func TestAnAgentThatReopensReturnsItsConversation(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.FinishedReleaseAfter = time.Hour })
 	ctx := t.Context()
@@ -771,8 +778,10 @@ func TestAStandardAgentWithAResumeCommandReturnsItsConversation(t *testing.T) {
 		{"claude", domain.LaunchTUI, "conversation-1", true},
 		{"codex", domain.LaunchTUI, "", false},
 		{"codex", domain.LaunchTUI, "not an id", false},
-		{"codex", domain.LaunchACP, "conversation-1", false},
+		{"codex", domain.LaunchACP, "conversation-1", true},
 		{"claude", domain.LaunchACP, "conversation-1", true},
+		{"codex", domain.LaunchACP, "", false},
+		{"cursor", domain.LaunchACP, "conversation-1", false},
 	} {
 		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, HomeMemberID: e.member.ID, Task: "task", Harness: tc.agent,
 			Mode: tc.mode, ACP: tc.mode == domain.LaunchACP, Status: domain.RunRunning}
@@ -785,7 +794,8 @@ func TestAStandardAgentWithAResumeCommandReturnsItsConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.sched.mu.Lock()
-		got := e.sched.timedFactsLocked(entry, read).conversation
+		facts := e.sched.timedFactsLocked(entry, read)
+		got := facts.reopens && facts.conversation
 		e.sched.mu.Unlock()
 		if got != tc.want {
 			t.Errorf("%s in mode %s with conversation %q: returns by itself %v, want %v", tc.agent, tc.mode, tc.session, got, tc.want)

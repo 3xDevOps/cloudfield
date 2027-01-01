@@ -20,7 +20,9 @@ KVM_PKGS = $(filter-out $(KVM_SKIP),$(shell \
 # KVM_SHARD runs one part of `test-kvm`; CI runs each on a runner of its own
 # (kvm.yml). A shard whose name starts with scheduler takes tests of
 # KVM_SCHEDULER_PKG and one whose name starts with workerdisks tests of
-# KVM_WORKERDISKS_PKG, packages runs every package without shards of its
+# KVM_WORKERDISKS_PKG, agents runs KVM_AGENTS_PKG, whose test also needs the
+# integration tag and the image `make agents-image` builds, packages runs
+# every package without shards of its
 # own, and the others take tests of KVM_VM_PKG. A shard with a KVM_TESTS_
 # list runs those tests, as alternatives after ^TestKVM; vm-rest, scheduler
 # and workerdisks run every other test of their package, which is where a
@@ -28,10 +30,11 @@ KVM_PKGS = $(filter-out $(KVM_SKIP),$(shell \
 # scripts/kvm-shards-test.sh fails unless each test is in exactly one. The
 # table under "VM tests" in docs/testing.md spells the lists out: change
 # both together.
-KVM_SHARDS := sleepwake checkout memory mid state vm-rest scheduler-claim scheduler-mid scheduler workerdisks-export workerdisks packages
+KVM_SHARDS := sleepwake checkout memory mid state vm-rest scheduler-claim scheduler-mid scheduler workerdisks-export workerdisks agents packages
 KVM_VM_PKG := ./internal/runtime/vm
 KVM_SCHEDULER_PKG := ./internal/scheduler
 KVM_WORKERDISKS_PKG := ./internal/workerdisks
+KVM_AGENTS_PKG := ./internal/server
 KVM_TESTS_sleepwake := SleepWakeChain
 KVM_TESTS_checkout  := BootForCaptureCommitsAStoppedVMsWork|CheckoutLivesOnTheVMDisk|GitServiceBesideAFullSession|PreparedCheckoutDiskOutlivesItsLastCheckout|DockerAnswersRightAfterLaunch
 KVM_TESTS_memory    := ColdMemoryReturnsToTheHost|BuildCacheReturnsToTheHost|SaveWritesOnlyWhatTheSessionUses|IdleMemoryAtBootCeilings|ASparesSwitchAtProductionSize
@@ -45,7 +48,10 @@ ifeq ($(filter $(KVM_SHARD),$(KVM_SHARDS)),)
 $(error KVM_SHARD is $(KVM_SHARD); it is one of: $(KVM_SHARDS))
 endif
 ifeq ($(KVM_SHARD),packages)
-KVM_SKIP += $(KVM_VM_PKG) $(KVM_SCHEDULER_PKG) $(KVM_WORKERDISKS_PKG)
+KVM_SKIP += $(KVM_VM_PKG) $(KVM_SCHEDULER_PKG) $(KVM_WORKERDISKS_PKG) $(KVM_AGENTS_PKG)
+else ifeq ($(KVM_SHARD),agents)
+KVM_PKGS := $(KVM_AGENTS_PKG)
+KVM_TAGS := kvm,integration
 else
 ifneq ($(filter scheduler%,$(KVM_SHARD)),)
 KVM_PKGS := $(KVM_SCHEDULER_PKG)
@@ -102,6 +108,7 @@ kernel:
 # grows towards KVM_DISK on the host's disk.
 KVM_DISK    ?= 48G
 KVM_TIMEOUT ?= 40m
+KVM_TAGS    ?= kvm
 
 test-kvm:
 	@[ "$$(id -u)" = 0 ] && [ -c /dev/kvm ] || { echo 'make test-kvm: run it as root on a host with /dev/kvm' >&2; exit 1; }
@@ -115,5 +122,5 @@ test-kvm:
 		CGO_ENABLED=0 TMPDIR="$$dir" \
 		CLOUDFIELD_TEST_KERNEL='$(KVM_KERNEL)' CLOUDFIELD_TEST_IMAGE='$(KVM_IMAGE)' \
 		CLOUDFIELD_VM_TEST_KERNEL='$(KVM_KERNEL)' CLOUDFIELD_VM_TEST_DIR="$$dir/engine" \
-		CLOUDFIELD_VM_TEST_SERVER="$$dir/cloudfield-server" \
-		go test -count=1 -p 1 -timeout=$(KVM_TIMEOUT) -tags kvm -run '$(or $(KVM_RUN),^TestKVM)' $(if $(KVM_SKIP_TESTS),-skip '$(KVM_SKIP_TESTS)') $(KVM_PKGS)
+		CLOUDFIELD_VM_TEST_SERVER="$$dir/cloudfield-server" CLOUDFIELD_AGENTS_IMAGE='$(AGENTS_IMAGE)' \
+		go test -count=1 -p 1 -timeout=$(KVM_TIMEOUT) -tags $(KVM_TAGS) -run '$(or $(KVM_RUN),^TestKVM)' $(if $(KVM_SKIP_TESTS),-skip '$(KVM_SKIP_TESTS)') $(KVM_PKGS)
