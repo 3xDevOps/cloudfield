@@ -11089,7 +11089,7 @@ linked the row also holds **Back**, which forgets a handed link and returns
 to the board, or to the error page behind it. Every state shares one
 column, at most 28rem wide, which starts 20vh from the top (12vh on a
 phone) in every state, so the logo keeps its place from the button through
-the server list. The column opens on the Cloudfield lockup, `cloudfield-logo-small.svg` at 200px wide: an image in
+the server list. The column opens on the Cloudfield lockup, `cloudfield-logo-small.svg` at 211px wide: an image in
 the dark theme, a mask in `text` in the light one. The box carries
 `data-splash-target`, which the [launch splash](#launch-splash) lands on.
 
