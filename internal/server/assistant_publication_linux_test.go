@@ -18,6 +18,82 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
+func TestInstallLaunchRequest(t *testing.T) {
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, edit, job := newApprovedEditor(t)
+	i := s.installs
+	ws := &domain.Workspace{Name: "project"}
+	member := domain.MemberID(edit.Member)
+	must(s.db.CreateWorkspace(ctx, ws))
+	must(s.db.GrantWorkspace(ctx, ws.ID, member, ""))
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: member, Task: "test", Harness: "fake", Branch: "work", Mode: domain.LaunchTUI, Status: domain.RunProvisioning}
+	must(s.db.CreateRun(ctx, run))
+	pin := job.Edit
+	pin.Action, pin.Scope, pin.Operation, pin.Session = "pin", "launch", "launch", string(run.ID)
+	pin.Expected = edit.Generation
+	grant := InstallLaunchGrant{Launch: draftterminal.Launch{Edit: edit, Pin: pin, Dir: t.TempDir()},
+		EditorRevision: job.Edit.AuthorizationRevision, Image: "image", ImageDigest: strings.Repeat("b", 64)}
+	want := InstallLaunchRequest{Cluster: edit.Cluster, Team: edit.Team, Member: edit.Member, Workspace: string(ws.ID), Session: pin.Session, Image: grant.Image,
+		ControllerRevision: pin.ControllerRevision, MembershipRevision: pin.MembershipRevision, PermissionRevision: grant.EditorRevision}
+	var calls int
+	i.grants.RequestLaunch = func(ctx context.Context, got InstallLaunchRequest) error {
+		calls++
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 10*time.Second || got != want {
+			t.Fatalf("unexpected launch request %+v, deadline %v", got, deadline)
+		}
+		return nil
+	}
+	if _, err := i.resolve(ctx, pin.Session, grant.Image); !errors.Is(err, assistant.ErrInstallDenied) || calls != 1 {
+		t.Fatalf("request without grant: %v, calls %d", err, calls)
+	}
+	wait, cancel := context.WithCancel(ctx)
+	defer cancel()
+	i.grants.RequestLaunch = func(ctx context.Context, _ InstallLaunchRequest) error {
+		cancel()
+		return ctx.Err()
+	}
+	if _, err := i.resolve(wait, pin.Session, grant.Image); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled request: %v", err)
+	}
+	i.grants.RequestLaunch = func(ctx context.Context, _ InstallLaunchRequest) error {
+		return s.GrantInstallLaunch(ctx, grant)
+	}
+	got, err := i.resolve(ctx, pin.Session, grant.Image)
+	must(err)
+	if got.Launch != grant.Launch {
+		t.Fatal("did not use the committed grant")
+	}
+	i.grants.RequestLaunch = func(context.Context, InstallLaunchRequest) error {
+		t.Fatal("requested another launch grant")
+		return nil
+	}
+	_, err = i.resolve(ctx, pin.Session, grant.Image)
+	must(err)
+	grant.Launch.Pin.Expires = time.Now().Unix() - 1
+	_, err = i.db.ExecContext(ctx, "UPDATE install_grants SET terms=? WHERE scope='launch' AND subject=?", mustJSON(t, grant), pin.Session)
+	must(err)
+	if _, err = i.resolve(ctx, pin.Session, grant.Image); !errors.Is(err, errInstallScope) {
+		t.Fatalf("expired grant: %v", err)
+	}
+	must(s.RevokeInstallGrant(ctx, "launch", pin.Session, pin.AuthorizationRevision))
+	if _, err = i.resolve(ctx, pin.Session, grant.Image); !errors.Is(err, assistant.ErrInstallDenied) {
+		t.Fatalf("revoked grant: %v", err)
+	}
+	other := &domain.Member{DisplayName: "other", TailnetLogin: "other@", Role: domain.RoleCollaborator}
+	must(s.db.CreateMember(ctx, other))
+	shared := &domain.Run{WorkspaceID: ws.ID, MemberID: member, AccountMemberID: other.ID, Task: "test", Harness: "fake", Branch: "shared", Mode: domain.LaunchTUI, Status: domain.RunProvisioning}
+	must(s.db.CreateRun(ctx, shared))
+	if _, err = i.resolve(ctx, string(shared.ID), grant.Image); !errors.Is(err, assistant.ErrInstallDenied) {
+		t.Fatalf("another account: %v", err)
+	}
+}
+
 func TestInstallControllerChecksLiveBinding(t *testing.T) {
 	ctx := t.Context()
 	must := func(err error) {

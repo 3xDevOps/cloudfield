@@ -68,6 +68,11 @@ func (c InstallController) prepare(ctx context.Context, s *Server, cfg *Config, 
 }
 
 func (i *installations) resolve(ctx context.Context, run, image string) (WorkerPublication, error) {
+	if i.grants.RequestLaunch != nil {
+		if err := i.requestLaunch(ctx, run, image); err != nil {
+			return WorkerPublication{}, err
+		}
+	}
 	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return WorkerPublication{}, err
