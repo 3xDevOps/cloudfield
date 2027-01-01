@@ -48,6 +48,17 @@ if (!locked) {
 }
 
 function main() {
+  const onWayland = () => process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland'
+  // Electron 45 can reuse stale tiles while scrolling on NVIDIA Wayland.
+  // Rasterize on the CPU but keep GPU compositing and WebGL.
+  if (
+    onWayland() && fs.existsSync('/sys/module/nvidia_drm') &&
+    !app.commandLine.hasSwitch('enable-gpu-rasterization') &&
+    !app.commandLine.hasSwitch('disable-gpu-rasterization')
+  ) {
+    app.commandLine.appendSwitch('disable-gpu-rasterization')
+  }
+
   /** @type {BrowserWindow | null} */
   let win = null
   /** One view of a session each, opened from the dashboard's window and closed with it: window to its zoom. */
@@ -484,8 +495,6 @@ function main() {
   })
 
   // --- window ---------------------------------------------------------------
-
-  const onWayland = () => process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland'
 
   // Every dashboard window is made with these, a popped-out one too.
   function windowOptions() {
