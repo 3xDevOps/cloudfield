@@ -312,7 +312,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 // sandbox runs as the job stops.
 func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	began := time.Now()
-	var released, startAfter, retainedGuest bool
+	var released, startAfter bool
 	defer func() {
 		s.mu.Lock()
 		entry.endDone = nil
@@ -327,7 +327,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		case released && waits:
 			s.runEnd(entry)
 		case startAfter:
-			s.startAfterRelease(entry, retainedGuest)
+			s.startAfterRelease(entry)
 		case !waits && s.moves != nil:
 			// One that ended as its first build after a removed machine ran.
 			s.finishMoves(map[domain.RunID]string{entry.runID: store.TransferPublishing})
@@ -367,7 +367,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
 	if heldGit, wake := s.holdWorkerGit(ctx, entry, &intent); heldGit {
-		startAfter, retainedGuest = wake, true
+		startAfter = wake
 		return
 	}
 	if releasing && intent.Timed != nil && intent.Timed.Worker != nil {

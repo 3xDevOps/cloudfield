@@ -497,9 +497,8 @@ func (s *Scheduler) logRelease(run domain.RunID, intent endIntent, kept bool, be
 	slog.Info("scheduler: sandbox release done", "run", run, "cause", cause, "kept", kept, "duration_ms", duration)
 }
 
-// startAfterRelease builds a new sandbox for entry's session, as a person's
-// use would, once its release is done.
-func (s *Scheduler) startAfterRelease(entry *supervised, retainedGuest bool) {
+// startAfterRelease wakes the retained guest or builds a new sandbox.
+func (s *Scheduler) startAfterRelease(entry *supervised) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.superCtx.Err() != nil {
@@ -510,9 +509,6 @@ func (s *Scheduler) startAfterRelease(entry *supervised, retainedGuest bool) {
 		defer s.wg.Done()
 		if err := s.wake(s.superCtx, entry); err != nil {
 			slog.Info("scheduler: the sandbox asked for during a release did not start", "run", entry.runID, "error", err)
-		} else if retainedGuest {
-			// A wake of the original guest skips the new sandbox's message drain.
-			s.acp.afterOpening(entry.runID, func() { s.unpark(entry.runID) })
 		}
 	}()
 }

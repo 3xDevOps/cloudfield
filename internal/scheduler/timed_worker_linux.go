@@ -216,6 +216,9 @@ func (s *Scheduler) returnWorkerGuest(ctx context.Context, db *store.DB, e *supe
 				sc.Timed.Retry = s.cfg.Now().Add(timedRetry)
 			}
 			if writeErr := s.writeSidecar(sc); writeErr == nil {
+				if start && e.end.WorkerGit != nil {
+					e.drainAfterCapture = true
+				}
 				e.end, e.finalizing = nil, false
 				if mark {
 					e.asleepSince, e.paused = *sc.AsleepSince, true

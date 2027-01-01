@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -259,6 +260,12 @@ func TestWorkerGitEnd(t *testing.T) {
 }
 
 func TestWorkerGitEndReturnsTheAwakeGuest(t *testing.T) {
+	t.Run("first wake", func(t *testing.T) { checkWorkerGitWake(t, false) })
+	t.Run("later wake", func(t *testing.T) { checkWorkerGitWake(t, true) })
+}
+
+func checkWorkerGitWake(t *testing.T, retry bool) {
+	t.Helper()
 	ctx := t.Context()
 	env, vm, cid := newResidentVM(t, "say pong", nil)
 	s, run := env.sched, env.runOf(t, cid)
@@ -291,8 +298,19 @@ func TestWorkerGitEndReturnsTheAwakeGuest(t *testing.T) {
 		if err = vm.Halt(ctx, cid); err != nil {
 			t.Fatal(err)
 		}
+		vm.loseResume.Store(retry)
 		return env.holdPrompt(t, run, "after the pause")
 	}()
+	if retry {
+		waitFor(t, "the first wake to finish", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return e.wakeErr != nil && e.waking == nil
+		})
+		if err = s.WakeRun(ctx, run, env.member.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	select {
 	case sendErr := <-delivered:
 		if sendErr != nil {
@@ -302,6 +320,12 @@ func TestWorkerGitEndReturnsTheAwakeGuest(t *testing.T) {
 		t.Fatal("held message did not reach the guest")
 	}
 	waitItems(t, s, run, "message after capture", turnEnded("end_turn", 2))
+	env.prompt(t, s, run, "next message")
+	waitItems(t, s, run, "next message", turnEnded("end_turn", 3))
+	prompts := vm.all()[0].wire.prompts(t)
+	if len(prompts) != 3 || !slices.Equal(textOf(prompts[1]), []string{"after the pause"}) || !slices.Equal(textOf(prompts[2]), []string{"next message"}) {
+		t.Fatal("messages did not reach the guest once in order")
+	}
 	sc, err := s.readSidecar(run)
 	if err != nil || sc.Ending != nil || sc.AsleepSince != nil || sc.Paused || vm.unhalts.Load() != 1 || vm.Halted(ctx, cid) || vm.restores != 0 {
 		t.Fatal("worker did not resume the same guest once")
