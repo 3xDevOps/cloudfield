@@ -6,6 +6,14 @@ import { run, workspace } from '@/test/fixtures'
 import { budget, rule, seedRules, showRules } from '@/test/member-rules'
 import { atViewport } from '@/test/viewport'
 
+// Dates of another year show it, so the clock stays in the fixtures' year.
+beforeEach(() => {
+  vi.setSystemTime('2026-12-16T12:00:00Z')
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 const headings = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
 
 // Rows with selects and dialogs render slowly in jsdom on a loaded machine.
