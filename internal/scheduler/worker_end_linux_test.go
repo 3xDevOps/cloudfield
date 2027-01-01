@@ -26,7 +26,7 @@ func TestWorkerEndAfterRestart(t *testing.T) {
 	end := &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Step: protocol.SandboxStepRemove}
 	entry := s.entryFromSidecar(r, sidecar{ContainerID: "vm", Ending: end})
 	s.runs[run] = entry
-	if err := s.writeEndOnce(ctx, entry); err != nil {
+	if err = s.writeEndOnce(ctx, entry); err != nil {
 		t.Fatal(err)
 	}
 	sc, err := s.readSidecar(run)

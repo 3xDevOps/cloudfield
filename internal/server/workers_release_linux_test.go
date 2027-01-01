@@ -234,14 +234,14 @@ func releaseOverLink(t *testing.T, mode string) {
 		if destroy("w1", 1) == nil || destroy("w0", 0) == nil || destroy("w0", 2) == nil {
 			t.Fatal("accepted a different worker or generation")
 		}
-		if err := s.db.BeginWorkerRelease(ctx, c.run, 1, now); err != nil {
+		if err = s.db.BeginWorkerRelease(ctx, c.run, 1, now); err != nil {
 			t.Fatal(err)
 		}
 		req := &hostpb.CallRequest{Op: "destroy", RunId: c.id, Generation: 1}
-		if reply, err := s.hosts().Call(ctx, "w0", req); err != nil || reply.GetStatus() != hostcall.StatusRefused {
-			t.Fatalf("release without an ordinary stop: %v, %v", reply, err)
+		if reply, callErr := s.hosts().Call(ctx, "w0", req); callErr != nil || reply.GetStatus() != hostcall.StatusRefused {
+			t.Fatalf("release without an ordinary stop: %v, %v", reply, callErr)
 		}
-		if err := s.db.CancelWorkerRelease(ctx, c.run, 1, now); err != nil {
+		if err = s.db.CancelWorkerRelease(ctx, c.run, 1, now); err != nil {
 			t.Fatal(err)
 		}
 		if calls, _ := c.lost.took(); calls != "create boot" || parks.Load() != 0 || releases.Load() != 0 || len(checks) != 0 {
