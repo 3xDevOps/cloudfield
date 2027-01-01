@@ -108,8 +108,8 @@ subsession settings. The same `cloudfield_workspace_admin` tool applies.
 
 | Boundary | What to do |
 | --- | --- |
-| Delete refused | Close or stop unfinished sessions and resolve schedule dependencies first. Every session must be visible and fit (199 sessions at most, 32 KiB including titles and unmerged work). For `do not fit on one`, review deletion on the workspace page. |
-| Access | Resolve the named member's sessions and schedules before revocation. Removing a grant leaves super admin access intact. Cloudfield rechecks members by ID and role, including ownership and server roles, grant time and workspace contents. A rename alone leaves access unchanged. |
+| Delete refused | Close or stop unfinished sessions and remove schedules and [web request triggers](web-requests.md#change-or-remove-a-trigger) first. Every session must be visible and fit (199 sessions at most, 32 KiB including titles and unmerged work). For `do not fit on one`, review deletion on the workspace page. |
+| Access | Resolve the named member's sessions, schedules and web request triggers before revocation. Removing a grant leaves super admin access intact. Cloudfield rechecks members by ID and role, including ownership and server roles, grant time and workspace contents. A rename alone leaves access unchanged. |
 | Person-only fields | Set `steer_others`, `setup_script`, secrets and changes to existing secrets yourself in workspace settings. Name each variable once. Enable subsessions or paid choices yourself in **Settings → Subsessions**. |
 | Plain variable marked `set, not shown` | Names containing words like password, token, key, secret or session can block creation. **Removal checks presence alone** and can delete a changed value. It stops if the variable disappears or becomes secret. |
 | `The Assistant does not set variables that choose a provider, an endpoint or a key.` | Manage these yourself, including removals and imports. Checks ignore case. See the patterns below. |

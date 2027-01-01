@@ -1386,6 +1386,7 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 		return nil, nil, err
 	}
 	holds, _ := mcp.(sleepHolder)
+	mcp = sshSrv.EdgeHTTP(mcp)
 	if cfg.LifecycleSocket != "" {
 		mcp = heldHTTP{next: mcp, ssh: sshSrv}
 	}

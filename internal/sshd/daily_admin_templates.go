@@ -29,7 +29,7 @@ func init() {
 const (
 	launchesAlone     = "This schedule starts a session on its own at each time below. You will not be asked again."
 	runsAsSaved       = "Each run uses the template as it is saved at that run."
-	deletedWithIt     = "deleting the template deletes its schedule with it. Sessions already running go on."
+	deletedWithIt     = "deleting the template deletes its schedule and web request triggers with it. Sessions already running go on."
 	noteDeletedForAll = "this note is deleted for everyone in %s."
 )
 
@@ -268,6 +268,11 @@ func (s *Server) templateSaveCard(ctx context.Context, a *adminCard, p protocol.
 	if sc != nil {
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Next runs", Value: runsAsSaved + " The schedule above runs the task as saved here."})
 	}
+	triggers, perr := s.triggerLine(ctx, svc, a.workspace, p.Name)
+	if perr != nil {
+		return card, perr
+	}
+	card.Lines = append(card.Lines, triggers...)
 	diff, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{A: diffLines(old.Task), B: diffLines(p.Task), FromFile: "task", ToFile: "task", Context: 3})
 	if err != nil {
 		return card, &protocol.Error{Code: protocol.CodeInternal, Message: "diff the task: " + err.Error()}
@@ -280,7 +285,30 @@ func (s *Server) templateSaveCard(ctx context.Context, a *adminCard, p protocol.
 	return card, nil
 }
 
+// triggerLine names the tools whose web requests launch a template, no
+// line when there are none.
+func (s *Server) triggerLine(ctx context.Context, svc TemplateService, workspace domain.WorkspaceID, template string) ([]protocol.DailyLine, *protocol.Error) {
+	list, err := svc.Triggers(ctx, workspace)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	var tools []string
+	for _, g := range list {
+		if g.Template == template {
+			tools = append(tools, g.Label)
+		}
+	}
+	if len(tools) == 0 {
+		return nil, nil
+	}
+	return []protocol.DailyLine{{Label: "Web requests", Value: strings.Join(tools, ", ") + " launch it"}}, nil
+}
+
 func (s *Server) templateDeleteCard(ctx context.Context, a *adminCard, p protocol.TemplateDeleteParams) (protocol.DailyCard, *protocol.Error) {
+	svc, perr := s.templates()
+	if perr != nil {
+		return protocol.DailyCard{}, perr
+	}
 	t, sc := a.template(p.Name), a.schedule(p.Name)
 	if t == nil {
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("Template %s no longer exists.", p.Name)}
@@ -289,6 +317,11 @@ func (s *Server) templateDeleteCard(ctx context.Context, a *adminCard, p protoco
 		{Label: "Agent", Value: agentOf(t.Harness, string(t.Mode), t.Model, t.Effort)},
 		s.scheduleLine(ctx, a, sc),
 	}, Confirm: "Delete template", Lost: deletedWithIt, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: t.Task}}
+	triggers, perr := s.triggerLine(ctx, svc, a.workspace, p.Name)
+	if perr != nil {
+		return card, perr
+	}
+	card.Lines = append(card.Lines, triggers...)
 	card.Facts = templateFacts(t, sc)
 	return card, nil
 }

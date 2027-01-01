@@ -31,6 +31,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunAutoAllowSet:       "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunProtect:            "runSnapshot: WireRun, Inputs",
 	protocol.MethodTemplateLaunch:        "runSnapshot: WireRun, Inputs",
+	protocol.MethodTriggerRequests:       "runSnapshot: WireRun, Inputs, of each session started",
 	protocol.MethodRunPRStatus:           "prReads: readPR",
 	protocol.MethodRunPRCreate:           "prReads: readPR",
 	protocol.MethodRunPRFeedback:         "prReads: readPR, and the line in each comment and review",
@@ -167,7 +168,7 @@ func init() {
 			protocol.MethodNotifyPrefsGet, protocol.MethodNotifyPrefsSet, protocol.MethodPushActive, protocol.MethodPushStatus,
 			protocol.MethodPushSubscribe, protocol.MethodPushTest, protocol.MethodPushUnsubscribe, protocol.MethodTemplateDelete,
 			protocol.MethodTemplateList, protocol.MethodTemplateSave, protocol.MethodScheduleDelete, protocol.MethodScheduleList,
-			protocol.MethodScheduleSave,
+			protocol.MethodScheduleSave, protocol.MethodTriggerDelete, protocol.MethodTriggerList, protocol.MethodTriggerSave,
 		},
 		"answers with the caller's links to Slack, Linear, GitHub, connections and connectors; names no session": {
 			protocol.MethodSlackLink, protocol.MethodSlackStatus, protocol.MethodSlackUnlink, protocol.MethodLinearConnect,

@@ -237,7 +237,7 @@ func (s *Service) fire(ctx context.Context, sc *store.Schedule, at time.Time) {
 			fmt.Sprintf("schedule for template %q skipped: %s", t.Name, err))
 		return
 	}
-	launched, err := s.launch(ctx, t, sc.MemberID, nil, opts)
+	launched, err := s.launch(ctx, t, sc.MemberID, nil, "", opts)
 	if waits = errors.Is(err, domain.ErrNoAwakeSession); waits {
 		if !waited {
 			slog.Info("templates: schedule fire waits", "schedule", sc.ID, "template", t.Name, "reason", err)

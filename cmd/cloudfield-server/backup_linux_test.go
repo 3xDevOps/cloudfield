@@ -72,7 +72,7 @@ func TestBackupRestoreConversation(t *testing.T) {
 	kept := []string{"scheduler/vm-databases/" + r + "/disk.img",
 		"checkouts/" + r + ".diffsnap/summary", "repos/project.git/HEAD", "homes/member/package.lock", "artifacts/park",
 		"vm/images/bases/local-test/base", "vm/images/tags.json", "homes/member/.config/file",
-		"logins/member/agent/login", "preference-tombstones", "controller-epoch"}
+		"logins/member/agent/login", "trigger-keys/ws.json", "preference-tombstones", "controller-epoch"}
 	skipped := []string{"checkouts/" + r + "/live", "scratch/cache", "repos/project.git/packed-refs.lock", "repos/project.git/refs/heads/main.lock",
 		"vm/images/bases/other/base", "vm/" + r + "/memory", "operator.last.json"}
 	for _, name := range append(kept, skipped...) {

@@ -199,8 +199,8 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 		sessions = append(sessions, fmt.Sprintf("%d in workspaces you cannot see", hidden))
 	}
 	if ts, ok := s.cfg.Store.(store.TemplateStore); ok {
-		all, err := ts.ListSchedules(ctx, ws)
-		if err != nil {
+		var all []*store.Schedule
+		if all, err = ts.ListSchedules(ctx, ws); err != nil {
 			return nil, rpcError(err)
 		}
 		for _, sc := range all {
@@ -209,7 +209,12 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 			}
 		}
 	}
-	if len(sessions) > 0 || len(schedules) > 0 {
+	triggers, err := s.cfg.Store.ListTriggers(ctx, ws)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	triggers = slices.DeleteFunc(triggers, func(g *store.Trigger) bool { return g.MemberID != id })
+	if len(sessions) > 0 || len(schedules) > 0 || len(triggers) > 0 {
 		var uses []string
 		if len(sessions) > 0 {
 			uses = append(uses, "sessions "+strings.Join(sessions, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id> --outcome <merged|abandoned>)")
@@ -217,6 +222,13 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 		if len(schedules) > 0 {
 			uses = append(uses, "schedules of templates "+strings.Join(schedules, ", ")+
 				" (cloudfield schedule delete <template> --workspace "+string(ws)+")")
+		}
+		if len(triggers) > 0 {
+			var ids []string
+			for _, g := range triggers {
+				ids = append(ids, g.ID+" ("+g.Template+", "+g.Provider+")")
+			}
+			uses = append(uses, "web request triggers "+strings.Join(ids, ", ")+" (cloudfield trigger delete <trigger-id> --workspace "+string(ws)+")")
 		}
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: in use: member %s still has %s in workspace %s; stop them first", method, id, strings.Join(uses, " and "), ws)}

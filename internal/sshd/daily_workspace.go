@@ -645,14 +645,23 @@ func (s *Server) accessRevokeCard(ctx context.Context, a *adminCard, p protocol.
 		uses = append(uses, fmt.Sprintf("%d sessions in workspaces you cannot see", hidden))
 	}
 	if ts, ok := s.cfg.Store.(store.TemplateStore); ok {
-		schedules, err := ts.ListSchedules(ctx, a.workspace)
-		if err != nil {
+		var schedules []*store.Schedule
+		if schedules, err = ts.ListSchedules(ctx, a.workspace); err != nil {
 			return protocol.DailyCard{}, rpcError(err)
 		}
 		for _, sc := range schedules {
 			if sc.MemberID == id {
 				uses = append(uses, "the schedule of template "+sc.Template)
 			}
+		}
+	}
+	triggers, err := s.cfg.Store.ListTriggers(ctx, a.workspace)
+	if err != nil {
+		return protocol.DailyCard{}, rpcError(err)
+	}
+	for _, g := range triggers {
+		if g.MemberID == id {
+			uses = append(uses, fmt.Sprintf("the %s web request trigger of template %s", g.Provider, g.Template))
 		}
 	}
 	if len(uses) > 0 {

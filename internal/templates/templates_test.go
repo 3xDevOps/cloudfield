@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
@@ -120,7 +121,7 @@ func TestScheduleMissedWhileDownIsSkippedNotCaughtUp(t *testing.T) {
 	clock := &fakeClock{t: now}
 	runs := &recordingLauncher{}
 	svc, err := New(Config{
-		Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs,
+		Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()),
 		Interval: 5 * time.Millisecond,
 		Now:      clock.now,
 	})
@@ -203,7 +204,7 @@ func TestAScheduledFireRefusedAnAwakeSessionStartsOnceWhenOneIsFree(t *testing.T
 	}
 	clock := &fakeClock{t: time.Date(2026, 8, 13, 3, 30, 0, 0, time.UTC)}
 	runs := &waitingLauncher{}
-	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Interval: 5 * time.Millisecond, Now: clock.now})
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()), Interval: 5 * time.Millisecond, Now: clock.now})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -269,7 +270,7 @@ func TestZonedScheduleLaunchesOnceWhenClocksFallBack(t *testing.T) {
 	// 05:30Z (EDT) and again at 06:00Z and 06:30Z (EST).
 	clock := &fakeClock{t: time.Date(2026, 11, 1, 4, 50, 0, 0, time.UTC)}
 	runs := &recordingLauncher{}
-	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Now: clock.now})
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()), Now: clock.now})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -290,7 +291,7 @@ func TestZonedScheduleLaunchesOnceWhenClocksFallBack(t *testing.T) {
 	scanAt(svc, time.Date(2026, 11, 1, 5, 0, 10, 0, time.UTC))
 	scanAt(svc, time.Date(2026, 11, 1, 5, 30, 10, 0, time.UTC))
 	// A restart after 01:30 EDT: the new service only has the stored fire.
-	restarted, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Now: clock.now})
+	restarted, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()), Now: clock.now})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -346,7 +347,7 @@ func TestImpossibleCronRuleIsRefusedAndNeverFires(t *testing.T) {
 	clock := &fakeClock{t: now}
 	runs := &recordingLauncher{}
 	svc, err := New(Config{
-		Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs,
+		Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()),
 		Interval: 5 * time.Millisecond,
 		Now:      clock.now,
 	})
@@ -428,7 +429,7 @@ func TestScheduleRequiresATemplateThatRendersUnattended(t *testing.T) {
 	clock := &fakeClock{t: now}
 	runs := &recordingLauncher{}
 	svc, err := New(Config{
-		Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs,
+		Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()),
 		Interval: 5 * time.Millisecond,
 		Now:      clock.now,
 	})
@@ -588,7 +589,7 @@ func newGateEnv(t *testing.T, clock *fakeClock) *gateEnv {
 		t.Fatalf("save template: %v", err)
 	}
 	gate := &listGateStore{Store: db, listed: make(chan struct{}), release: make(chan struct{})}
-	svc, err := New(Config{Store: gate, Bus: bus, Runs: &recordingLauncher{}, Now: clock.now})
+	svc, err := New(Config{Store: gate, Bus: bus, Runs: &recordingLauncher{}, Keys: secretstore.New(t.TempDir()), Now: clock.now})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -693,7 +694,7 @@ func TestLaunchLinksTheLinearIssueInTheRenderedTask(t *testing.T) {
 		t.Fatalf("create workspace: %v", err)
 	}
 	runs := &recordingLauncher{}
-	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Interval: time.Hour})
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()), Interval: time.Hour})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -40,6 +40,8 @@ A **session** gives one agent a task, a sandbox and a Git branch.
   away](assistant.md#while-you-are-away). With `-assistant-actions` on, see
   [what the Assistant does on a card](assistant-actions.md).
 - [Give the assistant a memory and your own rules](assistant-memory.md).
+- [Start an agent from Sentry, Datadog or another tool](web-requests.md) when
+  it reports a problem.
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect a supported MCP client](connectors.md#client-compatibility).
 - [See what a connector can do and give helper agents access](connector-coverage.md).

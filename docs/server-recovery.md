@@ -94,7 +94,7 @@ delete the session.
 | `homes/<member>/` | Persistent home, installed agents, default logins, uploaded configuration and GitHub token. |
 | `logins/<member-id>/<agent>/<login-id>/` | Added Claude Code and named Codex logins. Keep the whole parent directory. A renewed Claude Code VM login can use `<login-id>.current` to select `<login-id>.gen-<sign-in-id>/`. |
 | `signing-keys/`, `linear/<member-id>.key` | Private commit signing and personal [Linear keys](linear.md#where-the-key-is-stored). Containers don't mount them. If lost, members run `cfd github connect` again and save new Linear keys. |
-| `workspace-secrets/` | Plaintext variables. Keep these and Linear keys readable only by the server user. |
+| `workspace-secrets/`, `trigger-keys/` | Plaintext variables, and the keys and signing secrets of [web request triggers](web-requests.md). Keep these and Linear keys readable only by the server user. Without `trigger-keys/` every trigger refuses requests until you set it again. |
 | `mirrors/`, `merged/` | Per-workspace deploy keys and `known_hosts` (mirror settings live in SQLite), plus homes and signing keys from [merged members](teams.md#link-or-merge-sign-ins). |
 | `evidence/`, `assistant/` | Evidence transcripts and captures (30 days by default). Each [Assistant](assistant.md) has a conversation in `<member>/items.jsonl` and a home with its login and resume files. |
 | `scheduler/vm-databases/`, `artifacts/`, `artifact.key` | Session state disks, encrypted recovery points and their local key. An ended session's go [90 days after its last use](failure-handling.md#stored-agent-state-expires). Keep the key on the controlling server and in its protected backup. |

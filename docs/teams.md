@@ -195,7 +195,7 @@ Choose the narrowest action and check those lists again.
 | --- | --- |
 | Disconnect one GitHub identity, revoke its devices, remove its connectors and cancel matching new-member invites | `cloudfield member unlink <member-id> github:<user-id>` |
 | Remove a tailnet login and disconnect its sessions and dashboard streams | `cloudfield member unlink <member-id> tailnet:<login>`. You cannot remove your only sign-in. A super admin can remove another person's. |
-| Close connections and delete the member, sign-ins, connectors, environment, added logins, private signing key and associated invitations | Super admin only. Transfer owned workspaces first. For `in use`, review and remove remaining sessions and schedules before `cloudfield member remove <member-id>`. |
+| Close connections and delete the member, sign-ins, connectors, environment, added logins, private signing key and associated invitations | Super admin only. Transfer owned workspaces first. For `in use`, review and remove remaining sessions, schedules and [web request triggers](web-requests.md#change-or-remove-a-trigger) before `cloudfield member remove <member-id>`. |
 | Change the edge owner to an admin or super admin with a linked GitHub account | Super admin only. Run `cloudfield member transfer <member-id>`. |
 
 `cloudfield logout` closes relayed connections. Direct and tailnet access can
@@ -548,6 +548,9 @@ schedule runs as you.
 | `{{name}}` | Supply defaults with `--param name=value` for unattended tasks. Use **Automations** to fill parameters and launch, or **Insert a template** in a session's message box to insert a draft. |
 | Cron | Five fields or an `@descriptor`. Prefix with `CRON_TZ=Europe/Berlin ` for local time. Skipped times and downtime miss a run. Repeated times fire once. The dashboard defaults to your browser zone. |
 | Manage | Run once with `cloudfield session --workspace web --template daily-triage`. Use `template list`, `template delete`, `schedule list` and `schedule delete`. Only the creator or workspace admin can replace or delete a schedule. |
+
+To launch a template when a tool such as Sentry or Datadog reports a
+problem, see [Launch a template from a web request](web-requests.md).
 
 ### Attribution
 

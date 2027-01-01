@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/fallback"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/templates"
 )
@@ -22,6 +25,28 @@ func init() {
 			Store: d.Store,
 			Bus:   d.Bus,
 			Runs:  guardedRuns{ssh: d.SSH},
+			Keys:  secretstore.New(filepath.Join(d.DataDir, "trigger-keys")),
+			Notify: func(ctx context.Context, run domain.RunID, body, key string, wake bool) error {
+				c, err := d.Runs.RequireCoordination()
+				if err != nil {
+					return err
+				}
+				inbox, ok := c.(interface {
+					Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
+					NotifyQuiet(ctx context.Context, run domain.RunID, body, key string) (string, error)
+				})
+				if !ok {
+					return errors.New("templates: coordination takes no notices")
+				}
+				if wake {
+					return inbox.Notify(ctx, run, run, body, "", key)
+				}
+				_, err = inbox.NotifyQuiet(ctx, run, body, key)
+				return err
+			},
+			RefusedForNow: func(err error) bool {
+				return scheduler.IsCapacityRefusal(err) || errors.Is(err, scheduler.ErrServerUpdating)
+			},
 		})
 		if err != nil {
 			return nil, err

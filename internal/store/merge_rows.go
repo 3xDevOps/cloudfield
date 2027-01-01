@@ -117,6 +117,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"waiting launches", `UPDATE launch_intents SET member_id = ?2 WHERE member_id = ?1`},
 		{"subsessions", `UPDATE run_children SET account_member_id = ?2 WHERE account_member_id = ?1`},
 		{"schedules", `UPDATE schedules SET member_id = ?2 WHERE member_id = ?1`},
+		{"triggers", `UPDATE triggers SET member_id = ?2 WHERE member_id = ?1`},
 		{"push subscriptions", `UPDATE push_subscriptions SET member_id = ?2 WHERE member_id = ?1`},
 		{"mentions", `UPDATE room_mentions SET member_id = ?2 WHERE member_id = ?1`},
 		{"watches", `UPDATE watches SET member_id = ?2, idempotency_key = NULL, version = version + 1 WHERE member_id = ?1`},

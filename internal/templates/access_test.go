@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
@@ -47,7 +48,7 @@ func TestScheduleFireNeedsTheCreatorsAccessToTheWorkspace(t *testing.T) {
 	}
 	clock := &fakeClock{t: time.Date(2026, 8, 13, 3, 30, 0, 0, time.UTC)}
 	runs := &recordingLauncher{}
-	svc, err := New(Config{Store: db, Bus: bus, Runs: runs, Now: clock.now})
+	svc, err := New(Config{Store: db, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()), Now: clock.now})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

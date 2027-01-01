@@ -40,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -48,6 +49,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/linear"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
@@ -98,11 +100,19 @@ type Launcher interface {
 	LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error)
 }
 
-// Config wires the service. Store, Bus, and Runs are required.
+// Config wires the service. Store, Bus, Runs and Keys are required.
 type Config struct {
 	Store store.Store
 	Bus   events.Bus
 	Runs  Launcher
+	// Keys keeps the triggers' keys, one file per workspace.
+	Keys *secretstore.Store
+	// Notify leaves a session's agent a note, which starts a turn only with
+	// wake; nil leaves none.
+	Notify func(ctx context.Context, run domain.RunID, body, key string, wake bool) error
+	// RefusedForNow reports whether a refused launch can succeed later
+	// with nothing changed but the server's load; nil knows of none.
+	RefusedForNow func(error) bool
 	// Interval overrides DefaultInterval, the cron scan period.
 	Interval time.Duration
 	// Now overrides the clock; tests drive schedules through it.
@@ -115,6 +125,9 @@ type Service struct {
 	store    store.Store
 	bus      events.Bus
 	runs     Launcher
+	keys     *secretstore.Store
+	notify   func(ctx context.Context, run domain.RunID, body, key string, wake bool) error
+	refused  func(error) bool
 	interval time.Duration
 	now      func() time.Time
 
@@ -124,6 +137,14 @@ type Service struct {
 	mu     sync.Mutex
 	timers map[string]*timer
 	closed bool
+
+	// triggerMu orders what decides a request's fate: taking one, starting
+	// its session and changing a trigger. It is not held during a launch;
+	// starting names the request being launched.
+	triggerMu sync.Mutex
+	starting  string
+	// queued wakes triggerLoop.
+	queued chan struct{}
 }
 
 // timer is one schedule's parsed rule and the next instant it is due.
@@ -156,8 +177,8 @@ type ScheduleInfo struct {
 
 // New builds the service; call Start to begin firing schedules.
 func New(cfg Config) (*Service, error) {
-	if cfg.Store == nil || cfg.Bus == nil || cfg.Runs == nil {
-		return nil, errors.New("templates: Store, Bus, and Runs are required")
+	if cfg.Store == nil || cfg.Bus == nil || cfg.Runs == nil || cfg.Keys == nil {
+		return nil, errors.New("templates: Store, Bus, Runs and Keys are required")
 	}
 	if cfg.Interval <= 0 {
 		cfg.Interval = DefaultInterval
@@ -169,9 +190,13 @@ func New(cfg Config) (*Service, error) {
 		store:    cfg.Store,
 		bus:      cfg.Bus,
 		runs:     cfg.Runs,
+		keys:     cfg.Keys,
+		notify:   cfg.Notify,
+		refused:  cfg.RefusedForNow,
 		interval: cfg.Interval,
 		now:      cfg.Now,
 		timers:   make(map[string]*timer),
+		queued:   make(chan struct{}, 1),
 	}, nil
 }
 
@@ -189,6 +214,7 @@ func (s *Service) Start(ctx context.Context) error {
 		defer s.wg.Done()
 		s.loop(loopCtx)
 	}()
+	s.wg.Go(func() { s.triggerLoop(loopCtx) })
 	return nil
 }
 
@@ -280,13 +306,13 @@ func (s *Service) Check(ctx context.Context, t *store.Template) error {
 		return err
 	}
 	if _, err := Render(t.Task, t.Params, nil); err != nil {
-		scheduled, serr := s.scheduled(ctx, t.WorkspaceID, t.Name)
+		alone, serr := s.launchesAlone(ctx, t.WorkspaceID, t.Name)
 		if serr != nil {
 			return fmt.Errorf("templates: save %s: %w", t.Name, serr)
 		}
-		if scheduled {
-			return fmt.Errorf("%w: template %q has a schedule and could no longer fire unattended: %s",
-				ErrInvalidDefinition, t.Name, err)
+		if alone != "" {
+			return fmt.Errorf("%w: template %q has %s and could no longer fire unattended: %s",
+				ErrInvalidDefinition, t.Name, alone, err)
 		}
 	}
 	if _, err := s.store.GetWorkspace(ctx, t.WorkspaceID); err != nil {
@@ -295,26 +321,34 @@ func (s *Service) Check(ctx context.Context, t *store.Template) error {
 	return nil
 }
 
-// scheduled reports whether a template name already has a cron rule.
-func (s *Service) scheduled(ctx context.Context, workspace domain.WorkspaceID, name string) (bool, error) {
-	list, err := s.store.ListSchedules(ctx, workspace)
+// launchesAlone names what launches a template with nobody there to fill
+// in its parameters, empty when nothing does.
+func (s *Service) launchesAlone(ctx context.Context, workspace domain.WorkspaceID, name string) (string, error) {
+	schedules, err := s.store.ListSchedules(ctx, workspace)
 	if err != nil {
-		return false, fmt.Errorf("list schedules: %w", err)
+		return "", fmt.Errorf("list schedules: %w", err)
 	}
-	for _, sc := range list {
-		if sc.Template == name {
-			return true, nil
-		}
+	if slices.ContainsFunc(schedules, func(sc *store.Schedule) bool { return sc.Template == name }) {
+		return "a schedule", nil
 	}
-	return false, nil
+	triggers, err := s.store.ListTriggers(ctx, workspace)
+	if err != nil {
+		return "", fmt.Errorf("list triggers: %w", err)
+	}
+	if slices.ContainsFunc(triggers, func(g *store.Trigger) bool { return g.Template == name }) {
+		return "a web request trigger", nil
+	}
+	return "", nil
 }
 
-// Delete removes a template and, with it, its schedule.
+// Delete removes a template and, with it, its schedule and triggers.
 func (s *Service) Delete(ctx context.Context, workspace domain.WorkspaceID, name string) error {
+	s.triggerMu.Lock()
+	defer s.triggerMu.Unlock()
 	if err := s.store.DeleteTemplate(ctx, workspace, name); err != nil {
 		return fmt.Errorf("templates: delete %s: %w", name, err)
 	}
-	return nil
+	return s.dropKeysLocked(ctx, workspace)
 }
 
 // Launch renders a template and launches it as member. Permission is the
@@ -329,15 +363,20 @@ func (s *Service) Launch(ctx context.Context, workspace domain.WorkspaceID, name
 	if current := Version(t); version != "" && version != current {
 		return nil, fmt.Errorf("%w: %s was saved again and is now version %s, not %s", ErrChanged, name, current, version)
 	}
-	return s.launch(ctx, t, member, params, opts)
+	return s.launch(ctx, t, member, params, "", opts)
 }
 
-func (s *Service) launch(ctx context.Context, t *store.Template, member domain.MemberID, params map[string]string, opts domain.LaunchOptions) (*Launched, error) {
+// launch renders t and launches it. note, when set, follows the task as a
+// paragraph of its own: nothing in it is read as part of the template.
+func (s *Service) launch(ctx context.Context, t *store.Template, member domain.MemberID, params map[string]string, note string, opts domain.LaunchOptions) (*Launched, error) {
 	task, err := Render(t.Task, t.Params, params)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)
 	}
 	opts.Model, opts.Effort, opts.Permission, opts.LinearIssueURL = t.Model, t.Effort, t.Permission, linear.FindIssueURL(task)
+	if note != "" {
+		task += "\n\n" + note
+	}
 	run, err := s.runs.LaunchWithOptions(ctx, t.WorkspaceID, member, member, task, t.Harness, t.Mode, opts)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)

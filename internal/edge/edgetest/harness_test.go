@@ -951,6 +951,7 @@ func (s *serverNode) start() {
 		if err != nil {
 			t.Fatal(err)
 		}
+		mcp = srv.EdgeHTTP(mcp)
 	}
 	agentCfg := edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp}
 	if s.provisioning != "" {

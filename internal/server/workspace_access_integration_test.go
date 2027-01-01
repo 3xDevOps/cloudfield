@@ -322,6 +322,8 @@ func (w *wsaEnv) wsProbes() []struct {
 		{protocol.MethodBudgetGet, func(ws string) any { return protocol.BudgetGetParams{WorkspaceID: ws} }},
 		{protocol.MethodTemplateList, func(ws string) any { return protocol.TemplateListParams{WorkspaceID: ws} }},
 		{protocol.MethodScheduleList, func(ws string) any { return protocol.ScheduleListParams{WorkspaceID: ws} }},
+		{protocol.MethodTriggerList, func(ws string) any { return protocol.TriggerListParams{WorkspaceID: ws} }},
+		{protocol.MethodTriggerRequests, func(ws string) any { return protocol.TriggerRequestsParams{WorkspaceID: ws, Template: "any"} }},
 		{protocol.MethodMemorySearch, func(ws string) any { return protocol.MemorySearchParams{WorkspaceID: ws} }},
 		{protocol.MethodFilesRead, func(ws string) any { return protocol.FilesReadParams{WorkspaceID: ws, Path: "README.md"} }},
 		{protocol.MethodWorkspaceAccessList, func(ws string) any { return protocol.WorkspaceAccessParams{WorkspaceID: ws} }},
