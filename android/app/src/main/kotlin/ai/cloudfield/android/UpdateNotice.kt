@@ -1,11 +1,8 @@
 package ai.cloudfield.android
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -26,8 +23,8 @@ private const val CHECK_TIMEOUT_SECONDS = 30L
  * Connected through the gateway, the server's release from its
  * `update.check` decides that, as the update gate does. Otherwise the
  * bundled CLI's `update --check --json` does, so the release lookup and
- * version ordering are the desktop's. Its button opens Google Play or
- * the release APK in the browser; this app downloads and installs nothing.
+ * version ordering are the desktop's. Its button updates the app
+ * ([UpdateButton]); left alone, the offer installs while the phone is idle.
  * Once the last answer is a day old, a failed check shows as one line.
  */
 class UpdateNotice(private val activity: Activity, private val banner: View) {
@@ -46,7 +43,7 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
     private val error = banner.findViewById<TextView>(R.id.update_error)
     private val failed = banner.findViewById<TextView>(R.id.update_check_failed)
     private val offer = banner.findViewById<View>(R.id.update_offer)
-    private val action = banner.findViewById<Button>(R.id.update_action)
+    private val action = UpdateButton(activity, banner.findViewById(R.id.update_action), error)
     private val notes = banner.findViewById<Button>(R.id.update_notes)
 
     init {
@@ -61,10 +58,6 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
             )
             banner.visibility = View.GONE
         }
-        action.setOnClickListener {
-            val source = facts?.source ?: return@setOnClickListener
-            openUpdate(activity, updateTargets(source, activity.packageName, shown).orEmpty(), error)
-        }
         notes.setOnClickListener {
             openUpdate(activity, listOfNotNull(releaseNotesUrl(shown)?.let(::UpdateTarget)), error)
         }
@@ -72,10 +65,11 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
 
     /**
      * [gatewayUrl] is the running gateway's handshake URL. [awaitGateway]
-     * says one is on its way, so no check is made before it is up.
+     * says this is Edge mode, where only its answer counts, so no check is
+     * made before it is up.
      */
     fun resume(gatewayUrl: String?, awaitGateway: Boolean) {
-        via = if (gatewayUrl != null) VIA_GATEWAY else VIA_CLI
+        via = if (awaitGateway) VIA_GATEWAY else VIA_CLI
         val stored = activity.storedUpdate()
         render(stored)
         // A running check for another gateway must not swallow this one.
@@ -104,6 +98,7 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
 
     fun destroy() {
         destroyed = true
+        action.destroy()
         check?.cancel(true)
         executor.shutdownNow()
     }
@@ -122,18 +117,13 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
         val offered = if (found != null) View.VISIBLE else View.GONE
         for (view in listOf(title, running, offer)) view.visibility = offered
         if (found != null) {
-            if (found.latest != shown) error.visibility = View.GONE
             shown = found.latest
             val play = read.source == InstallSource.PLAY
             title.text = activity.getString(R.string.update_title, found.latest)
             running.text = activity.getString(R.string.update_running, found.version)
-            detail.text =
-                if (play) {
-                    activity.getString(R.string.update_play_detail)
-                } else {
-                    activity.getString(R.string.update_release_detail, RELEASE_APK)
-                }
-            action.setText(if (play) R.string.update_open_play else R.string.update_download)
+            detail.setText(if (play) R.string.update_play_detail else R.string.update_release_detail)
+            action.offer(read.source, found.latest)
+            if (installsUnattended(activity, read.source)) scheduleIdleUpdate(activity)
         }
         banner.visibility = View.VISIBLE
     }
@@ -176,66 +166,58 @@ fun recordCheck(context: Context, run: CheckRun, appUpdatedAt: Long): StoredUpda
 }
 
 /**
- * Opens the first of [targets] some app on the phone handles. When none
- * does, [error] shows each one's failure verbatim.
- */
-fun openUpdate(activity: Activity, targets: List<UpdateTarget>, error: TextView) {
-    val failures = mutableListOf<String>()
-    for (target in targets) {
-        val intent =
-            Intent(Intent.ACTION_VIEW, Uri.parse(target.url)).addCategory(Intent.CATEGORY_BROWSABLE)
-        target.packageName?.let(intent::setPackage)
-        try {
-            activity.startActivity(intent)
-            error.visibility = View.GONE
-            return
-        } catch (e: ActivityNotFoundException) {
-            failures += "${target.url}: ${e.message}"
-        } catch (e: SecurityException) {
-            failures += "${target.url}: ${e.message}"
-        }
-    }
-    error.text = failures.joinToString("\n")
-    error.visibility = View.VISIBLE
-}
-
-/**
  * Runs `cloudfield update --check --json` with the gateway's environment. The
  * error is what the CLI printed, or why it could not run or finish.
  * Blocks; never call it on the main thread.
  */
-fun runCheck(context: Context): CheckRun = synchronized(checkLock) { runCheckLocked(context) }
+fun runCheck(context: Context): CheckRun =
+    try {
+        val lines = runUpdateCli(context, "--check", "--json")
+        CheckRun(lines.firstOrNull { parseUpdateCheck(it) != null }, lines.joinToString("\n").trim())
+    } catch (e: IOException) {
+        CheckRun(null, e.message ?: e.toString())
+    }
 
-// The banner and Check for updates can run at once, and both write update-resolv.conf.
-private val checkLock = Any()
+/**
+ * What the signed manifest of release [tag] says its APK is, verified by the
+ * bundled CLI against the release keys built into it. Blocks.
+ */
+fun signedApk(context: Context, tag: String): ApkDigest {
+    val lines = runUpdateCli(context, "--apk", tag)
+    return lines.firstNotNullOfOrNull(::parseApkDigest)
+        ?: throw IOException("could not verify $tag: ${lines.joinToString("\n").trim()}")
+}
 
-private fun runCheckLocked(context: Context): CheckRun {
+// A check and an install can run at once, and both write update-resolv.conf.
+private val cliLock = Any()
+
+/** The lines `cloudfield update` with [args] printed, errors included. */
+private fun runUpdateCli(context: Context, vararg args: String): List<String> = synchronized(cliLock) {
     val bin = File(context.applicationInfo.nativeLibraryDir, "libcloudfield.so")
     // Its own file: the gateway rewrites resolv.conf while it runs.
     val resolv = File(context.filesDir, "update-resolv.conf")
-    var child: Process? = null
-    return try {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        val servers =
-            connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress }
-                ?: return CheckRun(null, "no network: Android reports no DNS servers for the active network")
-        resolv.writeText(resolvConf(servers))
-        val builder =
-            ProcessBuilder(bin.absolutePath, "update", "--check", "--json").redirectErrorStream(true)
-        builder.environment().putAll(cliEnvironment(context, resolv))
-        val process = builder.start()
-        child = process
+    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    val servers =
+        connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress }
+            ?: throw IOException("no network: Android reports no DNS servers for the active network")
+    resolv.writeText(resolvConf(servers))
+    val builder = ProcessBuilder(bin.absolutePath, "update", *args).redirectErrorStream(true)
+    builder.environment().putAll(cliEnvironment(context, resolv))
+    val process =
+        try {
+            builder.start()
+        } catch (e: IOException) {
+            throw IOException("could not run ${bin.absolutePath}: ${e.message}", e)
+        }
+    try {
         process.outputStream.close()
         if (!process.waitFor(CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            return CheckRun(null, "cloudfield update --check gave no answer within ${CHECK_TIMEOUT_SECONDS}s")
+            throw IOException("cloudfield update ${args.first()} gave no answer within ${CHECK_TIMEOUT_SECONDS}s")
         }
-        val lines = process.inputStream.bufferedReader().readLines()
-        CheckRun(lines.firstOrNull { parseUpdateCheck(it) != null }, lines.joinToString("\n").trim())
-    } catch (e: IOException) {
-        CheckRun(null, "could not run ${bin.absolutePath}: ${e.message}")
-    } catch (_: InterruptedException) {
-        CheckRun(null, "the check was interrupted")
+        return process.inputStream.bufferedReader().readLines()
+    } catch (e: InterruptedException) {
+        throw IOException("cloudfield update ${args.first()} was interrupted", e)
     } finally {
-        child?.destroyForcibly()
+        process.destroyForcibly()
     }
 }

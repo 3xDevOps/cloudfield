@@ -138,7 +138,17 @@
             android:visibility="gone" />
 
         <TextView
+            android:id="@+id/update_get_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/update_release_detail"
+            android:textAppearance="?android:attr/textAppearanceSmall"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/update_open_error"
+            android:accessibilityLiveRegion="polite"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
@@ -152,7 +162,27 @@
             android:id="@+id/update_get"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:backgroundTint="@color/accent_fill"
             android:minHeight="48dp"
+            android:textAllCaps="false"
+            android:textColor="@color/on_accent"
+            android:visibility="gone" />
+
+        <CheckBox
+            android:id="@+id/update_auto"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:minHeight="48dp"
+            android:text="@string/update_auto"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/update_auto_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/update_auto_detail"
+            android:textAppearance="?android:attr/textAppearanceSmall"
             android:visibility="gone" />
 
         <!-- Google Play requires a privacy policy link inside the app, and

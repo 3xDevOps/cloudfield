@@ -157,4 +157,67 @@ class UpdateCheckTest {
         assertFalse(checkDue(20, gateway, 0, VIA_GATEWAY))
         assertTrue(checkDue(20, gateway, 0, VIA_CLI))
     }
+
+    private val offered = answer(StoredUpdate(), DAY, line("v1.3.0", true), 0)
+
+    private fun idle(
+        stored: StoredUpdate = offered,
+        source: InstallSource = InstallSource.RELEASE,
+        mode: ConnectionMode? = ConnectionMode.TAILSCALE,
+        enabled: Boolean = true,
+        tried: String? = null,
+        appUpdatedAt: Long = 0,
+    ): String? = idleUpdate(stored, source, mode, enabled, tried, 30 * DAY, appUpdatedAt)
+
+    @Test
+    fun theOfferedReleaseInstallsWhileIdle() {
+        assertEquals("v1.3.0", idle())
+        assertEquals("v1.3.0", idle(tried = "v1.2.9"))
+    }
+
+    @Test
+    fun nothingInstallsWhileIdleAgainstTheMembersChoice() {
+        assertNull(idle(enabled = false))
+        assertNull(idle(stored = offered.copy(dismissed = "v1.3.0")))
+        assertNull(idle(mode = null))
+    }
+
+    @Test
+    fun playUpdatesItsOwnInstalls() {
+        assertNull(idle(source = InstallSource.PLAY))
+    }
+
+    @Test
+    fun anIdleInstallIsTriedOnceAndNotAfterTheAppWasUpdated() {
+        assertNull(idle(tried = "v1.3.0"))
+        assertNull(idle(appUpdatedAt = 2 * DAY))
+    }
+
+    @Test
+    fun edgeModeInstallsOnlyItsServersRelease() {
+        assertNull(idle(mode = ConnectionMode.EDGE))
+        assertEquals("v1.3.0", idle(stored = offered.copy(via = VIA_GATEWAY), mode = ConnectionMode.EDGE))
+        assertNull(idle(stored = offered.copy(via = VIA_GATEWAY)))
+    }
+
+    @Test
+    fun aFailedCheckNeverPassesOffTheOtherModesAnswer() {
+        // Tailscale was offered GitHub's newest; the switch to Edge finds the server away.
+        val toEdge = afterCheck(offered, 2 * DAY, null, "no route to host", 0, 0.0, VIA_GATEWAY)
+        assertNull(noticeFor(toEdge, InstallSource.RELEASE, 2 * DAY, 0))
+        assertNull(idle(stored = toEdge, mode = ConnectionMode.EDGE))
+        val toTailscale = afterCheck(offered.copy(via = VIA_GATEWAY), 2 * DAY, null, "offline", 0, 0.0, VIA_CLI)
+        assertNull(idle(stored = toTailscale))
+        // The same kind of check failing keeps its answer.
+        assertEquals("v1.3.0", idle(stored = answer(offered, 2 * DAY, null, 0)))
+    }
+
+    @Test
+    fun onlyAWholeDigestLineIsADigest() {
+        val sha = "3e5b202fadea28f004b0b0780d28db362ec42d58b3e09520dd0fe15fda1506ed"
+        assertEquals(ApkDigest(sha, 40913644), parseApkDigest("$sha 40913644\n"))
+        for (line in listOf("", sha, "$sha 0", "$sha -1", "${sha.uppercase()} 5", "x$sha 5", "error: release v1.2.3 has no signed manifest")) {
+            assertNull(line, parseApkDigest(line))
+        }
+    }
 }

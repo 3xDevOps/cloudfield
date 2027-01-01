@@ -10,7 +10,7 @@ enum class InstallSource {
     /** Google Play installed it, or Play App Signing signed it, so Play updates it. */
     PLAY,
 
-    /** Signed with the release key, so the APK on a GitHub release installs over it. */
+    /** The github flavor signed with the release key, so the APK on a GitHub release installs over it. */
     RELEASE,
 }
 
@@ -49,9 +49,8 @@ data class UpdateTarget(val url: String, val packageName: String? = null)
  * The pages that update this install to [tag], in the order to try them.
  *
  * A Play install opens its listing: in the Play app, else in the browser. Any
- * other install opens the release's signed APK, which the browser downloads
- * and Android's installer confirms and checks against this app's signing
- * certificate. Null for a [tag] that is not a release tag.
+ * other install takes the release's signed APK, which [AppUpdate] installs.
+ * Null for a [tag] that is not a release tag.
  */
 fun updateTargets(source: InstallSource, packageName: String, tag: String): List<UpdateTarget>? {
     if (!isReleaseTag(tag)) return null
@@ -61,9 +60,11 @@ fun updateTargets(source: InstallSource, packageName: String, tag: String): List
                 UpdateTarget("market://details?id=$packageName", PLAY_PACKAGE),
                 UpdateTarget("https://play.google.com/store/apps/details?id=$packageName"),
             )
-        InstallSource.RELEASE -> listOf(UpdateTarget("$DOWNLOADS$tag/$RELEASE_APK"))
+        InstallSource.RELEASE -> listOfNotNull(releaseApkUrl(tag)?.let(::UpdateTarget))
     }
 }
+
+fun releaseApkUrl(tag: String): String? = if (isReleaseTag(tag)) "$DOWNLOADS$tag/$RELEASE_APK" else null
 
 fun releaseNotesUrl(tag: String): String? = if (isReleaseTag(tag)) RELEASES + tag else null
 
@@ -80,7 +81,7 @@ fun installFacts(context: Context): InstallFacts =
         // The flags overload is the only one before API 33.
         @Suppress("DEPRECATION")
         val updatedAt = pm.getPackageInfo(context.packageName, 0).lastUpdateTime
-        InstallFacts(installSourceFor(installerPackage(context), releaseSigned(context)), updatedAt)
+        InstallFacts(installSourceFor(installerPackage(context), BuildConfig.FLAVOR == "github" && releaseSigned(context)), updatedAt)
             .also { installFacts = it }
     }
 

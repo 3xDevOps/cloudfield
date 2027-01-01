@@ -2,15 +2,19 @@ package ai.cloudfield.android
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -32,6 +36,8 @@ import java.util.concurrent.Executors
  */
 class SetupActivity : ComponentActivity() {
     private var checkDone: ((InstallFacts) -> Unit)? = null
+    private var updateButton: UpdateButton? = null
+    private var askedToInstall = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,8 +113,18 @@ class SetupActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (askedToInstall && packageManager.canRequestPackageInstalls()) storeAutoUpdate(true)
+        askedToInstall = false
+        // Only shown once it applies, when the permission may have changed in Android's settings.
+        val auto = findViewById<CheckBox>(R.id.update_auto)
+        if (auto.visibility == View.VISIBLE) auto.isChecked = installsUnattended(this, InstallSource.RELEASE)
+    }
+
     override fun onDestroy() {
         if (ManualCheck.listener === checkDone) ManualCheck.listener = null
+        updateButton?.destroy()
         super.onDestroy()
     }
 
@@ -116,14 +132,26 @@ class SetupActivity : ComponentActivity() {
         val button = findViewById<Button>(R.id.check_updates)
         val status = findViewById<TextView>(R.id.update_status)
         val get = findViewById<Button>(R.id.update_get)
+        val detail = findViewById<View>(R.id.update_get_detail)
         val openError = findViewById<TextView>(R.id.update_open_error)
-        var targets = emptyList<UpdateTarget>()
-        get.setOnClickListener { openUpdate(this, targets, openError) }
+        val auto = findViewById<CheckBox>(R.id.update_auto)
+        val install = UpdateButton(this, get, openError).also { updateButton = it }
+        auto.setOnClickListener {
+            if (!auto.isChecked || packageManager.canRequestPackageInstalls()) {
+                storeAutoUpdate(auto.isChecked)
+            } else {
+                // Saved by onResume, and only if the member allows it there.
+                askedToInstall = true
+                auto.isChecked = false
+                Toast.makeText(this, R.string.update_allow, Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+            }
+        }
 
         fun render(stored: StoredUpdate, facts: InstallFacts) {
             if (stored.checkedAt == 0L || (stored.line == null && stored.error == null)) return
             // A check from before this app was installed judged another version.
-            if (stored.checkedAt < facts.updatedAt) return
+            if (stored.checkedAt < facts.updatedAt || stored.via != trustedCheck(connectionMode())) return
             val time = DateFormat.getTimeFormat(this).format(Date(stored.checkedAt))
             val check = stored.line?.takeIf { stored.error == null }?.let(::parseUpdateCheck)
             val tag = check?.latest?.takeIf { check.updateAvailable && isReleaseTag(it) }
@@ -136,9 +164,9 @@ class SetupActivity : ComponentActivity() {
                 }
             status.setTextColor(getColor(if (check == null) R.color.error_text else R.color.text))
             status.visibility = View.VISIBLE
-            targets = if (tag != null) updateTargets(facts.source, packageName, tag).orEmpty() else emptyList()
-            get.setText(if (facts.source == InstallSource.PLAY) R.string.update_open_play else R.string.update_download)
-            get.visibility = if (targets.isEmpty()) View.GONE else View.VISIBLE
+            if (tag != null) install.offer(facts.source, tag)
+            get.visibility = if (tag == null) View.GONE else View.VISIBLE
+            detail.visibility = if (tag == null || facts.source == InstallSource.PLAY) View.GONE else View.VISIBLE
         }
 
         fun showChecking() {
@@ -147,6 +175,7 @@ class SetupActivity : ComponentActivity() {
             status.setTextColor(getColor(R.color.text))
             status.visibility = View.VISIBLE
             get.visibility = View.GONE
+            detail.visibility = View.GONE
             openError.visibility = View.GONE
         }
 
@@ -162,11 +191,28 @@ class SetupActivity : ComponentActivity() {
                 val facts = installFacts(applicationContext)
                 runOnUiThread {
                     // A check the member started since owns the status.
-                    if (!isDestroyed && !ManualCheck.running) render(storedUpdate(), facts)
+                    if (isDestroyed) return@runOnUiThread
+                    if (canInstallUnattended(facts.source)) {
+                        auto.isChecked = installsUnattended(this, facts.source)
+                        auto.visibility = View.VISIBLE
+                        findViewById<View>(R.id.update_auto_detail).visibility = View.VISIBLE
+                    }
+                    if (!ManualCheck.running) render(storedUpdate(), facts)
                 }
             }
             .start()
         button.setOnClickListener {
+            if (connectionMode() == ConnectionMode.EDGE) {
+                // Only the server knows which release this app may run, and
+                // the dashboard window holds the connection to it.
+                storeUpdate(storedUpdate().copy(nextCheckAt = 0, dismissed = null))
+                status.setText(R.string.update_needs_dashboard)
+                status.setTextColor(getColor(R.color.text))
+                status.visibility = View.VISIBLE
+                get.visibility = View.GONE
+                detail.visibility = View.GONE
+                return@setOnClickListener
+            }
             showChecking()
             ManualCheck.start(applicationContext)
         }

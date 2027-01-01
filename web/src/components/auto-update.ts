@@ -24,6 +24,9 @@ export function unsentWork(): boolean {
     inModal(document.body)
 }
 
+// The Android app asks before it updates while this page is open (MainActivity.kt).
+Object.assign(window, { cloudfieldUnsent: unsentWork })
+
 // In the same turn as the refusal, before React renders it: the gate would unmount the box that holds the text.
 useStore.subscribe((s, previous) => {
   if (!gatedBy(s, s.update) || gatedBy(previous, previous.update)) return

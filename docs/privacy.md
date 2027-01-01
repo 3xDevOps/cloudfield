@@ -45,7 +45,7 @@ The Android app keeps these records in private storage.
 | Record | Contents |
 | --- | --- |
 | Connection | Your mode, the server name you enter in Tailscale mode and the local gateway port in Edge mode |
-| Update checks in both modes | Last result, errors, check times and dismissed notices. The bundled CLI uses the active network's DNS servers in `update-resolv.conf` |
+| Updates in both modes | Last result, errors, check times, dismissed notices, the automatic update choice and the last release it tried. The bundled CLI uses the active network's DNS servers in `update-resolv.conf` |
 | Cloudfield Edge mode | Under `.config/cloudfield/` in private files, `config.json` lists linked servers, `edge-device-key` holds the phone's SSH private key and `edge-tokens.json` holds its device token, device and account details, sign-in address and last regional relay failure time. The key and token files use mode `0600`. The CLI also keeps `edge.lock` |
 | Edge DNS | The app uses `ACCESS_NETWORK_STATE` to read DNS servers and rewrites `resolv.conf` in private files when the network changes |
 | [Push registration](#push-notifications) when enabled | Distributor address for this phone, Web Push public key and authentication secret, registration status, server and last error. The UnifiedPush connector keeps the private key in its database, encrypted with AES-GCM using an Android Keystore key |
@@ -178,8 +178,11 @@ and lets you review it. Sharing alone never starts an agent.
   a check is due (about hourly), or when you tap **Check for updates**.
   The Edge gateway can also check while the dashboard is open and normally
   reuses results for an hour. GitHub and its download hosts can see your IP
-  and release requests, including signed files. Updates open Google Play
-  or your browser.
+  and release requests, including signed files. An app installed from GitHub
+  downloads its update from there when you tap **Update**, or while the phone
+  is idle on an unmetered network unless you turn that off
+  ([Update the app](client-install.md#update-the-app)). An app from Google
+  Play opens Google Play.
 - **DNS** on stock Android uses plain port 53 for CLI update checks in both
   modes and Edge gateway connections. This bypasses Android Private DNS
   (DNS-over-TLS). The network and DNS servers can see hostnames.
@@ -1516,7 +1519,8 @@ go to a provider or stay in a session.
 | `INTERNET` | Reach your server, the edge and services such as GitHub |
 | `ACCESS_NETWORK_STATE` | Read active network DNS servers for update checks in both modes and for the Edge gateway |
 | `RECORD_AUDIO` | Microphone access for [dictation](#dictation) |
-| `POST_NOTIFICATIONS`, `WAKE_LOCK` | [Push notifications](#push-notifications) |
+| `POST_NOTIFICATIONS`, `WAKE_LOCK` | [Push notifications](#push-notifications), and a notice after an update |
+| `REQUEST_INSTALL_PACKAGES`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION` | Install [its own updates](client-install.md#update-the-app). Only in the GitHub APK |
 
 The app asks when the dashboard requests the microphone unless you
 already granted access. It grants capture only to that dashboard origin

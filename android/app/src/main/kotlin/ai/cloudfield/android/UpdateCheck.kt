@@ -62,6 +62,13 @@ fun parseUpdateCheck(line: String): UpdateCheck? {
     return UpdateCheck(version, latest, available == "true")
 }
 
+/** The size and lowercase hex SHA-256 a release's signed manifest gives its APK. */
+data class ApkDigest(val sha256: String, val size: Long)
+
+/** The digest in a [line] of `cloudfield update --apk`, or null when it is not one. */
+fun parseApkDigest(line: String): ApkDigest? =
+    Regex("([0-9a-f]{64}) ([1-9][0-9]{0,17})").matchEntire(line.trim())?.destructured?.let { (sha256, size) -> ApkDigest(sha256, size.toLong()) }
+
 private val DESCRIBE_TAIL = Regex("-[0-9]+-g[0-9a-f]{4,}(-dirty)?$|-dirty$|\\+.*$")
 
 /**
@@ -92,7 +99,8 @@ fun checkDue(now: Long, stored: StoredUpdate, appUpdatedAt: Long, via: String = 
 
 /**
  * [stored] after a check at [now] that printed [line], or failed with
- * [error]. A failed check keeps the last answer. The next check is due an
+ * [error]. A failed check keeps the last answer, unless another kind of check
+ * gave it: GitHub's newest release is no answer about the Edge server. The next check is due an
  * interval later, moved by [jitter], a fraction within [CHECK_JITTER].
  */
 fun afterCheck(
@@ -107,7 +115,8 @@ fun afterCheck(
     val next = now + (CHECK_INTERVAL_MS * (1 + jitter.coerceIn(-CHECK_JITTER, CHECK_JITTER))).toLong()
     val check =
         line?.let(::parseUpdateCheck)
-            ?: return stored.copy(checkedAt = now, nextCheckAt = next, error = error.ifBlank { "the check printed nothing" }, via = via)
+            ?: return (if (stored.via == via) stored else stored.copy(line = null, answeredAt = 0, behindSince = 0))
+                .copy(checkedAt = now, nextCheckAt = next, error = error.ifBlank { "the check printed nothing" }, via = via)
     val stillBehind = stored.behindSince != 0L && stored.behindSince >= appUpdatedAt
     return stored.copy(
         checkedAt = now,

@@ -487,10 +487,12 @@ android: android-cli
 	fi
 	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
-		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleRelease bundleRelease \
+		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleGithubRelease bundlePlayRelease \
 			'-PcloudfieldVersionName=$(ANDROID_VERSION_NAME)' -PcloudfieldVersionCode=$(ANDROID_VERSION_CODE)
-	cp android/app/build/outputs/apk/release/app-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
-	cp android/app/build/outputs/bundle/release/app-release.aab $(DIST)/$(ANDROID_AAB)
+	cp android/app/build/outputs/apk/github/release/app-github-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
+	cp android/app/build/outputs/bundle/playRelease/app-play-release.aab $(DIST)/$(ANDROID_AAB)
+	@if unzip -p $(DIST)/$(ANDROID_AAB) base/manifest/AndroidManifest.xml | grep -q -a REQUEST_INSTALL_PACKAGES; then \
+		echo 'make android: $(DIST)/$(ANDROID_AAB) asks to install packages, which Google Play forbids an app that updates itself' >&2; exit 1; fi
 	unzip -p $(DIST)/$(ANDROID_AAB) base/assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt
 	unzip -p $(DIST)/$(ANDROID_APK) assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt
 	@for pair in $(ANDROID_CLI_ABIS); do \
@@ -518,8 +520,8 @@ android: android-cli
 # See docs/dashboard-frontend.md.
 android-debug: android-cli
 	@mkdir -p $(DIST) '$(ANDROID_GRADLE_HOME)'
-	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleDebug
-	cp android/app/build/outputs/apk/debug/app-debug.apk $(DIST)/cloudfield-android-debug.apk
+	$(ANDROID_RUN) $(ANDROID_IMAGE) ./gradlew --console=plain assembleGithubDebug
+	cp android/app/build/outputs/apk/github/debug/app-github-debug.apk $(DIST)/cloudfield-android-debug.apk
 	@echo 'built $(DIST)/cloudfield-android-debug.apk; install it with: adb install -r $(DIST)/cloudfield-android-debug.apk'
 
 android-cli:
