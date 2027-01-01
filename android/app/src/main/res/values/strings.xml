@@ -36,17 +36,19 @@
     <string name="update_title">Cloudfield %1$s is available.</string>
     <string name="update_running">You are running %1$s.</string>
     <string name="update_play_detail">Google Play installs it. Nothing downloads until you update there.</string>
-    <string name="update_release_detail">Your settings and sign-in stay. Cloudfield closes to finish; open it again after.</string>
+    <string name="update_release_detail">Cloudfield closes to install the update. Open it again afterwards. You stay signed in and keep your settings.</string>
     <string name="update_open_play">Open Google Play</string>
     <string name="update_now">Update</string>
     <string name="update_downloading">Downloading…</string>
     <string name="update_downloading_percent">Downloading… %1$d%%</string>
     <string name="update_installing">Installing…</string>
-    <string name="update_confirm">Confirm update</string>
+    <string name="update_confirm">Confirm install in Android</string>
     <string name="update_failed">Could not update: %1$s</string>
     <string name="update_needs_dashboard">In Cloudfield Edge mode your server decides which release this app installs. Open the dashboard: it checks now and shows the update if there is one.</string>
-    <string name="update_auto">Install updates automatically, while the phone is idle on an unmetered network, such as Wi-Fi</string>
-    <string name="updated_title">Cloudfield is now %1$s</string>
+    <string name="update_auto">Install updates automatically</string>
+    <string name="update_auto_detail">When the phone is idle on Wi-Fi or another unmetered network</string>
+    <string name="update_allow">Turn on \"Allow from this source\", then come back</string>
+    <string name="updated_title">Cloudfield is now v%1$s</string>
     <string name="updated_detail">Tap to open it.</string>
     <string name="update_release_notes">Release notes</string>
     <string name="update_dismiss">Dismiss</string>
@@ -60,7 +62,7 @@
 
     <string name="update_gate_title">Update Cloudfield to keep using this server</string>
     <string name="update_gate_detail">This app (%1$s) is too old for the server (%2$s needs %3$s or newer).</string>
-    <string name="update_gate_release">Update installs the release below. Your settings and sign-in stay. Cloudfield closes to finish; open it again and it goes past this screen.</string>
+    <string name="update_gate_release">Update installs the release below. Cloudfield closes to install it. Open it again and it goes past this screen. You stay signed in and keep your settings.</string>
     <string name="update_gate_play">Update Cloudfield in Google Play. Cloudfield then opens past this screen.</string>
     <string name="update_gate_copy">Copy details</string>
     <string name="update_gate_copied">Copied</string>

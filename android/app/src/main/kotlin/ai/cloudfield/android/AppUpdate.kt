@@ -326,7 +326,8 @@ class UpdateJob : JobService() {
                 !safe -> jobFinished(params, true)
                 else -> {
                     installing = true
-                    AppUpdate.install(this, tag, unattended = true, network = params.network) { if (!stopped) jobFinished(params, false) }
+                    val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) params.network else null
+                    AppUpdate.install(this, tag, unattended = true, network = network) { if (!stopped) jobFinished(params, false) }
                 }
             }
         }

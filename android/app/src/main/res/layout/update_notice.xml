@@ -11,7 +11,6 @@
     android:layout_marginStart="@dimen/update_notice_margin"
     android:layout_marginTop="@dimen/update_notice_margin"
     android:layout_marginEnd="@dimen/update_notice_margin"
-    android:accessibilityLiveRegion="polite"
     android:clickable="true"
     android:background="@drawable/update_notice_background"
     android:orientation="vertical"
@@ -35,6 +34,7 @@
 
             <TextView
                 android:id="@+id/update_title"
+                android:accessibilityLiveRegion="polite"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textColor="@color/text"
@@ -51,6 +51,7 @@
 
             <TextView
                 android:id="@+id/update_check_failed"
+                android:accessibilityLiveRegion="polite"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
@@ -87,6 +88,7 @@
 
         <TextView
             android:id="@+id/update_error"
+            android:accessibilityLiveRegion="polite"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"

@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -131,6 +132,7 @@ class SetupActivity : ComponentActivity() {
         val button = findViewById<Button>(R.id.check_updates)
         val status = findViewById<TextView>(R.id.update_status)
         val get = findViewById<Button>(R.id.update_get)
+        val detail = findViewById<View>(R.id.update_get_detail)
         val openError = findViewById<TextView>(R.id.update_open_error)
         val auto = findViewById<CheckBox>(R.id.update_auto)
         val install = UpdateButton(this, get, openError).also { updateButton = it }
@@ -141,6 +143,7 @@ class SetupActivity : ComponentActivity() {
                 // Saved by onResume, and only if the member allows it there.
                 askedToInstall = true
                 auto.isChecked = false
+                Toast.makeText(this, R.string.update_allow, Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
             }
         }
@@ -163,6 +166,7 @@ class SetupActivity : ComponentActivity() {
             status.visibility = View.VISIBLE
             if (tag != null) install.offer(facts.source, tag)
             get.visibility = if (tag == null) View.GONE else View.VISIBLE
+            detail.visibility = if (tag == null || facts.source == InstallSource.PLAY) View.GONE else View.VISIBLE
         }
 
         fun showChecking() {
@@ -171,6 +175,7 @@ class SetupActivity : ComponentActivity() {
             status.setTextColor(getColor(R.color.text))
             status.visibility = View.VISIBLE
             get.visibility = View.GONE
+            detail.visibility = View.GONE
             openError.visibility = View.GONE
         }
 
@@ -190,6 +195,7 @@ class SetupActivity : ComponentActivity() {
                     if (canInstallUnattended(facts.source)) {
                         auto.isChecked = installsUnattended(this, facts.source)
                         auto.visibility = View.VISIBLE
+                        findViewById<View>(R.id.update_auto_detail).visibility = View.VISIBLE
                     }
                     if (!ManualCheck.running) render(storedUpdate(), facts)
                 }
@@ -204,6 +210,7 @@ class SetupActivity : ComponentActivity() {
                 status.setTextColor(getColor(R.color.text))
                 status.visibility = View.VISIBLE
                 get.visibility = View.GONE
+                detail.visibility = View.GONE
                 return@setOnClickListener
             }
             showChecking()
