@@ -379,10 +379,10 @@ confirm the update.
   too old to say. To turn it on earlier or off, touch and hold the app icon,
   open **Connection** and use **Install updates automatically**.
 - In **Cloudfield Edge** mode the app offers only your server's release, so
-  it never gets ahead of the server.
+  it never gets ahead of the server. The dashboard shows the offer.
 
-Android refuses an update signed with another key and keeps the version you
-have. If an update fails, the banner shows Android's error. Tap **Update** to
+The app installs only the APK the release's signed manifest lists, and Android
+refuses one signed with another key. Either way you keep the version you have. If an update fails, the banner shows Android's error. Tap **Update** to
 retry, or install the APK from **Release notes** over the app.
 
 Versions without the **Update** button open the APK in your browser. Install

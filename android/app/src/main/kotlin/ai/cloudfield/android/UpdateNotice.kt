@@ -137,10 +137,10 @@ class CheckRun(val line: String?, val error: String, val via: String = VIA_CLI)
  * null when that is not a gateway URL. Blocks; never call it on the main
  * thread.
  */
-fun gatewayCheck(handshakeUrl: String, refresh: Boolean = false): CheckRun? {
+fun gatewayCheck(handshakeUrl: String): CheckRun? {
     val call = gatewayCall(handshakeUrl, "update.check") ?: return null
     return try {
-        serverReleaseCheck(postGateway(call, updateCheckBody(refresh)))
+        serverReleaseCheck(postGateway(call, "{}"))
     } catch (e: IOException) {
         CheckRun(null, e.message ?: e.toString(), VIA_GATEWAY)
     }
@@ -170,38 +170,54 @@ fun recordCheck(context: Context, run: CheckRun, appUpdatedAt: Long): StoredUpda
  * error is what the CLI printed, or why it could not run or finish.
  * Blocks; never call it on the main thread.
  */
-fun runCheck(context: Context): CheckRun = synchronized(checkLock) { runCheckLocked(context) }
+fun runCheck(context: Context): CheckRun =
+    try {
+        val lines = runUpdateCli(context, "--check", "--json")
+        CheckRun(lines.firstOrNull { parseUpdateCheck(it) != null }, lines.joinToString("\n").trim())
+    } catch (e: IOException) {
+        CheckRun(null, e.message ?: e.toString())
+    }
 
-// The banner and Check for updates can run at once, and both write update-resolv.conf.
-private val checkLock = Any()
+/**
+ * What the signed manifest of release [tag] says its APK is, verified by the
+ * bundled CLI against the release keys built into it. Blocks.
+ */
+fun signedApk(context: Context, tag: String): ApkDigest {
+    val lines = runUpdateCli(context, "--apk", tag)
+    return lines.firstNotNullOfOrNull(::parseApkDigest)
+        ?: throw IOException("could not verify $tag: ${lines.joinToString("\n").trim()}")
+}
 
-private fun runCheckLocked(context: Context): CheckRun {
+// A check and an install can run at once, and both write update-resolv.conf.
+private val cliLock = Any()
+
+/** The lines `cloudfield update` with [args] printed, errors included. */
+private fun runUpdateCli(context: Context, vararg args: String): List<String> = synchronized(cliLock) {
     val bin = File(context.applicationInfo.nativeLibraryDir, "libcloudfield.so")
     // Its own file: the gateway rewrites resolv.conf while it runs.
     val resolv = File(context.filesDir, "update-resolv.conf")
-    var child: Process? = null
-    return try {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        val servers =
-            connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress }
-                ?: return CheckRun(null, "no network: Android reports no DNS servers for the active network")
-        resolv.writeText(resolvConf(servers))
-        val builder =
-            ProcessBuilder(bin.absolutePath, "update", "--check", "--json").redirectErrorStream(true)
-        builder.environment().putAll(cliEnvironment(context, resolv))
-        val process = builder.start()
-        child = process
+    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    val servers =
+        connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress }
+            ?: throw IOException("no network: Android reports no DNS servers for the active network")
+    resolv.writeText(resolvConf(servers))
+    val builder = ProcessBuilder(bin.absolutePath, "update", *args).redirectErrorStream(true)
+    builder.environment().putAll(cliEnvironment(context, resolv))
+    val process =
+        try {
+            builder.start()
+        } catch (e: IOException) {
+            throw IOException("could not run ${bin.absolutePath}: ${e.message}", e)
+        }
+    try {
         process.outputStream.close()
         if (!process.waitFor(CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            return CheckRun(null, "cloudfield update --check gave no answer within ${CHECK_TIMEOUT_SECONDS}s")
+            throw IOException("cloudfield update ${args.first()} gave no answer within ${CHECK_TIMEOUT_SECONDS}s")
         }
-        val lines = process.inputStream.bufferedReader().readLines()
-        CheckRun(lines.firstOrNull { parseUpdateCheck(it) != null }, lines.joinToString("\n").trim())
-    } catch (e: IOException) {
-        CheckRun(null, "could not run ${bin.absolutePath}: ${e.message}")
-    } catch (_: InterruptedException) {
-        CheckRun(null, "the check was interrupted")
+        return process.inputStream.bufferedReader().readLines()
+    } catch (e: InterruptedException) {
+        throw IOException("cloudfield update ${args.first()} was interrupted", e)
     } finally {
-        child?.destroyForcibly()
+        process.destroyForcibly()
     }
 }

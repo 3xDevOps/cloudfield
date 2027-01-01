@@ -19,6 +19,7 @@ import androidx.core.content.IntentCompat
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "cloudfield"
@@ -33,7 +34,7 @@ private const val EXTRA_UNATTENDED = "ai.cloudfield.android.UNATTENDED"
 sealed interface UpdateState {
     data object Idle : UpdateState
 
-    /** [percent] is null while the size is unknown. */
+    /** [percent] is null until the release's signature is checked. */
     data class Downloading(val percent: Int?) : UpdateState
 
     data object Installing : UpdateState
@@ -45,7 +46,8 @@ sealed interface UpdateState {
 }
 
 /**
- * Installs a release APK over this app through Android's package installer.
+ * Installs a release APK over this app through Android's package installer,
+ * once it matches the release's signed manifest.
  * Android refuses an APK with another package name, another signing key or a
  * lower version, and leaves the running version in place when it does.
  *
@@ -121,6 +123,7 @@ object AppUpdate {
         val installer = context.packageManager.packageInstaller
         // What an earlier process left half written keeps its disk space until abandoned.
         for (old in installer.mySessions) installer.abandonSession(old.sessionId)
+        val want = signedApk(context, tag)
         val connection = (network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
         connection.connectTimeout = DOWNLOAD_TIMEOUT_MS
         connection.readTimeout = DOWNLOAD_TIMEOUT_MS
@@ -128,10 +131,9 @@ object AppUpdate {
         try {
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) throw IOException("$url answered HTTP $code")
-            val size = connection.contentLengthLong
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(context.packageName)
-            if (size > 0) params.setSize(size)
+            params.setSize(want.size)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
@@ -139,23 +141,28 @@ object AppUpdate {
             created = id
             session = id
             installer.openSession(id).use { open ->
-                open.openWrite(RELEASE_APK, 0, size).use { out ->
+                open.openWrite(RELEASE_APK, 0, want.size).use { out ->
                     connection.inputStream.use { body ->
                         val buffer = ByteArray(64 * 1024)
+                        val digest = MessageDigest.getInstance("SHA-256")
                         var written = 0L
                         var shown = -1
                         while (true) {
                             if (stop.get()) throw IOException("the download was stopped")
                             val read = body.read(buffer)
                             if (read < 0) break
-                            out.write(buffer, 0, read)
                             written += read
+                            if (written > want.size) break
+                            out.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             // Tenths, since a screen reader says each one.
-                            val percent = if (size > 0) (written * 10 / size).toInt() * 10 else continue
+                            val percent = (written * 10 / want.size).toInt() * 10
                             if (percent == shown) continue
                             shown = percent
                             main.post { if (state is UpdateState.Downloading) state = UpdateState.Downloading(percent) }
                         }
+                        val got = ApkDigest(digest.digest().joinToString("") { "%02x".format(it) }, written)
+                        if (got != want) throw IOException("the download is not the APK that $tag signed: got $got, want $want")
                     }
                     open.fsync(out)
                 }

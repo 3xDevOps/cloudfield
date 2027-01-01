@@ -104,10 +104,6 @@ class MainActivity : ComponentActivity() {
 
     /** The running gateway's address, once it has printed it. */
     private var gatewayUrl: String? = null
-        set(value) {
-            field = value
-            ManualCheck.gatewayUrl = value
-        }
 
     /** A deep link's suffix held until the gateway has an address to append it to. */
     private var pendingSuffix = ""

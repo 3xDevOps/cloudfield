@@ -211,4 +211,13 @@ class UpdateCheckTest {
         // The same kind of check failing keeps its answer.
         assertEquals("v1.3.0", idle(stored = answer(offered, 2 * DAY, null, 0)))
     }
+
+    @Test
+    fun onlyAWholeDigestLineIsADigest() {
+        val sha = "3e5b202fadea28f004b0b0780d28db362ec42d58b3e09520dd0fe15fda1506ed"
+        assertEquals(ApkDigest(sha, 40913644), parseApkDigest("$sha 40913644\n"))
+        for (line in listOf("", sha, "$sha 0", "$sha -1", "${sha.uppercase()} 5", "x$sha 5", "error: release v1.2.3 has no signed manifest")) {
+            assertNull(line, parseApkDigest(line))
+        }
+    }
 }

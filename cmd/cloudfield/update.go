@@ -30,7 +30,8 @@ func init() {
 		name:  "update",
 		short: "update this binary (and cloudfield-server beside it) to a release",
 		usage: "cloudfield update [--check [--json]] [--version <tag>] [--no-app] [--force]\n" +
-			"cloudfield update --auto on|off",
+			"cloudfield update --auto on|off\n" +
+			"cloudfield update --apk <tag>",
 		example: "cloudfield update --check --json\n" +
 			"cloudfield update\n" +
 			"cloudfield update --auto off",
@@ -47,6 +48,7 @@ func runUpdate(args []string) error {
 	noApp := fs.Bool("no-app", false, "skip rebuilding the installed desktop app")
 	force := fs.Bool("force", false, "install even when the linked server has not been updated to the release first")
 	auto := fs.String("auto", "", "`on or off`: whether a command the server refuses because this client is too old updates the client and runs again (default on)")
+	apk := fs.String("apk", "", "print the signed SHA-256 and size of `tag`'s Android APK, which the Android app checks before it installs one")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -60,6 +62,9 @@ func runUpdate(args []string) error {
 			return errors.New("--auto saves a setting and installs nothing; give it alone")
 		}
 		return setAutoUpdate(*auto)
+	}
+	if *apk != "" && fs.NFlag() > 1 {
+		return errors.New("--apk installs nothing; give it alone")
 	}
 	if *jsonOut && !*check {
 		return errors.New(named("--json only reports a check; re-run as: cloudfield update --check --json"))
@@ -76,6 +81,9 @@ func runUpdate(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	if *apk != "" {
+		return printAPK(ctx, os.Stdout, "https://github.com/"+selfupdate.Repo, *apk)
+	}
 	if *check {
 		return reportCheck(ctx, *jsonOut)
 	}
@@ -465,6 +473,21 @@ func reportCheck(ctx context.Context, asJSON bool) error {
 	printCheck(got)
 	printAutoUpdate()
 	return nil
+}
+
+// printAPK prints what tag's signed manifest says its Android APK is.
+func printAPK(ctx context.Context, w io.Writer, base, tag string) error {
+	const name = "cloudfield-android.apk"
+	m, err := selfupdate.FetchManifestFrom(ctx, base, tag)
+	if err != nil {
+		return err
+	}
+	apk, ok := m.Assets[name]
+	if !ok {
+		return fmt.Errorf("release %s does not publish %s", tag, name)
+	}
+	_, err = fmt.Fprintln(w, apk.SHA256, apk.Size)
+	return err
 }
 
 // updateCommand is the command that updates this binary: root-owned

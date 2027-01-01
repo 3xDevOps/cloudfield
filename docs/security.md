@@ -901,6 +901,8 @@ transcription and the app keeps no recording. See [phone storage](privacy.md#wha
 
 The GitHub APK [updates itself](client-install.md#update-the-app) over HTTPS
 from this repository's releases, through Android's package installer. The
+bundled CLI first verifies the release's signed manifest, as `cfd update`
+does, and the app installs only the APK whose SHA-256 it lists. The
 installer accepts only this app's package name, signing key and an equal or
 higher version code. The app asks to install no other package.
 

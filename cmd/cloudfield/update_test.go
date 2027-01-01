@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -307,5 +308,22 @@ func TestPrintCheckNamesTheOptOutVariable(t *testing.T) {
 	out, err := captureStdout(t, func() error { printCheck(selfupdate.Check{Disabled: true}); return nil })
 	if err != nil || !strings.Contains(out, "CLOUDFIELD_NO_UPDATE_CHECK is set") {
 		t.Fatalf("printCheck = %q, %v", out, err)
+	}
+}
+
+func TestPrintAPKPrintsOnlyWhatTheReleaseKeySigned(t *testing.T) {
+	apk := []byte("apk")
+	rel := releasetest.Serve(t, "v0.9.0", map[string][]byte{"cloudfield-android.apk": apk})
+	var out strings.Builder
+	if err := printAPK(t.Context(), &out, rel.URL, "v0.9.0"); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x %d\n", sha256.Sum256(apk), len(apk)); out.String() != want {
+		t.Fatalf("printed %q, want %q", out.String(), want)
+	}
+	rel.Unsign()
+	out.Reset()
+	if err := printAPK(t.Context(), &out, rel.URL, "v0.9.0"); err == nil || out.Len() > 0 {
+		t.Fatalf("unsigned release printed %q, err %v", out.String(), err)
 	}
 }

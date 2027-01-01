@@ -62,6 +62,13 @@ fun parseUpdateCheck(line: String): UpdateCheck? {
     return UpdateCheck(version, latest, available == "true")
 }
 
+/** The size and lowercase hex SHA-256 a release's signed manifest gives its APK. */
+data class ApkDigest(val sha256: String, val size: Long)
+
+/** The digest in a [line] of `cloudfield update --apk`, or null when it is not one. */
+fun parseApkDigest(line: String): ApkDigest? =
+    Regex("([0-9a-f]{64}) ([1-9][0-9]{0,17})").matchEntire(line.trim())?.destructured?.let { (sha256, size) -> ApkDigest(sha256, size.toLong()) }
+
 private val DESCRIBE_TAIL = Regex("-[0-9]+-g[0-9a-f]{4,}(-dirty)?$|-dirty$|\\+.*$")
 
 /**

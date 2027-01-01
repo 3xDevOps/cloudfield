@@ -36,6 +36,7 @@ import java.util.concurrent.Executors
 class SetupActivity : ComponentActivity() {
     private var checkDone: ((InstallFacts) -> Unit)? = null
     private var updateButton: UpdateButton? = null
+    private var askedToInstall = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -113,6 +114,8 @@ class SetupActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (askedToInstall && packageManager.canRequestPackageInstalls()) storeAutoUpdate(true)
+        askedToInstall = false
         // Only shown once it applies, when the permission may have changed in Android's settings.
         val auto = findViewById<CheckBox>(R.id.update_auto)
         if (auto.visibility == View.VISIBLE) auto.isChecked = installsUnattended(this, InstallSource.RELEASE)
@@ -132,9 +135,11 @@ class SetupActivity : ComponentActivity() {
         val auto = findViewById<CheckBox>(R.id.update_auto)
         val install = UpdateButton(this, get, openError).also { updateButton = it }
         auto.setOnClickListener {
-            storeAutoUpdate(auto.isChecked)
-            if (auto.isChecked && !packageManager.canRequestPackageInstalls()) {
-                // Ticked again by onResume if the member allows it there.
+            if (!auto.isChecked || packageManager.canRequestPackageInstalls()) {
+                storeAutoUpdate(auto.isChecked)
+            } else {
+                // Saved by onResume, and only if the member allows it there.
+                askedToInstall = true
                 auto.isChecked = false
                 startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
             }
@@ -191,6 +196,16 @@ class SetupActivity : ComponentActivity() {
             }
             .start()
         button.setOnClickListener {
+            if (connectionMode() == ConnectionMode.EDGE) {
+                // Only the server knows which release this app may run, and
+                // the dashboard window holds the connection to it.
+                storeUpdate(storedUpdate().copy(nextCheckAt = 0, dismissed = null))
+                status.setText(R.string.update_needs_dashboard)
+                status.setTextColor(getColor(R.color.text))
+                status.visibility = View.VISIBLE
+                get.visibility = View.GONE
+                return@setOnClickListener
+            }
             showChecking()
             ManualCheck.start(applicationContext)
         }
@@ -202,31 +217,21 @@ class SetupActivity : ComponentActivity() {
  * recreates SetupActivity mid-check, and the new one hears the answer.
  * Main thread only.
  */
-object ManualCheck {
+private object ManualCheck {
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
 
     var running = false
         private set
 
-    /** The gateway the open window runs in Edge mode, which alone knows the server's release. */
-    var gatewayUrl: String? = null
-
     var listener: ((InstallFacts) -> Unit)? = null
 
     fun start(context: Context) {
         if (running) return
         running = true
-        val edge = context.connectionMode() == ConnectionMode.EDGE
-        val url = gatewayUrl
         executor.execute {
             val facts = installFacts(context)
-            val run =
-                when {
-                    !edge -> runCheck(context)
-                    url == null -> CheckRun(null, context.getString(R.string.update_needs_gateway), VIA_GATEWAY)
-                    else -> gatewayCheck(url, refresh = true) ?: CheckRun(null, "not a gateway: $url", VIA_GATEWAY)
-                }
+            val run = runCheck(context)
             main.post {
                 recordCheck(context, run, facts.updatedAt)
                 running = false
