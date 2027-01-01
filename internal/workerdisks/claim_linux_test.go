@@ -141,10 +141,32 @@ func TestOnlyTheCreateThatStagedASessionBindsOrDiscardsIt(t *testing.T) {
 // published one leaves a file no create finds, which that discard takes
 // too. A whole binding is never replaced.
 func TestABindingCutShortIsNotPublished(t *testing.T) {
+	b := bindingOf(teamA, 2)
+	// RLIMIT_FSIZE also limits Go's test log. Run only the short write
+	// in a child without the test runner's log file.
+	const shortWriteRoot = "CLOUDFIELD_TEST_SHORT_BIND_ROOT"
+	if root := os.Getenv(shortWriteRoot); root != "" {
+		var old syscall.Rlimit
+		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 8, Max: old.Max}); err != nil {
+			t.Fatal(err)
+		}
+		err := bindRecord(root, b)
+		// The child may still need to write coverage data.
+		if rerr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); rerr != nil {
+			t.Fatal(rerr)
+		}
+		if !errors.Is(err, syscall.EFBIG) {
+			t.Fatalf("binding with an eight-byte file limit: got %v, want EFBIG", err)
+		}
+		return
+	}
+
 	ctx := t.Context()
 	dataDir := t.TempDir()
 	p := New(dataDir, nil, "var/lib/state", "/var/lib/state")
-	b := bindingOf(teamA, 2)
 	root, err := p.root(teamA)
 	if err != nil {
 		t.Fatal(err)
@@ -172,20 +194,10 @@ func TestABindingCutShortIsNotPublished(t *testing.T) {
 	}
 	stage()
 
-	// RLIMIT_FSIZE stops the write after its first bytes.
-	var old syscall.Rlimit
-	if err = syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
-		t.Fatal(err)
-	}
-	if err = syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 8, Max: old.Max}); err != nil {
-		t.Skipf("cannot limit file size: %v", err)
-	}
-	err = bindRecord(root, b)
-	if rerr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); rerr != nil {
-		t.Fatal(rerr)
-	}
-	if err == nil {
-		t.Fatal("a binding was written past the file size limit")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), shortWriteRoot+"="+root)
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		t.Fatalf("short binding write: %v\n%s", runErr, out)
 	}
 
 	p = New(dataDir, nil, "var/lib/state", "/var/lib/state")
