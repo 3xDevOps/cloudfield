@@ -524,9 +524,10 @@ func newSetupSentinel() string {
 // gateEntrypoint runs the gate's script from the environment. Docker's init
 // keeps the container's command line as its own and forwards signals to the
 // main process, so a script there has an agent's pkill -f sleep stop its own
-// sandbox.
+// sandbox. The backslash keeps pkill -f exec from matching; the shell drops
+// it.
 func gateEntrypoint() []string {
-	return []string{"/bin/sh", "-c", `exec /bin/sh -c "$` + coordtransport.SetupGateEnv + `" cloudfield-gate "$@"`, "cloudfield-gate"}
+	return []string{"/bin/sh", "-c", `e\xec /bin/sh -c "$` + coordtransport.SetupGateEnv + `" cloudfield-gate "$@"`, "cloudfield-gate"}
 }
 
 // gateScript's fractional-sleep fallback covers strictly POSIX sleep

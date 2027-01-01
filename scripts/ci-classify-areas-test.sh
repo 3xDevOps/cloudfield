@@ -142,6 +142,7 @@ internal/class: pure classification of calls, questions and permission requests,
 internal/operator: parses the same local settings and resolves the same limits for every runtime without starting a VM
 internal/provision: the operator reads the same provisioning file and checks its certificates for every runtime before any VM starts
 internal/scheduler: the vm list names the files that restart a killed agent and start its keeper, which the KVM tests in it cover; a change elsewhere in it waits for the nightly VM run
+internal/scheduler/supervisortest: a helper for the fake runtimes of the scheduler and server tests; the KVM tests do not use it
 internal/acphost: the ACP client, the same over Docker and VMs
 internal/acphost/acpmock: the mock agent the scheduler tests run
 internal/harness: agent profiles, the same over Docker and VMs
