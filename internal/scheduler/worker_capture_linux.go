@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/gitengine"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workercapture"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
@@ -65,6 +66,10 @@ func (w workerCapture) current(ctx context.Context, db *store.DB, c artifact.Cap
 // frozen. A new attempt may read it again while placed. A replay at the
 // original time checks the archive the first try pinned.
 func (w workerCapture) Stage(ctx context.Context, c artifact.Capture) error {
+	return w.stage(ctx, c, nil)
+}
+
+func (w workerCapture) stage(ctx context.Context, c artifact.Capture, counts *gitengine.CaptureBytes) error {
 	db, git, err := w.storage()
 	if err != nil {
 		return err
@@ -81,7 +86,17 @@ func (w workerCapture) Stage(ctx context.Context, c artifact.Capture) error {
 	case decision != (artifact.Digest{}):
 		return errors.New("scheduler: the worker release already has a decision")
 	case err != nil || c.At.After(frozen.At):
-		candidates, err = git.CaptureWork(ctx, r, c)
+		if counts == nil {
+			candidates, err = git.CaptureWork(ctx, r, c)
+		} else {
+			measured, ok := git.(interface {
+				CaptureWorkMeasured(context.Context, *domain.Run, artifact.Capture) ([]artifact.Receipt, gitengine.CaptureBytes, error)
+			})
+			if !ok {
+				return errors.New("scheduler: Git capture cannot measure the transfer")
+			}
+			candidates, *counts, err = measured.CaptureWorkMeasured(ctx, r, c)
+		}
 	case c.At.Before(frozen.At) || frozen.Clean != c.Clean:
 		return errors.New("scheduler: the frozen checkout changed since this capture")
 	default:

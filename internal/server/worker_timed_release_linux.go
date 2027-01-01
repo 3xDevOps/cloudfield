@@ -15,7 +15,19 @@ import (
 )
 
 func (s *workerSessions) TimedReleaseEnabled() bool {
-	return s.timedRelease && !s.joined && s.confirmRelease != nil
+	return s.timedRelease && !s.captureGitOnly && !s.joined && s.confirmRelease != nil
+}
+
+func (s *workerSessions) CaptureGitOnly() bool {
+	return s.captureGitOnly && !s.joined && !s.timedRelease
+}
+
+func (s *workerSessions) CaptureWorkerGit(ctx context.Context, i store.WorkerCaptureIntent, stage func(context.Context, artifact.Point) error) error {
+	if !s.CaptureGitOnly() || i.Team != s.placing.Team || i.Controller != s.placing.Controller ||
+		i.Epoch != s.placing.Epoch || i.ID != timedReleaseID(i.Run, i.Generation, i.Wake) {
+		return store.ErrConflict
+	}
+	return s.lifecycle.CapturePaused(ctx, i, stage)
 }
 
 func timedReleaseID(run domain.RunID, generation int64, wake uint64) string {
@@ -26,7 +38,7 @@ func timedReleaseID(run domain.RunID, generation int64, wake uint64) string {
 // controller kept and the wake the worker lists on its admitted link.
 func (s *workerSessions) TimedReleaseTarget(ctx context.Context, run domain.RunID) (store.WorkerCaptureIntent, error) {
 	var none store.WorkerCaptureIntent
-	if !s.TimedReleaseEnabled() {
+	if !s.TimedReleaseEnabled() && !s.CaptureGitOnly() {
 		return none, errors.New("server: timed release on workers is disabled")
 	}
 	p, err := s.db.WorkerPlacement(ctx, run)

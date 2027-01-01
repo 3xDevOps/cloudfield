@@ -532,7 +532,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 	if err != nil {
 		return found, nil, false, err
 	}
-	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil)
+	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil, nil)
 	if err != nil {
 		return found, nil, false, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}

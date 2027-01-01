@@ -28,7 +28,7 @@ func InspectTimedWorker(raw []byte, workspace domain.WorkspaceID, intent store.W
 	end := sc.Ending
 	if err != nil || !bytes.Equal(raw, b) || sc.RunID != string(intent.Run) || sc.WorkspaceID != string(workspace) ||
 		sc.ContainerID == "" || sc.TerminalMember != "" || sc.AsleepSince == nil || sc.AsleepSince.IsZero() ||
-		end == nil || end.Kind != endKindReleasing || !end.WorkerStopping || end.Step != protocol.SandboxStepRemove || end.Timed == nil {
+		end == nil || end.WorkerGit != nil || end.Kind != endKindReleasing || !end.WorkerStopping || end.Step != protocol.SandboxStepRemove || end.Timed == nil {
 		return errors.New("scheduler: no matching worker removal decision")
 	}
 	t := end.Timed
@@ -53,6 +53,13 @@ func (s *Scheduler) timedWorkers() timedWorkerReleaser {
 		return nil
 	}
 	return w
+}
+
+func (s *Scheduler) timedCaptureTarget() workerTarget {
+	if w := s.workerGitCapturer(); w != nil {
+		return w.TimedReleaseTarget
+	}
+	return s.timedTarget()
 }
 
 func (s *Scheduler) timedTarget() workerTarget {

@@ -106,31 +106,60 @@ func (l *Lifecycle) ReleaseStopped(ctx context.Context, run domain.RunID, t Stop
 	return src, nil
 }
 
-func (l *Lifecycle) stagePaused(ctx context.Context, run domain.RunID, p store.WorkerPlacement, t StoppedRelease) error {
-	paused, err := l.pauseAt(ctx, run, p, t.Wake)
+// CapturePaused keeps one writer fence around the state point and the
+// Git service in the original guest. Neither a capture nor a retry sends
+// a stop or a release. An interrupted attempt stays paused.
+func (l *Lifecycle) CapturePaused(ctx context.Context, i store.WorkerCaptureIntent, stage func(context.Context, artifact.Point) error) error {
+	if i.Team != l.cfg.Scope.Team || i.Controller != l.cfg.Scope.Controller || i.Epoch != l.cfg.Scope.Epoch ||
+		i.Run == "" || i.Generation < 1 || i.Wake == 0 || stage == nil {
+		return ErrState
+	}
+	ctx, release, err := l.hold(ctx, i.Run)
 	if err != nil {
 		return err
 	}
-	last, state, err := l.cfg.Records.WorkerCallStatus(ctx, run, p.Generation)
+	defer release()
+	p, err := l.placed(ctx, i.Run)
 	if err != nil {
 		return err
 	}
-	// A paused guest alone cannot settle an unanswered pause. Reuse
-	// the call on record to get its answer from the worker's journal.
-	if !paused || last.Op == "pause" && (state == store.HostOpSent || state == store.HostOpInterrupted) {
-		if _, err = l.call(ctx, run, "pause"); err != nil {
-			return err
-		}
+	if p.Worker != i.Worker || p.Generation != i.Generation {
+		return ErrState
 	}
-	if err = l.confirmedPause(ctx, run, p.Generation); err != nil {
+	s, err := l.session(ctx, i.Run, p)
+	if err != nil {
 		return err
 	}
-	still, err := l.pauseAt(ctx, run, p, t.Wake)
+	if s.CreateID != i.CreateID {
+		return ErrState
+	}
+	if _, err = l.pauseForCapture(ctx, i.Run, p, i.Wake); err != nil {
+		return err
+	}
+	point, err := l.points.Paused(ctx, s)
+	if err != nil {
+		return err
+	}
+	if point.Live || point.Wake != i.Wake {
+		return ErrState
+	}
+	if err = stage(ctx, point); err != nil {
+		return err
+	}
+	still, err := l.pauseAt(ctx, i.Run, p, i.Wake)
 	if err != nil {
 		return err
 	}
 	if !still {
 		return ErrState
+	}
+	return l.confirmedPause(ctx, i.Run, p.Generation)
+}
+
+func (l *Lifecycle) stagePaused(ctx context.Context, run domain.RunID, p store.WorkerPlacement, t StoppedRelease) error {
+	paused, err := l.pauseForCapture(ctx, run, p, t.Wake)
+	if err != nil {
+		return err
 	}
 	err = t.Stage(ctx, artifact.Capture{Run: run, Generation: p.Generation, Wake: t.Wake, At: t.At.UTC()})
 	if err != nil && !paused {
@@ -138,6 +167,35 @@ func (l *Lifecycle) stagePaused(ctx context.Context, run domain.RunID, p store.W
 		return errors.Join(err, resumeErr)
 	}
 	return err
+}
+
+func (l *Lifecycle) pauseForCapture(ctx context.Context, run domain.RunID, p store.WorkerPlacement, wake uint64) (bool, error) {
+	paused, err := l.pauseAt(ctx, run, p, wake)
+	if err != nil {
+		return false, err
+	}
+	last, state, err := l.cfg.Records.WorkerCallStatus(ctx, run, p.Generation)
+	if err != nil {
+		return false, err
+	}
+	// A paused guest alone cannot settle an unanswered pause. Reuse
+	// the call on record to get its answer from the worker's journal.
+	if !paused || last.Op == "pause" && (state == store.HostOpSent || state == store.HostOpInterrupted) {
+		if _, err = l.call(ctx, run, "pause"); err != nil {
+			return false, err
+		}
+	}
+	if err = l.confirmedPause(ctx, run, p.Generation); err != nil {
+		return false, err
+	}
+	still, err := l.pauseAt(ctx, run, p, wake)
+	if err != nil {
+		return false, err
+	}
+	if !still {
+		return false, ErrState
+	}
+	return paused, nil
 }
 
 func (l *Lifecycle) confirmedPause(ctx context.Context, run domain.RunID, generation int64) error {

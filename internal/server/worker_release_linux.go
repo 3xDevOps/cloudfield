@@ -14,6 +14,9 @@ import (
 )
 
 func (s *workerSessions) beforeRelease(ctx context.Context, op workerrelease.Operation) error {
+	if s.captureGitOnly {
+		return errors.New("server: worker capture cannot authorize removal")
+	}
 	if s.confirmRelease == nil {
 		if op.Frozen != nil || s.timedRelease {
 			return errors.New("server: no recovery confirmation for worker release")

@@ -112,6 +112,10 @@ func receiptDigest(digest string) (d artifact.Digest, err error) {
 // processes still. Nothing is committed and no ref or index of a checkout
 // is written. Any checkout that cannot be proven returns no proofs.
 func (e *Engine) CaptureWork(ctx context.Context, run *domain.Run, c artifact.Capture) ([]artifact.Receipt, error) {
+	return e.captureWork(ctx, run, c, nil)
+}
+
+func (e *Engine) captureWork(ctx context.Context, run *domain.Run, c artifact.Capture, counts *CaptureBytes) ([]artifact.Receipt, error) {
 	if !e.cfg.CarryGitWork {
 		return nil, fmt.Errorf("gitengine: capture session %s: this server does not carry git work", run.ID)
 	}
@@ -125,7 +129,7 @@ func (e *Engine) CaptureWork(ctx context.Context, run *domain.Run, c artifact.Ca
 	}
 	var receipts []artifact.Receipt
 	for _, key := range keys {
-		proofs, _, captureErr := e.captureCheckout(ctx, key, workspaces[key], keys, c, nil)
+		proofs, _, captureErr := e.captureCheckout(ctx, key, workspaces[key], keys, c, nil, counts)
 		if captureErr != nil {
 			return nil, fmt.Errorf("gitengine: capture checkout %s: %w", key, captureErr)
 		}
@@ -162,7 +166,7 @@ func (e *Engine) SaveRunning(ctx context.Context, run *domain.Run, c artifact.Ca
 	if err = e.compactArchive(ctx, run); err != nil {
 		return nil, fmt.Errorf("gitengine: save session %s: %w", run.ID, err)
 	}
-	_, leftOut, err = e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, c, &state)
+	_, leftOut, err = e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, c, &state, nil)
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: save session %s: %w", run.ID, err)
 	}
@@ -511,7 +515,7 @@ func (e *Engine) stageCapture(ctx context.Context, key domain.RunID, meta runMet
 	return stage, nil
 }
 
-func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domain.WorkspaceID, keys []domain.RunID, c artifact.Capture, state *SavedState) (proofs []artifact.Receipt, leftOut []string, err error) {
+func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domain.WorkspaceID, keys []domain.RunID, c artifact.Capture, state *SavedState, counts *CaptureBytes) (proofs []artifact.Receipt, leftOut []string, err error) {
 	meta, err := e.readRunMeta(key)
 	if err != nil {
 		return nil, nil, err
@@ -563,12 +567,24 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if err = e.dropUnfinished(ctx, archive, key); err != nil {
 		return nil, nil, err
 	}
-	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c)
+	var transfer *captureTransfer
+	if counts != nil {
+		prior, priorErr := e.captureHaves(ctx, key, archive, keys, meta, c)
+		if priorErr != nil {
+			return nil, nil, priorErr
+		}
+		transfer = &captureTransfer{counts: counts, prior: prior}
+	}
+	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c, transfer)
 	if err != nil {
 		return nil, nil, err
 	}
 	if work.Head.ID != stage.Head {
 		return nil, nil, errCaptureChanged
+	}
+	if transfer != nil && work.Staged != "" {
+		// The preceding carry already transferred this index's objects.
+		transfer.prior = append(transfer.prior, work.Staged)
 	}
 	lock := e.repoLock(ws)
 	lock.RLock()
@@ -584,12 +600,14 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 		return nil, nil, err
 	}
 	kept := false
-	for _, earlier := range digests {
-		pinned, pinErr := e.refTip(ctx, archive, capturePrefix(key)+earlier+captureTree)
-		if pinErr != nil {
-			return nil, nil, pinErr
+	if transfer == nil {
+		for _, earlier := range digests {
+			pinned, pinErr := e.refTip(ctx, archive, capturePrefix(key)+earlier+captureTree)
+			if pinErr != nil {
+				return nil, nil, pinErr
+			}
+			kept = kept || pinned == stage.Tree
 		}
-		kept = kept || pinned == stage.Tree
 	}
 	var packed int64
 	if stage.Tree != headTree && !kept {
@@ -599,7 +617,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 		}
 		// A have that is a commit leaves none of its tree out of a pack
 		// of a tree, so the have is HEAD's tree itself.
-		if packed, err = e.saveBranchPack(ctx, key, meta, archive, []string{stage.Tree}, []string{headTree}, bound, false); err != nil {
+		if packed, err = e.saveBranchPack(ctx, key, meta, archive, []string{stage.Tree}, []string{headTree}, bound, false, transfer); err != nil {
 			return nil, nil, err
 		}
 	}

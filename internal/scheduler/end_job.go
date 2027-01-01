@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
@@ -68,12 +69,26 @@ type endIntent struct {
 	Timed *timedIntent `json:"timed,omitempty"`
 	// WorkerStopping records the last reversible check before the worker
 	// powers down the frozen guest. Removal still needs verified receipts.
-	WorkerStopping bool         `json:"worker_stopping,omitempty"`
-	WorkerEnd      *workerEnd   `json:"worker_end,omitempty"`
-	Park           *parkRequest `json:"park,omitempty"`
+	WorkerStopping bool          `json:"worker_stopping,omitempty"`
+	WorkerEnd      *workerEnd    `json:"worker_end,omitempty"`
+	WorkerGit      *workerGitEnd `json:"worker_git,omitempty"`
+	Park           *parkRequest  `json:"park,omitempty"`
 	// Captured marks a timed release made from captured work
 	// (captured_release.go).
 	Captured *capturedRelease `json:"captured,omitempty"`
+}
+
+// The state manifest names a completed local capture. The matching tree
+// and carry are candidates in the controller database, never permission
+// to delete the source.
+type workerGitEnd struct {
+	timedWorker
+	State  artifact.Digest `json:"state,omitzero"`
+	Staged bool            `json:"staged,omitempty"`
+}
+
+func (end *endIntent) gitStaged() bool {
+	return end.WorkerGit != nil && end.WorkerGit.Staged
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -349,6 +364,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	// A hold that is live now: the disk guard's or an operator's.
 	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
+	if s.holdWorkerGit(ctx, entry, &intent) {
+		return
+	}
 	if releasing && intent.Timed != nil && intent.Timed.Worker != nil {
 		released, startAfter = s.runTimedWorker(ctx, entry, &intent, releaseResult{began: began, conns: conns})
 		return

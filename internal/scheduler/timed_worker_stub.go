@@ -19,6 +19,16 @@ func (*Scheduler) timedTarget() workerTarget {
 	return nil
 }
 
+func (*Scheduler) timedCaptureTarget() workerTarget { return nil }
+
+func (s *Scheduler) holdWorkerGit(_ context.Context, e *supervised, end *endIntent) bool {
+	if end.WorkerGit == nil {
+		return false
+	}
+	s.retryEnd(e, errors.New("a recorded worker capture requires a Linux server"))
+	return true
+}
+
 func (s *Scheduler) runTimedWorker(_ context.Context, e *supervised, _ *endIntent, _ releaseResult) (bool, bool) {
 	s.retryEnd(e, errors.New("a recorded worker release requires a Linux server"))
 	return false, false
