@@ -19,6 +19,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
+	"github.com/cloudfield-ai/cloudfield/internal/hostcall"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
@@ -30,12 +31,27 @@ import (
 )
 
 func TestWorkerReleaseAndReturnOverSessionLinks(t *testing.T) {
-	t.Run("end", func(t *testing.T) { releaseOverLink(t, false) })
-	t.Run("pause", func(t *testing.T) { releaseOverLink(t, true) })
+	for _, op := range []string{"end", "pause", "destroy"} {
+		t.Run(op, func(t *testing.T) { releaseOverLink(t, op) })
+	}
 }
 
-func releaseOverLink(t *testing.T, paused bool) {
+type returnStreams struct {
+	sessionStreams
+	attempts int
+}
+
+func (s *returnStreams) Released(ctx context.Context, run domain.RunID, generation int64) error {
+	s.attempts++
+	if s.attempts <= 2 {
+		return errors.New("route cleanup unavailable")
+	}
+	return s.sessionStreams.Released(ctx, run, generation)
+}
+
+func releaseOverLink(t *testing.T, mode string) {
 	t.Helper()
+	paused := mode == "pause"
 	c := newRunningLinkCase(t)
 	ctx, s := c.ctx, c.e.s
 	r, err := s.made(c.id, 1)
@@ -185,6 +201,53 @@ func releaseOverLink(t *testing.T, paused bool) {
 	}
 	s.confirmRelease = confirm
 	var staged, decisions int
+	if mode == "destroy" {
+		s.timedRelease = true
+		destroy := func(worker domain.HostID, generation int64) error {
+			reply, callErr := s.hosts().Call(ctx, worker, &hostpb.CallRequest{Op: "destroy", RunId: c.id, Generation: generation})
+			if callErr == nil && reply.GetStatus() != hostcall.StatusDone {
+				return fmt.Errorf("destroy: %s: %s", reply.GetStatus(), reply.GetError())
+			}
+			return callErr
+		}
+		end = func() error { return destroy("w0", 1) }
+		now := time.Now().UTC()
+		if _, err = s.db.UpdateRunStatus(ctx, c.run, domain.RunRunning, "", "", &now, nil); err != nil {
+			t.Fatal(err)
+		}
+		if end() == nil {
+			t.Fatal("destroyed a running session")
+		}
+		if _, err = s.db.FinishRunByMember(ctx, c.run, domain.RunAbandoned, "stopped", "", &now, &now); err != nil {
+			t.Fatal(err)
+		}
+		s.confirmRelease = nil
+		if end() == nil {
+			t.Fatal("destroyed a sandbox without a confirmation source")
+		}
+		s.confirmRelease = confirm
+		s.timedRelease = false
+		if end() == nil {
+			t.Fatal("destroyed a sandbox with worker releases disabled")
+		}
+		s.timedRelease = true
+		if destroy("w1", 1) == nil || destroy("w0", 0) == nil || destroy("w0", 2) == nil {
+			t.Fatal("accepted a different worker or generation")
+		}
+		if err = s.db.BeginWorkerRelease(ctx, c.run, 1, now); err != nil {
+			t.Fatal(err)
+		}
+		req := &hostpb.CallRequest{Op: "destroy", RunId: c.id, Generation: 1}
+		if reply, callErr := s.hosts().Call(ctx, "w0", req); callErr != nil || reply.GetStatus() != hostcall.StatusRefused {
+			t.Fatalf("release without an ordinary stop: %v, %v", reply, callErr)
+		}
+		if err = s.db.CancelWorkerRelease(ctx, c.run, 1, now); err != nil {
+			t.Fatal(err)
+		}
+		if calls, _ := c.lost.took(); calls != "create boot" || parks.Load() != 0 || releases.Load() != 0 || len(checks) != 0 {
+			t.Fatalf("a refused destroy reached the worker: %q", calls)
+		}
+	}
 	if paused {
 		s.timedRelease = true
 		intent, targetErr := s.TimedReleaseTarget(ctx, c.run)
@@ -332,6 +395,21 @@ func releaseOverLink(t *testing.T, paused bool) {
 	if err = end(); err == nil || releases.Load() != 1 || len(checks) != 5 {
 		t.Fatalf("replayed confirmation: %v, %d checks, %d releases", err, len(checks), releases.Load())
 	}
+	if mode == "destroy" {
+		if s.FinishWorkerEnd(ctx, c.run, "w0", 1) == nil {
+			t.Fatal("finished an unconfirmed return")
+		}
+		streams := &returnStreams{sessionStreams: s.streams}
+		s.streams = streams
+		for attempt := 1; attempt <= 2; attempt++ {
+			if err = end(); err == nil || streams.attempts != attempt || releases.Load() != 2 {
+				t.Fatalf("local cleanup %d: %v, %d attempts, %d releases", attempt, err, streams.attempts, releases.Load())
+			}
+		}
+		if err = s.FinishWorkerEnd(ctx, c.run, "w0", 1); err != nil || streams.attempts != 3 {
+			t.Fatalf("finish the confirmed return: %v, %d attempts", err, streams.attempts)
+		}
+	}
 	if err = end(); err != nil || releases.Load() != 2 || parks.Load() != 3 || len(checks) != 6 {
 		t.Fatalf("retry: %v, %d exports, %d releases", err, parks.Load(), releases.Load())
 	}
@@ -373,6 +451,15 @@ func releaseOverLink(t *testing.T, paused bool) {
 	}
 	if err = c.lost.client.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if mode == "destroy" {
+		if reply, callErr := s.hosts().Call(ctx, "w1", &hostpb.CallRequest{Op: "destroy", RunId: c.id, Generation: 1}); callErr == nil && reply.GetStatus() == hostcall.StatusDone {
+			t.Fatal("replayed a different worker's return")
+		}
+		if p, err = s.db.WorkerPlacement(ctx, c.run); err != nil || p.State != store.WorkerUnplaced || p.Generation != 1 {
+			t.Fatalf("after destroy: %+v, %v", p, err)
+		}
+		return
 	}
 	w1 := "w1"
 	c.e.site.selects.Store(&w1)

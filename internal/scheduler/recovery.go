@@ -312,10 +312,15 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 			slog.Warn("scheduler: load sidecar run during recovery", "run", run, "error", err)
 			continue
 		}
-		if !r.Status.Terminal() || s.leftElsewhere(r) {
+		if !r.Status.Terminal() {
 			continue
 		}
-		if err = s.adoptTerminalSidecar(ctx, run); err != nil {
+		if s.leftElsewhere(r) {
+			err = s.recoverWorkerEnd(ctx, run)
+		} else {
+			err = s.adoptTerminalSidecar(ctx, run)
+		}
+		if err != nil {
 			incomplete(run, err)
 			slog.Warn("scheduler: take up an ended session's record", "run", run, "error", err)
 		}

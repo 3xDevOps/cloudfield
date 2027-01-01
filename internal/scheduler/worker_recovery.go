@@ -30,6 +30,15 @@ const (
 // record has it.
 var errWorkerLeft = errors.New("the session is left as its record has it")
 
+type workerEnd struct {
+	Worker     string `json:"worker"`
+	Generation int64  `json:"generation"`
+}
+
+type workerEndFinisher interface {
+	FinishWorkerEnd(context.Context, domain.RunID, string, int64) error
+}
+
 // workerRecovery takes up one session on workers after a restart, or its
 // conversation after its worker went out of reach. The worker connects in
 // its own time, so each try first proves the sandbox, its generation and
@@ -196,6 +205,9 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 	sc, err := s.readSidecar(r.ID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errWorkerLeft, err)
+	}
+	if sc.Ending != nil && sc.Ending.WorkerEnd != nil && s.timedTarget() != nil {
+		return s.recoverWorkerEnd(ctx, r.ID)
 	}
 	asleep := sc.AsleepSince != nil
 	// Each of these goes on from a step that may remove the sandbox.

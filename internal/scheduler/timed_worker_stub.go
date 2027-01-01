@@ -5,7 +5,15 @@ package scheduler
 import (
 	"context"
 	"errors"
+
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 )
+
+func (*Scheduler) recoverWorkerEnd(context.Context, domain.RunID) error { return nil }
+
+func (*Scheduler) adoptWorkerEndLocked(context.Context, *domain.Run, sidecar) error {
+	return errors.New("a recorded worker end requires a Linux server")
+}
 
 func (*Scheduler) timedTarget() workerTarget {
 	return nil

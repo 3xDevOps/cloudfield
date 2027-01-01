@@ -41,29 +41,108 @@ func (l *Lifecycle) End(ctx context.Context, run domain.RunID) error {
 	if p, err = l.cfg.Records.WorkerPlacement(ctx, run); err != nil {
 		return err
 	}
-	var point artifact.Point
 	switch p.State {
 	case store.WorkerUnplaced:
 		return nil
 	case store.WorkerPlacing:
 		return l.unasked(ctx, run, p, note)
-	case store.WorkerReleasing:
-		if point, err = l.newestPoint(ctx, run, p.Generation); err != nil {
-			return err
-		}
-	default:
-		gone, discardErr := l.discardUnstarted(ctx, run, p)
-		if gone {
+	}
+	var discardErr error
+	if p.State != store.WorkerReleasing {
+		var gone bool
+		if gone, discardErr = l.discardUnstarted(ctx, run, p); gone {
 			return discardErr
 		}
-		if point, err = l.finish(ctx, run, p); err != nil {
-			return errors.Join(err, discardErr)
+	}
+	return l.endPlaced(ctx, run, p, discardErr)
+}
+
+// FinishTerminalReturn retries local cleanup after the worker's confirmed
+// return. It cannot start a release or send anything to the worker.
+func (l *Lifecycle) FinishTerminalReturn(ctx context.Context, run domain.RunID, worker string, generation int64) error {
+	return l.endTerminal(ctx, run, worker, generation, true)
+}
+
+// endTerminal never reconciles a create or discards an unstarted sandbox.
+// Only the ordinary release of this exact generation can satisfy the call.
+func (l *Lifecycle) endTerminal(ctx context.Context, run domain.RunID, worker string, generation int64, returnedOnly bool) error {
+	if run == "" || worker == "" || generation < 1 || l.cfg.BeforeRelease == nil {
+		return ErrRefused
+	}
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	row, err := l.cfg.DB.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	if !row.Status.Terminal() || row.FinishedAt == nil || row.VMGeneration != generation || len(row.Extras) != 0 {
+		return ErrRefused
+	}
+	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
+	if err != nil {
+		return err
+	}
+	if p.Generation != generation {
+		return ErrRefused
+	}
+	if p.State == store.WorkerUnplaced {
+		src, err := l.cfg.Records.WorkerReturnOf(ctx, run)
+		if err != nil {
+			return err
 		}
+		if src.Generation != generation || src.Worker != worker || src.Operation != endID(run, generation, src.Wake) {
+			return ErrRefused
+		}
+		op, answer, err := l.cfg.Kept.Delivered(src.Operation)
+		if err != nil {
+			return err
+		}
+		q := op.Request
+		if op.Frozen != nil || op.Wake != src.Wake || q.Run != run || q.Generation != generation || q.Worker != worker ||
+			q.Team != l.cfg.Scope.Team || q.Controller != l.cfg.Scope.Controller || answer.OperationDigest != src.Digest {
+			return ErrRefused
+		}
+		return l.cfg.Released(ctx, run, generation)
+	}
+	if returnedOnly || p.Worker != worker || row.Machine != worker || (p.State != store.WorkerPlaced && p.State != store.WorkerReleasing) {
+		return ErrRefused
+	}
+	if p.State == store.WorkerReleasing {
+		// A paused capture may be waiting for its own approval, even
+		// before there is a stored operation to distinguish the two.
+		last, state, err := l.cfg.Records.WorkerCallStatus(ctx, run, generation)
+		if err != nil {
+			return err
+		}
+		if last.Op != "stop" || state != store.HostOpDone && state != store.HostOpRefused && state != store.HostOpFailed {
+			return ErrRefused
+		}
+	}
+	return l.endPlaced(ctx, run, p, nil)
+}
+
+func endID(run domain.RunID, generation int64, wake uint64) string {
+	return fmt.Sprintf("end-%s-%d-%d", run, generation, wake)
+}
+
+func (l *Lifecycle) endPlaced(ctx context.Context, run domain.RunID, p store.WorkerPlacement, discardErr error) error {
+	var point artifact.Point
+	var err error
+	if p.State == store.WorkerReleasing {
+		point, err = l.newestPoint(ctx, run, p.Generation)
+	} else {
+		point, err = l.finish(ctx, run, p)
+	}
+	if err != nil {
+		return errors.Join(err, discardErr)
 	}
 	// Only a sandbox that booted has a point, and its first boot made the
 	// checkout readable in the guest.
 	_, err = l.release(ctx, run, Work{
-		ID: fmt.Sprintf("end-%s-%d-%d", run, p.Generation, point.Wake), At: point.At, Wake: point.Wake, Readable: true,
+		ID: endID(run, p.Generation, point.Wake), At: point.At, Wake: point.Wake, Readable: true,
 	})
 	return err
 }

@@ -16,12 +16,11 @@ import (
 
 // Hosts is the sessions on workers as a server's VM runtime reaches the
 // machines that run VMs for it (vm.Hosts). A session with no placement on
-// workers is not its: Machine answers no machine for it. Every field but
-// Ends is set.
+// workers is not its: Machine answers no machine for it.
 //
 // A sandbox on a worker is made, started, paused, resumed and stopped
 // through it and never removed: it leaves its worker by a Release alone,
-// which a destroy asks for where Ends is set (Lifecycle.End).
+// which a destroy may request under the end policy below.
 // A create is the session's first, with its checkout made anew, only
 // while no worker ever made a sandbox of it; every later one is a return
 // from the release the session's record keeps, or is refused.
@@ -34,9 +33,10 @@ type Hosts struct {
 	// Dial opens a stream to port of the sandbox of generation of run on
 	// worker, on a link admitted for the Lifecycle's scope now.
 	Dial func(ctx context.Context, worker string, run domain.RunID, generation int64, port uint32) (net.Conn, error)
-	// Ends has a destroy take the sandbox off its worker. Unset, a destroy
-	// is refused.
-	Ends bool
+	// Ends permits Lifecycle.End on joined machines. TerminalEnds permits
+	// only a verified return of an ended session from its recorded worker.
+	Ends         bool
+	TerminalEnds bool
 }
 
 var _ vm.Hosts = Hosts{}
@@ -88,10 +88,10 @@ func (h Hosts) Runs(ctx context.Context) ([]vm.HostRun, error) {
 }
 
 // Call carries out req through the Lifecycle. The machine is the one the
-// session's record names, whatever host says. A worker's own refusal is
-// answered as refused; a call whose outcome is not known is an error, and
-// the same call again asks the same worker the same thing.
-func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+// session's record names. A terminal end must also name it. A worker's
+// own refusal is answered as refused. A call whose outcome is not known
+// is an error, and a retry asks the same worker the same thing.
+func (h Hosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	run := domain.RunID(req.GetRunId())
 	var err error
 	switch req.GetOp() {
@@ -115,6 +115,10 @@ func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallReques
 	default:
 		if req.GetOp() == "destroy" && h.Ends {
 			err = h.Life.End(ctx, run)
+			break
+		}
+		if req.GetOp() == "destroy" && h.TerminalEnds {
+			err = h.Life.endTerminal(ctx, run, string(host), req.GetGeneration(), false)
 			break
 		}
 		err = fmt.Errorf("%w: a sandbox on a worker takes no %q from its controller: it leaves by a release", ErrRefused, req.GetOp())
