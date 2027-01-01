@@ -79,7 +79,8 @@ export function Heatmap({ days }: { days: { date: string; runs: number }[] }) {
           onMouseLeave={() => setTip(null)}
         >
           {months.map((m) => (
-            <text key={`${m.col}-${m.name}`} x={m.col * (cell + gap)} y={-4} aria-hidden className="fill-current text-ui-xs text-muted">
+            // A name is wider than a week, so one over the last week ends at the chart's edge.
+            <text key={`${m.col}-${m.name}`} {...(m.col === weeks - 1 ? { x: width, textAnchor: 'end' } : { x: m.col * (cell + gap) })} y={-4} aria-hidden className="fill-current text-ui-xs text-muted">
               {m.name}
             </text>
           ))}

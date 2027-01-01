@@ -4,6 +4,7 @@ import { ApiError } from '@/lib/api'
 import type { Api } from '@/lib/api'
 import type { InsightsParams, InsightsResult } from '@/lib/types'
 import { InsightsRoute } from '@/routes/insights'
+import { Heatmap } from '@/routes/insights/heatmap'
 import { useStore } from '@/store'
 import { useKeptAnswers } from '@/store/kept'
 import { alice, fakeApi, insights, insightsRun, otherWorkspace, serverInfo, teamInsights, workspace } from '@/test/fixtures'
@@ -289,6 +290,14 @@ describe('insights page', () => {
     expect(day.getAttribute('tabindex')).toBe('0')
     fireEvent.keyDown(day, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(screen.getByRole('img', { name: 'Wednesday, October 14, 2026: 6 sessions' }))
+  })
+
+  it('keeps the name of a month that starts in the last week inside the heatmap', () => {
+    render(<Heatmap days={['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01'].map((date) => ({ date, runs: 0 }))} />)
+    const name = screen.getByText('Jan')
+    const [left, , width] = name.closest('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
+    expect(name.getAttribute('text-anchor')).toBe('end')
+    expect(Number(name.getAttribute('x'))).toBe(left + width)
   })
 
   it('shows the cost floor on the Usage fold and its detail inside', async () => {
