@@ -2979,7 +2979,13 @@ Every server read of a checkout - stats, patch, snapshot, evidence, and the
 staging behind a `cloudfield:` or `wip:` commit - uses the server's own Git
 configuration and the `.gitattributes` of the fork point, never the copies in
 the worktree. A file the fork point declares `eol=crlf` is therefore compared
-after the same line-ending conversion that checked it out. A linked worktree
+after the same line-ending conversion that checked it out. This also applies
+when a regular file replaces a submodule. On Git versions without
+`--attr-source`, the server hashes that file in a temporary directory
+with only the applicable fork-point `.gitattributes` files (up to 4 MiB
+combined).
+
+A linked worktree
 (`git worktree add`) inside the checkout is another checkout of the
 repository, not a change: its directory is left out of all of them and of
 `files.tree`, `files.find` and `files.search`, whatever the checkout's ignore

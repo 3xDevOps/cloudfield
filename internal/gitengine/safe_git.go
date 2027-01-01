@@ -413,8 +413,9 @@ func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string
 
 // gitCall is the leading arguments, environment and view a git runs with.
 type gitCall struct {
-	argv, env []string
-	view      *gitview.View
+	argv, env          []string
+	gitDir, attributes string
+	view               *gitview.View
 }
 
 // runGitWith runs git as call says, with standard input input, keeping
@@ -477,7 +478,7 @@ func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objec
 		"GIT_EXEC_PATH="+e.noExecDir,
 		"PATH="+e.noExecDir,
 	)
-	return gitCall{argv: argv, env: env, view: view}, nil
+	return gitCall{argv: argv, env: env, view: view, gitDir: gitDir, attributes: attributes}, nil
 }
 
 // gitCheckout is the read-only form used by diff watching and checkout file
