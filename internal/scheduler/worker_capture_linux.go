@@ -66,10 +66,10 @@ func (w workerCapture) current(ctx context.Context, db *store.DB, c artifact.Cap
 // frozen. A new attempt may read it again while placed. A replay at the
 // original time checks the archive the first try pinned.
 func (w workerCapture) Stage(ctx context.Context, c artifact.Capture) error {
-	return w.stage(ctx, c, nil)
+	return w.stage(ctx, c, nil, artifact.Point{})
 }
 
-func (w workerCapture) stage(ctx context.Context, c artifact.Capture, counts *gitengine.CaptureBytes) error {
+func (w workerCapture) stage(ctx context.Context, c artifact.Capture, counts *gitengine.CaptureBytes, point artifact.Point) error {
 	db, git, err := w.storage()
 	if err != nil {
 		return err
@@ -109,6 +109,15 @@ func (w workerCapture) stage(ctx context.Context, c artifact.Capture, counts *gi
 		return err
 	}
 	ref, err := w.s.captureNative(ctx, db, r, w.intent, artifact.Point{}, artifact.Digest{})
+	// A paused disk can still need journal replay. Only a clean point
+	// can complete the reservation for a VM-backed conversation.
+	if err == nil && ref != nil && ref.Scope.CodexVM && point.Clean {
+		_, prior, readErr := db.NativeSelection(ctx, r.ID)
+		if readErr != nil {
+			return readErr
+		}
+		err = w.s.withNative(ctx, db, r, w.intent, point, ref, prior, false)
+	}
 	if err != nil {
 		err = fmt.Errorf("scheduler: stage native session: %w", err)
 	} else {

@@ -255,6 +255,11 @@ func TestWorkerGitEnd(t *testing.T) {
 			if err = git.VerifyCaptured(ctx, row, candidates); err != nil {
 				t.Fatal(err)
 			}
+			if phase == "notice" {
+				checkFrozenRestart(t, f, point)
+			} else if e.end.WorkerGit.Selection != (artifact.Digest{}) {
+				t.Fatal("selected a checkout without its native profile")
+			}
 		})
 	}
 }

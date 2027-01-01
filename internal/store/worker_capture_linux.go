@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
@@ -221,6 +222,79 @@ func (d *DB) WorkerCapture(ctx context.Context, i WorkerCaptureIntent) (artifact
 		return nil
 	})
 	return w.Capture, w.Candidates, w.Digest, err
+}
+
+// FrozenWorker selects staged recovery material. It never authorizes removal.
+type FrozenWorker struct {
+	Intent      WorkerCaptureIntent
+	Point       artifact.Point
+	Tree, Carry artifact.Receipt
+	Native      binding.Ref
+	PauseID     string
+}
+
+// FrozenWorker reads one completed pause and its staged work together.
+// An unchanged state disk can reuse a point older than the Git capture.
+func (d *DB) FrozenWorker(ctx context.Context, i WorkerCaptureIntent, at time.Time, state artifact.Digest) (FrozenWorker, error) {
+	var result FrozenWorker
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		w, p, err := loadWorkerCapture(ctx, tx, i.Run)
+		if err != nil {
+			return err
+		}
+		if p.State != WorkerPlaced || w.Intent != i || w.Digest != (artifact.Digest{}) || !w.Capture.At.Equal(at) ||
+			w.Native == nil || w.Native.Pin == (artifact.Digest{}) {
+			return ErrConflict
+		}
+		n := w.Native.Scope
+		mode := domain.LaunchMode(n.Mode)
+		if !mode.Interactive() || mode == domain.LaunchACP && n.ACPHistory == (artifact.Digest{}) {
+			return ErrConflict
+		}
+		if err = checkNativeRun(ctx, tx, i, *w.Native); err != nil {
+			return err
+		}
+		var raw []byte
+		err = tx.QueryRowContext(ctx, `SELECT c.id, p.point FROM worker_calls c
+			JOIN state_points p ON p.run_id = c.run_id AND p.generation = c.generation
+			WHERE c.run_id = ? AND c.generation = ? AND c.seq = ? AND p.manifest = ?
+			AND NOT EXISTS (SELECT 1 FROM parked_checkouts WHERE run_id = c.run_id)`,
+			i.Run, i.Generation, n.Attempt, state[:]).Scan(&result.PauseID, &raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		if err = json.Unmarshal(raw, &result.Point); err != nil {
+			return err
+		}
+		point := &result.Point
+		if result.PauseID == "" || point.Manifest != state || (n.CodexVM || n.Adapter == "codex") && !point.Clean {
+			return ErrConflict
+		}
+		point.At = point.At.UTC()
+		receipt := artifact.Receipt{Run: point.Run, Generation: point.Generation, Wake: point.Wake, At: point.At,
+			Kind: "state", Manifest: point.Manifest, Size: point.Size, Disk: point.Disk, Clean: point.Clean}
+		if err = matchStatePoint(ctx, tx, receipt, true); err != nil {
+			return err
+		}
+		result.Intent, result.Native = i, *w.Native
+		for _, r := range w.Candidates {
+			r.At = r.At.UTC()
+			switch r.Kind {
+			case "tree":
+				result.Tree = r
+			case "carry":
+				result.Carry = r
+			}
+		}
+		return artifact.VerifyDelete(i.Run, i.Generation, i.Wake, point.Disk, []domain.RunID{i.Run}, []artifact.Receipt{result.Tree, result.Carry, receipt})
+	})
+	if err != nil {
+		return FrozenWorker{}, err
+	}
+	return result, nil
 }
 
 func loadWorkerCapture(ctx context.Context, tx *sql.Tx, run domain.RunID) (workerCapture, WorkerPlacement, error) {

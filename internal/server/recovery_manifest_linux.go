@@ -76,9 +76,13 @@ func (s RecoverySession) valid() bool {
 			return false
 		}
 	}
+	return s.validPublication(c.Run, c.Team)
+}
+
+func (s RecoverySession) validPublication(run, team string) bool {
 	pin, p, disk := s.Pin, s.Publication, s.Program
-	return pin.Action == "pin" && pin.Session == c.Run && pin.Owner == p.Owner && pin.Operation == p.Operation && pin.Draft == p.Draft &&
-		p.Cluster != "" && p.Team == c.Team && p.Member != "" && p.Version == 1 && p.Status == "pinned" && p.Failure == "" &&
+	return pin.Action == "pin" && pin.Session == run && pin.Owner == p.Owner && pin.Operation == p.Operation && pin.Draft == p.Draft &&
+		p.Cluster != "" && p.Team == team && p.Member != "" && p.Version == 1 && p.Status == "pinned" && p.Failure == "" &&
 		p.Draft != "" && p.Operation != "" && s.Edit != "" && s.Edit != p.Operation && p.Generation > 0 && vmimage.ValidDigest(p.Digest) &&
 		disk.Team == p.Team && disk.Member == p.Member && disk.Generation == uint64(p.Generation) &&
 		disk.Version == 1 && disk.Size > 0 && vmimage.ValidDigest(disk.Digest)
@@ -159,6 +163,10 @@ func VerifyRecoveryManifest(ctx context.Context, doc string, key ed25519.PublicK
 // The immutable journal must still resolve the original pin. Expiry and
 // current permissions are checked separately before a launch.
 func (s RecoverySession) checkSelection(ctx context.Context, db *store.DB) error {
+	return s.checkPublication(ctx, db, nil)
+}
+
+func (s RecoverySession) checkPublication(ctx context.Context, db *store.DB, prior *workerplacement.Reservation) error {
 	return db.AttachDraftJournal(ctx, func(journal *sql.DB) error {
 		tx, err := journal.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
@@ -171,6 +179,25 @@ func (s RecoverySession) checkSelection(ctx context.Context, db *store.DB) error
 		}
 		if publication != s.Publication || program != s.Program {
 			return store.ErrConflict
+		}
+		if prior != nil {
+			i := installations{InstallController: InstallController{cluster: publication.Cluster, team: publication.Team}}
+			selected := installSelection{Result: publication, Disk: program}
+			if err = i.readGrant(ctx, tx, "launch", s.Pin.Session, &selected.Grant); err != nil {
+				return err
+			}
+			var editor InstallEditorGrant
+			if err = i.readGrant(ctx, tx, "edit", publication.Member, &editor); err != nil {
+				return err
+			}
+			if string(editor.Member) != publication.Member || editor.PermissionRevision != selected.Grant.EditorRevision ||
+				editor.MembershipRevision != s.Pin.MembershipRevision || editor.ControllerRevision != s.Pin.ControllerRevision ||
+				selected.Grant.Launch.Pin != s.Pin || selected.Grant.Launch.Edit.Operation != s.Edit || selected.Grant.ImageDigest != prior.ImageDigest {
+				return store.ErrConflict
+			}
+			if err = matchInstallDestination(ctx, tx, *prior, selected, false); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	})

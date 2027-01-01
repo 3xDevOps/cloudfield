@@ -102,6 +102,16 @@ func (r Reservation) Expired(now time.Time) bool {
 	return r.Closed || !r.Request.CreateBy.IsZero() && now.After(r.Request.CreateBy.Time)
 }
 
+// Unopened reports whether this reservation still holds one worker for
+// staging before any create or boot has been sent.
+func (r Reservation) Unopened(now time.Time) bool {
+	return r.Held && !r.Closed && r.Revision > 0 && r.selected() && r.Seq > 0 &&
+		isReference(r.OrderRef) && isReference(r.HoldID) && isReference(r.Spec) &&
+		r.Request.CreateID != "" && r.Request.IssuedAt.IsZero() && r.Request.CreateBy.IsZero() &&
+		r.Request.EndBy.After(now) && r.numbered() && r.Boot.Seq == bootSeq &&
+		r.Create.State == "" && r.Boot.State == ""
+}
+
 // numbered reports whether r holds the calls of a generation that was
 // this controller's placement's to number from its first call. Its first
 // boot is numbered from bootSeq, and past it after each refusal.
@@ -150,6 +160,9 @@ func (d Dir) path(k Key) string {
 	return filepath.Join(string(d), hex.EncodeToString(sum[:])+".json")
 }
 
+// RecordName identifies the reservation in an immutable controller snapshot.
+func (k Key) RecordName() string { return Dir("").path(k) }
+
 // InspectReservation verifies a record read without a known operator or cell.
 // Its name and exact encoding must be the ones Save would have written.
 func InspectReservation(name string, raw []byte) (Reservation, error) {
@@ -158,7 +171,7 @@ func InspectReservation(name string, raw []byte) (Reservation, error) {
 		return Reservation{}, err
 	}
 	b, err := json.Marshal(r)
-	if err != nil || !bytes.Equal(raw, b) || Dir("").path(r.key()) != name || r.Revision < 1 || !r.numbered() {
+	if err != nil || !bytes.Equal(raw, b) || r.key().RecordName() != name || r.Revision < 1 || !r.numbered() {
 		return Reservation{}, errors.New("worker placement: invalid stored reservation")
 	}
 	return r, nil

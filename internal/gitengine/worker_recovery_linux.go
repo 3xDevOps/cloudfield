@@ -22,11 +22,18 @@ type recoveryGuest interface {
 
 func (e *Engine) workerMeta(run *domain.Run) (runMeta, error) {
 	meta, err := e.readRunMeta(run.ID)
-	if err == nil && (!meta.VM || meta.Spare || meta.Workspace != run.WorkspaceID || !validObjectID(meta.Base) || meta.Branch == "" ||
-		meta.Base != run.BaseCommit || meta.Branch != run.Branch) {
-		err = errors.New("gitengine: inconsistent session checkout metadata")
+	if err == nil {
+		err = checkWorkerMeta(run, meta)
 	}
 	return meta, err
+}
+
+func checkWorkerMeta(run *domain.Run, meta runMeta) error {
+	if !meta.VM || meta.Spare || meta.Workspace != run.WorkspaceID || !validObjectID(meta.Base) || meta.Branch == "" ||
+		meta.Base != run.BaseCommit || meta.Branch != run.Branch {
+		return errors.New("gitengine: inconsistent session checkout metadata")
+	}
+	return nil
 }
 
 // workerHead resolves the session's own staged commit. A workspace branch
@@ -172,6 +179,54 @@ func (e *Engine) savedWork(ctx context.Context, run *domain.Run) (w workerWork, 
 	return w, err
 }
 
+// frozenWork takes only the captured tree and carry the caller selected.
+// A published snapshot and a running save may be of different wakes.
+func (e *Engine) frozenWork(ctx context.Context, run *domain.Run, receipts []artifact.Receipt) (workerWork, error) {
+	var w workerWork
+	if run.Spare || run.VMGeneration < 1 || len(run.Extras) != 0 || len(receipts) != 2 {
+		return w, errors.New("gitengine: expected one frozen checkout and its tree and carry")
+	}
+	if err := artifact.VerifyDelete(run.ID, run.VMGeneration, receipts[0].Wake, artifact.Digest{}, []domain.RunID{run.ID}, receipts); err != nil {
+		return w, fmt.Errorf("gitengine: frozen checkout receipts: %w", err)
+	}
+	checkouts, err := e.readCaptured(ctx, run, receipts)
+	if err != nil {
+		return w, err
+	}
+	c := checkouts[0]
+	if err = checkWorkerMeta(run, c.meta); err != nil {
+		return w, err
+	}
+	if c.m.Head.Name != "refs/heads/"+cmp.Or(c.meta.WorkingBranch, c.meta.Branch) {
+		return w, errors.New("gitengine: the frozen checkout is not on the replacement branch")
+	}
+	// readCaptured already walked the graph. Read the same manifest by
+	// digest, without resolving the latest carry or a published commit.
+	carry, err := e.pinnedCarry(ctx, run.ID, c.archive, c.m.Carry)
+	if err != nil {
+		return w, err
+	}
+	return workerWork{meta: c.meta, repo: c.archive, head: c.m.Head.ID, tree: c.m.Tree, carry: carry, archive: c.archive, digest: c.m.Carry}, nil
+}
+
+// PrepareFrozenGit sends the captured HEAD before the replacement's first
+// Setup. The caller holds the session and uses the same proofs after Setup.
+func (e *Engine) PrepareFrozenGit(ctx context.Context, run *domain.Run, receipts []artifact.Receipt, g recoveryGuest) (string, error) {
+	if run == nil || g == nil {
+		return "", errors.New("gitengine: missing frozen checkout or guest")
+	}
+	lock := e.snapshotLock(run.ID)
+	if err := lock.LockContext(ctx); err != nil {
+		return "", err
+	}
+	defer lock.Unlock()
+	work, err := e.frozenWork(ctx, run, receipts)
+	if err != nil {
+		return "", err
+	}
+	return e.prepareWorkerGit(ctx, run.ID, work, g)
+}
+
 // PrepareWorkerGit installs the commit the replacement starts at above its
 // known base, before the guest first sets up its checkout.
 func (e *Engine) PrepareWorkerGit(ctx context.Context, run *domain.Run, g recoveryGuest) (string, error) {
@@ -184,6 +239,10 @@ func (e *Engine) PrepareWorkerGit(ctx context.Context, run *domain.Run, g recove
 	if err != nil && work.head == "" {
 		return "", err
 	}
+	return e.prepareWorkerGit(ctx, run.ID, work, g)
+}
+
+func (e *Engine) prepareWorkerGit(ctx context.Context, key domain.RunID, work workerWork, g recoveryGuest) (string, error) {
 	meta, store, head := work.meta, work.repo, work.head
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
@@ -194,13 +253,31 @@ func (e *Engine) PrepareWorkerGit(ctx context.Context, run *domain.Run, g recove
 	}
 	if head != meta.Base {
 		err = e.sendRecoveryPack(ctx, store, []string{head}, []string{meta.Base}, func(pack io.Reader) error {
-			return g.Install(ctx, string(run.ID), nil, "", "", pack)
+			return g.Install(ctx, string(key), nil, "", "", pack)
 		})
 		if err != nil {
 			return "", fmt.Errorf("gitengine: send staged head: %w", vmErr(err))
 		}
 	}
 	return head, nil
+}
+
+// RestoreFrozenGit rechecks the frozen proofs after Setup and installs the
+// files and carried refs on the held replacement.
+func (e *Engine) RestoreFrozenGit(ctx context.Context, run *domain.Run, receipts []artifact.Receipt, g recoveryGuest, apply func(context.Context, domain.RunID, string, string) error) error {
+	if run == nil || g == nil || apply == nil {
+		return errors.New("gitengine: missing frozen checkout, guest or file installer")
+	}
+	lock := e.snapshotLock(run.ID)
+	if err := lock.LockContext(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	work, err := e.frozenWork(ctx, run, receipts)
+	if err != nil {
+		return err
+	}
+	return e.restoreWorkerGit(ctx, run.ID, work, g, apply)
 }
 
 // RestoreWorkerGit uses only the supplied replacement guest. The session's
@@ -217,6 +294,10 @@ func (e *Engine) RestoreWorkerGit(ctx context.Context, run *domain.Run, g recove
 	if err != nil {
 		return err
 	}
+	return e.restoreWorkerGit(ctx, key, work, g, apply)
+}
+
+func (e *Engine) restoreWorkerGit(ctx context.Context, key domain.RunID, work workerWork, g recoveryGuest, apply func(context.Context, domain.RunID, string, string) error) error {
 	meta, store, head, tree := work.meta, work.repo, work.head, work.tree
 	m, archive, digest := work.carry, work.archive, work.digest
 	clean, err := e.refTip(ctx, store, head+"^{tree}")
