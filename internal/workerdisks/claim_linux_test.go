@@ -146,15 +146,19 @@ func TestABindingCutShortIsNotPublished(t *testing.T) {
 	// in a child without the test runner's log file.
 	const shortWriteRoot = "CLOUDFIELD_TEST_SHORT_BIND_ROOT"
 	if root := os.Getenv(shortWriteRoot); root != "" {
-		var limit syscall.Rlimit
-		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		var old syscall.Rlimit
+		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
 			t.Fatal(err)
 		}
-		limit.Cur = 8
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 8, Max: old.Max}); err != nil {
 			t.Fatal(err)
 		}
-		if err := bindRecord(root, b); !errors.Is(err, syscall.EFBIG) {
+		err := bindRecord(root, b)
+		// The child may still need to write coverage data.
+		if rerr := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); rerr != nil {
+			t.Fatal(rerr)
+		}
+		if !errors.Is(err, syscall.EFBIG) {
 			t.Fatalf("binding with an eight-byte file limit: got %v, want EFBIG", err)
 		}
 		return
