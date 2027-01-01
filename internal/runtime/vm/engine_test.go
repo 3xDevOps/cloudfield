@@ -139,7 +139,8 @@ func TestLargeGuestKernelArgs(t *testing.T) {
 	if err != nil || parsed.MemoryLimit != cfg.MemoryLimit || parsed.Swap != cfg.Swap {
 		t.Fatalf("large guest limits: %+v, %v", parsed, err)
 	}
-	// A long mount list takes precedence over the optional table sizes.
+	// A long mount list takes precedence over the optional table sizes and
+	// the time of the inherited cache.
 	for {
 		cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeShare, Source: "src", Target: "/target"})
 		if _, argsErr := cfg.KernelArgs(cmdlineBase); errors.Is(argsErr, guest.ErrCmdlineTooLong) {
@@ -153,6 +154,7 @@ func TestLargeGuestKernelArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.CacheSince = 1767225600
 	if got, argsErr := guestKernelArgs(cfg); argsErr != nil || got != base {
 		t.Fatalf("long mount list: %q, %v", got, argsErr)
 	}

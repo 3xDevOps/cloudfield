@@ -3,12 +3,14 @@ package vm
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/vmimage"
 )
 
 // A stopped VM holds no cache disk and no link to the cache it was made
@@ -131,6 +133,25 @@ func TestAStoppedVMKeepsNoCacheDisk(t *testing.T) {
 	}
 	if err := next.restore(t.Context(), "run-saved"); err != nil {
 		t.Errorf("restore a saved VM after a server start: %v", err)
+	}
+}
+
+// A boot tells the guest when the cache under its disk was taken.
+func TestABootTellsTheGuestWhichCacheFilesAreInherited(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Cache = vmimage.Disk{Path: "cache.img", Format: vmimage.FormatQcow2, Backing: vmimage.RootPin("/vms/run-a/cache.img", "cache:01767225600999999999-ab12")}
+	l, err := h.engine.bootLaunch(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := guest.ParseCmdline(l.Args[slices.Index(l.Args, "--cmdline")+1])
+	if err != nil || cfg.CacheSince != 1767225600 {
+		t.Errorf("the guest is told its inherited cache files are older than %d, %v; want 1767225600", cfg.CacheSince, err)
 	}
 }
 

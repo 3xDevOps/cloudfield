@@ -602,7 +602,8 @@ began qualify.
   `~/.codex` with copies of each conversation.
 - On VMs, Codex and [other agent databases](harnesses.md#agents-in-session-vms)
   use the [session disk](security.md#the-agent-container). Deletion removes
-  that disk. With both `carry-git-work` and `durable-commits` enabled,
+  that disk, as does [90 days without use](failure-handling.md#stored-agent-state-expires)
+  once the session has ended. With both `carry-git-work` and `durable-commits` enabled,
   [recovery copies](#deleting-your-data) can survive.
 - [Isolated sessions](security.md#permission-tiers) use a disposable home
   copy. Deleting one removes nothing from the member home.
@@ -1568,7 +1569,8 @@ and third-party services.
 ### What can remain
 
 - With `carry-git-work` and `durable-commits` enabled, deleting a
-  session drops its VM recovery records. Blocks must be unused in two
+  session, or its [expiry](failure-handling.md#stored-agent-state-expires),
+  drops its VM recovery records. Blocks must be unused in two
   scans at least 24 hours apart before removal.
   Other sessions can share blocks. Backups have their own copies.
   Anyone with both `artifacts/` and `artifact.key` from the data

@@ -15,6 +15,8 @@ const gap = 2
 // Room for the day and month labels at the largest text size.
 const gutter = 36
 const top = 18
+/** Room for a long short month name, such as Russian "февр.". */
+const nameWidth = 32
 const rows = ['Mon', '', 'Wed', '', 'Fri', '', '']
 /** Half the tooltip's widest, so it never runs past the card. */
 const tipHalf = 128
@@ -79,7 +81,8 @@ export function Heatmap({ days }: { days: { date: string; runs: number }[] }) {
           onMouseLeave={() => setTip(null)}
         >
           {months.map((m) => (
-            <text key={`${m.col}-${m.name}`} x={m.col * (cell + gap)} y={-4} aria-hidden className="fill-current text-ui-xs text-muted">
+            // A name too near the chart's edge to fit ends there.
+            <text key={`${m.col}-${m.name}`} {...((weeks - m.col) * (cell + gap) < nameWidth ? { x: width, textAnchor: 'end' } : { x: m.col * (cell + gap) })} y={-4} aria-hidden className="fill-current text-ui-xs text-muted">
               {m.name}
             </text>
           ))}

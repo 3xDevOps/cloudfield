@@ -102,6 +102,9 @@ type Config struct {
 	// Bare marks a bare VM: its helper keeps the record of every process
 	// id it was given for the VM's life, and takes MaxBareProcesses of them.
 	Bare bool
+	// CacheSince is the Unix time the cache volume's inherited files are
+	// older than; every file is the session's own when it is 0.
+	CacheSince int64
 }
 
 // MaxBareProcesses is how many process ids the helper of a bare VM takes,
@@ -227,6 +230,9 @@ func (c Config) KernelArgs(base string) (string, error) {
 	}
 	if c.Bare {
 		args = append(args, "cloudfield.bare=1")
+	}
+	if c.CacheSince > 0 {
+		args = append(args, "cloudfield.cache_since="+strconv.FormatInt(c.CacheSince, 10))
 	}
 	line := strings.TrimSpace(strings.Join(append(args, "--", "guest"), " "))
 	if len(line) > maxCmdline {
@@ -402,6 +408,12 @@ func (c *Config) parseArg(key, value string) error {
 			return errors.New("want 1")
 		}
 		c.Bare = true
+	case "cloudfield.cache_since":
+		since, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return err
+		}
+		c.CacheSince = since
 	default:
 		return errors.New("unknown argument")
 	}
