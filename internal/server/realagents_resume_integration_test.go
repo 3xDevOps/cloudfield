@@ -16,36 +16,20 @@ import (
 )
 
 // resumeCases are TestIntegrationRealAgents' sessions resumed after they
-// ended and their end removed their sandbox, or after Free sandbox released
-// it while they stayed open: every Enhanced agent, Claude Code and Codex in
+// ended and their end removed their sandbox, or in a terminal after Free
+// sandbox released it while they stayed open: every Enhanced agent, Claude Code and Codex in
 // a terminal, and a Claude Code Background session, which reopens in a
 // terminal, come back in a new sandbox on the recorded conversation and
 // answer from before. A terminal session with no conversation recorded
 // boots a shell under the new sandbox's line, and a message to it is held,
 // not typed.
 func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
-	answers := func(t *testing.T, a *realAgentRun) {
-		t.Helper()
-		ask := a.marker + "/ask"
-		r.model.script(ask, step{command: reportCommand("answered", ask)})
-		a.inject(t, ask, "what did the command print?")
-		// The command's output is only in the conversation.
-		a.waitFor(ctx, t, "a request of the agent in its new sandbox that carries the command's output", func() bool {
-			return r.model.saw(tagged(ask), realAgentOutput)
-		})
-	}
+	answers := func(t *testing.T, a *realAgentRun) { r.answersFromBefore(ctx, t, a) }
 	for _, ag := range r.agents() {
 		t.Run(ag.name+"-enhanced-resume-ended", func(t *testing.T) {
 			t.Parallel()
 			a := r.told(ctx, t, ag, "ended")
 			r.closeSession(ctx, t, a)
-			r.resumeEnded(ctx, t, a)
-			answers(t, a)
-		})
-		t.Run(ag.name+"-enhanced-resume-released", func(t *testing.T) {
-			t.Parallel()
-			a := r.told(ctx, t, ag, "released")
-			r.releaseSandbox(ctx, t, a)
 			r.resumeEnded(ctx, t, a)
 			answers(t, a)
 		})
@@ -119,6 +103,18 @@ func (r *realAgents) resumeCases(ctx context.Context, t *testing.T) {
 		if now := len(r.model.bodies(a.marker)); now != requests || strings.Contains(a.transcript(), "typed-into-the-shell") {
 			t.Fatalf("after the resume the model got %d more requests and the terminal shows the message: want neither", now-requests)
 		}
+	})
+}
+
+// answersFromBefore asks a's agent, in its new sandbox, what the command of
+// its first turn printed, which only the conversation holds.
+func (r *realAgents) answersFromBefore(ctx context.Context, t *testing.T, a *realAgentRun) {
+	t.Helper()
+	ask := a.marker + "/ask"
+	r.model.script(ask, step{command: reportCommand("answered", ask)})
+	a.inject(t, ask, "what did the command print?")
+	a.waitFor(ctx, t, "a request of the agent in its new sandbox that carries the command's output", func() bool {
+		return r.model.saw(tagged(ask), realAgentOutput)
 	})
 }
 

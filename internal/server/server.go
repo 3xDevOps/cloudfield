@@ -238,10 +238,11 @@ type Config struct {
 	// members have no request field that can alter them.
 	Harnesses map[string]scheduler.HarnessSpec
 	// ServerBinary overrides the binary staged into run containers to
-	// serve the MCP bridge; empty stages this running server
+	// serve the MCP bridge, and the one session VMs run as their monitor
+	// and helper; empty takes this running server
 	// (scheduler.DefaultServerBinary). The E2E suite points it at a
 	// binary it built, because under `go test` /proc/self/exe is the test
-	// binary and has no mcp subcommand.
+	// binary and has none of the server's subcommands.
 	ServerBinary string
 
 	// The failure-handling tuning knobs, all passed through to the
@@ -636,7 +637,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if cfg.ControllerOnly {
 				vms, images, err = newControllerRuntime(ctx, cfg.DataDir, ledger, onWorkers)
 			} else {
-				vms, images, err = newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, cfg.SharedHelpers, onWorkers)
+				vms, images, err = newVMRuntime(ctx, cfg.DataDir, cfg.ServerBinary, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, cfg.SharedHelpers, onWorkers)
 			}
 			if err != nil {
 				return nil, err

@@ -60,6 +60,13 @@ type Capabilities struct {
 	// again on its next use, the agent restoring its conversation. Set only
 	// once a test shows the conversation surviving a container restart.
 	Sleep bool
+	// Reopens: once an Enhanced session's sandbox is removed, the agent in a
+	// new one goes on with the recorded conversation from the member's home
+	// and the session's state disk. The timed release takes only such an
+	// agent's sandbox, and not that of a session whose conversation reaches
+	// neither (scheduler.onlyInSandbox). Set only for an agent with a case
+	// in TestIntegrationReleasedAgentsReopenTheirConversation.
+	Reopens bool
 	// Pictures: the agent passes an MCP tool's image content to its model,
 	// so the assistant shows it a capture as a picture.
 	Pictures bool
