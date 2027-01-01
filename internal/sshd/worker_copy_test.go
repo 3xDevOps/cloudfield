@@ -10,7 +10,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +24,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/hostproto/hostpb"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd/workerlink"
+	"github.com/cloudfield-ai/cloudfield/internal/workeradmission"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
 
@@ -29,6 +33,9 @@ type bedCopies struct {
 	bytes              atomic.Int64
 	controller, worker *linkwire.CopyConfig
 	dial, other        func(io.Reader) *linkwire.Copies
+	keyPath            string
+	order              workeradmission.Entry
+	frozen             func(*linkwire.Copies, linkwire.ExportAsk, linkwire.ExportHeader, []byte) error
 }
 
 type measuredCopy struct {
@@ -193,6 +200,139 @@ func TestWorkerImageCopies(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The fixture supplies the frozen bytes and their independent ordered roots.
+// Only the worker links, block stores and transfer are exercised here.
+func TestFrozenStateTransfer(t *testing.T) {
+	const block = artifact.BlockSize
+	initial := make([]byte, block+5)
+	_, _ = rand.Read(initial[:block])
+	copy(initial[block:], "first")
+	final := bytes.Clone(initial)
+	copy(final[block:], "final")
+	size := int64(len(initial))
+	keyPath := filepath.Join(t.TempDir(), "controller")
+	src := &residentBed{state: initial, size: size}
+	src.copies = bedCopies{controller: testCopyConfig(t), worker: testCopyConfig(t), keyPath: keyPath}
+	src.links, src.scope, src.row, src.client = newWorkerBed(t, &src.copies, src.guest, src)
+	defer func() { _ = src.client.Close() }()
+	link, _, err := src.links.ForResident(src.scope, src.row.Worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := sha256.Sum256(link.Conn.PeerKey())
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	dir := t.TempDir()
+	var key [32]byte
+	_, _ = rand.Read(key[:])
+	objects, err := artifact.Open(dir, src.scope.Team, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := workerlink.Resident{Links: src.links, Scope: src.scope, Worker: src.row.Worker,
+		Budgets: linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute, Answer: time.Minute}}
+	req := fleetsession.ExportRequest{Run: "run-1", Generation: 2, CreateID: "create-2", Epoch: 3, Kind: fleetsession.ExportFrozen}
+	dirs := []string{"var/lib/state"}
+	export := func() artifact.Point {
+		t.Helper()
+		var point artifact.Point
+		exportErr := r.Export(ctx, req, func(e fleetsession.Export) error {
+			if e.Inventory.Worker != src.row.Worker || e.Inventory.Wake != 5 || e.Clean || e.Inventory.Stopped {
+				return errors.New("unexpected state inventory")
+			}
+			var saveErr error
+			point, saveErr = objects.SaveState(ctx, artifact.Capture{
+				Run: req.Run, Generation: req.Generation, Wake: e.Inventory.Wake, At: time.Now(),
+			}, dirs, e.State)
+			return saveErr
+		})
+		if exportErr != nil {
+			t.Fatal(exportErr)
+		}
+		return point
+	}
+	prior := export()
+	blocks, err := objects.KeptBlocks(ctx, prior)
+	if err != nil || len(blocks) != 2 || prior.Disk != sha256.Sum256(initial) {
+		t.Fatalf("base: %v", err)
+	}
+	root := artifact.BlocksDigest(size, []artifact.Digest{sha256.Sum256(final[:block]), sha256.Sum256(final[block:])})
+	sent := make(chan linkwire.SendCounts, 1)
+	src.mu.Lock()
+	src.state = final
+	src.copies.frozen = func(c *linkwire.Copies, ask linkwire.ExportAsk, h linkwire.ExportHeader, state []byte) error {
+		old := h
+		old.Inventory.Disk = prior.Disk
+		prev, sendErr := c.FrozenPin(ask, old, worker, artifact.BlocksDigest(size, blocks))
+		if sendErr != nil {
+			return sendErr
+		}
+		current, sendErr := c.FrozenPin(ask, h, worker, root)
+		if sendErr != nil {
+			return sendErr
+		}
+		counts, sendErr := c.SendChanged(ctx, ask, h, io.NewSectionReader(bytes.NewReader(state), 0, size),
+			current, linkwire.BlockBase{Pin: prev, Blocks: blocks}, []bool{false, true})
+		sent <- counts
+		return sendErr
+	}
+	src.mu.Unlock()
+	start := time.Now()
+	point := export()
+	var counts linkwire.SendCounts
+	select {
+	case counts = <-sent:
+	default:
+		t.Fatal("missing changed-block sender counts")
+	}
+	if point.Disk != sha256.Sum256(final) || counts.ChangedBytes != 5 || counts.ReusedBytes != block ||
+		counts.SourceBytes != 10 || counts.TransferBytes != 5 || counts.TransferReads != 1 || counts.WireBytes > 4096 {
+		t.Fatalf("frozen transfer: %+v", counts)
+	}
+	t.Logf("warm export in %s, sender %+v (excludes fixture inventory and receiver verification)", time.Since(start), counts)
+	src.links.Close(link)
+	objects, err = artifact.Open(dir, src.scope.Team, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := filepath.Join(t.TempDir(), "restored")
+	if err = objects.RestoreState(ctx, point, restored); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := os.Open(filepath.Join(restored, "disk.img"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = disk.Close() }()
+
+	next := &residentBed{}
+	next.copies = bedCopies{controller: testCopyConfig(t), worker: testCopyConfig(t), keyPath: keyPath,
+		order: workeradmission.Entry{Worker: "w2", Action: workeradmission.Assign, OrderEpoch: 4, OrderSeq: 1, OrderRef: strings.Repeat("cd", 32)}}
+	next.links, next.scope, next.row, next.client = newWorkerBed(t, &next.copies, next.guest, next)
+	defer func() { _ = next.client.Close() }()
+	if next.scope.ControllerKey != src.scope.ControllerKey || next.scope.Team != src.scope.Team || next.scope.Epoch <= src.scope.Epoch {
+		t.Fatal("unexpected replacement scope")
+	}
+	dst := workerrecovery.Target{Source: workerrecovery.Session{Team: src.scope.Team, Worker: src.row.Worker,
+		Run: point.Run, Generation: point.Generation}, Worker: next.row.Worker, Generation: point.Generation + 1}
+	noCreate := func(context.Context) (*hostpb.CallReply, error) { return nil, errors.New("unexpected create") }
+	w, err := (sshd.Replacement{Links: next.links, Scope: next.scope, Order: next.row, Dst: dst, Create: "create-3",
+		SendCreate: noCreate, SendFirstBoot: noCreate, Checkout: &hostpb.CheckoutStage{}, Dirs: dirs, Check: func(context.Context) error { return nil }}).Worker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start = time.Now()
+	if err = w.Stage(ctx, dst, workerrecovery.Restore{Point: point, Dirs: dirs, State: disk}); err != nil {
+		t.Fatal(err)
+	}
+	step := next.steps(t, 1)[0]
+	if !step.committed || !step.header.Copy || step.header.Generation != 3 || step.header.Create != "create-3" ||
+		!bytes.Equal(step.bytes, final) || next.copies.bytes.Load() < size {
+		t.Fatal("incomplete cold stage")
+	}
+	t.Logf("cold stage in %s, %d bytes on the copy channel", time.Since(start), next.copies.bytes.Load())
 }
 
 func TestWorkerCopyAndControl(t *testing.T) {

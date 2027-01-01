@@ -21,8 +21,10 @@ import (
 type Streams struct {
 	copies    copyDial
 	Residents *fleetsession.Residents
-	Stage     *Stage
-	Export    *Export
+	// ReleaseLookup enables read-only queries for earlier epochs.
+	ReleaseLookup bool
+	Stage         *Stage
+	Export        *Export
 	// Admitted is what this machine answered the first create of run's
 	// generation with, for the controller of ctx's link alone:
 	// Residents.Admitted.
@@ -61,8 +63,16 @@ func (t *tunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
 		t.streams.Stage.serve(ctx, t.link, nc, t.streams.copies)
 		return
 	}
-	if string(nc.ExtraData()) == linkwire.ReleaseStream {
-		t.release(ctx, t.link, nc)
+	switch string(nc.ExtraData()) {
+	case linkwire.ReleaseStream:
+		t.release(ctx, nc, t.streams.Residents.Release)
+		return
+	case linkwire.LookupReleaseStream:
+		if !t.streams.ReleaseLookup {
+			_ = nc.Reject(ssh.Prohibited, "release lookup unavailable")
+			return
+		}
+		t.release(ctx, nc, t.streams.Residents.LookupRelease)
 		return
 	}
 	var admission linkwire.AdmissionAsk
