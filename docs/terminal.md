@@ -290,7 +290,7 @@ in your home. [Save the environment](environments.md#save-the-environment)
 after installing system tools.
 
 For CLI browser callbacks, run `cloudfield forward terminal PORT` on your computer
-before opening the printed URL. Substitute the callback port. Device codes
+before opening the printed URL. The command checks for a required client update before it opens the local port. Substitute the callback port. Device codes
 such as `gh auth login --web` need no forwarding.
 
 ## Keys and touch screens
