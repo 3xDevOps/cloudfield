@@ -160,7 +160,7 @@ func TestContainerConfigNestedDocker(t *testing.T) {
 	if hostCfg.Runtime != runtimeSysbox || cfg.Labels[labelNestedDocker] != "1" || sentinel == "" {
 		t.Fatalf("sysbox got runtime %q, labels %v; want dockerd label and gate", hostCfg.Runtime, cfg.Labels)
 	}
-	if !slices.Equal(cfg.Entrypoint, gateEntrypoint(sentinel)) || !slices.Equal(cfg.Cmd, spec.Command) {
+	if !gatedBy(cfg, sentinel) || !slices.Equal(cfg.Cmd, spec.Command) {
 		t.Errorf("Entrypoint %v, Cmd %v; want the gate in front of %v", cfg.Entrypoint, cfg.Cmd, spec.Command)
 	}
 	if cfg.Labels[labelSetupScript] != "" {

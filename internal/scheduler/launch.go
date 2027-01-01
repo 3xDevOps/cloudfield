@@ -1265,6 +1265,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, fmt.Errorf("create container: %w", err)
 	}
 	spec := s.sandboxSpec(run, actor, argv, plan, limits, boot)
+	if spec.Command, err = s.superviseFromFile(run.ID, spec.Command); err != nil {
+		return nil, err
+	}
 	var cid runtime.ID
 	if entry.helper != nil {
 		if cid, err = s.startHelper(ctx, entry, run, profile, spec); err != nil {

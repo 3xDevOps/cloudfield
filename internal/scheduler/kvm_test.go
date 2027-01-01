@@ -188,12 +188,19 @@ func TestKVMTerminalTmpWorksForEveryUser(t *testing.T) {
 	}
 }
 
-// TestKVMEnhancedAgentKilledMidSessionRestarts kills the agent of a live
-// Enhanced session in a real VM, as the kernel's OOM killer or a stray
-// `pkill` does, and sends the next prompt without pressing anything: the
-// agent is back with its conversation and answers it.
+// TestKVMEnhancedAgentKilledMidSessionRestarts has the agent of a live
+// Enhanced session in a real VM run what `pkill -f next` does, which leaves
+// the session as it was. It then kills the agent, as the kernel's OOM killer
+// or a stray `pkill` does, and sends the next prompt without pressing
+// anything: the agent is back with its conversation and answers it.
 func TestKVMEnhancedAgentKilledMidSessionRestarts(t *testing.T) {
 	e, run, cid := kvmEnhancedSession(t)
+	// The image has no pkill.
+	const broad = `for p in /proc/[0-9]*; do [ "${p#/proc/}" = $$ ] || ! tr '\0' ' ' 2>/dev/null <"$p/cmdline" | grep -q next || kill "${p#/proc/}"; done`
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRun + broad}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the turn that kills by command line", turnEnded("end_turn", 2))
 	conversation := e.sched.acp.session(run.ID).SessionID()
 	killed := time.Now()
 	const kill = `missed=1; for p in /proc/[0-9]*; do if [ "$(cat "$p/comm" 2>/dev/null)" = acp-mock ]; then kill -9 "${p#/proc/}" && missed=0; fi; done; exit $missed`
@@ -220,7 +227,7 @@ func TestKVMEnhancedAgentKilledMidSessionRestarts(t *testing.T) {
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after the kill"}, false, nil); err != nil {
 		t.Fatalf("the prompt after the kill: %v", err)
 	}
-	waitItems(t, e.sched, run.ID, "the turn after the kill", turnEnded("end_turn", 2))
+	waitItems(t, e.sched, run.ID, "the turn after the kill", turnEnded("end_turn", 3))
 	t.Logf("agent killed, restarted with its conversation in %s, next prompt answered %s after the kill", restarted.Round(time.Millisecond), time.Since(killed).Round(time.Millisecond))
 }
 

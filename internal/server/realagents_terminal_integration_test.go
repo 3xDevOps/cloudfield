@@ -16,11 +16,11 @@ import (
 
 // killTerminalAgent is the shell that kills every child of the supervisor
 // of a session's terminal: the agent's command. The supervisor's command
-// line starts with the shell that runs its script, which the command line
-// of the container's init, holding the same script, does not.
+// line starts with the shell that loads its script, which the command line
+// of the container's init, holding the same command, does not.
 const killTerminalAgent = `for c in /proc/[0-9]*/cmdline; do
 	k=${c#/proc/}; k=${k%/cmdline}
-	tr '\0' ' ' < "$c" 2>/dev/null | grep -q '^/bin/sh -c next_file=' || continue
+	tr '\0' ' ' < "$c" 2>/dev/null | grep -q '^/bin/sh -c state_file=' || continue
 	for s in /proc/[0-9]*/status; do
 		grep -q "^PPid:[[:space:]]*$k\$" "$s" 2>/dev/null || continue
 		p=${s#/proc/}; p=${p%/status}

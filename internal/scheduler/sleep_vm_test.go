@@ -89,6 +89,13 @@ func (r *saveRuntime) cacheSetFor(id runtime.ID) (runtime.Mount, bool) {
 }
 
 func (r *saveRuntime) SetCommand(_ context.Context, id runtime.ID, command []string) error {
+	c, err := r.get(id)
+	if err != nil {
+		return err
+	}
+	if command, err = inlineSupervisor(c.spec, command); err != nil {
+		return err
+	}
 	r.saveMu.Lock()
 	defer r.saveMu.Unlock()
 	if r.commands == nil {

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -265,12 +266,16 @@ func TestContainerConfigPlumbing(t *testing.T) {
 	}
 }
 
+func gatedBy(cfg *container.Config, sentinel string) bool {
+	return slices.Equal(cfg.Entrypoint, gateEntrypoint()) && slices.Contains(cfg.Env, coordtransport.SetupGateEnv+"="+gateScript(sentinel))
+}
+
 func TestNamedCodexGate(t *testing.T) {
 	d := &Docker{namePrefix: defaultNamePrefix}
 	spec := validSpec()
 	spec.Mounts = []Mount{{HostPath: "/login", Subpath: ".codex", ContainerPath: "/root/.codex"}}
 	cfg, _ := d.containerConfig(spec, "")
-	if cfg.Labels[labelCodexLogin] != "" || cfg.Labels[labelCodexSignIn] != "" || !slices.Equal(cfg.Entrypoint, gateEntrypoint(cfg.Labels[labelSetupSentinel])) {
+	if cfg.Labels[labelCodexLogin] != "" || cfg.Labels[labelCodexSignIn] != "" || !gatedBy(cfg, cfg.Labels[labelSetupSentinel]) {
 		t.Error("a shared wrapper mount triggered the named Codex gate")
 	}
 	spec.Mounts[0].Kind = MountCodexLogin
@@ -282,12 +287,12 @@ func TestNamedCodexGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _ = d.containerConfig(spec, "")
-	if cfg.Labels[labelCodexLogin] != "/login" || !slices.Equal(cfg.Entrypoint, gateEntrypoint("/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel]))) {
+	if cfg.Labels[labelCodexLogin] != "/login" || !gatedBy(cfg, "/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel])) {
 		t.Error("missing named Codex gate")
 	}
 	spec.Mounts[0].Kind = MountCodexSignIn
 	cfg, _ = d.containerConfig(spec, "")
-	if cfg.Labels[labelCodexSignIn] != "/login" || cfg.Labels[labelCodexLogin] != "" || !slices.Equal(cfg.Entrypoint, gateEntrypoint("/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel]))) {
+	if cfg.Labels[labelCodexSignIn] != "/login" || cfg.Labels[labelCodexLogin] != "" || !gatedBy(cfg, "/dev/shm/"+filepath.Base(cfg.Labels[labelSetupSentinel])) {
 		t.Error("missing sign-in gate")
 	}
 	spec.Mounts[0].ReadOnly = true
@@ -311,7 +316,7 @@ func TestContainerConfigSetupGate(t *testing.T) {
 	if !strings.HasPrefix(sentinel, setupSentinelPrefix) || len(sentinel) <= len(setupSentinelPrefix) {
 		t.Fatalf("sentinel label = %q, want random path under %q", sentinel, setupSentinelPrefix)
 	}
-	if !slices.Equal(cfg.Entrypoint, gateEntrypoint(sentinel)) {
+	if !gatedBy(cfg, sentinel) {
 		t.Errorf("Entrypoint = %v, want gate entrypoint for %q", cfg.Entrypoint, sentinel)
 	}
 	if !slices.Equal(cfg.Cmd, spec.Command) {

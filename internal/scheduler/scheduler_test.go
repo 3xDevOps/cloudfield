@@ -51,6 +51,8 @@ type testEnv struct {
 	cfg    Config
 	ws     *domain.Workspace
 	member *domain.Member
+	// mailDir is the data directory of the coord services mail starts.
+	mailDir string
 }
 
 const testBaseCommit = "0123456789abcdef0123456789abcdef01234567"

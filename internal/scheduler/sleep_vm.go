@@ -607,7 +607,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	dir := coordtransport.MountDir
 	if mode != domain.LaunchTUI {
 		how.unproven = !s.resumes(run.Harness)
-		return nil, saver.SetCommand(ctx, cid, wrapTUICommand(nil))
+		return nil, s.setSupervisor(ctx, entry.runID, cid, saver, wrapTUICommand(nil))
 	}
 	_, profile, _, err := s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, domain.LaunchTUI, false, "", run.Model, run.Effort)
 	if err != nil {
@@ -621,7 +621,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		s.mu.Lock()
 		how.shell = entry.conversationErr
 		s.mu.Unlock()
-		return nil, saver.SetCommand(ctx, cid, wrapShell(shell))
+		return nil, s.setSupervisor(ctx, entry.runID, cid, saver, wrapShell(shell))
 	}
 	defer func() {
 		if err != nil {
@@ -647,13 +647,21 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}
-	if err = saver.SetCommand(ctx, cid, wrapTUICommand([]string{"/bin/sh", "-c", string(boot)})); err != nil {
+	if err = s.setSupervisor(ctx, entry.runID, cid, saver, wrapTUICommand([]string{"/bin/sh", "-c", string(boot)})); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	entry.idleWake = idleWake
 	s.mu.Unlock()
 	return opened, nil
+}
+
+func (s *Scheduler) setSupervisor(ctx context.Context, run domain.RunID, cid runtime.ID, saver runtime.SaveRuntime, command []string) error {
+	command, err := s.superviseFromFile(run, command)
+	if err != nil {
+		return err
+	}
+	return saver.SetCommand(ctx, cid, command)
 }
 
 // superviseWoken waits on entry's container again after a wake started or
