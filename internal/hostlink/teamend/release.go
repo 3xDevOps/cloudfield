@@ -10,15 +10,11 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/fleetsession"
 	"github.com/cloudfield-ai/cloudfield/internal/hostlink/linkwire"
-	"github.com/cloudfield-ai/cloudfield/internal/workercheck"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrelease"
 )
 
-// release answers one release stream of link's connection from the
-// session path, which checks the operation against the link and against
-// what this machine holds. Whatever it refuses is answered only as
-// refused.
-func (t *tunnel) release(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel) {
+// The stream selects the operation before any request bytes are read.
+func (t *tunnel) release(ctx context.Context, nc ssh.NewChannel, handle workerrelease.Send) {
 	ch, reqs, err := nc.Accept()
 	if err != nil {
 		return
@@ -31,9 +27,9 @@ func (t *tunnel) release(ctx context.Context, link *workercheck.Link, nc ssh.New
 	if err = linkwire.ReadFrame(ch, &op); err != nil {
 		return
 	}
-	confirmation, err := t.streams.Residents.Release(fleetsession.WithLink(ctx, link), op)
+	confirmation, err := handle(fleetsession.WithLink(ctx, t.link), op)
 	if err != nil {
-		slog.Warn("teamend: a release is refused", "team", link.Team, "session", op.Request.Run, "error", err)
+		slog.Warn("teamend: a release request is refused", "team", t.link.Team, "session", op.Request.Run, "error", err)
 		_ = linkwire.WriteFrame(ch, linkwire.ReleaseAnswer{Refused: true})
 		return
 	}

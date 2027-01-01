@@ -16,7 +16,9 @@ import (
 // on the stream.
 const (
 	ReleaseStream = `{"release":1}`
-	ReleaseMax    = 64 << 10
+	// A peer that does not understand a lookup must never see a release.
+	LookupReleaseStream = `{"lookupRelease":1}`
+	ReleaseMax          = 64 << 10
 )
 
 // ReleaseAnswer is the worker's answer to one operation: the confirmation

@@ -127,11 +127,14 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 	}
 	b.mu.Lock()
 	b.asks = append(b.asks, ask)
-	size := b.size
+	size, state, frozen := b.size, b.state, b.copies.frozen
 	b.mu.Unlock()
 	h := linkwire.ExportHeader{Kind: ask.Kind, Instance: "instance-1", Size: size, Blocks: artifact.BlockSize, StateName: "var/lib/state", StateTarget: "/var/lib/state"}
 	if b.copies.dial != nil {
-		h.Copy, h.Blocks, h.Inventory.Disk = true, 0, sha256.Sum256(b.state)
+		h.Copy, h.Blocks, h.Inventory.Disk = true, 0, sha256.Sum256(state)
+		if fleetsession.ExportKind(ask.Kind) == fleetsession.ExportFrozen {
+			h.Inventory.Worker, h.Inventory.Booted, h.Inventory.Wake = "w1", true, 5
+		}
 	}
 	head, err := json.Marshal(h)
 	if err != nil || binary.Write(ch, binary.BigEndian, uint32(len(head))) != nil {
@@ -148,10 +151,12 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 	b.mu.Lock()
 	b.bodies++
 	b.mu.Unlock()
-	if line.Copy {
-		err = b.copies.dial(lines).Send(context.Background(), h.ExportImage(ask, false), bytes.NewReader(b.state))
+	if line.Copy && frozen != nil {
+		err = frozen(b.copies.dial(lines), ask, h, state)
+	} else if line.Copy {
+		err = b.copies.dial(lines).Send(context.Background(), h.ExportImage(ask, false), bytes.NewReader(state))
 	} else {
-		_, err = ch.Write(b.state)
+		_, err = ch.Write(state)
 	}
 	if err != nil {
 		return
@@ -169,6 +174,13 @@ func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), h
 	links *workeradmission.Links[*sshd.HostConn], scope workeradmission.Scope, row workeradmission.Entry, client *ssh.Client,
 ) {
 	t.Helper()
+	return newWorkerBedVia(t, copies, guest, host, nil)
+}
+
+func newWorkerBedVia(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), host hostpb.HostServer, via func(string) string) (
+	links *workeradmission.Links[*sshd.HostConn], scope workeradmission.Scope, row workeradmission.Entry, client *ssh.Client,
+) {
+	t.Helper()
 	var err error
 	identity := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	now := time.Now()
@@ -180,15 +192,23 @@ func newWorkerBed(t *testing.T, copies *bedCopies, guest func(ssh.NewChannel), h
 		return "team-certificate", func() { links.Close(link) }, nil
 	}
 	var cfg *linkwire.CopyConfig
+	var keyPath string
+	row = workeradmission.Entry{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 1, OrderRef: strings.Repeat("ab", 32)}
 	if copies != nil {
 		cfg = copies.controller
+		keyPath = copies.keyPath
+		if copies.order.Worker != "" {
+			row = copies.order
+		}
 	}
-	addr, hostKey := sshd.NewWorkerEnv(t, cfg, admit)
+	addr, hostKey := sshd.NewWorkerEnvAt(t, keyPath, cfg, admit)
+	if via != nil {
+		addr = via(addr)
+	}
 	scope = workeradmission.Scope{
 		Operator: "op", Cell: "cell-1", Team: "taaaaaaaaaaaa",
-		ControllerKey: placementv1.ControllerName(ed25519Key(t, hostKey)), Epoch: 3,
+		ControllerKey: placementv1.ControllerName(ed25519Key(t, hostKey)), Epoch: row.OrderEpoch,
 	}
-	row = workeradmission.Entry{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 1, OrderRef: strings.Repeat("ab", 32)}
 	reader, err := workeradmission.New(workeradmission.Config{
 		Scope: scope, Reader: "reader-1", Store: &memory{}, Rand: rand.Reader, RequestTimeout: time.Minute,
 		Now: time.Now, Denied: func(string) bool { return false },

@@ -77,10 +77,10 @@ func (c *Copies) pin(i CopyImage) (CopyPin, artifact.Digest, error) {
 
 // Cache reuse is confined to one worker and the same reserved create.
 // The operation also pins the exact current image and its control request.
-func (p *CopyPin) bind(worker artifact.Digest, create string, blocks []artifact.Digest) {
+func (p *CopyPin) bind(worker artifact.Digest, create string, root artifact.Digest) {
 	p.Worker = worker
 	p.Base = sha256.Sum256(append(worker[:], create...))
-	p.Root = artifact.BlocksDigest(p.Size, blocks)
+	p.Root = root
 }
 
 // Send consumes the pinned source to EOF, including a recovery stream's
@@ -121,7 +121,7 @@ func (c *Copies) Send(ctx context.Context, i CopyImage, source io.Reader) error 
 	if err = binary.Write(s.Conn, binary.BigEndian, blocks); err != nil {
 		return err
 	}
-	p.bind(s.Worker, i.create, blocks)
+	p.bind(s.Worker, i.create, artifact.BlocksDigest(p.Size, blocks))
 	return s.Send(ctx, p, image)
 }
 
@@ -151,7 +151,7 @@ func (c *Copies) Receive(ctx context.Context, i CopyImage) (io.Reader, error) {
 	if err = binary.Read(s.Conn, binary.BigEndian, blocks); err != nil {
 		return nil, err
 	}
-	p.bind(s.Worker, i.create, blocks)
+	p.bind(s.Worker, i.create, artifact.BlocksDigest(p.Size, blocks))
 	s.disk = disk
 	store, err := s.Receive(copyCtx, p, dir, key, blocks)
 	if err != nil {
