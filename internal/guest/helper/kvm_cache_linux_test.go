@@ -26,6 +26,7 @@ func TestKVMTrimCacheLeavesRoomToKeepTheDisk(t *testing.T) {
 		scale = 16
 		size  = 32 << 30 / scale // vmimage's cacheSize
 		limit = 20 << 30 / scale // vmimage's cacheLimit
+		added = 3 << 30 / scale
 		entry = 8 << 20
 	)
 	dir := t.TempDir()
@@ -76,15 +77,25 @@ func TestKVMTrimCacheLeavesRoomToKeepTheDisk(t *testing.T) {
 	if err := trimCache(t.Context(), mnt, time.Now().Unix()+1, cacheOwnKeep/scale); err != nil {
 		t.Fatal(err)
 	}
-	fill("added", 3<<30/scale, 0)
+	allocated := func(path string) int64 {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Sys().(*syscall.Stat_t).Blocks * 512
+	}
+	// ext4 can drop queued discards at unmount. Commit the deletions
+	// and let the loop device reclaim space in the backing image first.
+	run("sync", "-f", mnt)
+	waitUntil(t, "the cache image to have room for the added entries", func() bool {
+		return allocated(img) <= limit-added
+	})
+	fill("added", added, 0)
 	run("umount", mnt)
 	mounted = false
 	run("cp", "--sparse=always", img, img+".kept")
-	info, err := os.Stat(img + ".kept")
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := info.Sys().(*syscall.Stat_t).Blocks * 512
+	held := allocated(img + ".kept")
 	t.Logf("the disk takes %d MiB of the %d MiB vmimage keeps", held>>20, limit>>20)
 	if held > limit {
 		t.Errorf("the disk takes %d MiB, over the %d MiB vmimage keeps", held>>20, limit>>20)
