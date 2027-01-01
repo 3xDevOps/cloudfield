@@ -254,12 +254,16 @@ func TestReadChangedBlocksSparseSection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if err := f.Truncate(full + size); err != nil {
+	t.Cleanup(func() {
+		if closeErr := f.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if err = f.Truncate(full + size); err != nil {
 		t.Fatal(err)
 	}
 	for _, at := range []int64{0, 2*full + 123} {
-		if _, err := f.WriteAt([]byte{1}, at); err != nil {
+		if _, err = f.WriteAt([]byte{1}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
