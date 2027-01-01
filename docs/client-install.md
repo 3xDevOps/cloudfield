@@ -308,6 +308,9 @@ on macOS).
 
 On Linux, the application menu starts Cloudfield natively on Wayland when
 available, avoiding the extra scaling some desktops apply to X11 windows.
+With the NVIDIA display driver loaded, the Wayland app paints page tiles
+on the CPU to prevent repeated or missing text when scrolling. This leaves
+GPU compositing available.
 To use X11 instead, set `ELECTRON_OZONE_PLATFORM_HINT=x11` in your desktop
 session and reopen Cloudfield.
 
