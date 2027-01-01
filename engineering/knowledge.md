@@ -414,7 +414,10 @@ the command reads that argument's value from the session's
 empty instructions. The command a Standard VM's wake starts reads it the
 same way. Every open that records a pack writes that file with the
 pack, or removes it, so it never holds an older pack than the
-session's last.
+session's last. The session's `supervisor` file holds its sandbox's launch
+command, which is no part of any command line in the sandbox: a pack given
+on that command stays in it, as
+[What removal reaches](../docs/privacy.md) says of launch commands.
 A switch to Standard whose terminal does not start, or whose command
 cannot be written, leaves the session Enhanced: its pack is not given,
 and owes the agent a notice, which the pack the reopened Enhanced

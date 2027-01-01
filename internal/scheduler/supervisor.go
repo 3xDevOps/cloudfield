@@ -17,6 +17,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/acpkeeper"
 	"github.com/cloudfield-ai/cloudfield/internal/agentstatus"
 	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 	"github.com/cloudfield-ai/cloudfield/internal/shellquote"
 )
@@ -42,6 +43,31 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 		script += "notice=" + shellquote.Quote(notice) + "\n"
 	}
 	return append([]string{"/bin/sh", "-c", script + supervisorScript, coordtransport.SupervisorName}, argv...)
+}
+
+// superviseFromFile moves the script and the agent's arguments of command, one
+// supervisorCommand made, into a file of run's session directory, and returns
+// the command that runs them from there. In a command line they have an
+// agent's pkill -f of any word in them stop its own sandbox. The file defines
+// a function, so that the shell holds no file of the host open while it runs.
+// The command keeps the layout and the state_file line that swapScript,
+// terminalJobScript and the guest helper know a supervisor by.
+func (s *Scheduler) superviseFromFile(run domain.RunID, command []string) ([]string, error) {
+	c := s.coordinationSeam()
+	if c == nil || len(command) < 4 || command[3] != coordtransport.SupervisorName {
+		return command, nil
+	}
+	var b strings.Builder
+	b.WriteString("supervise() {\nset --")
+	for _, arg := range command[4:] {
+		b.WriteString(" " + shellquote.QuoteAlways(arg))
+	}
+	b.WriteString("\n" + command[2] + "\n}\n")
+	if err := c.writeFiles(run, map[string][]byte{coordtransport.SupervisorFileName: []byte(b.String())}); err != nil {
+		return nil, fmt.Errorf("write the session's supervisor: %w", err)
+	}
+	script := "state_file=" + shellquote.Quote(supervisorStateFile) + "\n. " + path.Join(coordtransport.MountDir, coordtransport.SupervisorFileName) + "\nsupervise"
+	return []string{"/bin/sh", "-c", script, coordtransport.SupervisorName}, nil
 }
 
 // supervisorScript contract: SIGUSR1 and SIGUSR2 end the container with 0

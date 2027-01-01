@@ -36,12 +36,17 @@ const (
 	// SupervisorName is argument 3 of the shell that runs a session's main
 	// terminal, after "-c" and its script.
 	SupervisorName = "cloudfield-run-supervisor"
+	// SupervisorFileName holds that script and the agent's command.
+	SupervisorFileName = "supervisor"
 	// InstructionArgName holds the value of a Standard agent's instruction
 	// argument, which its next-command script reads as it runs.
 	InstructionArgName = "instruction-arg"
 	// ContextName holds the context pack last given to the session, in
 	// full, where its workspace's knowledge switch is on.
 	ContextName = "context.md"
+	// SetupGateEnv holds the script that keeps a container's main process
+	// waiting until its setup is done.
+	SetupGateEnv = "CLOUDFIELD_SETUP_GATE"
 	// RunIDEnv holds the run's ID in its container.
 	RunIDEnv = "CLOUDFIELD_RUN_ID"
 	// EnhancedEnv is "1" in an enhanced run's container. The server wakes
@@ -93,7 +98,7 @@ const (
 var SessionEnv = []string{
 	RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv,
 	HarnessEnv, SubsessionEnv, WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv,
-	ManagedNativeWakeEnv, devexec.ControlGroupEnv,
+	ManagedNativeWakeEnv, SetupGateEnv, devexec.ControlGroupEnv,
 }
 
 // ServerBinaryTargets is every path at which a session's sandbox has the

@@ -41,11 +41,16 @@ func newReviveEnv(t *testing.T) *reviveEnv {
 // mail gives s a real inbox, whose mail wakes no session while held is set.
 func (e *testEnv) mail(t *testing.T, s *Scheduler, held *atomic.Bool) *coord.Service {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "rv-")
-	if err != nil {
-		t.Fatal(err)
+	// A restarted server finds its sessions' directories where they were.
+	if e.mailDir == "" {
+		dir, err := os.MkdirTemp("", "rv-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		e.mailDir = dir
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := e.mailDir
 	svc, err := coord.New(coord.Config{Dir: filepath.Join(dir, "coord"), Store: e.db, Mail: e.db, Bus: e.bus, Peers: noOverlaps{},
 		Reports: s, Waker: s, MailWakes: s.MailWakes, SuccessStands: s.SuccessStands,
 		WakeAdmission: func(_ context.Context, _ domain.RunID, dispatch func() error) error {

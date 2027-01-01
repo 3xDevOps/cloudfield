@@ -23,6 +23,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/guest"
 	"github.com/cloudfield-ai/cloudfield/internal/ptyhost"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler/supervisortest"
 )
 
 // fakeRuntime is an in-memory runtime.Runtime faithful to the Docker
@@ -230,6 +231,10 @@ func (r *fakeRuntime) Create(_ context.Context, spec runtime.Spec) (runtime.ID, 
 		hook()
 	}
 	if err := spec.Validate(); err != nil {
+		return "", err
+	}
+	var err error
+	if spec.Command, err = supervisortest.Inline(spec, spec.Command); err != nil {
 		return "", err
 	}
 	r.mu.Lock()

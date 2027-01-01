@@ -4,9 +4,11 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/disk"
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
@@ -397,4 +399,28 @@ func TestTheGuardWaitsForTheVMOfASpareTheLastServerLeft(t *testing.T) {
 		next.guardVMMemory(t.Context())
 		return slices.Contains(rt.did(), "save "+string(session))
 	})
+}
+
+// A spare whose supervisor could not be written has no VM for a caller short
+// of memory to wait on.
+func TestASpareWhoseSupervisorIsNotWrittenHoldsNoVM(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	var refused atomic.Bool
+	var writes atomic.Int32
+	e.sched.coordination.svc.(*fakeCoordinator).failWrite = func(files map[string][]byte) error {
+		if _, ok := files[coordtransport.SupervisorFileName]; !ok || writes.Add(1) == 1 {
+			return nil
+		}
+		refused.Store(true)
+		return errors.New("test: no space left on device")
+	}
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	waitFor(t, "the spare to fail", func() bool {
+		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+		return refused.Load() && err == nil && len(spares) == 0
+	})
+	if e.sched.dropSpares(t.Context(), false, nil) {
+		t.Fatal("a spare that got no VM is counted as holding one")
+	}
 }

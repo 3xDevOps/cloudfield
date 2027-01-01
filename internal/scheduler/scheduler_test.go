@@ -52,6 +52,8 @@ type testEnv struct {
 	cfg    Config
 	ws     *domain.Workspace
 	member *domain.Member
+	// mailDir is the data directory of the coord services mail starts.
+	mailDir string
 	// ahead is how far the clock of sched is ahead, in nanoseconds.
 	ahead atomic.Int64
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler/supervisortest"
 )
 
 // e2eRuntime is the fallback runtime.Runtime for hosts without a
@@ -103,6 +104,10 @@ type e2eContainer struct {
 
 func (r *e2eRuntime) Create(_ context.Context, spec runtime.Spec) (runtime.ID, error) {
 	if err := spec.Validate(); err != nil {
+		return "", err
+	}
+	var err error
+	if spec.Command, err = supervisortest.Inline(spec, spec.Command); err != nil {
 		return "", err
 	}
 	stdinR, stdinW := io.Pipe()

@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cloudfield-ai/cloudfield/internal/coordtransport"
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -288,10 +289,11 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 	labels := map[string]string{labelManaged: "true"}
 	maps.Copy(labels, d.labels)
 
+	env := map[string]string{}
+	maps.Copy(env, TrustCheckouts(spec.Env, spec.WorktreeMountPath, spec.ExtraWorktrees))
 	cfg := &container.Config{
 		Image:      spec.Image,
 		User:       spec.User,
-		Env:        EnvList(TrustCheckouts(spec.Env, spec.WorktreeMountPath, spec.ExtraWorktrees)),
 		WorkingDir: spec.WorkingDir,
 		Entrypoint: spec.Command,
 		Labels:     labels,
@@ -316,7 +318,7 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 	subpaths := slices.ContainsFunc(spec.Mounts, func(m Mount) bool { return m.Subpath != "" })
 	if spec.SetupScript != "" || nestedDockerd || subpaths || Unprivileged(spec.User) {
 		sentinel := newSetupSentinel()
-		cfg.Entrypoint = gateEntrypoint(sentinel)
+		gate := sentinel
 		for _, m := range spec.Mounts {
 			switch m.Kind {
 			case MountCodexLogin:
@@ -327,11 +329,14 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 				continue
 			}
 			// /dev/shm starts empty on every start, unlike the setup sentinel.
-			cfg.Entrypoint = gateEntrypoint("/dev/shm/" + filepath.Base(sentinel))
+			gate = "/dev/shm/" + filepath.Base(sentinel)
 		}
+		cfg.Entrypoint = gateEntrypoint()
+		env[coordtransport.SetupGateEnv] = gateScript(gate)
 		cfg.Cmd = spec.Command
 		cfg.Labels[labelSetupSentinel] = sentinel
 	}
+	cfg.Env = EnvList(env)
 	if nestedDockerd {
 		cfg.Labels[labelNestedDocker] = "1"
 	}
@@ -516,11 +521,19 @@ func newSetupSentinel() string {
 	return setupSentinelPrefix + hex.EncodeToString(b[:])
 }
 
-// gateEntrypoint's fractional-sleep fallback covers strictly POSIX sleep
+// gateEntrypoint runs the gate's script from the environment. Docker's init
+// keeps the container's command line as its own and forwards signals to the
+// main process, so a script there has an agent's pkill -f sleep stop its own
+// sandbox. The backslash keeps pkill -f exec from matching; the shell drops
+// it.
+func gateEntrypoint() []string {
+	return []string{"/bin/sh", "-c", `e\xec /bin/sh -c "$` + coordtransport.SetupGateEnv + `" cloudfield-gate "$@"`, "cloudfield-gate"}
+}
+
+// gateScript's fractional-sleep fallback covers strictly POSIX sleep
 // utilities.
-func gateEntrypoint(sentinel string) []string {
-	script := fmt.Sprintf(`until [ -e %s ]; do sleep 0.1 2>/dev/null || sleep 1; done; exec "$@"`, sentinel)
-	return []string{"/bin/sh", "-c", script, "cloudfield-gate"}
+func gateScript(sentinel string) string {
+	return fmt.Sprintf(`unset %s; until [ -e %s ]; do sleep 0.1 2>/dev/null || sleep 1; done; exec "$@"`, coordtransport.SetupGateEnv, sentinel)
 }
 
 func nanoCPUs(cores float64) int64 {
