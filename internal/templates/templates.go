@@ -107,9 +107,12 @@ type Config struct {
 	Runs  Launcher
 	// Keys keeps the triggers' keys, one file per workspace.
 	Keys *secretstore.Store
-	// Notify leaves a session's agent a note that starts no turn; nil
-	// leaves none.
-	Notify func(ctx context.Context, run domain.RunID, body, key string) error
+	// Notify leaves a session's agent a note, which starts a turn only with
+	// wake; nil leaves none.
+	Notify func(ctx context.Context, run domain.RunID, body, key string, wake bool) error
+	// RefusedForNow reports whether a refused launch can succeed later
+	// with nothing changed but the server's load; nil knows of none.
+	RefusedForNow func(error) bool
 	// Interval overrides DefaultInterval, the cron scan period.
 	Interval time.Duration
 	// Now overrides the clock; tests drive schedules through it.
@@ -123,7 +126,8 @@ type Service struct {
 	bus      events.Bus
 	runs     Launcher
 	keys     *secretstore.Store
-	notify   func(ctx context.Context, run domain.RunID, body, key string) error
+	notify   func(ctx context.Context, run domain.RunID, body, key string, wake bool) error
+	refused  func(error) bool
 	interval time.Duration
 	now      func() time.Time
 
@@ -188,6 +192,7 @@ func New(cfg Config) (*Service, error) {
 		runs:     cfg.Runs,
 		keys:     cfg.Keys,
 		notify:   cfg.Notify,
+		refused:  cfg.RefusedForNow,
 		interval: cfg.Interval,
 		now:      cfg.Now,
 		timers:   make(map[string]*timer),

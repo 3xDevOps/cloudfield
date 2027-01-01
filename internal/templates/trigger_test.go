@@ -41,7 +41,8 @@ func (l *storedLauncher) LaunchWithOptions(ctx context.Context, workspace domain
 	if err != nil {
 		return nil, err
 	}
-	run := &domain.Run{ID: opts.ReservedRunID, WorkspaceID: workspace, MemberID: member, Task: task, Harness: harness, Mode: mode, Status: domain.RunRunning}
+	started := time.Now()
+	run := &domain.Run{ID: opts.ReservedRunID, WorkspaceID: workspace, MemberID: member, Task: task, Harness: harness, Mode: mode, Status: domain.RunRunning, StartedAt: &started}
 	if err := l.db.CreateRunWithID(ctx, run); err != nil {
 		return nil, err
 	}
@@ -53,6 +54,9 @@ func (l *storedLauncher) LaunchWithOptions(ctx context.Context, workspace domain
 	l.tasks, l.links = append(l.tasks, task), append(l.links, opts.LinearIssueURL)
 	return run, nil
 }
+
+// errShort is a refusal for want of memory.
+var errShort = errors.New("scheduler: insufficient host memory headroom")
 
 type triggerEnv struct {
 	t      *testing.T
@@ -91,10 +95,11 @@ func newTriggerEnv(t *testing.T) *triggerEnv {
 	}
 	e.ws = ws.ID
 	e.cfg = Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: e.runs, Keys: e.keys, Interval: time.Hour, Now: e.clock.now,
-		Notify: func(_ context.Context, run domain.RunID, body, _ string) error {
-			e.told = append(e.told, string(run)+": "+body)
+		Notify: func(_ context.Context, run domain.RunID, body, _ string, wake bool) error {
+			e.told = append(e.told, fmt.Sprintf("%s: %s wake=%t", run, body, wake))
 			return nil
-		}}
+		},
+		RefusedForNow: func(err error) bool { return errors.Is(err, errShort) }}
 	e.svc, err = New(e.cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -290,6 +295,27 @@ func TestARepeatAfterTheSessionIsDoneStartsANewOne(t *testing.T) {
 	}
 }
 
+// A problem that comes back while its session is parked wakes that session.
+// One whose agent reported failure is done: a new session takes the problem.
+func TestAProblemThatComesBackReachesAnAgent(t *testing.T) {
+	t.Parallel()
+	e := newTriggerEnv(t)
+	g, key := e.connect(ProviderOther, "", 0)
+	const body = `{"title":"Down","group":"db"}`
+	e.want(g.ID, bearer(key), body, "launching")
+	e.launchQueued()
+	e.want(g.ID, bearer(key), `{"group":"db","status":"resolved"}`, "resolved")
+	e.want(g.ID, bearer(key), body, "joined")
+	if len(e.told) != 2 || !strings.HasSuffix(e.told[0], "wake=false") || !strings.HasSuffix(e.told[1], "again, after it was resolved. wake=true") {
+		t.Fatalf("told %q, want a quiet note and then one that wakes the agent", e.told)
+	}
+	first := e.requests()[0].RunID
+	if _, err := e.db.UpdateRunStatus(t.Context(), first, domain.RunNeedsAttention, domain.ReportedFailureReason, domain.ActivityFailed, nil, nil); err != nil {
+		t.Fatalf("report failure: %v", err)
+	}
+	e.want(g.ID, bearer(key), body, "launching")
+}
+
 // Past the hourly limit requests are listed and start nothing, a repeat of
 // one is counted on it, and room comes back an hour later.
 func TestRequestsOverTheHourlyLimitStartNothing(t *testing.T) {
@@ -323,6 +349,73 @@ func TestRequestsOverTheHourlyLimitStartNothing(t *testing.T) {
 	send("c", "launching")
 }
 
+// A flood over the limit starts nothing more, however long it goes on, and
+// does not make the trigger forget the sessions that are working: a repeat
+// still joins its session.
+func TestAFloodStaysUnderTheLimit(t *testing.T) {
+	t.Parallel()
+	e := newTriggerEnv(t)
+	g, key := e.connect(ProviderOther, "", 2)
+	e.want(g.ID, bearer(key), `{"title":"a","group":"a"}`, "launching")
+	e.launchQueued()
+	e.want(g.ID, bearer(key), `{"title":"b","group":"b"}`, "launching")
+	for i := range 2*keptRequests + 5 {
+		e.clock.set(e.clock.now().Add(time.Second))
+		e.want(g.ID, bearer(key), fmt.Sprintf(`{"title":"x","group":"x%d"}`, i), "limited")
+	}
+	e.want(g.ID, bearer(key), `{"title":"a","group":"a"}`, "joined")
+	e.launchQueued()
+	if len(e.runs.tasks) != 2 {
+		t.Fatalf("launched %d sessions, want 2", len(e.runs.tasks))
+	}
+	list, err := e.svc.TriggerRequests(t.Context(), e.ws, "fix", 1000)
+	if err != nil || len(list) != keptRequests+2 {
+		t.Fatalf("%d requests kept, %v; want the newest %d limited ones and the two launched", len(list), err, keptRequests)
+	}
+}
+
+// Requests that wait for room count against the limit as long as they
+// wait, so they do not pile up and start all at once.
+func TestWaitingRequestsCountUntilTheyStart(t *testing.T) {
+	t.Parallel()
+	e := newTriggerEnv(t)
+	g, key := e.connect(ProviderOther, "", 2)
+	e.runs.err = domain.ErrNoAwakeSession
+	e.want(g.ID, bearer(key), `{"group":"a"}`, "launching")
+	e.want(g.ID, bearer(key), `{"group":"b"}`, "launching")
+	e.launchQueued()
+	e.clock.set(e.clock.now().Add(3 * time.Hour))
+	e.want(g.ID, bearer(key), `{"group":"c"}`, "limited")
+}
+
+// A database that does not answer leaves an accepted request queued, and
+// the next try starts it.
+func TestAReadErrorKeepsTheRequest(t *testing.T) {
+	t.Parallel()
+	e := newTriggerEnv(t)
+	g, key := e.connect(ProviderOther, "", 0)
+	e.want(g.ID, bearer(key), `{"title":"x"}`, "launching")
+	working := e.svc.store
+	e.svc.store = failingReads{working}
+	if err := e.svc.startQueued(t.Context()); err == nil {
+		t.Fatal("a failed read was not reported")
+	}
+	e.svc.store = working
+	if r := e.requests()[0]; r.State != store.TriggerQueued {
+		t.Fatalf("request = %+v, want it still queued", r)
+	}
+	e.launchQueued()
+	if r := e.requests()[0]; r.State != store.TriggerLaunched {
+		t.Fatalf("request = %+v, want it launched", r)
+	}
+}
+
+type failingReads struct{ store.Store }
+
+func (failingReads) GetTemplate(context.Context, domain.WorkspaceID, string) (*store.Template, error) {
+	return nil, errors.New("database is locked")
+}
+
 // What a request says cannot end the block it is in, name the session's
 // Linear issue or fill in the template, whatever its format.
 func TestARequestStaysData(t *testing.T) {
@@ -353,33 +446,53 @@ func TestARequestStaysData(t *testing.T) {
 	}
 }
 
-// A request a stopped server had taken is started by the next one, once.
+// A request a stopped server had taken is started by the next one, once:
+// not again when its session runs, not yet while that session still starts,
+// and in a new session when it ended before its agent started.
 func TestAQueuedRequestSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	e := newTriggerEnv(t)
 	g, key := e.connect(ProviderOther, "", 0)
-	e.want(g.ID, bearer(key), `{"title":"one","group":"1"}`, "launching")
-	e.want(g.ID, bearer(key), `{"title":"two","group":"2"}`, "launching")
-	// The server stopped after it launched the first and before it noted so.
-	first := e.requests()
-	for _, r := range first {
-		if r.Title == "one" {
-			if err := e.db.CreateRunWithID(t.Context(), &domain.Run{ID: r.RunID, WorkspaceID: e.ws, MemberID: e.member.ID, Task: "Fix it.", Harness: "claude", Mode: domain.LaunchHeadless, Status: domain.RunRunning}); err != nil {
-				t.Fatalf("create run: %v", err)
-			}
+	started := e.clock.now()
+	for title, run := range map[string]*domain.Run{
+		"runs":     {Status: domain.RunRunning, StartedAt: &started},
+		"starts":   {Status: domain.RunProvisioning},
+		"cut off":  {Status: domain.RunFailed},
+		"untried":  nil,
+		"finished": {Status: domain.RunCompleted, StartedAt: &started},
+	} {
+		e.want(g.ID, bearer(key), fmt.Sprintf(`{"title":%q,"group":%q}`, title, title), "launching")
+		if run == nil {
+			continue
 		}
+		r, err := e.db.LatestTriggerRequest(t.Context(), g.ID, title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.ID, run.WorkspaceID, run.MemberID, run.Task, run.Harness, run.Mode = r.RunID, e.ws, e.member.ID, "Fix it.", "claude", domain.LaunchHeadless
+		if err = e.db.CreateRunWithID(t.Context(), run); err != nil {
+			t.Fatalf("create run: %v", err)
+		}
+	}
+	before := map[string]domain.RunID{}
+	for _, r := range e.requests() {
+		before[r.Title] = r.RunID
 	}
 	var err error
 	if e.svc, err = New(e.cfg); err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	e.launchQueued()
-	if len(e.runs.tasks) != 1 || !strings.Contains(e.runs.tasks[0], "two") {
-		t.Fatalf("launched %q, want only the second", e.runs.tasks)
+	if all := strings.Join(e.runs.tasks, "\n"); len(e.runs.tasks) != 2 || !strings.Contains(all, "untried") || !strings.Contains(all, "cut off") {
+		t.Fatalf("launched %q, want the untried one and the one cut off", e.runs.tasks)
 	}
 	for _, r := range e.requests() {
-		if r.State != store.TriggerLaunched {
-			t.Errorf("request %s is %s, want launched", r.Title, r.State)
+		want := store.TriggerLaunched
+		if r.Title == "starts" {
+			want = store.TriggerQueued
+		}
+		if r.State != want || (r.RunID != before[r.Title]) != (r.Title == "cut off") {
+			t.Errorf("request %s is %s for %s (was %s), want %s", r.Title, r.State, r.RunID, before[r.Title], want)
 		}
 	}
 }
@@ -397,6 +510,13 @@ func TestARequestWaitsForRoomOrFails(t *testing.T) {
 		t.Fatalf("request = %+v, want it queued with its reason and details", r)
 	}
 	e.want(g.ID, bearer(key), `{"group":"1","status":"resolved"}`, "resolved")
+	e.runs.err = errShort
+	e.want(g.ID, bearer(key), `{"title":"short","group":"2"}`, "launching")
+	e.launchQueued()
+	if r, err := e.db.LatestTriggerRequest(t.Context(), g.ID, "2"); err != nil || r.State != store.TriggerQueued {
+		t.Fatalf("request refused for want of memory = %+v, %v; want it queued", r, err)
+	}
+	e.want(g.ID, bearer(key), `{"group":"2","status":"resolved"}`, "resolved")
 	e.runs.err = nil
 	e.launchQueued()
 	if r := e.requests()[0]; r.State != store.TriggerWithdrawn || len(e.runs.tasks) != 0 {
@@ -417,11 +537,14 @@ func TestResolvedDuringTheLaunchReachesTheSession(t *testing.T) {
 	t.Parallel()
 	e := newTriggerEnv(t)
 	g, key := e.connect(ProviderOther, "", 0)
-	e.runs.during = func() { e.want(g.ID, bearer(key), `{"group":"1","status":"resolved"}`, "resolved") }
+	e.runs.during = func() {
+		e.want(g.ID, bearer(key), `{"title":"blip","group":"1"}`, "joined")
+		e.want(g.ID, bearer(key), `{"group":"1","status":"resolved"}`, "resolved")
+	}
 	e.want(g.ID, bearer(key), `{"title":"blip","group":"1"}`, "launching")
 	e.launchQueued()
-	if r := e.requests()[0]; r.State != store.TriggerLaunched || !r.Resolved || len(e.told) != 1 {
-		t.Fatalf("request = %+v, told %q; want it launched and its session told once", r, e.told)
+	if list := e.requests(); len(list) != 1 || list[0].State != store.TriggerLaunched || list[0].Seen != 2 || !list[0].Resolved || len(e.told) != 1 {
+		t.Fatalf("requests = %+v, told %q; want one launched, seen twice, and its session told once", list[0], e.told)
 	}
 }
 

@@ -205,37 +205,80 @@ func (s *Service) startQueued(ctx context.Context) error {
 		tried[r.ID], s.starting = true, r.ID
 		s.triggerMu.Unlock()
 
-		g, err := s.store.GetTrigger(ctx, r.TriggerID)
-		if err == nil {
-			err = s.start(ctx, g, r)
-		}
-		if serr := s.settle(ctx, g, r, err); serr != nil {
-			return serr
+		if err = s.startOne(ctx, r); err != nil {
+			return err
 		}
 	}
 	return ctx.Err()
 }
 
-// start launches r's session. The trigger's member is checked against
-// their current role first, as for a schedule's fire.
-func (s *Service) start(ctx context.Context, g *store.Trigger, r *store.TriggerRequest) error {
-	// A server that stopped after the launch and before settle finds it.
-	if _, err := s.store.GetRun(ctx, r.RunID); err == nil || !errors.Is(err, store.ErrNotFound) {
+// startOne launches r's session and records how that ended. An error of
+// its own, such as a database that does not answer, leaves r queued: its
+// tool was told that Cloudfield has it.
+func (s *Service) startOne(ctx context.Context, r *store.TriggerRequest) error {
+	g, t, launched, err := s.startable(ctx, r)
+	if err != nil || g == nil {
+		s.triggerMu.Lock()
+		s.starting = ""
+		s.triggerMu.Unlock()
 		return err
+	}
+	var startErr error
+	if !launched {
+		startErr = s.start(ctx, g, t, r)
+	}
+	return s.settle(ctx, g, r, startErr)
+}
+
+// startable reads what r's start needs: its trigger, nil when there is
+// nothing to start now, the template, and whether r's session started
+// already. A server that stopped during the launch leaves that session: one
+// that is still starting is left to do so, and one that ended before its
+// agent started is replaced, since nobody works on the problem.
+func (s *Service) startable(ctx context.Context, r *store.TriggerRequest) (*store.Trigger, *store.Template, bool, error) {
+	g, err := s.store.GetTrigger(ctx, r.TriggerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, false, nil
+	}
+	if err != nil {
+		return nil, nil, false, err
 	}
 	t, err := s.store.GetTemplate(ctx, g.WorkspaceID, g.Template)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, false, nil
+	}
 	if err != nil {
+		return nil, nil, false, err
+	}
+	run, err := s.store.GetRun(ctx, r.RunID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return g, t, false, nil
+	case err != nil:
+		return nil, nil, false, err
+	case run.StartedAt != nil:
+		return g, t, true, nil
+	case !run.Status.Terminal():
+		return nil, nil, false, nil
+	}
+	if r.RunID, err = store.NewRunID(); err != nil {
+		return nil, nil, false, err
+	}
+	return g, t, false, s.store.ReserveTriggerRun(ctx, r.ID, r.RunID)
+}
+
+// start launches t for r. The trigger's member is checked against their
+// current role first, as for a schedule's fire.
+func (s *Service) start(ctx context.Context, g *store.Trigger, t *store.Template, r *store.TriggerRequest) error {
+	if err := s.allowed(ctx, g.MemberID, g.WorkspaceID); err != nil {
 		return err
 	}
-	if err = s.allowed(ctx, g.MemberID, g.WorkspaceID); err != nil {
-		return err
-	}
-	_, err = s.launch(ctx, t, g.MemberID, nil, requestNote(providers[g.Provider].label, r.Details),
+	_, err := s.launch(ctx, t, g.MemberID, nil, requestNote(providers[g.Provider].label, r.Details),
 		domain.LaunchOptions{Scheduled: true, AskedAt: r.CreatedAt, ReservedRunID: r.RunID})
 	return err
 }
 
-// settle records how r's start ended. g is nil when it could not be read.
+// settle records how r's start ended.
 func (s *Service) settle(ctx context.Context, g *store.Trigger, r *store.TriggerRequest, startErr error) error {
 	s.triggerMu.Lock()
 	defer s.triggerMu.Unlock()
@@ -245,7 +288,7 @@ func (s *Service) settle(ctx context.Context, g *store.Trigger, r *store.Trigger
 	}
 	state, text := store.TriggerLaunched, ""
 	switch {
-	case errors.Is(startErr, domain.ErrNoAwakeSession):
+	case errors.Is(startErr, domain.ErrNoAwakeSession), startErr != nil && s.refused != nil && s.refused(startErr):
 		state, text = store.TriggerQueued, startErr.Error()
 	case startErr != nil:
 		state, text = store.TriggerFailed, startErr.Error()
@@ -257,15 +300,12 @@ func (s *Service) settle(ctx context.Context, g *store.Trigger, r *store.Trigger
 	if err != nil {
 		return err
 	}
-	if g == nil {
-		return nil
-	}
 	label := providers[g.Provider].label
-	switch {
+	switch state = now.State; {
 	case state == store.TriggerLaunched:
 		s.publish(ctx, g.WorkspaceID, r.RunID, g.MemberID, fmt.Sprintf("%s request launched template %q: %s", label, g.Template, r.Title))
 		if now.Resolved {
-			s.tell(ctx, r, label+" reports this problem as resolved.")
+			s.tell(ctx, r, label+" reports this problem as resolved.", false)
 		}
 	case state == store.TriggerQueued && r.Error == "":
 		s.publish(ctx, g.WorkspaceID, "", g.MemberID, fmt.Sprintf("%s request for template %q waits to start: %s", label, g.Template, text))
@@ -276,14 +316,14 @@ func (s *Service) settle(ctx context.Context, g *store.Trigger, r *store.Trigger
 	return nil
 }
 
-// tell leaves r's session a note that starts no turn: news of the problem
-// it works on.
-func (s *Service) tell(ctx context.Context, r *store.TriggerRequest, body string) {
+// tell leaves r's session a note, news of the problem it works on, which
+// starts a turn with wake.
+func (s *Service) tell(ctx context.Context, r *store.TriggerRequest, body string, wake bool) {
 	if s.notify == nil {
 		return
 	}
 	key := fmt.Sprintf("trigger:%s:%d", r.ID, s.now().UnixNano())
-	if err := s.notify(ctx, r.RunID, body, key); err != nil {
+	if err := s.notify(ctx, r.RunID, body, key, wake); err != nil {
 		slog.Warn("templates: tell a session of its request", "session", r.RunID, "error", err)
 	}
 }

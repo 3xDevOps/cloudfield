@@ -195,7 +195,7 @@ Choose the narrowest action and check those lists again.
 | --- | --- |
 | Disconnect one GitHub identity, revoke its devices, remove its connectors and cancel matching new-member invites | `cloudfield member unlink <member-id> github:<user-id>` |
 | Remove a tailnet login and disconnect its sessions and dashboard streams | `cloudfield member unlink <member-id> tailnet:<login>`. You cannot remove your only sign-in. A super admin can remove another person's. |
-| Close connections and delete the member, sign-ins, connectors, environment, added logins, private signing key and associated invitations | Super admin only. Transfer owned workspaces first. For `in use`, review and remove remaining sessions and schedules before `cloudfield member remove <member-id>`. |
+| Close connections and delete the member, sign-ins, connectors, environment, added logins, private signing key and associated invitations | Super admin only. Transfer owned workspaces first. For `in use`, review and remove remaining sessions, schedules and [web request triggers](web-requests.md#change-or-remove-a-trigger) before `cloudfield member remove <member-id>`. |
 | Change the edge owner to an admin or super admin with a linked GitHub account | Super admin only. Run `cloudfield member transfer <member-id>`. |
 
 `cloudfield logout` closes relayed connections. Direct and tailnet access can

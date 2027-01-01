@@ -97,7 +97,10 @@ resolved. It also launches a session for **every** new issue.
    contact point with the **Webhook** integration. Enter the address as **URL**.
 2. Set **Authentication Header Scheme** to `Bearer` and **Authentication
    Header Credentials** to your key. Save it.
-3. Route the alerts that should start an agent to this contact point.
+3. Route the alerts that should start an agent to this contact point. Grafana
+   sends one request for a whole notification group, and a second alert in a
+   group whose session is working counts as a repeat. Group by the labels
+   that tell problems apart, such as `alertname` and `instance`.
 
 ### Any other tool
 
@@ -124,11 +127,12 @@ when the address last took a request. The session appears on **Home**.
 
 | Request | Result |
 | --- | --- |
-| A new problem | Launches the template as you. Waits while [no awake session is free](environments.md#awake-sessions). Your access is checked again each time and the [budget](teams.md#budgets) applies. |
+| A new problem | Launches the template as you. Waits while [no awake session is free](environments.md#awake-sessions), or while memory, disk or a server update holds starts back. Your access is checked again each time and the [budget](teams.md#budgets) applies. |
 | The same problem while its session works on it | Counts as a repeat. Starts nothing. |
-| The same problem after the session ended or reported success | Launches a new session. |
+| The same problem after the session ended or its agent reported success or failure | Launches a new session. |
 | The problem is resolved | Leaves the session a note. A session still waiting to start is withdrawn. |
-| Over the limit | Listed, starts nothing. The workspace's **Activity** says so once an hour. The limit is 5 sessions an hour for each trigger. Set 1 to 60 with `--limit`. |
+| The problem comes back after that, with its session still open | Sends the agent a message that wakes it. |
+| Over the limit | Listed, starts nothing. The workspace's **Activity** says so once an hour. The limit is 5 sessions an hour for each trigger. Set 1 to 60 with `--limit`. A session that failed to start counts too. |
 
 The agent gets at most 32 KiB of a request. Cloudfield keeps the last 100
 requests of a trigger: title, link, time and session.

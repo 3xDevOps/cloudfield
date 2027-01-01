@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
@@ -121,9 +122,9 @@ func (s *Service) take(ctx context.Context, g *store.Trigger, a alert, body []by
 		}
 		if news && last.State == store.TriggerLaunched {
 			if last.Resolved {
-				s.tell(ctx, last, label+" reports this problem as resolved.")
+				s.tell(ctx, last, label+" reports this problem as resolved.", false)
 			} else {
-				s.tell(ctx, last, label+" reports this problem again, after it was resolved.")
+				s.tell(ctx, last, label+" reports this problem again, after it was resolved.", true)
 			}
 		}
 		return outcome, nil
@@ -173,8 +174,8 @@ func (s *Service) take(ctx context.Context, g *store.Trigger, a alert, body []by
 }
 
 // workedOn reports whether r still waits for its session or has one whose
-// agent is not done: a closed session, or one that reported success, leaves
-// a new request to a new session.
+// agent is not done: a closed session, or one that reported success or
+// failure, leaves a new request to a new session.
 func (s *Service) workedOn(ctx context.Context, r *store.TriggerRequest) (bool, error) {
 	switch {
 	case r == nil:
@@ -191,7 +192,7 @@ func (s *Service) workedOn(ctx context.Context, r *store.TriggerRequest) (bool, 
 	if err != nil {
 		return false, err
 	}
-	return !run.Status.Terminal() && !run.SuccessStands(), nil
+	return !run.Status.Terminal() && !run.SuccessStands() && run.Activity != domain.ActivityFailed, nil
 }
 
 // details is body as JSON text in which no "<" is left, so nothing in it

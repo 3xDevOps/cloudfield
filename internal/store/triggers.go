@@ -61,7 +61,8 @@ type TriggerRequest struct {
 	Details string
 	State   TriggerState
 	Error   string
-	// RunID is reserved when the request is queued.
+	// RunID is reserved when the request is queued, and again when that
+	// session ended before its agent started.
 	RunID    domain.RunID
 	Seen     int
 	Resolved bool
@@ -91,19 +92,24 @@ type TriggerStore interface {
 	MarkTriggerRequest(ctx context.Context, id string, at time.Time) error
 
 	// AddTriggerRequest stores r, filling in r.ID, and drops the trigger's
-	// oldest requests past the newest keep, never a queued one.
+	// oldest requests past the newest keep of its limited ones and the
+	// newest keep of the others: a flood over the limit cannot push out
+	// what the limit counts. A queued one is never dropped.
 	AddTriggerRequest(ctx context.Context, r *TriggerRequest, keep int) error
 	// UpdateTriggerRequest writes r's state, error, details, seen, resolved
 	// and last_at.
 	UpdateTriggerRequest(ctx context.Context, r *TriggerRequest) error
+	// ReserveTriggerRun gives a queued request another session to start.
+	ReserveTriggerRun(ctx context.Context, id string, run domain.RunID) error
 	// SettleTriggerRequest writes how a request's start ended, dropping its
 	// details unless it still waits, and returns it. A request resolved
 	// while it waits is withdrawn.
 	SettleTriggerRequest(ctx context.Context, id string, state TriggerState, text string) (*TriggerRequest, error)
 	// LatestTriggerRequest is the trigger's newest request of group.
 	LatestTriggerRequest(ctx context.Context, trigger, group string) (*TriggerRequest, error)
-	// CountTriggerRequests counts the trigger's requests first made after
-	// since, apart from limited ones, or only those with limited.
+	// CountTriggerRequests counts the trigger's limited requests first made
+	// after since with limited, and otherwise what its limit counts: every
+	// other request made after since, and each queued one however old.
 	CountTriggerRequests(ctx context.Context, trigger string, since time.Time, limited bool) (int, error)
 	// QueuedTriggerRequests returns every queued request, oldest first.
 	QueuedTriggerRequests(ctx context.Context) ([]*TriggerRequest, error)
@@ -223,8 +229,9 @@ func (d *DB) AddTriggerRequest(ctx context.Context, r *TriggerRequest, keep int)
 		return fmt.Errorf("store: add trigger request: %w", mapConstraint(err, ErrNotFound))
 	}
 	if _, err = tx.ExecContext(ctx,
-		`DELETE FROM trigger_requests WHERE trigger_id = ?1 AND state <> 'queued' AND id NOT IN
-		   (SELECT id FROM trigger_requests WHERE trigger_id = ?1 ORDER BY created_at DESC, id LIMIT ?2)`,
+		`DELETE FROM trigger_requests WHERE trigger_id = ?1 AND state <> 'queued' AND id IN
+		   (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY state = 'limited' ORDER BY created_at DESC, id) AS n
+		      FROM trigger_requests WHERE trigger_id = ?1) WHERE n > ?2)`,
 		r.TriggerID, keep); err != nil {
 		return fmt.Errorf("store: drop old trigger requests: %w", err)
 	}
@@ -245,6 +252,14 @@ func (d *DB) UpdateTriggerRequest(ctx context.Context, r *TriggerRequest) error 
 		r.State, r.Error, r.Details, r.Seen, r.Resolved, last, r.ID))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("store: update trigger request: %w", err)
+	}
+	return err
+}
+
+func (d *DB) ReserveTriggerRun(ctx context.Context, id string, run domain.RunID) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE trigger_requests SET run_id = ? WHERE id = ? AND state = 'queued'`, run, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("store: reserve a trigger request's session: %w", err)
 	}
 	return err
 }
@@ -284,7 +299,7 @@ func (d *DB) CountTriggerRequests(ctx context.Context, trigger string, since tim
 	}
 	var n int
 	if err = d.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM trigger_requests WHERE trigger_id = ? AND created_at > ? AND (state = 'limited') = ?`,
+		`SELECT COUNT(*) FROM trigger_requests WHERE trigger_id = ? AND (created_at > ? OR state = 'queued') AND (state = 'limited') = ?`,
 		trigger, after, limited).Scan(&n); err != nil {
 		return 0, fmt.Errorf("store: count trigger requests: %w", err)
 	}
