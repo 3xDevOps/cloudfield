@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [sleepwake, checkout, memory, mid, state, vm-rest, scheduler-claim, scheduler-mid, scheduler, workerdisks-export, workerdisks, packages]
+        shard: [sleepwake, checkout, memory, mid, state, vm-rest, scheduler-claim, scheduler-mid, scheduler, workerdisks-export, workerdisks, agents, packages]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -137,6 +137,9 @@ jobs:
           mkdir "$RUNNER_TEMP/data"
           sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
           sudo "$RUNNER_TEMP/cloudfield-server" vm install --vm-kernel "$PWD/dist/cloudfield-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+      - name: Build the image of the pinned agent CLIs
+        if: ${{ matrix.shard == 'agents' }}
+        run: make agents-image
       - name: VM tests (real Cloud Hypervisor VMs)
         env:
           GOFLAGS: -v
@@ -144,7 +147,8 @@ jobs:
         # The runner is thrown away, so a test may reload its systemd.
         # go test gives up before the job does, so a hang ends in its
         # goroutine dump and not in a job that was only cut off.
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" CLOUDFIELD_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m
+        # The disks go outside /tmp, which the unit of omp's auth broker hides.
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" TMPDIR=/opt CLOUDFIELD_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m
 
   long-chain:
     name: long chain, ${{ matrix.mib }} MiB

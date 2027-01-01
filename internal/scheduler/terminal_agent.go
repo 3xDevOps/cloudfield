@@ -54,6 +54,15 @@ func (s *Scheduler) wentWithSandbox(run *domain.Run, profile harness.Profile) bo
 	return run.Permission == domain.PermissionIsolated && (len(profile.ConversationFiles) > 0 || len(profile.VMState) == 0 || !s.sessionVMs())
 }
 
+// onlyInSandbox reports whether a release would delete the only copy of
+// the conversation of an agent on profile, as removeSandboxFiles does with
+// a confined session's home and state disk and a scoped session's home. A
+// scoped session keeps only what its agent writes to its conversation
+// directories, in the member's home, and to its state disk.
+func onlyInSandbox(profile harness.Profile, confined, scoped bool) bool {
+	return confined || scoped && len(profile.Conversations) == 0 && len(profile.VMState) == 0
+}
+
 // lostWithSandbox is why an Isolated session's conversation does not
 // outlive its sandbox.
 const lostWithSandbox = "it was kept in this Isolated session's own copy of the home, which went with its sandbox"

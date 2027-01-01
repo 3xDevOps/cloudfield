@@ -39,6 +39,8 @@ case "$2 $3" in
 "@openai/codex version") echo 0.9.11 ;;
 "opencode-ai version") echo 1.9.3 ;;
 "@opencode/cli version") echo 2.9.4 ;;
+"@earendil-works/pi-coding-agent version") echo 9.1.0 ;;
+"@github/copilot version") echo 9.2.0 ;;
 *) echo "unexpected npm view $*" >&2; exit 91 ;;
 esac
 STUB
@@ -54,7 +56,7 @@ fail() {
 }
 
 out=$(sh "$tmp/repo/scripts/bump-agent-pins.sh")
-[ "$(printf '%s\n' "$out" | wc -l)" -eq 13 ] || fail "want 13 moved pins, got: $out"
+[ "$(printf '%s\n' "$out" | wc -l)" -eq 15 ] || fail "want 15 moved pins, got: $out"
 printf '%s\n' "$out" | grep -q '^Codex in codex-acp .* -> 0.9.10$' || fail "Codex is not the newest in the range: $out"
 for want in \
 	'Package: "@agentclientprotocol/claude-agent-acp", Version: "9.0.0"' \
@@ -68,6 +70,8 @@ grep -qx 'ARG CLAUDE_CODE_VERSION=2.9.1' "$tmp/repo/images/agents/Dockerfile" ||
 grep -qx 'ARG CODEX_VERSION=0.9.11' "$tmp/repo/images/agents/Dockerfile" || fail "the agents image keeps its old Codex"
 grep -qx 'ARG OPENCODE_VERSION=1.9.3' "$tmp/repo/images/agents/Dockerfile" || fail "the agents image keeps its old OpenCode 1"
 grep -qx 'ARG OPENCODE2_VERSION=2.9.4' "$tmp/repo/images/agents/Dockerfile" || fail "the agents image keeps its old OpenCode 2"
+grep -qx 'ARG PI_VERSION=9.1.0' "$tmp/repo/images/agents/Dockerfile" || fail "the agents image keeps its old pi"
+grep -qx 'ARG COPILOT_VERSION=9.2.0' "$tmp/repo/images/agents/Dockerfile" || fail "the agents image keeps its old Copilot CLI"
 for want in 'Name: "oh-my-pi 99.1.2"' 'oh-my-pi/releases/download/v99.1.2/omp-linux-x64"' "SHA256: \"$(printf 'b%.0s' $(seq 64))\"" 'Size:   123456,'; do
 	grep -qF "$want" "$tmp/repo/internal/serversetup/omp.go" || fail "omp.go lacks $want"
 done

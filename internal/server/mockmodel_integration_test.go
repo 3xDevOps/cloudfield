@@ -92,12 +92,14 @@ var messagesCompactPrompts = []string{
 	"You MUST summarize the conversation above into a structured summary",
 }
 
-// shellTools are Claude Code's, Codex's, OpenCode 1's and OpenCode 2's.
+// shellTools are Claude Code's, Codex's, OpenCode 1's, pi's and Copilot's,
+// OpenCode 2's and omp's.
 var shellTools = map[string]func(command string) any{
 	"Bash":         func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
 	"exec_command": func(c string) any { return map[string]string{"cmd": c} },
 	"bash":         func(c string) any { return map[string]string{"command": c, "description": "Run the command"} },
 	"shell":        func(c string) any { return map[string]string{"command": c} },
+	"_bash":        func(c string) any { return map[string]string{"command": c, "i": "Run the command"} },
 }
 
 // subagentTools start a subagent with a prompt: Claude Code's tools,
