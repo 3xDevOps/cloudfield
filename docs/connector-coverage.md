@@ -88,7 +88,7 @@ These actions stay separate from the connector's session tools.
 | `files` | Review files on your computer. The connector exposes a bounded session diff through `session_changes`. |
 | `who` | Check presence separately. A list of sessions does not tell you who is online. |
 | `cost`, `budget` | Use the account and spending controls to check costs or change caps. |
-| `schedule`, `template save`, `template delete` | These change what runs unattended in the future. A connector launch starts one session. |
+| `schedule`, `trigger`, `template save`, `template delete` | These change what runs unattended in the future. A connector launch starts one session. |
 
 ### Kept on the command line
 

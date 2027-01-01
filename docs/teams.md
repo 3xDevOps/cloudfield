@@ -549,6 +549,9 @@ schedule runs as you.
 | Cron | Five fields or an `@descriptor`. Prefix with `CRON_TZ=Europe/Berlin ` for local time. Skipped times and downtime miss a run. Repeated times fire once. The dashboard defaults to your browser zone. |
 | Manage | Run once with `cloudfield session --workspace web --template daily-triage`. Use `template list`, `template delete`, `schedule list` and `schedule delete`. Only the creator or workspace admin can replace or delete a schedule. |
 
+To launch a template when a tool such as Sentry or Datadog reports a
+problem, see [Launch a template from a web request](web-requests.md).
+
 ### Attribution
 
 | What you want to check | Where to look |

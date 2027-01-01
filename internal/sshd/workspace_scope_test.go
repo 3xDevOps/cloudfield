@@ -19,6 +19,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/overlap"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/templates"
 	"github.com/cloudfield-ai/cloudfield/internal/timeline"
@@ -89,7 +90,7 @@ func newScopeWorld(t *testing.T, mods ...func(*Config)) *scopeWorld {
 			t.Fatal(err)
 		}
 		c.Services.Costs = costs
-		tmpl, err := templates.New(templates.Config{Store: c.Store, Bus: c.Bus, Runs: c.Runs.(templates.Launcher), Interval: time.Hour, Now: time.Now})
+		tmpl, err := templates.New(templates.Config{Store: c.Store, Bus: c.Bus, Runs: c.Runs.(templates.Launcher), Keys: secretstore.New(t.TempDir()), Interval: time.Hour, Now: time.Now})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -343,6 +343,7 @@ type Store interface {
 	DeleteHarnessDefinition(ctx context.Context, member domain.MemberID, name string) error
 
 	TemplateStore
+	TriggerStore
 	CostStore
 	ServerUpdateStore
 	CollaborationStore

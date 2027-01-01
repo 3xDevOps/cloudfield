@@ -101,7 +101,7 @@ func TestTemplateCardsListTheSchedulesOnTheTemplate(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	if cardLine(del, "Schedules") != "0 3 * * 1-5, runs as Bob" || !strings.Contains(del.Lost, "deletes its schedule with it") {
+	if cardLine(del, "Schedules") != "0 3 * * 1-5, runs as Bob" || !strings.Contains(del.Lost, "deletes its schedule and web request triggers with it") {
 		t.Errorf("delete card = %+v, want Bob's schedule and that it is deleted with the template", del.Lines)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/store/storetest"
 )
@@ -40,7 +41,7 @@ func TestTemplatePermissionReachesEveryLaunch(t *testing.T) {
 	}
 	clock := &fakeClock{t: time.Date(2026, 8, 13, 2, 59, 0, 0, time.UTC)}
 	runs := &recordingLauncher{}
-	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Interval: time.Hour, Now: clock.now})
+	svc, err := New(Config{Store: storetest.Unscoped{DB: db}, Bus: bus, Runs: runs, Keys: secretstore.New(t.TempDir()), Interval: time.Hour, Now: clock.now})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

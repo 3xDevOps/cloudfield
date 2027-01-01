@@ -1,0 +1,161 @@
+# Launch a template from a web request
+
+As a member who can launch sessions, let Sentry, Datadog, PagerDuty,
+Grafana or any other tool start an agent when it reports a problem.
+
+A [template](teams.md#task-templates-and-schedules) is a saved task. A
+**trigger** gives one tool an address that launches it. The tool sends a web
+request (a webhook) to that address. The agent gets your task, then the
+request.
+
+**The task decides how far the agent goes.** Write "report the cause and
+change nothing", or "fix it, merge once checks pass, then deploy". Sessions
+run as you, with your GitHub access and the template's
+[permission](teams.md#task-templates-and-schedules).
+
+## Before you start
+
+- Your server needs an [edge](edge.md#turning-it-on). Without one no tool can
+  reach it, and `trigger set` says so.
+- The template must launch without you: give every `{{name}}` a default.
+- Anyone who can cause an error in your app can put words in its message.
+  Cloudfield marks the request as outside data and tells the agent to follow
+  nothing in it. That lowers the risk. For a template that merges or deploys,
+  rely on GitHub branch protection and on which secrets the workspace holds.
+
+## Connect a tool
+
+On your computer, save the template, then set a trigger. Replace `web` and
+`AGENT` with your workspace and agent.
+
+```sh
+cloudfield template save fix-errors --workspace web --agent AGENT \
+  --task "Find the cause of this problem and open a pull request that fixes it."
+cloudfield trigger set fix-errors datadog --workspace web
+```
+
+Check for `address` and, except for Sentry and PagerDuty, the
+`Authorization` header. Save the key. It is not shown again. Follow the steps
+for your tool, then [check it](#check-it).
+
+### Sentry
+
+1. Run `cloudfield trigger set fix-errors sentry --workspace web`. Copy the address.
+2. In Sentry, open **Organization Settings → Integrations → Custom
+   Integrations** and create an internal integration. Use the address as its
+   webhook URL and turn on its alert rule action.
+3. Copy the integration's client secret. Run the following and paste it at
+   the hidden prompt.
+
+   ```sh
+   cloudfield trigger set fix-errors sentry --workspace web --secret
+   ```
+
+4. In each alert rule that should start an agent, send a notification to the
+   integration.
+
+Subscribing the integration to issues as well tells the agent when an issue is
+resolved. It also launches a session for **every** new issue.
+
+### Datadog
+
+1. Open the [Webhooks integration](https://app.datadoghq.com/integrations/webhooks).
+   Add a webhook named `cloudfield` with the address.
+2. Set its payload. `group` keeps repeats together.
+
+   ```json
+   {"title":"$EVENT_TITLE","group":"$AGGREG_KEY","status":"$ALERT_TRANSITION","link":"$LINK","text":"$TEXT_ONLY_MSG"}
+   ```
+
+3. Set its custom headers, with your key.
+
+   ```json
+   {"Authorization":"Bearer YOUR_KEY"}
+   ```
+
+4. Add `@webhook-cloudfield` to the message of each monitor that should start
+   an agent. **Test Notifications** on the monitor sends a request.
+
+### PagerDuty
+
+1. Run `cloudfield trigger set fix-errors pagerduty --workspace web`. Copy the address.
+2. In PagerDuty, open **Settings → Generic Webhooks (v3)** (**Integrations**
+   on older accounts) and choose **New Webhook**. Enter the address, select
+   the incident events `incident.triggered`, `incident.reopened` and
+   `incident.resolved`, and choose **Add Webhook**.
+3. Copy the secret PagerDuty shows. Run the following and paste it.
+
+   ```sh
+   cloudfield trigger set fix-errors pagerduty --workspace web --secret
+   ```
+
+**Send Test Event** checks the address and secret. It starts no session.
+
+### Grafana
+
+1. Open **Alerting → Notification configuration → Contact points** and add a
+   contact point with the **Webhook** integration. Enter the address as **URL**.
+2. Set **Authentication Header Scheme** to `Bearer` and **Authentication
+   Header Credentials** to your key. Save it.
+3. Route the alerts that should start an agent to this contact point.
+
+### Any other tool
+
+Run `cloudfield trigger set fix-errors other --workspace web`. Have the tool
+send `POST` with any body of up to 1 MiB to the address, and your key as
+`Authorization: Bearer YOUR_KEY`. A tool that takes only an address can use
+`https://cloudfield:YOUR_KEY@` in front of the host.
+
+The agent gets the body as sent. These JSON fields are optional.
+
+| Field | Effect |
+| --- | --- |
+| `title` | Names the request in lists |
+| `group` | Requests with the same value are one problem. Without it each request starts a session |
+| `status` | `resolved`, `recovered`, `ok` or `closed` says the problem is gone. Any other value reports it |
+| `link` or `url` | Opens the problem in the tool |
+
+## Check it
+
+Send a test from the tool. `cloudfield trigger list --workspace web` shows
+when the address last took a request. The session appears on **Home**.
+
+## What a request does
+
+| Request | Result |
+| --- | --- |
+| A new problem | Launches the template as you. Waits while [no awake session is free](environments.md#awake-sessions). Your access is checked again each time and the [budget](teams.md#budgets) applies. |
+| The same problem while its session works on it | Counts as a repeat. Starts nothing. |
+| The same problem after the session ended or reported success | Launches a new session. |
+| The problem is resolved | Leaves the session a note. A session still waiting to start is withdrawn. |
+| Over the limit | Listed, starts nothing. The workspace's **Activity** says so once an hour. The limit is 5 sessions an hour for each trigger. Set 1 to 60 with `--limit`. |
+
+The agent gets at most 32 KiB of a request. Cloudfield keeps the last 100
+requests of a trigger: title, link, time and session.
+
+## Change or remove a trigger
+
+| To | Run |
+| --- | --- |
+| Replace a key that leaked | `cloudfield trigger set fix-errors datadog --new-key`. The old key stops at once. For Sentry and PagerDuty, replace the secret in the tool, then use `--secret`. |
+| Stop a tool | `cloudfield trigger list`, then `cloudfield trigger delete TRIGGER_ID`. Deleting the template deletes its triggers too. |
+
+Only the trigger's creator or a workspace admin may change or delete it. It
+stops launching when its creator loses access.
+
+## When nothing starts
+
+The tool's delivery log shows what Cloudfield answered.
+
+| Answer | What to do |
+| --- | --- |
+| `202` with `"outcome":"launching"` | Open the session from **Home**. If it is missing, **Activity** says why it could not start. |
+| `202` with `joined`, `limited`, `resolved` or `ignored` | See [what a request does](#what-a-request-does). `ignored` reports no problem, such as a PagerDuty test. |
+| `401 save the signing secret of ... first` | Save it with `--secret`. |
+| `401 the signature does not match` | Save the tool's current secret again. |
+| `401 send this address's key` | Check the header: `Authorization: Bearer YOUR_KEY`. |
+| `404 no template listens at this address` | The trigger was deleted. Set it again and use the new address. |
+| `503` | Wait. The server is restarting or could not store the request. Most tools send it again. |
+
+A server that is [asleep](server-sleep.md) cannot take requests, so a trigger
+keeps it awake.

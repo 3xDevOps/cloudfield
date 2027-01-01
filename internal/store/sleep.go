@@ -7,7 +7,8 @@ import (
 )
 
 // SleepHolds reports the stored work a stopped server would miss or leave
-// unfinished, one line each, empty when there is none: schedules, watches
+// unfinished, one line each, empty when there is none: schedules, web request
+// triggers, whose tools cannot wake a stopped server, watches
 // that are still checked or whose result or notice is not delivered yet,
 // notices waiting for a digest, launches and subsessions that wait to
 // start, calls to worker hosts without an answer, active connectors and
@@ -19,6 +20,7 @@ func (d *DB) SleepHolds(ctx context.Context, now time.Time) ([]string, error) {
 	}
 	rows, err := d.db.QueryContext(ctx, `
 		SELECT 'schedules (scheduled launches)', COUNT(*) FROM schedules
+		UNION ALL SELECT 'web request triggers', COUNT(*) FROM triggers
 		UNION ALL SELECT 'watches still being checked', COUNT(*) FROM watches WHERE `+evaluable+`
 		UNION ALL SELECT 'watch results not delivered yet', COUNT(*) FROM watches WHERE wait_delivery_next_at IS NOT NULL
 		UNION ALL SELECT 'watch notices not sent yet', COUNT(*) FROM watch_notifications n JOIN watches w ON w.id = n.watch_id

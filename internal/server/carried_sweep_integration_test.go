@@ -295,6 +295,10 @@ var sweepParams = map[string]any{
 	protocol.MethodTemplateLaunch:          protocol.TemplateLaunchParams{Name: "zebu"},
 	protocol.MethodTemplateList:            protocol.TemplateListParams{},
 	protocol.MethodTemplateSave:            protocol.TemplateSaveParams{},
+	protocol.MethodTriggerDelete:           protocol.TriggerDeleteParams{ID: "zebu"},
+	protocol.MethodTriggerList:             protocol.TriggerListParams{},
+	protocol.MethodTriggerRequests:         protocol.TriggerRequestsParams{Template: "zebu"},
+	protocol.MethodTriggerSave:             protocol.TriggerSaveParams{Template: "zebu", Provider: "datadog"},
 	protocol.MethodTerminalFile:            protocol.TerminalFileParams{},
 	protocol.MethodTerminalHistory:         protocol.RunIDParams{},
 	// A 1x1 PNG.

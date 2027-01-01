@@ -13,6 +13,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/secretstore"
 	"github.com/cloudfield-ai/cloudfield/internal/templates"
 )
 
@@ -60,6 +61,7 @@ func templateEnv(t *testing.T, clock *testClock, mods ...func(*Config)) *testEnv
 			Store:    c.Store,
 			Bus:      c.Bus,
 			Runs:     capturedLauncher{Launcher: c.Runs.(templates.Launcher)},
+			Keys:     secretstore.New(t.TempDir()),
 			Interval: 10 * time.Millisecond,
 			Now:      clock.Now,
 		})

@@ -1231,6 +1231,19 @@ so the dashboard can list their issues.
 | Revocation | `cloudfield member remove` and a member merge delete the file. Revoke the key in Linear as well if a copy or backup of the data directory exists. |
 | Connectors | A connector is refused every `linear.*` method. |
 
+## Web request triggers
+
+A [trigger](web-requests.md) lets one tool launch one template from outside.
+
+| Trigger | What to check |
+| --- | --- |
+| Proof | Sentry and PagerDuty sign each request with their own secret (HMAC-SHA256). Other tools send a key the server makes. A request without it is refused and not recorded. The address alone starts nothing. |
+| Storage | Keys and secrets sit in `<data-dir>/trigger-keys/<workspace-id>.json`, mode `0600` in a `0700` directory, readable by the server administrator. No method returns a saved one. A session cannot reach them. |
+| Authority | A session runs as the trigger's creator, checked at each launch. Creating, changing and deleting a trigger enter the security audit. |
+| Outside text | The request reaches the agent in a marked block it is told not to obey. This lowers the risk of planted instructions and does not remove it. Limit what the template's sessions can do: branch protection, [permission](#permission-tiers) and workspace secrets. |
+| Edge | The edge decrypts the request, as it does [connector traffic](#remote-mcp-connectors), and passes it on unchecked. |
+| Replay | A signed request someone captured can be sent again. It counts as a repeat, or within the hourly limit as a new problem. |
+
 ## Coordination between sessions
 
 Each session gets its own socket for messaging other sessions

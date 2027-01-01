@@ -5308,6 +5308,37 @@ CREATE TABLE worker_captures (
 	// v233: a template can carry a permission tier; empty is Default, which
 	// every launch from a template had before.
 	`ALTER TABLE templates ADD COLUMN permission TEXT NOT NULL DEFAULT '';`,
+	// v234: web request triggers (store/triggers.go). run_id is reserved
+	// before its session exists and outlives it, so it references nothing.
+	`
+CREATE TABLE triggers (
+	id              TEXT PRIMARY KEY,
+	template_id     TEXT NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+	provider        TEXT NOT NULL,
+	member_id       TEXT NOT NULL REFERENCES members(id),
+	hourly_limit    INTEGER NOT NULL CHECK (hourly_limit > 0),
+	created_at      INTEGER NOT NULL,
+	last_request_at INTEGER,
+	UNIQUE (template_id, provider)
+);
+CREATE TABLE trigger_requests (
+	id         TEXT PRIMARY KEY,
+	trigger_id TEXT NOT NULL REFERENCES triggers(id) ON DELETE CASCADE,
+	group_key  TEXT NOT NULL,
+	title      TEXT NOT NULL,
+	link       TEXT NOT NULL,
+	details    TEXT NOT NULL,
+	state      TEXT NOT NULL CHECK (state IN ('queued', 'launched', 'limited', 'withdrawn', 'failed')),
+	error      TEXT NOT NULL,
+	run_id     TEXT NOT NULL,
+	seen       INTEGER NOT NULL,
+	resolved   INTEGER NOT NULL CHECK (resolved IN (0, 1)),
+	created_at INTEGER NOT NULL,
+	last_at    INTEGER NOT NULL
+);
+CREATE INDEX idx_trigger_requests_trigger ON trigger_requests(trigger_id, created_at);
+CREATE INDEX idx_trigger_requests_queued ON trigger_requests(created_at) WHERE state = 'queued';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

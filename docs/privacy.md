@@ -381,6 +381,17 @@ Unlinking or removing the bot leaves existing messages under the Slack
 workspace's retention settings. **To stop messages to you**, run
 `cfd slack unlink`, then `cfd slack` and check for `Your link  none`.
 
+## Web requests from other tools
+
+A [web request trigger](web-requests.md) takes what a tool such as Sentry
+sends, which can hold your users' data. The request passes through your edge.
+Up to 32 KiB of it becomes part of the session's task, which your agent's
+provider receives and the session keeps. Until the session starts, your server
+keeps that text in `cloudfield.db`. After that it keeps the title, link, times
+and session of a trigger's last 100 requests. Keys and signing secrets stay in
+mode `0600` files under `<data-dir>/trigger-keys`. Deleting a trigger deletes
+its key and requests. Delete its sessions to remove their tasks.
+
 ## What an edge stores
 
 An [edge](edge.md) handles GitHub sign-in and lets a computer running

@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -37,6 +38,19 @@ type TemplateService interface {
 	// DeleteSchedule removes a template's cron rule; a non-empty owner
 	// removes only owner's.
 	DeleteSchedule(ctx context.Context, workspace domain.WorkspaceID, template string, owner domain.MemberID) error
+	// Triggers returns a workspace's web request triggers.
+	Triggers(ctx context.Context, workspace domain.WorkspaceID) ([]*templates.TriggerInfo, error)
+	// SaveTrigger creates or changes a trigger and returns the key it made
+	// for it, if any.
+	SaveTrigger(ctx context.Context, p templates.TriggerSave) (*templates.TriggerInfo, string, error)
+	// DeleteTrigger removes a trigger; a non-empty owner removes only
+	// owner's.
+	DeleteTrigger(ctx context.Context, workspace domain.WorkspaceID, id string, owner domain.MemberID) error
+	// TriggerRequests returns the newest requests a template's triggers
+	// took.
+	TriggerRequests(ctx context.Context, workspace domain.WorkspaceID, template string, limit int) ([]*store.TriggerRequest, error)
+	// TakeRequest answers a tool's web request to a trigger.
+	TakeRequest(w http.ResponseWriter, r *http.Request)
 	// Rule parses a cron rule as SaveSchedule does and returns its next
 	// fire on the scheduler's clock.
 	Rule(spec string) (cron.Schedule, time.Time, error)

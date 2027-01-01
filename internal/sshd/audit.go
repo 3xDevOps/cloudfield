@@ -65,6 +65,8 @@ var auditedMethods = map[string]bool{
 	"connection.signin.cancel":              true,
 	"connection.signout":                    true,
 
+	protocol.MethodTriggerSave:          true,
+	protocol.MethodTriggerDelete:        true,
 	protocol.MethodConnectorRevoke:      true,
 	protocol.MethodMemberRole:           true,
 	protocol.MethodMemberRemove:         true,

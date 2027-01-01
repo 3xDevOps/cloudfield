@@ -113,7 +113,7 @@ recovery. Other stops reset the clock.
 | Sandboxes | A running member environment, attached terminal or unused sandbox due for release within two minutes. Stopped, absent or idle disk-saved sessions otherwise allow sleep. |
 | Connections | Open clients, dashboard or connector calls, pending connector authorization or unexpired access. [Machine links](machines.md) alone allow sleep. |
 | Pending work | Queued launches or subsessions, unanswered machine calls, questions with deadlines or unread mail awaiting a turn. |
-| Automation | Any [schedule](teams.md#task-templates-and-schedules), active watch, undelivered watch result or notice, pending digest, configured [Slack](slack.md) or `assistant-wake`. |
+| Automation | Any [schedule](teams.md#task-templates-and-schedules) or [web request trigger](web-requests.md), active watch, undelivered watch result or notice, pending digest, configured [Slack](slack.md) or `assistant-wake`. |
 | Maintenance | Imminent update, reboot preparation or unreadable state. |
 
 ## Recover

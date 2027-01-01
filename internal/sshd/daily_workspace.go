@@ -655,6 +655,15 @@ func (s *Server) accessRevokeCard(ctx context.Context, a *adminCard, p protocol.
 			}
 		}
 	}
+	triggers, err := s.cfg.Store.ListTriggers(ctx, a.workspace)
+	if err != nil {
+		return protocol.DailyCard{}, rpcError(err)
+	}
+	for _, g := range triggers {
+		if g.MemberID == id {
+			uses = append(uses, fmt.Sprintf("the %s web request trigger of template %s", g.Provider, g.Template))
+		}
+	}
 	if len(uses) > 0 {
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s still has %s in %s; they must be ended first.", person, strings.Join(uses, ", "), a.name)}
 	}
