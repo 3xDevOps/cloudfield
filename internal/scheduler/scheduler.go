@@ -246,8 +246,12 @@ type Config struct {
 	// needs proof of saved work and a return path through admission.
 	FinishedReleaseAfter time.Duration
 	HelperReleaseAfter   time.Duration
-	WorkProof            WorkProof
-	ReturnProof          ReturnProof
+	// StateExpireAfter is how long after its last use an ended
+	// session keeps its state disk and recovery points; zero keeps them
+	// until the session is deleted.
+	StateExpireAfter time.Duration
+	WorkProof        WorkProof
+	ReturnProof      ReturnProof
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -1662,6 +1666,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
 	s.sweepConsoles(ctx)
+	s.goExpireStates()
 	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
@@ -1706,6 +1711,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			}
 		case <-gc.C:
 			s.sweepConsoles(ctx)
+			s.goExpireStates()
 			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
