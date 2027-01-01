@@ -68,7 +68,7 @@ export function TriggerDialog({
       setBusy(undefined)
     }
   }
-  const save = (what: string, target: string, change: { hourly_limit?: number; secret?: string; new_key?: boolean } = {}) => void act(what, async () => {
+  const save = (what: string, target: string, change: { hourly_limit?: number; secret?: string; new_key?: boolean; take_over?: boolean } = {}) => void act(what, async () => {
     const result = await client.triggerSave({ workspace_id: workspaceID, template: target, provider, ...change })
     setSaved({ trigger: result.trigger, list: triggers.list })
     if (result.key) setMade(result.key)
@@ -138,12 +138,13 @@ export function TriggerDialog({
             {admin ? (
               <>
                 <p>To change it, make it yours. Its sessions then run as you.</p>
+                <Risk template={templates.find((t) => t.name === trigger.template)} />
                 {!trigger.needs_secret && <p className="text-ui-sm text-muted">The {trigger.signs ? 'secret' : 'key'} {owner} saved stops working at once, so {name} launches nothing until you {trigger.signs ? 'save a new secret here' : 'give it the new key'}.</p>}
               </>
             ) : <p>Only {owner} or a workspace admin can change it.</p>}
           </div>
         ),
-        actions: <>{remove}{admin && <Button variant="secondary" busy={busy === 'claim'} onClick={() => save('claim', trigger.template)}>Make it mine</Button>}{done}</>,
+        actions: <>{remove}{admin && <Button variant="secondary" busy={busy === 'claim'} onClick={() => save('claim', trigger.template, { take_over: true })}>Make it mine</Button>}{done}</>,
       }
     }
     return {
@@ -253,7 +254,7 @@ function Pick({ templates, value, onPick, onNewTemplate }: {
   onPick: (name: string) => void
   onNewTemplate?: () => void
 }) {
-  const task = templates.find((t) => t.name === value)?.task
+  const template = templates.find((t) => t.name === value)
   if (!templates.length) {
     return (
       <div className="flex flex-col items-start gap-3">
@@ -270,11 +271,25 @@ function Pick({ templates, value, onPick, onNewTemplate }: {
           <SelectContent>{templates.map((t) => <SelectItem key={t.name} value={t.name}>{t.name}</SelectItem>)}</SelectContent>
         </Select>
       </FormField>
-      {task && (
+      {template && (
         <div className="flex flex-col gap-1.5 rounded-card bg-soft px-3 py-2.5">
-          <p className="text-ui break-words whitespace-pre-wrap text-text">{task}</p>
-          <p className="text-ui-sm text-muted">The task decides how far the agent goes. It also gets what the tool sent, and anyone who can cause an error in your app can put words in that.</p>
+          <p className="text-ui break-words whitespace-pre-wrap text-text">{template.task}</p>
+          <Risk template={template} />
         </div>
+      )}
+    </>
+  )
+}
+
+/** What a person should know before outside text reaches an agent that runs as them. */
+function Risk({ template }: { template?: Template }) {
+  return (
+    <>
+      <p className="text-ui-sm text-muted">The task decides how far the agent goes. It also gets what the tool sent, and anyone who can cause an error in your app can put words in that.</p>
+      {template?.permission === 'root' && (
+        <p className="flex items-start gap-1.5 text-ui-sm text-text">
+          <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />This template has Root access, so the agent can run sudo and nobody is asked.
+        </p>
       )}
     </>
   )
@@ -292,7 +307,7 @@ function Setup({ trigger, made, secret, onSecret, newKey }: {
   const last = trigger.last_request_at
   const label = secretName(trigger.provider)
   const field = trigger.signs ? (
-    <Input type="password" autoComplete="off" aria-label={label} placeholder={trigger.needs_secret ? label : 'Saved. Paste a new one to replace it'} value={secret} onChange={(e) => onSecret(e.target.value)} />
+    <Input type="password" autoComplete="new-password" aria-label={label} placeholder={trigger.needs_secret ? label : 'Saved. Paste a new one to replace it'} value={secret} onChange={(e) => onSecret(e.target.value)} />
   ) : newKey
   return (
     <>

@@ -1331,7 +1331,7 @@ export const api = {
     ),
   triggerList: (workspaceID: string) =>
     call<{ triggers: Trigger[]; unavailable?: string }>('trigger.list', { workspace_id: workspaceID }),
-  triggerSave: (params: { workspace_id: string; template: string; provider: TriggerProvider; hourly_limit?: number; secret?: string; new_key?: boolean }) =>
+  triggerSave: (params: { workspace_id: string; template: string; provider: TriggerProvider; hourly_limit?: number; secret?: string; new_key?: boolean; take_over?: boolean }) =>
     call<{ trigger: Trigger; key?: string }>('trigger.save', params),
   triggerDelete: (workspaceID: string, id: string) =>
     call<unknown>('trigger.delete', { workspace_id: workspaceID, id }),

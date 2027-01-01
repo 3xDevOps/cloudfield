@@ -75,6 +75,7 @@ describe('web request triggers', () => {
     await pick(dialog)
     expect(dialog.getByText(template.task)).toBeDefined()
     expect(dialog.getByText(/anyone who can cause an error in your app can put words in that/)).toBeDefined()
+    expect(dialog.queryByText(/has Root access/)).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Connect' }))
 
     expect(await dialog.findByText('https://edge.example/mcp/srv/triggers/trg-1')).toBeDefined()
@@ -154,17 +155,18 @@ describe('web request triggers', () => {
   it('lets an admin make another member’s connection theirs, and says what that stops', async () => {
     const members = { [alice.id]: alice, [bob.id]: bob }
     seed({ members, info: { ...serverInfo, features: ['web-request-triggers'], member: { ...alice, role: 'super_admin' } }, workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
-    const { client } = server([trigger({ member_id: bob.id, last_request_at: '2026-12-31T10:00:00Z' })])
+    const { client } = server([trigger({ member_id: bob.id, last_request_at: '2026-12-31T10:00:00Z' })], { templateList: vi.fn(async () => [{ ...template, permission: 'root' as const }]) })
     render(<Templates client={client} />)
     fireEvent.click(await within(await waitFor(() => detail(template.name))).findByRole('button', { name: /^Datadog/ }))
     const dialog = within(await screen.findByRole('dialog'))
     expect(dialog.getByText(`${bob.display_name} connected it. Each problem Datadog reports starts a session as ${bob.display_name}.`)).toBeDefined()
     expect(dialog.queryByLabelText('Most sessions an hour')).toBeNull()
     expect(dialog.getByText(/stops working at once/)).toBeDefined()
+    expect(dialog.getByText(/has Root access/)).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Make it mine' }))
     fireEvent.click((await waitFor(() => dialog.getAllByRole('button', { name: /Copy/ })))[2]!)
     await waitFor(() => expect(written).toHaveBeenLastCalledWith('{"Authorization":"Bearer second-key"}'))
-    expect(client.triggerSave).toHaveBeenCalledWith({ workspace_id: workspace.id, template: template.name, provider: 'datadog' })
+    expect(client.triggerSave).toHaveBeenCalledWith({ workspace_id: workspace.id, template: template.name, provider: 'datadog', take_over: true })
     expect(dialog.queryByRole('button', { name: 'Make it mine' })).toBeNull()
   })
 

@@ -60,6 +60,9 @@ type TriggerSaveParams struct {
 	HourlyLimit int    `json:"hourly_limit,omitempty"`
 	Secret      string `json:"secret,omitempty"`
 	NewKey      bool   `json:"new_key,omitempty"`
+	// TakeOver lets a workspace admin replace another member's trigger;
+	// without it their save is refused like anyone else's.
+	TakeOver bool `json:"take_over,omitempty"`
 }
 
 // TriggerSaveResult carries the stored trigger. Key is the key the server

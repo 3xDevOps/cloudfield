@@ -9058,8 +9058,8 @@ carries them. `trigger-steps.tsx` holds each tool's steps and must say what
 [web-requests.md](../docs/web-requests.md) says. A key made by
 `trigger.save` lives only in the open dialog: it is drawn as dots, copied
 whole, and dropped when the dialog closes. Saving another member's trigger
-moves it to the caller and replaces its key, so the dialog offers that as
-**Make it mine** to an admin and nothing to others.
+needs `take_over`, moves it to the caller and replaces its key, so the dialog
+offers that as **Make it mine** to an admin and nothing to others.
 
 **Add schedule…**, or a saved schedule's row, opens the schedule editor in a dialog
 (`schedule-editor.tsx`, rules in `schedule.ts`). **Repeats** picks Daily,

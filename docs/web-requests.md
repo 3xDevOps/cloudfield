@@ -166,8 +166,8 @@ secret or **Disconnect…**. With the CLI:
 Only the trigger's creator or a workspace admin may change or delete it. It
 stops launching when its creator loses access.
 
-An admin who changes another member's trigger, even its limit, takes it over
-(**Make it mine** in the dashboard):
+To change another member's trigger, even its limit, an admin takes it over,
+with **Make it mine** in the dashboard or `trigger set --take-over`:
 sessions run as the admin from then on, and the old key or secret stops. Put
 the new key in the tool, or save a new secret with `--secret`.
 
