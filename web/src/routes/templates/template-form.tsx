@@ -1,5 +1,6 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { modes } from '@/components/launch/modes'
+import { permissions, PermissionTrack } from '@/components/launch/permission-control'
 import { own, placeholderNames } from '@/components/templates/placeholders'
 import { EffortField, ModelField } from '@/components/launch/run-fields'
 import {
@@ -25,8 +26,9 @@ import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useMoreBelow } from '@/lib/hooks'
-import type { Template } from '@/lib/types'
+import type { Permission, Template } from '@/lib/types'
 import { useAgentList } from '@/routes/agents/use-agents'
+import { useStore } from '@/store'
 import type { Outcome } from '@/store/optimistic'
 
 export type FormMode = { kind: 'new' } | { kind: 'edit'; template: Template } | { kind: 'duplicate'; template: Template }
@@ -40,6 +42,7 @@ export interface TemplateDraft {
   mode: string
   model?: string
   effort?: string
+  permission?: Permission
   params?: Record<string, string>
   budget_usd?: number
 }
@@ -65,6 +68,8 @@ export function TemplateForm({
   const [mode, setMode] = useState(source?.mode ?? 'headless')
   const [model, setModel] = useState(source?.model ?? '')
   const [effort, setEffort] = useState(source?.effort ?? '')
+  const [permission, setPermission] = useState<Permission>(source?.permission ?? 'default')
+  const permissionOffered = useStore((s) => !!s.info?.features?.includes('template-permission'))
   const [defaults, setDefaults] = useState<Record<string, string>>(source?.params ?? {})
   const { agents, error: agentsError, reload: reloadAgents } = useAgentList()
   const options = (agents ?? []).map((agent) => ({ value: agent.name, label: agent.display_name || agent.name }))
@@ -85,6 +90,7 @@ export function TemplateForm({
     mode,
     ...(chosenModel ? { model: chosenModel } : {}),
     ...(effort ? { effort } : {}),
+    ...(permissionOffered ? { permission } : {}),
     ...(Object.keys(params).length ? { params } : {}),
     ...(source?.budget_usd ? { budget_usd: source.budget_usd } : {}),
   }
@@ -183,6 +189,16 @@ export function TemplateForm({
                 setEffort(value)
                 onEdit()
               }} />
+            )}
+            {permissionOffered && (
+              <div className="flex flex-col gap-1.5">
+                <span aria-hidden className="text-ui font-medium text-text">Sandbox access</span>
+                <PermissionTrack value={permission} onChange={(value) => {
+                  setPermission(value)
+                  onEdit()
+                }} />
+                <p className="text-ui-sm text-muted">{permissions.find((p) => p.value === permission)?.detail}</p>
+              </div>
             )}
             {form.failure && <FailureCallout error={form.failure.error} onRetry={form.failure.unanswered ? () => onRetry(draft) : undefined} />}
           </form>

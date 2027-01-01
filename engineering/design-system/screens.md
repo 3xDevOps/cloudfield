@@ -701,10 +701,10 @@ Templates: reusable tasks a person launches by hand or on a schedule.
   (Duplicate…, Delete…); the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
   `--control-border` before) and "1 of 2 filled", the sentence with a field at each blank, the Preview, the status line
   (the token estimate, the focused blank's default, "Fill 1 more to launch", "Copied to clipboard"), **Copy** and
-  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then the facts: Model, Effort, Schedule
-  with the rule first ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), Budget ("a hint, not a cap").
+  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then the facts: Model, Effort, Sandbox
+  access when it is not Default, Schedule with the rule first ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), Budget ("a hint, not a cap").
 - **Dialogs:** New, Edit and Duplicate template: Name, Task, the default of each parameter, Agent with its logo, Mode
-  as a segmented control with its line, Model and Effort. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
+  as a segmented control with its line, Model, Effort and Sandbox access as New session shows it. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
   segmented control, days as checkboxes, a time and a time zone, the rule it saves and, once saved, the next launch in
   your own time; **Unschedule** beside **Schedule**. Delete is an alert.
 - **Empty:** "No templates yet", one line, **New template**.

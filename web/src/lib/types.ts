@@ -1992,6 +1992,7 @@ export interface Template {
   mode: string
   model?: string
   effort?: string
+  permission?: Permission
   params?: Record<string, string>
   budget_usd?: number
   created_at: string

@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { modeLabel } from '@/components/launch/modes'
+import { permissionLabel } from '@/components/launch/permission-control'
 import { ChevronLeft, Clock, Ellipsis, Pencil } from '@/components/icons'
 import { FillProgress, PromptFill, PromptFooter, runIfReady, useEntranceOnChange, type PrimaryAction, type Typed } from '@/components/templates/prompt-fill'
 import { scheduleWords } from '@/components/templates/template-list'
@@ -108,6 +109,12 @@ export function DetailPane({
             <>
               <dt className={term}>Effort</dt>
               <dd>{template.effort}</dd>
+            </>
+          )}
+          {template.permission && template.permission !== 'default' && (
+            <>
+              <dt className={term}>Sandbox access</dt>
+              <dd>{permissionLabel(template.permission)}</dd>
             </>
           )}
           <dt className={term}>Schedule</dt>

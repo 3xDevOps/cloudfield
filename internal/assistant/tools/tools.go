@@ -1122,6 +1122,9 @@ func (s *Server) summarizeTemplate(ctx context.Context, req protocol.Request, c 
 	if t.Model != "" {
 		agent = fmt.Sprintf("%s (%s, %s)", truncate(t.Harness), cmp.Or(t.Mode, "headless"), truncate(t.Model))
 	}
+	if t.Permission != "" {
+		agent += ", permission " + truncate(t.Permission)
+	}
 	c.Task = task
 	c.Summary = fmt.Sprintf("Launch template %q in %s: %s on your account: \"%s\"", truncate(p.Name), ws, agent, firstLine(task))
 	return nil

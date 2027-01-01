@@ -7,7 +7,7 @@ import { reopen } from '@/components/failure'
 import { useStore } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { clockTime } from '@/lib/format'
-import { agentInfo, fakeApi, otherWorkspace, template, workspace } from '@/test/fixtures'
+import { agentInfo, fakeApi, otherWorkspace, serverInfo, template, workspace } from '@/test/fixtures'
 import { chooseModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
 import { atWindowWidth } from '@/test/viewport'
@@ -80,6 +80,44 @@ describe('templates view', () => {
       mode: 'tui',
       model: 'sonnet',
     })
+  })
+
+  it('saves the sandbox access a server that takes it offers, and shows it on the template', async () => {
+    const saved = { ...template, name: 'deploy', permission: 'root' as const }
+    const client = fakeApi({ scheduleList: vi.fn(async () => []), templateSave: vi.fn(async () => saved) })
+    seed({ info: { ...serverInfo, features: ['template-permission'] } })
+    render(<Templates client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New template' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText(/^Name/), { target: { value: 'deploy' } })
+    fireEvent.change(dialog.getByLabelText(/^Task/), { target: { value: 'deploy main' } })
+    fireEvent.click(within(dialog.getByRole('radiogroup', { name: 'Sandbox access' })).getByRole('radio', { name: 'Root access' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+
+    expect(client.templateSave).toHaveBeenCalledWith(expect.objectContaining({ name: 'deploy', permission: 'root' }))
+    await waitFor(() => expect(within(detail('deploy')).getByText('Root access')).toBeDefined())
+  })
+
+  it('clears a template back to Default by naming it, since a save that names no tier keeps it', async () => {
+    const root = { ...template, permission: 'root' as const }
+    const client = fakeApi({ templateList: vi.fn(async () => [root]), scheduleList: vi.fn(async () => []), templateSave: vi.fn(async () => template) })
+    seed({ info: { ...serverInfo, features: ['template-permission'] } })
+    render(<Templates client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(within(dialog.getByRole('radiogroup', { name: 'Sandbox access' })).getByRole('radio', { name: 'Default' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+
+    expect(client.templateSave).toHaveBeenCalledWith(expect.objectContaining({ name: template.name, permission: 'default' }))
+  })
+
+  it('offers no sandbox access where the server would drop it', async () => {
+    seed()
+    render(<Templates client={fakeApi({ scheduleList: vi.fn(async () => []) })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New template' }))
+    expect(within(await screen.findByRole('dialog')).queryByRole('radiogroup', { name: 'Sandbox access' })).toBeNull()
   })
 
   it('saves the effort its agent offers and forgets it on an agent without effort levels', async () => {

@@ -5305,6 +5305,9 @@ CREATE TABLE worker_captures (
 	// (internal/artifact), which an older server takes for lost, so it must
 	// not open this database.
 	`SELECT 1;`,
+	// v233: a template can carry a permission tier; empty is Default, which
+	// every launch from a template had before.
+	`ALTER TABLE templates ADD COLUMN permission TEXT NOT NULL DEFAULT '';`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

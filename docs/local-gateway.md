@@ -766,6 +766,9 @@ Another value is `-32602` with
 lists the `permission` feature when `run.launch` takes it; an older server
 drops it and runs the agent as root. Session snapshots carry `permission`, and
 `launch.defaults.set` saves the `permission` the launch form preselects.
+`template.save` takes `permission` on a server that lists `template-permission`.
+Empty keeps the saved template's, `default` clears it. `template.list` omits it
+when it is `default`.
 
 #### Saved launch choices
 
@@ -2162,7 +2165,7 @@ A server without subsessions answers their methods with `-32004` and
 `data: {"reason":"children_unavailable"}`.
 
 `template.list` gives each template a `version`, which changes whenever its
-task, agent, mode, model, effort or parameter defaults do. `template.launch` with
+task, agent, mode, model, effort, permission or parameter defaults do. `template.launch` with
 `expected_version` fails with `-32003` `templates: template changed: <name>
 was saved again and is now version <new>, not <old>` instead of launching a
 template changed since it was read. A retry with the launch's `idempotency_key` replays its

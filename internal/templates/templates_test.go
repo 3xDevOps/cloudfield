@@ -24,6 +24,7 @@ type recordingLauncher struct {
 	models  []string
 	efforts []string
 	links   []string
+	tiers   []domain.Permission
 }
 
 func (l *recordingLauncher) LaunchWithOptions(_ context.Context, workspace domain.WorkspaceID, member, _ domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
@@ -33,6 +34,7 @@ func (l *recordingLauncher) LaunchWithOptions(_ context.Context, workspace domai
 	l.models = append(l.models, opts.Model)
 	l.efforts = append(l.efforts, opts.Effort)
 	l.links = append(l.links, opts.LinearIssueURL)
+	l.tiers = append(l.tiers, opts.Permission)
 	return &domain.Run{
 		ID:            "run_1",
 		WorkspaceID:   workspace,

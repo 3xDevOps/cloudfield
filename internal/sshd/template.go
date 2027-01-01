@@ -93,6 +93,7 @@ func (s *Server) templateSave(ctx context.Context, member domain.MemberID, param
 		Mode:        domain.LaunchMode(p.Mode),
 		Model:       p.Model,
 		Effort:      p.Effort,
+		Permission:  domain.Permission(p.Permission),
 		Params:      p.Params,
 		BudgetUSD:   p.BudgetUSD,
 	}
@@ -328,6 +329,7 @@ func templateWire(t *store.Template) protocol.Template {
 		Mode:        string(t.Mode),
 		Model:       t.Model,
 		Effort:      t.Effort,
+		Permission:  string(t.Permission),
 		Params:      t.Params,
 		BudgetUSD:   t.BudgetUSD,
 		CreatedAt:   t.CreatedAt.UTC().Format(time.RFC3339),
