@@ -27,9 +27,10 @@ run as you, with your GitHub access and the template's
 
 In the dashboard:
 
-1. Open **Automations** and choose the tool under **Trigger on web request**.
-2. Pick the template, or make one with **New template**, and choose
-   **Connect**.
+1. Open **Automations**. If no template does what you want, save one with
+   **New template**.
+2. Choose the tool under **Trigger on web request**, pick the template and
+   choose **Connect**.
 3. Follow the steps shown. **Copy** takes the whole value. Copy the key before
    you close the dialog. It is not shown again.
 4. Send a test from the tool. The dialog says **Connected** when it arrives.
@@ -69,7 +70,9 @@ resolved. It also launches a session for **every** new issue.
 ### Datadog
 
 1. Open the [Webhooks integration](https://app.datadoghq.com/integrations/webhooks).
-   Add a webhook named `cloudfield` with the address.
+   Add a webhook with the address. Name it after the template, such as
+   `cloudfield-fix-errors`: a monitor picks a webhook by its name, so each
+   template needs its own.
 2. Set its payload. `group` keeps repeats together.
 
    ```json
@@ -82,8 +85,8 @@ resolved. It also launches a session for **every** new issue.
    {"Authorization":"Bearer YOUR_KEY"}
    ```
 
-4. Add `@webhook-cloudfield` to the message of each monitor that should start
-   an agent. **Test Notifications** on the monitor sends a request.
+4. Add `@webhook-cloudfield-fix-errors` to the message of each monitor that
+   should start an agent. **Test Notifications** on the monitor sends a request.
 
 ### PagerDuty
 
@@ -152,8 +155,8 @@ time and session.
 ## Change or remove a trigger
 
 In the dashboard, open the template on **Automations** and choose the tool
-under **Launches when**: set the hourly limit, make a **New key**, save a new
-secret or **Disconnect**. With the CLI:
+under **Launches when**: set the hourly limit, make a **New key…**, save a new
+secret or **Disconnect…**. With the CLI:
 
 | To | Run |
 | --- | --- |

@@ -668,14 +668,26 @@ func TestSavingATriggerAgain(t *testing.T) {
 	if again.ID != first.ID || none != "" || again.HourlyLimit != 9 {
 		t.Fatalf("saved again = %+v, key %q; want the same trigger, no key and limit 9", again.Trigger, none)
 	}
+	e.want(first.ID, bearer(key), `{}`, "launching")
 	_, fresh, err := e.svc.SaveTrigger(t.Context(), TriggerSave{Workspace: e.ws, Template: "fix", Provider: "datadog", NewKey: true, Member: e.member.ID})
 	if err != nil || fresh == "" || fresh == key {
 		t.Fatalf("new key = %q, %v", fresh, err)
 	}
-	if code, _ := e.send(first.ID, bearer(key), `{}`); code != http.StatusUnauthorized {
-		t.Fatalf("the old key = %d, want 401", code)
+	lastRequest := func() *time.Time {
+		t.Helper()
+		g, err := e.db.GetTrigger(t.Context(), first.ID)
+		if err != nil {
+			t.Fatalf("get trigger: %v", err)
+		}
+		return g.LastRequestAt
+	}
+	if code, _ := e.send(first.ID, bearer(key), `{}`); code != http.StatusUnauthorized || lastRequest() != nil {
+		t.Fatalf("the old key = %d, last request %v; want 401 and none since the new key", code, lastRequest())
 	}
 	e.want(first.ID, bearer(fresh), `{}`, "launching")
+	if lastRequest() == nil {
+		t.Fatal("a request with the new key left no last request")
+	}
 
 	sentry, _ := e.connect("sentry", "", 0)
 	if sentry.HasKey {

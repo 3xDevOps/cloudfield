@@ -6,7 +6,9 @@ import { sameIdentity } from '@/store'
 
 export type Triggers = {
   list: Trigger[]
-  /** Why no tool can reach this server, in its own words. */
+  /** Whether the server has answered: until then an empty list says nothing. */
+  known: boolean
+  /** Why no tool can reach this server, its own words as a sentence. */
   unavailable?: string
   error?: string
   reload: () => Promise<void>
@@ -33,14 +35,14 @@ function usePolled(read: (wanted: () => boolean) => Promise<void>, ms: number) {
 
 /** A workspace's web request triggers, read again every `ms`, as while a person waits for a tool's first request. */
 export function useTriggers(client: Api, workspaceID: string, offered: boolean, ms: number): Triggers {
-  const [state, setState] = useState<{ workspaceID: string; list: Trigger[]; unavailable?: string; error?: string }>()
+  const [state, setState] = useState<{ workspaceID: string; list?: Trigger[]; unavailable?: string; error?: string }>()
   const read = useCallback(async (wanted: () => boolean) => {
     if (!workspaceID || !offered) return
     try {
       const { triggers, unavailable } = await client.triggerList(workspaceID)
-      if (wanted()) setState({ workspaceID, list: triggers, unavailable })
+      if (wanted()) setState({ workspaceID, list: triggers, unavailable: unavailable && `${unavailable[0]!.toUpperCase()}${unavailable.slice(1)}.` })
     } catch (err) {
-      if (wanted()) setState((s) => ({ workspaceID, list: s?.workspaceID === workspaceID ? s.list : none, error: message(err) }))
+      if (wanted()) setState((s) => ({ ...(s?.workspaceID === workspaceID && s), workspaceID, error: message(err) }))
     }
   }, [client, workspaceID, offered])
   usePolled(read, ms)
@@ -50,7 +52,7 @@ export function useTriggers(client: Api, workspaceID: string, offered: boolean, 
   })
   const reload = useCallback(() => read(() => shown.current === workspaceID), [read, workspaceID])
   const current = state?.workspaceID === workspaceID ? state : undefined
-  return { list: current?.list ?? none, unavailable: current?.unavailable, error: current?.error, reload }
+  return { list: current?.list ?? none, known: !!current?.list, unavailable: current?.unavailable, error: current?.error, reload }
 }
 
 /** The newest requests a template took; null until the first answer. */

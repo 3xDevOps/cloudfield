@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { modeLabel } from '@/components/launch/modes'
-import { Clock, Hand, Webhook } from '@/components/icons'
-import { ToolName } from '@/components/templates/tool-name'
+import { Clock, Hand } from '@/components/icons'
+import { ToolName, toolName } from '@/components/templates/tool-name'
 import { effective, matchesSearch, segments } from '@/components/templates/placeholders'
 import type { Typed } from '@/components/templates/prompt-fill'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -63,10 +63,10 @@ function CardTriggers({ triggers, schedule }: { triggers: Trigger[]; schedule?: 
   const last = triggers.map((t) => t.last_request_at ?? '').sort().at(-1)
   return (
     <>
-      <span className="flex min-w-0 shrink-0 items-center gap-2">{triggers.slice(0, 2).map((t) => <ToolName key={t.id} provider={t.provider} />)}</span>
+      <span className="flex h-5 min-w-0 shrink-0 items-center gap-3.5">{triggers.slice(0, 2).map((t) => <ToolName key={t.id} provider={t.provider} />)}</span>
       {triggers.length > 2 && <span className="shrink-0">+{triggers.length - 2}</span>}
       <span className="min-w-0 truncate">
-        {triggers.some((t) => t.needs_secret) ? 'Finish setup' : last ? <>{triggers.length === 1 && 'Last request '}<RelativeTime at={last} /></> : 'No requests yet'}
+        {triggers.some((t) => t.needs_secret) ? 'Finish setup' : last ? <>{triggers.length === 1 && 'Last request '}<RelativeTime compact at={last} /></> : 'No requests yet'}
         {schedule && <> / {scheduleWords(schedule).rule}</>}
       </span>
     </>
@@ -243,7 +243,7 @@ export function TemplateList({
             role: 'option',
             'aria-selected': on,
             'aria-label': `Template ${template.name}`,
-            'aria-describedby': schedule ? scheduledID : undefined,
+            'aria-describedby': [schedule && scheduledID, tools.length > 0 && !cards && `${scheduledID}-${template.name}`].filter(Boolean).join(' ') || undefined,
             tabIndex: template.name === focusable ? 0 : -1,
             onClick: () => onSelect(template.name),
             onKeyDown: (e: KeyboardEvent) => onOptionKey(e, template.name),
@@ -286,7 +286,11 @@ export function TemplateList({
             >
               <AgentGlyph agent={template.harness} className="size-3.25" />
               <span className={cn('min-w-0 flex-1 truncate', on ? 'font-medium text-text' : 'text-muted')}>{template.name}</span>
-              {tools.length > 0 && <Webhook aria-hidden className="size-3.25 shrink-0 text-icon-faint" />}
+              {tools.length > 0 && (
+                <span id={`${scheduledID}-${template.name}`} className={cn('max-w-2/5 shrink-0 truncate text-ui-sm', on ? 'text-muted' : 'text-icon-faint')}>
+                  {tools.some((t) => t.needs_secret) ? 'Finish setup' : tools.map((t) => toolName(t.provider)).join(', ')}
+                </span>
+              )}
               {schedule && <Clock aria-hidden className="size-3.25 shrink-0 text-icon-faint" />}
             </div>
           )

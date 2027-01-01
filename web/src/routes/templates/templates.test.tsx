@@ -753,7 +753,7 @@ describe('templates view', () => {
 
     const menu = within(await screen.findByRole('menu'))
     expect(menu.getByRole('menuitem', { name: 'Delete…' }).getAttribute('aria-disabled')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Schedule', hidden: true }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Add schedule…', hidden: true }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: 'Edit', hidden: true }).hasAttribute('disabled')).toBe(false)
   })
 

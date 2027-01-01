@@ -7,6 +7,7 @@ import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { launchParams } from '@/components/templates/placeholders'
 import { useTypedValues, type Typed } from '@/components/templates/prompt-fill'
 import { cardGrid, TemplateList } from '@/components/templates/template-list'
+import { toolInWords } from '@/components/templates/tool-name'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -18,6 +19,7 @@ import { api, ApiError, codeNotFound, type Api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence, message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
+import { allowed } from '@/lib/permissions'
 import type { Schedule, Template, TriggerProvider } from '@/lib/types'
 import { redirectRoute } from '@/lib/url-state'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
@@ -30,7 +32,7 @@ import { TriggerSection } from '@/routes/templates/trigger-section'
 import { useTriggers } from '@/routes/templates/triggers'
 import { DeleteTemplate, type Failure, type FormMode, type TemplateDraft, TemplateForm } from '@/routes/templates/template-form'
 import { sameIdentity, useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useSelf } from '@/store/hooks'
 import { optimistic, type Outcome } from '@/store/optimistic'
 import {
   answered,
@@ -83,17 +85,20 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
   const launchAction = (name: string) => JSON.stringify(['launch', workspaceID, name])
   const canSave = caps.hasMethod('template.save')
   const canSchedule = caps.hasMethod('schedule.save')
-  const canTrigger = caps.hasMethod('trigger.save')
+  // The gateway offers every method, so only the server can say that it has these.
+  const canTrigger = useStore((s) => !!s.info?.features?.includes('web-request-triggers'))
+  const self = useSelf(workspaceID)
+  const mayConnect = canTrigger && allowed('launch', self)
   const [connecting, setConnecting] = useState<{ provider: TriggerProvider; template?: string } | null>(null)
   // While the dialog waits for a tool's first request, a person watches for it.
   const triggers = useTriggers(client, workspaceID, canTrigger, connecting ? 3_000 : 30_000)
   // A failure of an action sent from another workspace toasts rather than opening its dialog over this one.
   const shown = useRef(workspaceID)
-  const dialogs = useRef({ form, deleting, scheduling })
+  const dialogs = useRef({ form, deleting, scheduling, connecting })
   const mounted = useRef(true)
   useEffect(() => {
     shown.current = workspaceID
-    dialogs.current = { form, deleting, scheduling }
+    dialogs.current = { form, deleting, scheduling, connecting }
   })
   useEffect(() => {
     mounted.current = true
@@ -170,7 +175,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     const open = () => dialogs.current.form ?? dialogs.current.deleting ?? dialogs.current.scheduling
     const current = open()
     let id: string | number | undefined
-    if (!mounted.current || shown.current !== workspaceID || (current && current !== own)) {
+    if (!mounted.current || shown.current !== workspaceID || dialogs.current.connecting || (current && current !== own)) {
       id = toastFailure(failure.error, { retry: failure.unanswered ? () => void (same() && retry()) : undefined, reopen: again(failed), same })
       failureToasts.set(action, id)
     } else set(failed)
@@ -278,8 +283,10 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     setDeleting((current) => (current?.template.name === template.name ? null : current))
     const start = started(deleteAction(template.name))
     const outcome = await attempt()
-    if (outcome.ok) toast.success('Template deleted')
-    else report({ template, failure: outcome }, setDeleting, (deleting) => ({ deleting }), () => void deleteTemplate(template, outcome.retry), start)
+    if (outcome.ok) {
+      toast.success('Template deleted')
+      void triggers.reload()
+    } else report({ template, failure: outcome }, setDeleting, (deleting) => ({ deleting }), () => void deleteTemplate(template, outcome.retry), start)
   }
 
   const scheduleSave = (template: string, cron: string) => {
@@ -355,7 +362,9 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
           triggers={triggers.list.filter((t) => t.template === selected.name)}
           saving={saving('template', selected.name)}
           onSchedule={canSchedule ? () => setScheduling({ template: selected }) : undefined}
-          onTrigger={canTrigger && !triggers.unavailable ? (provider) => setConnecting({ provider, template: selected.name }) : undefined}
+          known={triggers.known || !canTrigger}
+          canAdd={mayConnect && triggers.known && !triggers.unavailable}
+          onTrigger={(provider) => setConnecting({ provider, template: selected.name })}
         />
       )}
       requests={triggers.list.some((t) => t.template === selected.name) && <RecentRequests client={client} workspaceID={workspaceID} template={selected.name} />}
@@ -382,7 +391,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     <>
       {unknown && <Callout tone="neutral">That template is not in this workspace.</Callout>}
       {readError && <FailureCallout error={readError} onRetry={read} />}
-      {canTrigger && <TriggerSection triggers={triggers} onPick={(provider) => setConnecting({ provider })} />}
+      {mayConnect && (templates || !readError) && <TriggerSection triggers={triggers} ready={triggers.known && templates !== null} onPick={(provider) => setConnecting({ provider })} />}
     </>
   )
 
@@ -468,6 +477,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
       {deleting && (
         <DeleteTemplate
           template={deleting.template}
+          tools={triggers.list.filter((t) => t.template === deleting.template.name).map((t) => toolInWords(t.provider))}
           failure={deleting.failure}
           onClose={() => setDeleting(null)}
           onDelete={() => {
@@ -483,8 +493,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
           client={client}
           workspaceID={workspaceID}
           provider={connecting.provider}
-          template={connecting.template && triggers.list.some((t) => t.template === connecting.template && t.provider === connecting.provider) ? connecting.template : undefined}
-          suggested={connecting.template}
+          template={connecting.template}
           templates={templates ?? []}
           triggers={triggers}
           onNewTemplate={canSave ? () => {

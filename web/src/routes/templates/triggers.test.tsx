@@ -4,7 +4,7 @@ import type { Trigger, TriggerRequest } from '@/lib/types'
 import { useStore } from '@/store'
 import { alice, bob, fakeApi, otherWorkspace, run, serverInfo, template, workspace } from '@/test/fixtures'
 import { openSelect } from '@/test/select'
-import { detail, schedule, seed, Templates } from '@/test/templates'
+import { detail, rowAction, schedule, seed, Templates } from '@/test/templates'
 
 const trigger = (over: Partial<Trigger> = {}): Trigger => ({
   id: 'trg-1', workspace_id: workspace.id, template: template.name, provider: 'datadog', url: 'https://edge.example/mcp/srv/triggers/trg-1',
@@ -25,7 +25,7 @@ function server(list: Trigger[] = [], over: Partial<Api> = {}) {
       const signs = p.provider === 'sentry' || p.provider === 'pagerduty'
       const before = state.list.find((t) => t.template === p.template && t.provider === p.provider)
       const taken = !!before && before.member_id !== alice.id
-      const saved = trigger({ ...before, member_id: alice.id, template: p.template, provider: p.provider, signs, needs_secret: signs && !p.secret && (taken || (before?.needs_secret ?? true)), hourly_limit: p.hourly_limit ?? before?.hourly_limit ?? 5 })
+      const saved = trigger({ ...before, member_id: alice.id, template: p.template, provider: p.provider, signs, needs_secret: signs && !p.secret && (taken || (before?.needs_secret ?? true)), hourly_limit: p.hourly_limit ?? before?.hourly_limit ?? 5, last_request_at: taken || p.new_key || p.secret ? undefined : before?.last_request_at })
       state.list = [...state.list.filter((t) => t !== before), saved]
       return { trigger: saved, ...((!before || taken || p.new_key) && !signs && { key: before ? 'second-key' : 'first-key' }) }
     }),
@@ -33,6 +33,11 @@ function server(list: Trigger[] = [], over: Partial<Api> = {}) {
     ...over,
   })
   return { client, state }
+}
+
+async function pick(dialog: ReturnType<typeof within>, name = template.name) {
+  await openSelect(dialog.getByRole('combobox', { name: 'Template' }))
+  fireEvent.click(await screen.findByRole('option', { name }))
 }
 
 const section = () => within(screen.getByRole('region', { name: 'Trigger on web request' }))
@@ -49,9 +54,9 @@ describe('web request triggers', () => {
 
   it('offers every tool, a logo only where its maker allows one', async () => {
     seed()
-    render(<Templates client={server([trigger({ provider: 'sentry', template: template.name })]).client} />)
+    render(<Templates client={server([trigger({ provider: 'sentry', last_request_at: '2026-12-31T10:00:00Z' })]).client} />)
     await waitFor(() => expect(section().getByRole('button', { name: 'Sentry: 1 template' })).toBeDefined())
-    for (const name of ['PagerDuty', 'Datadog', 'Grafana', 'Any other tool']) expect(section().getByRole('button', { name: `${name}: Connect` })).toBeDefined()
+    for (const name of ['PagerDuty', 'Datadog', 'Grafana', 'Another tool']) expect(section().getByRole('button', { name: `${name}: Connect` })).toBeDefined()
     const logos = [...document.querySelectorAll<HTMLImageElement>('img[src^="/tools/"]')].map((img) => img.getAttribute('src')!)
     expect(logos.filter((src) => !/^\/tools\/(sentry|pagerduty)-(light|dark)\.svg$/.test(src))).toEqual([])
     // PagerDuty takes no logo narrower than 80px.
@@ -66,12 +71,17 @@ describe('web request triggers', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     fireEvent.click(connect)
     const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByRole('button', { name: 'Connect' }).hasAttribute('disabled')).toBe(true)
+    await pick(dialog)
     expect(dialog.getByText(template.task)).toBeDefined()
+    expect(dialog.getByText(/anyone who can cause an error in your app can put words in that/)).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Connect' }))
 
     expect(await dialog.findByText('https://edge.example/mcp/srv/triggers/trg-1')).toBeDefined()
     expect(client.triggerSave).toHaveBeenCalledWith({ workspace_id: workspace.id, template: template.name, provider: 'datadog' })
     expect(screen.queryByText(/first-key/)).toBeNull()
+    expect(dialog.getByText(/It is not shown again/)).toBeDefined()
+    expect(dialog.getByText(`@webhook-cloudfield-${template.name}`)).toBeDefined()
     for (const copy of dialog.getAllByRole('button', { name: /Copy/ })) fireEvent.click(copy)
     await waitFor(() => expect(written.mock.calls.map(([text]) => text)).toEqual([
       'https://edge.example/mcp/srv/triggers/trg-1',
@@ -85,21 +95,29 @@ describe('web request triggers', () => {
     await waitFor(() => expect(dialog.getByRole('status').textContent).toContain('Connected. A request arrived'))
   })
 
-  it('asks for the secret of a tool that signs, and never shows it', async () => {
+  it('asks for the secret of a tool that signs, and keeps what was typed until it is saved', async () => {
     seed()
     const { client } = server()
     render(<Templates client={client} />)
     fireEvent.click(await waitFor(() => section().getByRole('button', { name: 'Sentry: Connect' })))
     const dialog = within(await screen.findByRole('dialog'))
+    await pick(dialog)
     fireEvent.click(dialog.getByRole('button', { name: 'Connect' }))
-    await waitFor(() => expect(dialog.getByRole('status').textContent).toContain('refuses every request until you save the secret'))
-    const field = dialog.getByLabelText('Signing secret')
-    expect(field.getAttribute('type')).toBe('password')
+    await waitFor(() => expect(dialog.getByRole('status').textContent).toContain('Requests from Sentry are refused until you save its client secret'))
+    expect(dialog.getByRole('button', { name: 'Finish later' })).toBeDefined()
+    const field = dialog.getByLabelText('Client secret') as HTMLInputElement
+    expect(field.type).toBe('password')
     fireEvent.change(field, { target: { value: 'sentry-client-secret' } })
+    expect(dialog.queryByRole('button', { name: 'Finish later' })).toBeNull()
+    vi.mocked(client.triggerSave).mockRejectedValueOnce(new Error('the server did not answer'))
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(await dialog.findByText('the server did not answer')).toBeDefined()
+    expect(field.value).toBe('sentry-client-secret')
+    fireEvent.submit(field.form!)
     await waitFor(() => expect(client.triggerSave).toHaveBeenLastCalledWith({ workspace_id: workspace.id, template: template.name, provider: 'sentry', secret: 'sentry-client-secret' }))
     await waitFor(() => expect(dialog.getByRole('status').textContent).toContain('Listening for the first request'))
-    expect((dialog.getByLabelText('Signing secret') as HTMLInputElement).value).toBe('')
+    expect(field.value).toBe('')
+    expect(dialog.getByRole('button', { name: 'Done' })).toBeDefined()
   })
 
   it('opens a connection from its template, changes its limit and key, and disconnects it after asking', async () => {
@@ -109,20 +127,25 @@ describe('web request triggers', () => {
     const pane = within(await waitFor(() => detail(template.name)))
     fireEvent.click(await pane.findByRole('button', { name: /^Datadog/ }))
     const dialog = within(await screen.findByRole('dialog'))
-    fireEvent.change(dialog.getByLabelText('At most'), { target: { value: '90' } })
-    expect(dialog.queryByRole('button', { name: 'Save' })).toBeNull()
-    fireEvent.change(dialog.getByLabelText('At most'), { target: { value: '12' } })
+    fireEvent.change(dialog.getByLabelText('Most sessions an hour'), { target: { value: '90' } })
+    expect(dialog.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(dialog.getByLabelText('Most sessions an hour'), { target: { value: '12' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.triggerSave).toHaveBeenLastCalledWith(expect.objectContaining({ hourly_limit: 12 })))
     await waitFor(() => expect(dialog.queryByRole('button', { name: 'Save' })).toBeNull())
-    fireEvent.click(dialog.getByRole('button', { name: /^New key/ }))
+    expect(dialog.getByRole('status').textContent).toContain('Connected')
+    fireEvent.click(dialog.getByRole('button', { name: 'New key…' }))
+    expect(client.triggerSave).toHaveBeenCalledTimes(1)
+    fireEvent.click(await screen.findByRole('button', { name: 'Make new key' }))
     await waitFor(() => expect(client.triggerSave).toHaveBeenLastCalledWith(expect.objectContaining({ new_key: true })))
+    await waitFor(() => expect(dialog.getByRole('status').textContent).toContain('Listening for the first request'))
     fireEvent.click(await waitFor(() => dialog.getAllByRole('button', { name: /Copy/ })[2]!))
     await waitFor(() => expect(written).toHaveBeenLastCalledWith('{"Authorization":"Bearer second-key"}'))
 
     fireEvent.click(dialog.getByRole('button', { name: 'Disconnect…' }))
-    const ask = within(await screen.findByRole('alertdialog'))
-    expect(ask.getByText(/can no longer launch/)).toBeDefined()
+    const ask = within(await screen.findByRole('dialog', { name: 'Disconnect Datadog?' }))
+    expect(ask.getByText(/no longer launch/)).toBeDefined()
+    expect(client.triggerDelete).not.toHaveBeenCalled()
     fireEvent.click(ask.getByRole('button', { name: 'Disconnect' }))
     await waitFor(() => expect(client.triggerDelete).toHaveBeenCalledWith(workspace.id, 'trg-1'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -130,13 +153,13 @@ describe('web request triggers', () => {
 
   it('lets an admin make another member’s connection theirs, and says what that stops', async () => {
     const members = { [alice.id]: alice, [bob.id]: bob }
-    seed({ members, info: { ...serverInfo, member: { ...alice, role: 'super_admin' } }, workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
+    seed({ members, info: { ...serverInfo, features: ['web-request-triggers'], member: { ...alice, role: 'super_admin' } }, workspaces: { [workspace.id]: { ...workspace, role: 'admin' } } })
     const { client } = server([trigger({ member_id: bob.id, last_request_at: '2026-12-31T10:00:00Z' })])
     render(<Templates client={client} />)
     fireEvent.click(await within(await waitFor(() => detail(template.name))).findByRole('button', { name: /^Datadog/ }))
     const dialog = within(await screen.findByRole('dialog'))
     expect(dialog.getByText(`${bob.display_name} connected it. Each problem Datadog reports starts a session as ${bob.display_name}.`)).toBeDefined()
-    expect(dialog.queryByLabelText('At most')).toBeNull()
+    expect(dialog.queryByLabelText('Most sessions an hour')).toBeNull()
     expect(dialog.getByText(/stops working at once/)).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Make it mine' }))
     fireEvent.click((await waitFor(() => dialog.getAllByRole('button', { name: /Copy/ })))[2]!)
@@ -146,7 +169,7 @@ describe('web request triggers', () => {
   })
 
   it('only shows a member another’s connection', async () => {
-    seed({ members: { [alice.id]: alice, [bob.id]: bob }, info: { ...serverInfo, member: { ...alice, role: 'collaborator' } }, workspaces: { [workspace.id]: { ...workspace, role: 'collaborator' } } })
+    seed({ members: { [alice.id]: alice, [bob.id]: bob }, info: { ...serverInfo, features: ['web-request-triggers'], member: { ...alice, role: 'collaborator' } }, workspaces: { [workspace.id]: { ...workspace, role: 'collaborator' } } })
     const { client } = server([trigger({ member_id: bob.id })])
     render(<Templates client={client} />)
     fireEvent.click(await within(await waitFor(() => detail(template.name))).findByRole('button', { name: /^Datadog/ }))
@@ -161,25 +184,70 @@ describe('web request triggers', () => {
     render(<Templates client={client} />)
     fireEvent.click(await waitFor(() => section().getByRole('button', { name: 'Grafana: Connect' })))
     const dialog = within(await screen.findByRole('dialog'))
+    await pick(dialog)
     fireEvent.click(dialog.getByRole('button', { name: 'Connect' }))
     expect(await dialog.findByText(/only the trigger’s creator may change it/)).toBeDefined()
     expect(dialog.getByRole('button', { name: 'Connect' })).toBeDefined()
   })
 
-  it('picks another template, and opens one that is connected already', async () => {
-    const other = { ...template, id: 'tpl_2', name: 'release notes', task: 'write them' }
+  it('opens a connected tool on its connections, the unfinished one among them, and connects another', async () => {
+    const other = { ...template, id: 'tpl_2', name: 'release-notes', task: 'write them' }
     seed()
-    const { client } = server([trigger()], { templateList: vi.fn(async () => [template, other]) })
+    const { client } = server([trigger({ provider: 'sentry', signs: true, needs_secret: true })], { templateList: vi.fn(async () => [template, other]) })
     render(<Templates client={client} />)
-    fireEvent.click(await waitFor(() => section().getByRole('button', { name: 'Datadog: 1 template' })))
-    const dialog = within(await screen.findByRole('dialog'))
-    // The first template this tool does not launch yet.
-    expect(dialog.getByText('write them')).toBeDefined()
-    await openSelect(dialog.getByRole('combobox', { name: 'Template' }))
-    fireEvent.click(await screen.findByRole('option', { name: `${template.name} (connected)` }))
-    fireEvent.click(await dialog.findByRole('button', { name: 'Open' }))
-    expect(await dialog.findByText(`launches ${template.name}`)).toBeDefined()
+    const tile = await waitFor(() => section().getByRole('button', { name: 'Sentry: Finish setup' }))
+    fireEvent.click(tile)
+    let dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^${template.name}.*Finish setup`) }))
+    expect(dialog.getByText(`launches ${template.name}`)).toBeDefined()
+    expect(dialog.getByLabelText('Client secret')).toBeDefined()
     expect(client.triggerSave).not.toHaveBeenCalled()
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Finish later' }))
+    fireEvent.click(tile)
+    dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Connect another template' }))
+    await pick(dialog, 'release-notes')
+    expect(screen.queryByRole('option', { name: template.name })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Connect' }))
+    await waitFor(() => expect(client.triggerSave).toHaveBeenLastCalledWith({ workspace_id: workspace.id, template: 'release-notes', provider: 'sentry' }))
+  })
+
+  it('follows a change made elsewhere while the dialog is open', async () => {
+    seed({ members: { [alice.id]: alice, [bob.id]: bob } })
+    const { client, state } = server()
+    render(<Templates client={client} />)
+    const connect = await waitFor(() => section().getByRole('button', { name: 'Sentry: Connect' }))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    fireEvent.click(connect)
+    const dialog = within(await screen.findByRole('dialog'))
+    await pick(dialog)
+    fireEvent.click(dialog.getByRole('button', { name: 'Connect' }))
+    await waitFor(() => expect(dialog.getByRole('status').textContent).toContain('refused until'))
+    state.list = [{ ...state.list[0]!, needs_secret: false }]
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    await waitFor(() => expect(dialog.getByRole('status').textContent).toContain('Listening'))
+    state.list = [{ ...state.list[0]!, member_id: bob.id }]
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect(await dialog.findByText(new RegExp(`^${bob.display_name} connected it`))).toBeDefined()
+  })
+
+  it('offers a viewer no connection to make', async () => {
+    seed({ info: { ...serverInfo, features: ['web-request-triggers'], member: { ...alice, role: 'viewer' } }, workspaces: { [workspace.id]: { ...workspace, role: 'viewer' } } })
+    render(<Templates client={server([trigger()]).client} />)
+    const pane = within(await waitFor(() => detail(template.name)))
+    expect(await pane.findByRole('button', { name: /^Datadog/ })).toBeDefined()
+    expect(pane.queryByRole('button', { name: 'Connect tool…' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Trigger on web request' })).toBeNull()
+  })
+
+  it('says which tools a delete disconnects', async () => {
+    seed()
+    const { client } = server([trigger(), trigger({ id: 'trg-2', provider: 'sentry' })], { templateDelete: vi.fn(async () => {}) })
+    render(<Templates client={client} />)
+    await within(await waitFor(() => detail(template.name))).findByRole('button', { name: /^Datadog/ })
+    await rowAction('Delete…')
+    expect(within(await screen.findByRole('alertdialog')).getByText(/and disconnects Datadog and Sentry\./)).toBeDefined()
   })
 
   it('says why no tool can reach the server instead of offering one', async () => {
@@ -187,13 +255,14 @@ describe('web request triggers', () => {
     const { client, state } = server()
     state.unavailable = 'this server has no edge (edge-url is empty), so no tool can reach it'
     render(<Templates client={client} />)
-    expect(await screen.findByText(/this server has no edge/)).toBeDefined()
+    expect(await screen.findByText(/This server has no edge/)).toBeDefined()
     expect(section().queryByRole('button')).toBeNull()
-    expect(within(detail(template.name)).queryByRole('button', { name: 'Web request' })).toBeNull()
+    expect(within(detail(template.name)).queryByRole('button', { name: 'Connect tool…' })).toBeNull()
   })
 
   it('offers none of it where the server has no triggers', async () => {
-    seed({ capabilities: { gateway: 'remote', methods: ['template.list', 'template.save', 'schedule.list', 'schedule.save'], ws: ['events'] } })
+    // The gateway offers every method whatever the server has.
+    seed({ info: serverInfo })
     const { client } = server()
     render(<Templates client={client} />)
     await waitFor(() => expect(detail(template.name)).toBeDefined())
@@ -238,6 +307,37 @@ describe('web request triggers', () => {
     expect(list.getByText('Waiting to start')).toBeDefined()
     fireEvent.click(list.getByRole('button', { name: 'TypeError: total is undefined' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })
+  })
+
+  it('says that it could not read the connections instead of offering to make them', async () => {
+    seed()
+    const { client, state } = server([trigger()])
+    const read = vi.mocked(client.triggerList).mockRejectedValueOnce(new Error('trigger.list: permission denied'))
+    render(<Templates client={client} />)
+    expect(await section().findByText('trigger.list: permission denied')).toBeDefined()
+    expect(section().queryByRole('button', { name: /Connect/ })).toBeNull()
+    const pane = within(detail(template.name))
+    expect(pane.queryByText('By hand')).toBeNull()
+    expect(pane.queryByRole('button', { name: 'Connect tool…' })).toBeNull()
+    fireEvent.click(section().getByRole('button', { name: 'Retry' }))
+    expect(await section().findByRole('button', { name: 'Datadog: No requests yet' })).toBeDefined()
+    expect(section().queryByText('trigger.list: permission denied')).toBeNull()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(state.list).toHaveLength(1)
+  })
+
+  it('can still disconnect a tool once the server has no edge', async () => {
+    seed()
+    const { client, state } = server([trigger({ url: undefined })])
+    state.unavailable = 'this server has no edge (edge-url is empty), so no tool can reach it'
+    render(<Templates client={client} />)
+    fireEvent.click(await within(await waitFor(() => detail(template.name))).findByRole('button', { name: /^Datadog/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/This server has no edge/)).toBeDefined()
+    expect(dialog.queryByRole('button', { name: /Copy/ })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Disconnect…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
+    await waitFor(() => expect(client.triggerDelete).toHaveBeenCalledWith(workspace.id, 'trg-1'))
   })
 
   it('drops a list that answers after the workspace changed', async () => {

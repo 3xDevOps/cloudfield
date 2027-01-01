@@ -120,6 +120,11 @@ func (s *Service) SaveTrigger(ctx context.Context, p TriggerSave) (*TriggerInfo,
 	default:
 		return s.triggerInfo(g, keys), "", nil
 	}
+	// Nobody knows yet that the tool has the new one.
+	if err = s.store.MarkTriggerRequest(ctx, g.ID, nil); err != nil {
+		return nil, "", err
+	}
+	g.LastRequestAt = nil
 	if err = s.keys.Put(p.Workspace, keys); err != nil {
 		return nil, "", err
 	}

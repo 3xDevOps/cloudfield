@@ -9026,8 +9026,8 @@ or duplicated template is selected once saved, and deleting the selected one
 selects the next.
 
 The detail shows the name, the mode, **Edit** and a menu with
-**Duplicate** and **Delete**; what launches it, with **Web request** and
-**Schedule**; the task; the newest requests tools sent it; then the model or
+**Duplicate** and **Delete**; what launches it, with **Connect tool…** and
+**Add schedule…**; the task; the newest requests tools sent it; then the model or
 "agent default", the effort when set and the advisory budget. The schedule
 reads in words when the editor's fields can show its rule (`Scheduled
 weekdays at 09:30 Europe/Berlin, next in 3 hours`), with the time in the
@@ -9049,18 +9049,19 @@ On a phone the list and the detail are one pane at a time, with
 **Automations** to go back. A failed `template.list` read shows the
 server's error with **Retry**.
 
-**Trigger on web request** shows when the server lists `trigger.save`.
+**Trigger on web request** shows when `server.info` lists
+`web-request-triggers` and the member may launch.
 `triggers.ts` reads `trigger.list` every 30 seconds, every 3 while the
 connect dialog waits for a tool's first request, and `trigger.requests` of
 the open template every 10, all only while the window is visible: no event
 carries them. `trigger-steps.tsx` holds each tool's steps and must say what
 [web-requests.md](../docs/web-requests.md) says. A key made by
-`trigger.save` lives only in the open dialog: it is never drawn, only
-copied, and closing the dialog drops it. Saving another member's trigger
+`trigger.save` lives only in the open dialog: it is drawn as dots, copied
+whole, and dropped when the dialog closes. Saving another member's trigger
 moves it to the caller and replaces its key, so the dialog offers that as
 **Make it mine** to an admin and nothing to others.
 
-**Schedule** opens the schedule editor in a dialog
+**Add schedule…**, or a saved schedule's row, opens the schedule editor in a dialog
 (`schedule-editor.tsx`, rules in `schedule.ts`). **Repeats** picks Daily,
 Weekly, Monthly or Cron. Weekly ticks days, Monday first; Monthly picks a
 day from 1 to 28. All three take a time (default 09:00) and an IANA zone

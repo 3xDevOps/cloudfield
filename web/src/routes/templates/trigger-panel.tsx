@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import { Check, Clock, ExternalLink, Hand, TriangleAlert, Webhook } from '@/components/icons'
+import { type ReactNode, useState } from 'react'
+import { Check, ChevronRight, Clock, ExternalLink, Hand, Plus, TriangleAlert } from '@/components/icons'
 import { scheduleWords } from '@/components/templates/template-list'
-import { ToolName, toolName, tools } from '@/components/templates/tool-name'
+import { ToolName, toolInWords, tools } from '@/components/templates/tool-name'
 import { Button } from '@/components/ui/button'
 import { CardControls, CardTitle } from '@/components/ui/card'
 import { FailureCallout } from '@/components/ui/failure-callout'
@@ -19,54 +19,69 @@ import { useStateContext } from '@/store/hooks'
 
 const heading = 'text-ui-sm font-medium text-muted'
 
+const opens = <ChevronRight aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+
+/** One connection: `children` names it, and the row says whether it works yet. */
+export function TriggerRow({ trigger, onOpen, children }: { trigger: Trigger; onOpen: () => void; children: ReactNode }) {
+  return (
+    <InsetListItem onOpen={onOpen}>
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        {children}
+        <span className="ml-auto flex shrink-0 items-center gap-1 text-ui-sm text-muted [&_svg]:size-3.25">
+          {trigger.needs_secret ? <><TriangleAlert aria-hidden className="text-state-warning" />Finish setup</>
+            : trigger.last_request_at ? <><Check aria-hidden className="text-state-done" /><span>Last request <RelativeTime compact at={trigger.last_request_at} /></span></>
+            : 'No requests yet'}
+        </span>
+      </span>
+      {opens}
+    </InsetListItem>
+  )
+}
+
 /** What launches a template, each row opening where it is changed, and the ways to add more. */
-export function LaunchesWhen({ schedule, triggers, saving, onSchedule, onTrigger }: {
+export function LaunchesWhen({ schedule, triggers, known, canAdd, saving, onSchedule, onTrigger }: {
   schedule?: Schedule
   triggers: Trigger[]
+  /** Whether `triggers` is all there is, so that none means by hand. */
+  known: boolean
+  /** Whether another tool can be connected. */
+  canAdd: boolean
   saving: boolean
   onSchedule?: () => void
-  onTrigger?: (provider: TriggerProvider) => void
+  onTrigger: (provider: TriggerProvider) => void
 }) {
   const { rule, fire } = schedule ? scheduleWords(schedule) : {}
   const left = tools.filter((tool) => !triggers.some((t) => t.provider === tool.provider))
   return (
     <section aria-label="Launches when" className="flex min-w-0 flex-col gap-2">
       <h3 className={heading}>Launches when</h3>
-      <InsetList>
-        {triggers.map((t) => (
-          <InsetListItem key={t.id} onOpen={onTrigger && (() => onTrigger(t.provider))} className="flex-wrap gap-y-1">
-            <ToolName provider={t.provider} />
-            <span className="ml-auto flex shrink-0 items-center gap-1 text-ui-sm text-muted [&_svg]:size-3.25">
-              {t.needs_secret ? <><TriangleAlert aria-hidden className="text-state-needs-you" />Finish setup</>
-                : t.last_request_at ? <><Check aria-hidden className="text-state-done" /><span>Last request <RelativeTime at={t.last_request_at} /></span></>
-                : 'No requests yet'}
-            </span>
-          </InsetListItem>
-        ))}
+      {(known || schedule) && <InsetList>
+        {triggers.map((t) => <TriggerRow key={t.id} trigger={t} onOpen={() => onTrigger(t.provider)}><ToolName provider={t.provider} /></TriggerRow>)}
         {schedule && (
           <InsetListItem onOpen={saving ? undefined : onSchedule}>
             <Clock aria-hidden className="size-3.5 shrink-0 text-muted" />
-            <span className="min-w-0 text-ui break-words text-text">{rule}{fire && <>, {fire}</>}</span>
+            <span className="min-w-0 flex-1 text-ui break-words text-text">{rule}{fire && <>, {fire}</>}</span>
+            {onSchedule && opens}
           </InsetListItem>
         )}
-        {!schedule && !triggers.length && (
+        {known && !schedule && !triggers.length && (
           <InsetListItem>
             <Hand aria-hidden className="size-3.5 shrink-0 text-muted" />
             <span className="text-ui text-text">By hand</span>
           </InsetListItem>
         )}
-      </InsetList>
-      {(onSchedule || onTrigger) && (
+      </InsetList>}
+      {((onSchedule && !schedule) || (canAdd && left.length > 0)) && (
         <div className="flex flex-wrap items-center gap-2">
-          {onTrigger && left.length > 0 && (
+          {canAdd && left.length > 0 && (
             <Menu>
-              <MenuTrigger asChild><Button variant="secondary" size="sm"><Webhook />Web request</Button></MenuTrigger>
+              <MenuTrigger asChild><Button variant="secondary" size="sm"><Plus />Connect tool…</Button></MenuTrigger>
               <MenuContent align="start">
                 {left.map(({ provider, name }) => <MenuItem key={provider} onSelect={() => onTrigger(provider)}>{name}…</MenuItem>)}
               </MenuContent>
             </Menu>
           )}
-          {onSchedule && <Button variant="secondary" size="sm" disabled={saving} onClick={onSchedule}><Clock />Schedule</Button>}
+          {onSchedule && !schedule && <Button variant="secondary" size="sm" disabled={saving} onClick={onSchedule}><Clock />Add schedule…</Button>}
         </div>
       )}
     </section>
@@ -120,7 +135,7 @@ function RequestRow({ request }: { request: TriggerRequest }) {
           <CardTitle onOpen={() => navigate('run', { runId: run.id })} className="font-normal after:rounded-none">{request.title}</CardTitle>
         ) : <span className="line-clamp-2 text-ui wrap-anywhere text-text">{request.title}</span>}
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
-          {run && shown && <StateBadge tone={toneOf(shown)} mark={markOf(shown)} title={stateTitle(shown, request.last_at)}>{stateWords(shown).label}</StateBadge>}
+          {run && shown && <StateBadge tone={toneOf(shown)} mark={markOf(shown)} title={stateTitle(shown, run.stateChangedAt)}>{stateWords(shown).label}</StateBadge>}
           {facts && <span>{facts}</span>}
         </span>
         {request.error && <span className="text-ui-sm break-words text-muted">{request.error}</span>}
@@ -128,7 +143,7 @@ function RequestRow({ request }: { request: TriggerRequest }) {
       <CardControls className="shrink-0 gap-1 text-ui-sm text-muted">
         <RelativeTime compact at={request.last_at} />
         {request.link && (
-          <a href={request.link} target="_blank" rel="noreferrer" aria-label={`Open in ${request.provider === 'other' ? 'the tool' : toolName(request.provider)}`} className="grid size-6 place-items-center rounded-control-sm text-icon-faint hover:bg-hover hover:text-text coarse:size-11">
+          <a href={request.link} target="_blank" rel="noreferrer" aria-label={`Open in ${toolInWords(request.provider)}`} className="grid size-6 place-items-center rounded-control-sm text-icon-faint hover:bg-hover hover:text-text coarse:size-11">
             <ExternalLink aria-hidden className="size-3.25" />
           </a>
         )}

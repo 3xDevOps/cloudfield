@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { api, type Api } from '@/lib/api'
 import type { Schedule } from '@/lib/types'
@@ -26,7 +26,7 @@ export function seed(extra: Partial<RootState> = {}) {
     workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace },
     activeWorkspace: workspace.id,
     members: { [alice.id]: alice },
-    info: serverInfo,
+    info: { ...serverInfo, features: [...serverInfo.features!, 'web-request-triggers'] },
     // template.save/delete are gated; an upgraded gateway advertising every
     // method renders them all.
     capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach'] },
@@ -46,11 +46,19 @@ export function Templates({ client }: { client: Api }) {
   return <TemplatesRoute params={params} client={client} />
 }
 
+/** The row a saved schedule takes under "Launches when": its rule, in words or as cron. */
+export const scheduleRow = / at \d|^Every|[*@]/
+
 export const detail = (name: string) => screen.getByRole('region', { name, hidden: true })
 
 export async function rowAction(name: string) {
-  if (name === 'Edit' || name === 'Schedule') {
+  if (name === 'Edit') {
     fireEvent.click(await screen.findByRole('button', { name }))
+    return
+  }
+  if (name === 'Schedule') {
+    // A saved schedule opens from its row, and the button that adds one is gone.
+    fireEvent.click(await waitFor(() => screen.queryByRole('button', { name: 'Add schedule…' }) ?? screen.getByRole('button', { name: scheduleRow })))
     return
   }
   const trigger = await screen.findByRole('button', { name: `More for ${template.name}` })

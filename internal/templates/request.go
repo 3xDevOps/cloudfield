@@ -91,7 +91,7 @@ func (s *Service) take(ctx context.Context, g *store.Trigger, a alert, body []by
 	s.triggerMu.Lock()
 	defer s.triggerMu.Unlock()
 	now := s.now()
-	if err := s.store.MarkTriggerRequest(ctx, g.ID, now); err != nil {
+	if err := s.store.MarkTriggerRequest(ctx, g.ID, &now); err != nil {
 		return "", err
 	}
 	if a.status == quiet {
