@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,19 +51,20 @@ const (
 // Mount mounts the service at dir and serves it from this process until the
 // VM powers off. dial connects to the service; it runs again whenever the
 // connection drops, as it does across a save and restore. pinned are the
-// shares that are one file each mounted over its own path.
-func Mount(dir string, dial func(context.Context) (net.Conn, error), pinned []int) error {
-	return mount(dir, dial, false, pinned)
+// shares that are one file each mounted over its own path, readOnly those the
+// guest cannot write.
+func Mount(dir string, dial func(context.Context) (net.Conn, error), pinned, readOnly []int) error {
+	return mount(dir, dial, false, pinned, readOnly)
 }
 
 // mount with locks forwards the programs' flock and fcntl locks to the
 // service; without, the guest kernel holds them, inside the VM only.
-func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool, pinned []int) error {
+func mount(dir string, dial func(context.Context) (net.Conn, error), locks bool, pinned, readOnly []int) error {
 	o, err := newOps()
 	if err != nil {
 		return err
 	}
-	fsys := &filesystem{ops: o, pins: newPins(pinned)}
+	fsys := &filesystem{ops: o, pins: newPins(pinned), readOnly: readOnly}
 	if locks {
 		o.locks, o.runs = newLockTable(), map[string]bool{}
 		fsys.lockOn(o.locks)
@@ -163,6 +165,8 @@ type filesystem struct {
 	handles atomic.Uint64
 	ops     *ops
 	pins    *pins
+	// readOnly are the indexes of the shares the guest cannot write.
+	readOnly []int
 	// locks is nil on a mount without locks.
 	locks *lockTable
 	// flushing maps each FLUSH in flight to its lock owner, writebacks
@@ -407,16 +411,25 @@ func (fsys *filesystem) fill(out *fuse.Attr, a *guestpb.HomeAttr, inode uint64) 
 	out.SetTimes(&atime, &mtime, &ctime)
 }
 
-func (n *node) inode(share int, a *guestpb.HomeAttr) uint64 {
+// inode numbers the file at path. A socket in a read-only share keeps its
+// number when the host replaces it: the guest reaches it only through the
+// helper's socket bound over it, which the kernel unmounts once the path
+// names another inode.
+func (n *node) inode(share int, path string, a *guestpb.HomeAttr) uint64 {
 	if share < 0 {
 		return fuse.FUSE_ROOT_ID
+	}
+	if a.GetMode()&syscall.S_IFMT == syscall.S_IFSOCK && slices.Contains(n.fsys.readOnly, share) {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(path))
+		return ino(share, h.Sum64())
 	}
 	return ino(share, a.GetNode())
 }
 
 func (n *node) newChild(ctx context.Context, name string, a *guestpb.HomeAttr, out *fuse.EntryOut) *fs.Inode {
 	share := n.childShare(name)
-	id := n.inode(share, a)
+	id := n.inode(share, n.child(name), a)
 	n.fsys.fill(&out.Attr, a, id)
 	return n.NewInode(ctx, &node{fsys: n.fsys, share: share, opened: versionOf(a)}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: id})
 }
@@ -441,7 +454,7 @@ func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) 
 	req := &guestpb.HomeNodeRequest{Path: n.path(), Handle: handleOf(f)}
 	r, errno := call(ctx, n.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Getattr(ctx, req) })
 	if errno == 0 {
-		n.fsys.fill(&out.Attr, r.GetAttr(), n.inode(n.share, r.GetAttr()))
+		n.fsys.fill(&out.Attr, r.GetAttr(), n.inode(n.share, req.GetPath(), r.GetAttr()))
 	}
 	return errno
 }
@@ -477,7 +490,7 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 	n.mu.Unlock()
 	r, errno := n.fsys.setattr(ctx, n.share, host, fh, req)
 	if errno == 0 {
-		n.fsys.fill(&out.Attr, r.GetAttr(), n.inode(n.share, r.GetAttr()))
+		n.fsys.fill(&out.Attr, r.GetAttr(), n.inode(n.share, req.GetPath(), r.GetAttr()))
 	}
 	return errno
 }

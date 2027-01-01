@@ -30,7 +30,7 @@ func TestTheHelperReadsWhichHomeSharesArePinned(t *testing.T) {
 			if (err != nil) != c.refused {
 				t.Fatalf("ParseCmdline error = %v, want refused %v", err, c.refused)
 			}
-			if got := pinnedShares(cfg.Mounts); !slices.Equal(got, c.want) {
+			if got := homeShares(cfg.Mounts, func(m guest.Mount) bool { return m.Pinned }); !slices.Equal(got, c.want) {
 				t.Errorf("pinned shares = %v, want %v", got, c.want)
 			}
 		})
