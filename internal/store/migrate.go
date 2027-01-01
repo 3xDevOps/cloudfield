@@ -5334,6 +5334,7 @@ CREATE TABLE trigger_requests (
 	seen       INTEGER NOT NULL,
 	resolved   INTEGER NOT NULL CHECK (resolved IN (0, 1)),
 	started_at INTEGER,
+	woken_at   INTEGER,
 	created_at INTEGER NOT NULL,
 	last_at    INTEGER NOT NULL
 );

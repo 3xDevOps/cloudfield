@@ -174,7 +174,7 @@ func snapshotFiles(dir, overlay string, out io.Writer) error {
 		case "cloudfield.db", "cloudfield.db-wal",
 			"controller-epoch", "preference-tombstones", "ssh", "edge", "push", "slack",
 			"repos", "transcripts", "homes", "logins", "signing-keys", "linear", "mirrors",
-			"workspace-secrets", "merged", "evidence", "assistant", "connector", "connections",
+			"workspace-secrets", "trigger-keys", "merged", "evidence", "assistant", "connector", "connections",
 			"connection-images", "artifacts", "artifact.key":
 			include = true
 		case "scheduler":

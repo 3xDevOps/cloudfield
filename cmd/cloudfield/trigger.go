@@ -94,7 +94,7 @@ func triggerSet(args []string) error {
 			return err
 		}
 		g := res.Trigger
-		fmt.Printf("template %s launches on %s requests, at most %d sessions an hour\naddress %s\n", g.Template, g.Provider, g.HourlyLimit, orDash(g.URL))
+		fmt.Printf("template %s launches as you on %s requests, at most %d sessions an hour\naddress %s\n", g.Template, g.Provider, g.HourlyLimit, orDash(g.URL))
 		if res.Key != "" {
 			fmt.Printf("header  Authorization: Bearer %s\nSave the key now; it is not shown again.\n", res.Key)
 		}

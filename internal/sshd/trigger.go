@@ -120,6 +120,7 @@ func (s *Server) triggerSave(ctx context.Context, member domain.MemberID, params
 	if err != nil {
 		return nil, triggerError(err, protocol.MethodTriggerSave)
 	}
+	noteChange(ctx)
 	return protocol.TriggerSaveResult{Trigger: s.triggerWire(info), Key: key}, nil
 }
 
@@ -154,6 +155,7 @@ func (s *Server) triggerDelete(ctx context.Context, member domain.MemberID, para
 	if err := svc.DeleteTrigger(ctx, workspace, p.ID, owner); err != nil {
 		return nil, triggerError(err, protocol.MethodTriggerDelete)
 	}
+	noteChange(ctx)
 	return struct{}{}, nil
 }
 

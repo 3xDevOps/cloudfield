@@ -24,6 +24,9 @@ const (
 	maxDetailBytes = 32 << 10
 	// keptRequests is how many requests a trigger remembers.
 	keptRequests = 100
+	// wakeEvery is how often a problem that keeps coming back wakes its
+	// session: an alert that flaps must not buy a turn each time.
+	wakeEvery = 15 * time.Minute
 )
 
 // TakeRequest answers a tool's web request to the trigger its path names.
@@ -55,7 +58,7 @@ func (s *Service) TakeRequest(w http.ResponseWriter, r *http.Request) {
 	tool, key := providers[g.Provider], keys[g.ID]
 	switch {
 	case key == "":
-		http.Error(w, "save the signing secret of "+tool.label+" in Cloudfield first", http.StatusUnauthorized)
+		http.Error(w, "Cloudfield has no key for "+tool.label+" at this address; set its trigger again", http.StatusUnauthorized)
 		return
 	case tool.signature != nil && !tool.signature(r.Header, body, key):
 		http.Error(w, "the signature does not match the signing secret saved in Cloudfield", http.StatusUnauthorized)
@@ -107,20 +110,28 @@ func (s *Service) take(ctx context.Context, g *store.Trigger, a alert, body []by
 	}
 	label := providers[g.Provider].label
 	if open {
-		news := (a.status == resolved) != last.Resolved
+		wasResolved := last.Resolved
 		last.LastAt, last.Resolved = now, a.status == resolved
 		outcome := "resolved"
 		switch {
 		case a.status == firing:
 			last.Seen++
 			outcome = "joined"
+			if wasResolved && last.State == store.TriggerLaunched {
+				if last.WokenAt != nil && now.Sub(*last.WokenAt) < wakeEvery {
+					// It stays resolved, so a later report wakes the agent.
+					last.Resolved = true
+				} else {
+					last.WokenAt = &now
+				}
+			}
 		case last.State == store.TriggerQueued && s.starting != last.ID:
 			last.State, last.Details = store.TriggerWithdrawn, ""
 		}
 		if err = s.store.UpdateTriggerRequest(ctx, last); err != nil {
 			return "", err
 		}
-		if news && last.State == store.TriggerLaunched {
+		if last.Resolved != wasResolved && last.State == store.TriggerLaunched {
 			if last.Resolved {
 				s.tell(ctx, last, label+" reports this problem as resolved.", false)
 			} else {

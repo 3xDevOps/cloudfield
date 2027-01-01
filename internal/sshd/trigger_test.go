@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,5 +84,18 @@ func TestATriggerFromSaveToItsRequest(t *testing.T) {
 	}
 	if err := ada.Call(protocol.MethodTriggerDelete, protocol.TriggerDeleteParams{WorkspaceID: ws, ID: g.ID}, nil); err != nil {
 		t.Fatalf("an admin's trigger.delete: %v", err)
+	}
+	var audit protocol.AuditListResult
+	if err := ada.Call(protocol.MethodAuditList, protocol.AuditListParams{Security: true}, &audit); err != nil {
+		t.Fatalf("audit.list: %v", err)
+	}
+	var changes []string
+	for _, a := range audit.Entries {
+		if a.Target == g.ID {
+			changes = append(changes, a.Method)
+		}
+	}
+	if want := []string{protocol.MethodTriggerDelete, protocol.MethodTriggerSave, protocol.MethodTriggerSave}; !slices.Equal(changes, want) {
+		t.Fatalf("the security audit names the trigger in %q, want %q", changes, want)
 	}
 }

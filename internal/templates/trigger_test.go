@@ -320,6 +320,30 @@ func TestAProblemThatComesBackReachesAnAgent(t *testing.T) {
 	e.want(g.ID, bearer(key), body, "launching")
 }
 
+// An alert that flaps, or someone who sends captured requests again, wakes
+// the agent once in wakeEvery, and the report after that reaches it.
+func TestAFlappingProblemWakesItsSessionNowAndThen(t *testing.T) {
+	t.Parallel()
+	e := newTriggerEnv(t)
+	g, key := e.connect(ProviderOther, "", 0)
+	const body, gone = `{"title":"Down","group":"db"}`, `{"group":"db","status":"resolved"}`
+	e.want(g.ID, bearer(key), body, "launching")
+	e.launchQueued()
+	for range 14 {
+		e.clock.set(e.clock.now().Add(time.Minute))
+		e.want(g.ID, bearer(key), gone, "resolved")
+		e.want(g.ID, bearer(key), body, "joined")
+	}
+	if len(e.told) != 3 || !strings.HasSuffix(e.told[1], "wake=true") || !strings.HasSuffix(e.told[2], "wake=false") {
+		t.Fatalf("told %q, want resolved, one wake and resolved again", e.told)
+	}
+	e.clock.set(e.clock.now().Add(2 * time.Minute))
+	e.want(g.ID, bearer(key), body, "joined")
+	if len(e.told) != 4 || !strings.HasSuffix(e.told[3], "wake=true") {
+		t.Fatalf("told %q, want the report after the wait to wake the agent", e.told)
+	}
+}
+
 // Past the hourly limit requests are listed and start nothing, a repeat of
 // one is counted on it, and room comes back an hour later.
 func TestRequestsOverTheHourlyLimitStartNothing(t *testing.T) {
@@ -593,6 +617,44 @@ func TestATriggerStopsWithItsCreatorsAccessAndItsTemplate(t *testing.T) {
 	}
 	if keys, err := e.keys.Get(e.ws); err != nil || len(keys) != 0 {
 		t.Fatalf("keys left after the delete: %d, %v", len(keys), err)
+	}
+}
+
+// An admin who changes another member's trigger runs its sessions from then
+// on, so what that member knows of it must stop working.
+func TestTakingOverATriggerStopsItsOldKey(t *testing.T) {
+	t.Parallel()
+	e := newTriggerEnv(t)
+	admin := &domain.Member{DisplayName: "Root", Color: "#3cb44b", Role: domain.RoleSuperAdmin}
+	if err := e.db.CreateMember(t.Context(), admin); err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	datadog, old := e.connect("datadog", "", 9)
+	sentry, _ := e.connect("sentry", "bobs", 0)
+	signed := http.Header{"Sentry-Hook-Signature": {signature("bobs", "{}")}}
+
+	p := TriggerSave{Workspace: e.ws, Template: "fix", Provider: "datadog", Member: admin.ID}
+	if _, _, err := e.svc.SaveTrigger(t.Context(), p); !errors.Is(err, store.ErrTriggerOwner) {
+		t.Fatalf("a save without the right to take over = %v, want ErrTriggerOwner", err)
+	}
+	e.want(datadog.ID, bearer(old), `{}`, "launching")
+
+	p.ReplaceAny = true
+	g, fresh, err := e.svc.SaveTrigger(t.Context(), p)
+	if err != nil || g.ID != datadog.ID || g.MemberID != admin.ID || g.HourlyLimit != 9 || fresh == "" || fresh == old {
+		t.Fatalf("take over = %+v, a new key %t, %v", g, fresh != old, err)
+	}
+	if code, _ := e.send(g.ID, bearer(old), `{}`); code != http.StatusUnauthorized {
+		t.Fatalf("the old key = %d, want 401", code)
+	}
+	e.want(g.ID, bearer(fresh), `{}`, "launching")
+
+	p.Provider = "sentry"
+	if g, _, err = e.svc.SaveTrigger(t.Context(), p); err != nil || g.ID != sentry.ID || g.HasKey {
+		t.Fatalf("take over sentry = %+v, %v; want no secret left", g, err)
+	}
+	if code, _ := e.send(sentry.ID, signed, `{}`); code != http.StatusUnauthorized {
+		t.Fatalf("a request signed with the old secret = %d, want 401", code)
 	}
 }
 

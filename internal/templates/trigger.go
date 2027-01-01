@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -41,7 +42,8 @@ type TriggerSave struct {
 	// NewKey replaces the key of a tool that does not sign.
 	NewKey bool
 	Member domain.MemberID
-	// ReplaceAny lets the save replace another member's trigger.
+	// ReplaceAny lets the save take over another member's trigger, whose
+	// key or secret stops working.
 	ReplaceAny bool
 }
 
@@ -85,24 +87,29 @@ func (s *Service) SaveTrigger(ctx context.Context, p TriggerSave) (*TriggerInfo,
 	if err != nil {
 		return nil, "", err
 	}
-	limit := p.HourlyLimit
-	for _, g := range saved {
-		if g.TemplateID == t.ID && g.Provider == p.Provider && limit == 0 {
-			limit = g.HourlyLimit
-		}
+	keys, err := s.keys.Get(p.Workspace)
+	if err != nil {
+		return nil, "", err
 	}
-	if limit == 0 {
-		limit = defaultHourlyLimit
+	limit := cmp.Or(p.HourlyLimit, defaultHourlyLimit)
+	if i := slices.IndexFunc(saved, func(g *store.Trigger) bool { return g.TemplateID == t.ID && g.Provider == p.Provider }); i >= 0 {
+		old := saved[i]
+		limit = cmp.Or(p.HourlyLimit, old.HourlyLimit)
+		if old.MemberID != p.Member && p.ReplaceAny {
+			// The member before knows the key, and its sessions are p.Member's
+			// from here on. It goes first: a save that then fails leaves the
+			// address refusing requests.
+			delete(keys, old.ID)
+			if err = s.keys.Put(p.Workspace, keys); err != nil {
+				return nil, "", err
+			}
+		}
 	}
 	g := &store.Trigger{TemplateID: t.ID, Provider: p.Provider, MemberID: p.Member, HourlyLimit: limit}
 	if err = s.store.SaveTrigger(ctx, g, p.ReplaceAny); err != nil {
 		return nil, "", fmt.Errorf("templates: trigger %s: %w", p.Template, err)
 	}
 	g.WorkspaceID, g.Template = t.WorkspaceID, t.Name
-	keys, err := s.keys.Get(p.Workspace)
-	if err != nil {
-		return nil, "", err
-	}
 	made := ""
 	switch {
 	case tool.signature != nil && p.Secret != "":

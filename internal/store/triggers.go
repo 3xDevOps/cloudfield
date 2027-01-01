@@ -66,6 +66,8 @@ type TriggerRequest struct {
 	RunID    domain.RunID
 	Seen     int
 	Resolved bool
+	// WokenAt is when the problem's return last woke its session.
+	WokenAt *time.Time
 	// CreatedAt is the first request, LastAt the latest that joined it.
 	CreatedAt time.Time
 	LastAt    time.Time
@@ -96,8 +98,8 @@ type TriggerStore interface {
 	// newest keep of the others: a flood over the limit cannot push out
 	// what the limit counts. A queued one is never dropped.
 	AddTriggerRequest(ctx context.Context, r *TriggerRequest, keep int) error
-	// UpdateTriggerRequest writes r's state, error, details, seen, resolved
-	// and last_at.
+	// UpdateTriggerRequest writes r's state, error, details, seen, resolved,
+	// woken_at and last_at.
 	UpdateTriggerRequest(ctx context.Context, r *TriggerRequest) error
 	// ReserveTriggerRun gives a queued request another session to start.
 	ReserveTriggerRun(ctx context.Context, id string, run domain.RunID) error
@@ -122,7 +124,7 @@ type TriggerStore interface {
 const (
 	triggerCols        = `g.id, g.template_id, t.workspace_id, t.name, g.provider, g.member_id, g.hourly_limit, g.created_at, g.last_request_at`
 	triggerFrom        = ` FROM triggers g JOIN templates t ON t.id = g.template_id`
-	triggerRequestCols = `id, trigger_id, group_key, title, link, details, state, error, run_id, seen, resolved, created_at, last_at`
+	triggerRequestCols = `id, trigger_id, group_key, title, link, details, state, error, run_id, seen, resolved, woken_at, created_at, last_at`
 )
 
 func (d *DB) SaveTrigger(ctx context.Context, t *Trigger, replaceAny bool) error {
@@ -224,7 +226,7 @@ func (d *DB) AddTriggerRequest(ctx context.Context, r *TriggerRequest, keep int)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err = tx.ExecContext(ctx,
-		`INSERT INTO trigger_requests (`+triggerRequestCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO trigger_requests (`+triggerRequestCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
 		id, r.TriggerID, r.GroupKey, r.Title, r.Link, r.Details, r.State, r.Error, r.RunID, r.Seen, r.Resolved, createdAt, createdAt,
 	); err != nil {
 		return fmt.Errorf("store: add trigger request: %w", mapConstraint(err, ErrNotFound))
@@ -248,9 +250,13 @@ func (d *DB) UpdateTriggerRequest(ctx context.Context, r *TriggerRequest) error 
 	if err != nil {
 		return fmt.Errorf("store: update trigger request: %w", err)
 	}
+	woken, err := encodeTimePtr(r.WokenAt)
+	if err != nil {
+		return fmt.Errorf("store: update trigger request: %w", err)
+	}
 	err = notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE trigger_requests SET state = ?, error = ?, details = ?, seen = ?, resolved = ?, last_at = ? WHERE id = ?`,
-		r.State, r.Error, r.Details, r.Seen, r.Resolved, last, r.ID))
+		`UPDATE trigger_requests SET state = ?, error = ?, details = ?, seen = ?, resolved = ?, woken_at = ?, last_at = ? WHERE id = ?`,
+		r.State, r.Error, r.Details, r.Seen, r.Resolved, woken, last, r.ID))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("store: update trigger request: %w", err)
 	}
@@ -350,11 +356,12 @@ func scanTriggerRequest(row interface{ Scan(...any) error }) (*TriggerRequest, e
 	var (
 		r               TriggerRequest
 		createdAt, last int64
+		woken           *int64
 	)
 	if err := row.Scan(&r.ID, &r.TriggerID, &r.GroupKey, &r.Title, &r.Link, &r.Details, &r.State, &r.Error, &r.RunID,
-		&r.Seen, &r.Resolved, &createdAt, &last); err != nil {
+		&r.Seen, &r.Resolved, &woken, &createdAt, &last); err != nil {
 		return nil, err
 	}
-	r.CreatedAt, r.LastAt = decodeTime(createdAt), decodeTime(last)
+	r.WokenAt, r.CreatedAt, r.LastAt = decodeTimePtr(woken), decodeTime(createdAt), decodeTime(last)
 	return &r, nil
 }

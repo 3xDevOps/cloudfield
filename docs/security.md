@@ -1239,10 +1239,10 @@ A [trigger](web-requests.md) lets one tool launch one template from outside.
 | --- | --- |
 | Proof | Sentry and PagerDuty sign each request with their own secret (HMAC-SHA256). Other tools send a key the server makes. A request without it is refused and not recorded. The address alone starts nothing. |
 | Storage | Keys and secrets sit in `<data-dir>/trigger-keys/<workspace-id>.json`, mode `0600` in a `0700` directory, readable by the server administrator. No method returns a saved one. A session cannot reach them. |
-| Authority | A session runs as the trigger's creator, checked at each launch. Creating, changing and deleting a trigger enter the security audit. |
+| Authority | A session runs as the trigger's creator, checked at each launch. An admin who changes another member's trigger takes it over, and the key or secret that member knew stops. Creating, changing and deleting a trigger enter the security audit. |
 | Outside text | The request reaches the agent in a marked block it is told not to obey. This lowers the risk of planted instructions and does not remove it. Limit what the template's sessions can do: branch protection, [permission](#permission-tiers) and workspace secrets. |
 | Edge | The edge decrypts the request, as it does [connector traffic](#remote-mcp-connectors), and passes it on unchecked. |
-| Replay | A signed request someone captured can be sent again. It counts as a repeat, or within the hourly limit as a new problem. |
+| Replay | A signed request someone captured can be sent again. A report counts as a repeat, or within the hourly limit as a new problem. A captured "resolved" withdraws a session still waiting to start, and one that alternates with a report wakes an open session at most once in 15 minutes. |
 
 ## Coordination between sessions
 

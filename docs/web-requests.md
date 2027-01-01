@@ -131,7 +131,7 @@ when the address last took a request. The session appears on **Home**.
 | The same problem while its session works on it | Counts as a repeat. Starts nothing. |
 | The same problem after the session ended or its agent reported success or failure | Launches a new session. |
 | The problem is resolved | Leaves the session a note. A session still waiting to start is withdrawn. |
-| The problem comes back after that, with its session still open | Sends the agent a message that wakes it. |
+| The problem comes back after that, with its session still open | Sends the agent a message that wakes it, at most once in 15 minutes. A return within them only counts as a repeat; the next report after them wakes it. |
 | Over the limit | Listed, starts nothing. The workspace's **Activity** says so once an hour. The limit is 5 sessions an hour for each trigger. Set 1 to 60 with `--limit`. A session that failed to start counts too. |
 
 The agent gets at most 32 KiB of a request. Cloudfield keeps a
@@ -148,6 +148,10 @@ time and session.
 Only the trigger's creator or a workspace admin may change or delete it. It
 stops launching when its creator loses access.
 
+An admin who changes another member's trigger, even its limit, takes it over:
+sessions run as the admin from then on, and the old key or secret stops. Put
+the new key in the tool, or save a new secret with `--secret`.
+
 ## When nothing starts
 
 The tool's delivery log shows what Cloudfield answered.
@@ -156,7 +160,7 @@ The tool's delivery log shows what Cloudfield answered.
 | --- | --- |
 | `202` with `"outcome":"launching"` | Open the session from **Home**. If it is missing, **Activity** says why it could not start. |
 | `202` with `joined`, `limited`, `resolved` or `ignored` | See [what a request does](#what-a-request-does). `ignored` reports no problem, such as a PagerDuty test. |
-| `401 save the signing secret of ... first` | Save it with `--secret`. |
+| `401 Cloudfield has no key for ...` | Save the secret of Sentry or PagerDuty with `--secret`. For another tool use `--new-key`. |
 | `401 the signature does not match` | Save the tool's current secret again. |
 | `401 send this address's key` | Check the header: `Authorization: Bearer YOUR_KEY`. |
 | `404 no template listens at this address` | The trigger was deleted. Set it again and use the new address. |

@@ -198,7 +198,8 @@ type auditNote struct {
 	pending *store.AuditEntry
 }
 
-// noteChange keeps a changed connector, member or Slack link in the security audit.
+// noteChange keeps a changed connector, trigger, member or Slack link in the
+// security audit.
 func noteChange(ctx context.Context) {
 	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
 		note.changed = true
@@ -369,10 +370,11 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 		WorkspaceID string `json:"workspace_id"`
 	}
 	var res struct {
-		SHA256 string `json:"sha256"`
-		Run    made   `json:"run"`
-		Item   made   `json:"item"`
-		Merge  struct {
+		SHA256  string `json:"sha256"`
+		Run     made   `json:"run"`
+		Item    made   `json:"item"`
+		Trigger made   `json:"trigger"`
+		Merge   struct {
 			AbsorbedID string `json:"absorbed_id"`
 		} `json:"merge"`
 		Link struct {
@@ -384,7 +386,7 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 	if method == protocol.MethodMemberSignInsExport && res.SHA256 != "" {
 		return nil
 	}
-	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
+	target := cmp.Or(res.Run.ID, res.Item.ID, res.Trigger.ID, ids.RunID, ids.ID, ids.LoginID)
 	if connectionMethod && note != nil {
 		target = note.connectionID
 	}
