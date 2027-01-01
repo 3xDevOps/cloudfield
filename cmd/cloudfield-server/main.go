@@ -422,6 +422,7 @@ type serveOptions struct {
 	tokenKeyCert         *string
 	runReleaseAfter      *time.Duration
 	finishedReleaseAfter *time.Duration
+	stateExpireAfter     *time.Duration
 	helperReleaseAfter   *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
@@ -539,6 +540,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 			"none is released until the server can prove the work in it is saved and that a new sandbox can start")
 	o.helperReleaseAfter = fs.Duration("helper-release-after", scheduler.DefaultHelperReleaseAfter,
 		"the same for a subsession, counted from when its parent's agent read its report (0 = never); one whose report was not read waits -finished-release-after")
+	o.stateExpireAfter = fs.Duration("finished-state-expire-after", scheduler.DefaultStateExpireAfter,
+		"how long after its last use an ended session keeps its agent's databases, on its state disk and in its recovery points (0 = until the session is deleted); "+
+			"the session, its chat and its branch stay")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -738,6 +742,7 @@ func serve(args []string) error {
 		RunReleaseAfter:      *o.runReleaseAfter,
 		FinishedReleaseAfter: *o.finishedReleaseAfter,
 		HelperReleaseAfter:   *o.helperReleaseAfter,
+		StateExpireAfter:     *o.stateExpireAfter,
 		MinFreeDiskBytes:     *o.minFreeDisk,
 		RunCPULimit:          float64(*o.runCPUs),
 		RunMemoryBytes:       int64(*o.runMemory),

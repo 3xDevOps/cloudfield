@@ -160,7 +160,7 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		s.removeAccountConfig(domain.RunID(entry.Name()))
 	}
 	for _, entry := range databases {
-		if !orphan(entry) {
+		if strings.HasPrefix(entry.Name(), expiredPrefix) || !orphan(entry) {
 			continue
 		}
 		run := domain.RunID(strings.TrimSuffix(entry.Name(), carriedScratchSuffix))
