@@ -110,7 +110,12 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 		if prev.Intent != i || end.Timed != nil && !prev.At.Equal(target.At) {
 			return store.ErrConflict
 		}
-		target = prev.timedWorker
+		// A disconnect can append a controller notice after staging. A
+		// fresh attempt binds that history and the Git work together,
+		// still under the original wake and frozen state selection.
+		if s.cfg.NativeDir == "" || !target.At.After(prev.At) {
+			target = prev.timedWorker
+		}
 	}
 	checkLocked := func(ctx context.Context) error {
 		if s.runs[e.runID] != e || e.end == nil || e.end.Kind != end.Kind || e.end.Step != protocol.SandboxStepSave ||
@@ -139,9 +144,9 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 	if err != nil {
 		return err
 	}
-	if prev.Intent.ID == "" {
+	if prev.timedWorker != target {
 		if err = s.persistEnd(e, func(next *endIntent) {
-			next.WorkerGit = &workerGitEnd{timedWorker: target}
+			next.WorkerGit = &workerGitEnd{timedWorker: target, State: prev.State}
 		}); err != nil {
 			return err
 		}

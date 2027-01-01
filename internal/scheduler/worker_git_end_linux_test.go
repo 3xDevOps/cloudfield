@@ -18,6 +18,7 @@ import (
 
 type workerGitLink struct {
 	*timedWorkerLink
+	nativeLaunches
 	point    artifact.Point
 	attempts int
 	offline  bool
@@ -49,14 +50,14 @@ func (l *workerGitLink) CaptureWorkerGit(ctx context.Context, i store.WorkerCapt
 	if err := stage(ctx, l.point); err != nil {
 		return err
 	}
-	if l.phase == "lost reply" && l.attempts == 1 {
+	if (l.phase == "lost reply" || l.phase == "notice") && l.attempts == 1 {
 		return errors.New("lost reply")
 	}
 	return nil
 }
 
 func TestWorkerGitEnd(t *testing.T) {
-	for _, phase := range []string{"ordinary", "timed", "lost reply", "different point", "offline", "exit", "message", "resume", "gone", "timed restart", "manual offline"} {
+	for _, phase := range []string{"ordinary", "timed", "lost reply", "notice", "different point", "offline", "exit", "message", "resume", "gone", "timed restart", "manual offline"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, f := t.Context(), newWorkerCapture(t)
 			s, run := f.s, f.run.ID
@@ -82,11 +83,17 @@ func TestWorkerGitEnd(t *testing.T) {
 			s.cfg.WorkProof, s.cfg.ReturnProof = proof, proof
 			s.cfg.FinishedReleaseAfter, s.cfg.HelperReleaseAfter, s.cfg.sleepAnyAgent = time.Hour, 15*time.Minute, true
 			s.acp, s.superCtx, s.capture = newACPDriver(s), ctx, git
+			session := "conversation-1"
+			if phase == "notice" {
+				worker := &profileWorker{}
+				f.nativeSession(t, domain.LaunchACP, worker)
+				link.nativeLaunches, session = worker, workerNativeID
+			}
 			row, err := f.db.GetRun(ctx, run)
 			if err != nil {
 				t.Fatal(err)
 			}
-			e := s.entryFromSidecar(row, sidecar{ContainerID: "vm", AsleepSince: &at, AgentSessionID: "conversation-1", Timed: timedClock{Finished: at}})
+			e := s.entryFromSidecar(row, sidecar{ContainerID: "vm", AsleepSince: &at, AgentSessionID: session, Timed: timedClock{Finished: at}})
 			s.runs[run] = e
 			link.offline = phase == "offline" || phase == "manual offline"
 			wakeAttempted := false
@@ -179,9 +186,22 @@ func TestWorkerGitEnd(t *testing.T) {
 			if e.end == nil || e.end.WorkerGit == nil || link.attempts != 1 && !link.offline {
 				t.Fatalf("capture attempts %d, end %+v", link.attempts, e.end)
 			}
-			if phase == "lost reply" || link.offline {
+			if phase == "lost reply" || phase == "notice" || link.offline {
 				if e.end.gitStaged() || e.end.RetryAt.IsZero() || !link.offline && e.end.WorkerGit.State != point.Manifest {
 					t.Fatalf("lost reply: %+v", e.end)
+				}
+				if phase == "notice" {
+					if _, err = f.db.WorkerNative(ctx, f.intent, artifact.Digest{}); err != nil {
+						t.Fatal(err)
+					}
+					log, logErr := acphost.OpenLog(s.cfg.PTY.ItemLogPath(run))
+					if logErr != nil {
+						t.Fatal(logErr)
+					}
+					item := acphost.Item{Kind: acphost.KindNotice, Notice: &acphost.Notice{Severity: "warning", Title: "Disconnected"}}
+					if err = errors.Join(log.Append(&item), log.Close()); err != nil {
+						t.Fatal(err)
+					}
 				}
 				f.reopen(t)
 				s.cfg.Store, s.cfg.StatePoints = f.db, f.db
@@ -199,6 +219,16 @@ func TestWorkerGitEnd(t *testing.T) {
 				s.wg.Wait()
 				if link.attempts != was+1 {
 					t.Fatal("capture did not retry")
+				}
+				if phase == "notice" {
+					ref, readErr := f.db.WorkerNative(ctx, f.intent, artifact.Digest{})
+					history, digest, logErr := s.nativeHistory(row)
+					if logErr != nil {
+						t.Fatal(logErr)
+					}
+					if err = errors.Join(readErr, history.Close()); err != nil || ref.Scope.ACPHistory != digest {
+						t.Fatalf("staged history: %v", err)
+					}
 				}
 			}
 			p, err := f.db.WorkerPlacement(ctx, run)
