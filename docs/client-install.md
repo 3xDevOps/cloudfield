@@ -527,6 +527,8 @@ manifest and signature from one release in a fresh directory. Work there.
    ```
 
    Expect `ED25519 Public-Key`. The keys match `internal/selfupdate/keys.go`.
+   Cloudfield is changing its release key. For a beta or stable release signed
+   with the next one, use `key=qBaLDY6+CjWM7/ClE0Ij2dkkWKhLzcUoqPLWXf+Je0Y=`.
 
 2. Check the signature, then the signed tag, channel and byte count.
    Expect `Signature Verified Successfully` followed by `true`.
