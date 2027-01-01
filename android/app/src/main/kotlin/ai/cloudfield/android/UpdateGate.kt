@@ -47,7 +47,7 @@ class UpdateGate(
     private val url = panel.findViewById<TextView>(R.id.update_gate_url)
     private val status = panel.findViewById<TextView>(R.id.update_gate_status)
     private val error = panel.findViewById<TextView>(R.id.update_gate_error)
-    private val download = panel.findViewById<Button>(R.id.update_gate_download)
+    private val download = UpdateButton(activity, panel.findViewById(R.id.update_gate_download), error)
 
     val isShown: Boolean
         get() = gate != null
@@ -56,7 +56,6 @@ class UpdateGate(
     private var gatewayUrl: String? = null
 
     init {
-        download.setOnClickListener { openUpdate(activity, targets(), error) }
         panel.findViewById<Button>(R.id.update_gate_check).setOnClickListener {
             gatewayUrl?.let { check(it, refresh = true) }
         }
@@ -122,6 +121,7 @@ class UpdateGate(
 
     fun destroy() {
         destroyed = true
+        download.destroy()
         executor.shutdownNow()
     }
 
@@ -134,10 +134,11 @@ class UpdateGate(
             if (was) onChange(false)
             return
         }
-        val play = facts?.source == InstallSource.PLAY
+        val source = facts?.source ?: InstallSource.PLAY
+        val play = source == InstallSource.PLAY
         detail.text = activity.getString(R.string.update_gate_detail, next.clientVersion, next.serverVersion, next.minClientVersion)
         how.setText(if (play) R.string.update_gate_play else R.string.update_gate_release)
-        download.setText(if (play) R.string.update_open_play else R.string.update_download)
+        download.offer(source, next.tag)
         url.text = targets().joinToString("\n") { it.url }
         panel.visibility = View.VISIBLE
         if (!was) onChange(true)

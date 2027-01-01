@@ -9,6 +9,7 @@ import android.text.format.DateFormat
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -32,6 +33,7 @@ import java.util.concurrent.Executors
  */
 class SetupActivity : ComponentActivity() {
     private var checkDone: ((InstallFacts) -> Unit)? = null
+    private var updateButton: UpdateButton? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,6 +111,7 @@ class SetupActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (ManualCheck.listener === checkDone) ManualCheck.listener = null
+        updateButton?.destroy()
         super.onDestroy()
     }
 
@@ -117,8 +120,10 @@ class SetupActivity : ComponentActivity() {
         val status = findViewById<TextView>(R.id.update_status)
         val get = findViewById<Button>(R.id.update_get)
         val openError = findViewById<TextView>(R.id.update_open_error)
-        var targets = emptyList<UpdateTarget>()
-        get.setOnClickListener { openUpdate(this, targets, openError) }
+        val auto = findViewById<CheckBox>(R.id.update_auto)
+        val install = UpdateButton(this, get, openError).also { updateButton = it }
+        auto.isChecked = autoUpdate()
+        auto.setOnCheckedChangeListener { _, checked -> storeAutoUpdate(checked) }
 
         fun render(stored: StoredUpdate, facts: InstallFacts) {
             if (stored.checkedAt == 0L || (stored.line == null && stored.error == null)) return
@@ -136,9 +141,8 @@ class SetupActivity : ComponentActivity() {
                 }
             status.setTextColor(getColor(if (check == null) R.color.error_text else R.color.text))
             status.visibility = View.VISIBLE
-            targets = if (tag != null) updateTargets(facts.source, packageName, tag).orEmpty() else emptyList()
-            get.setText(if (facts.source == InstallSource.PLAY) R.string.update_open_play else R.string.update_download)
-            get.visibility = if (targets.isEmpty()) View.GONE else View.VISIBLE
+            if (tag != null) install.offer(facts.source, tag)
+            get.visibility = if (tag == null) View.GONE else View.VISIBLE
         }
 
         fun showChecking() {
@@ -162,7 +166,9 @@ class SetupActivity : ComponentActivity() {
                 val facts = installFacts(applicationContext)
                 runOnUiThread {
                     // A check the member started since owns the status.
-                    if (!isDestroyed && !ManualCheck.running) render(storedUpdate(), facts)
+                    if (isDestroyed) return@runOnUiThread
+                    if (installsUnattended(facts.source)) auto.visibility = View.VISIBLE
+                    if (!ManualCheck.running) render(storedUpdate(), facts)
                 }
             }
             .start()

@@ -157,4 +157,46 @@ class UpdateCheckTest {
         assertFalse(checkDue(20, gateway, 0, VIA_GATEWAY))
         assertTrue(checkDue(20, gateway, 0, VIA_CLI))
     }
+
+    private val offered = answer(StoredUpdate(), DAY, line("v1.3.0", true), 0)
+
+    private fun idle(
+        stored: StoredUpdate = offered,
+        source: InstallSource = InstallSource.RELEASE,
+        mode: ConnectionMode? = ConnectionMode.TAILSCALE,
+        enabled: Boolean = true,
+        tried: String? = null,
+        appUpdatedAt: Long = 0,
+    ): String? = idleUpdate(stored, source, mode, enabled, tried, 30 * DAY, appUpdatedAt)
+
+    @Test
+    fun theOfferedReleaseInstallsWhileIdle() {
+        assertEquals("v1.3.0", idle())
+        assertEquals("v1.3.0", idle(tried = "v1.2.9"))
+    }
+
+    @Test
+    fun nothingInstallsWhileIdleAgainstTheMembersChoice() {
+        assertNull(idle(enabled = false))
+        assertNull(idle(stored = offered.copy(dismissed = "v1.3.0")))
+        assertNull(idle(mode = null))
+    }
+
+    @Test
+    fun playUpdatesItsOwnInstalls() {
+        assertNull(idle(source = InstallSource.PLAY))
+    }
+
+    @Test
+    fun anIdleInstallIsTriedOnceAndNotAfterTheAppWasUpdated() {
+        assertNull(idle(tried = "v1.3.0"))
+        assertNull(idle(appUpdatedAt = 2 * DAY))
+    }
+
+    @Test
+    fun edgeModeInstallsOnlyItsServersRelease() {
+        assertNull(idle(mode = ConnectionMode.EDGE))
+        assertEquals("v1.3.0", idle(stored = offered.copy(via = VIA_GATEWAY), mode = ConnectionMode.EDGE))
+        assertNull(idle(stored = offered.copy(via = VIA_GATEWAY)))
+    }
 }

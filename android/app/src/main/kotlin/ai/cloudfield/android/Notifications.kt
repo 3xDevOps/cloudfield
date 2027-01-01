@@ -20,8 +20,10 @@ import org.unifiedpush.android.connector.data.PushMessage
 private const val TAG = "cloudfield"
 private const val CHANNEL_NEEDS_YOU = "needs-you"
 private const val CHANNEL_UPDATES = "updates"
+private const val CHANNEL_APP = "app"
 private const val ID = 1
 private const val DECLINING_ID = 2
+private const val APP_UPDATED_TAG = "app-updated"
 private const val EXTRA_KEEP = "ai.cloudfield.android.keep"
 
 const val ACTION_OPEN = "ai.cloudfield.android.OPEN"
@@ -179,6 +181,34 @@ private fun builder(
         .setCategory(if (channel == PushChannel.NEEDS_YOU) NotificationCompat.CATEGORY_REMINDER else null)
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setPublicVersion(public)
+}
+
+/** Says this version replaced the last one, which closed the app. */
+fun showUpdated(context: Context) {
+    val manager = NotificationManagerCompat.from(context)
+    if (!manager.areNotificationsEnabled()) return
+    manager.createNotificationChannel(
+        NotificationChannel(CHANNEL_APP, context.getString(R.string.push_channel_app), NotificationManager.IMPORTANCE_LOW),
+    )
+    val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    notify(
+        manager,
+        APP_UPDATED_TAG,
+        NotificationCompat.Builder(context, CHANNEL_APP)
+            .setSmallIcon(R.drawable.ic_stat_cloudfield)
+            .setColor(context.getColor(R.color.accent_fill))
+            .setContentTitle(context.getString(R.string.updated_title, version))
+            .setContentText(context.getString(R.string.updated_detail))
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    context.packageManager.getLaunchIntentForPackage(context.packageName),
+                    PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+            .setAutoCancel(true),
+    )
 }
 
 // areNotificationsEnabled was checked; Android can still revoke it between.

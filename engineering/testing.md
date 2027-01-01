@@ -1743,7 +1743,8 @@ go test ./internal/runrepo
 ## Android
 
 `make android` runs the app's JUnit tests, builds a release APK and app
-bundle in pinned containers, and checks the APK's package ID with `aapt2`.
+bundle in pinned containers, and checks the APK's package ID with `aapt2`
+and that the Play bundle cannot install packages.
 `make android-debug` builds a debug APK without running the tests. Both
 builds use `ai.cloudfield.android`. Building, signing and installing are in
 [Android shell](../CONTRIBUTING.md#android-shell).

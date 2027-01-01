@@ -49,9 +49,8 @@ data class UpdateTarget(val url: String, val packageName: String? = null)
  * The pages that update this install to [tag], in the order to try them.
  *
  * A Play install opens its listing: in the Play app, else in the browser. Any
- * other install opens the release's signed APK, which the browser downloads
- * and Android's installer confirms and checks against this app's signing
- * certificate. Null for a [tag] that is not a release tag.
+ * other install takes the release's signed APK, which [AppUpdate] installs.
+ * Null for a [tag] that is not a release tag.
  */
 fun updateTargets(source: InstallSource, packageName: String, tag: String): List<UpdateTarget>? {
     if (!isReleaseTag(tag)) return null
@@ -61,9 +60,11 @@ fun updateTargets(source: InstallSource, packageName: String, tag: String): List
                 UpdateTarget("market://details?id=$packageName", PLAY_PACKAGE),
                 UpdateTarget("https://play.google.com/store/apps/details?id=$packageName"),
             )
-        InstallSource.RELEASE -> listOf(UpdateTarget("$DOWNLOADS$tag/$RELEASE_APK"))
+        InstallSource.RELEASE -> listOfNotNull(releaseApkUrl(tag)?.let(::UpdateTarget))
     }
 }
+
+fun releaseApkUrl(tag: String): String? = if (isReleaseTag(tag)) "$DOWNLOADS$tag/$RELEASE_APK" else null
 
 fun releaseNotesUrl(tag: String): String? = if (isReleaseTag(tag)) RELEASES + tag else null
 

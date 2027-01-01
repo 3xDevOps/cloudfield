@@ -362,6 +362,28 @@ with the subject if missing from the text. Review it before sending. Nothing
 starts until you send it. Back follows dashboard history, returns home
 from a share, link or notification, then leaves the app from home.
 
+### Update the app
+
+When a release is out, the app shows a banner. Tap **Update**. The app
+downloads the release and Android installs it over the old one. Your
+settings and sign-in stay. The app closes to finish, so open it again.
+
+- Android 8 to 11 asks you to confirm each update. The first time, it also
+  asks you to allow Cloudfield to install apps.
+- Android 12 and later installs without asking. It also installs the offered
+  release by itself while the phone is idle on Wi-Fi, unless the
+  dashboard holds unsent text. To turn that off, touch and hold the app icon,
+  open **Connection** and clear **Install updates automatically**.
+- In **Cloudfield Edge** mode the banner offers your server's release, so
+  the app never gets ahead of the server.
+
+Android refuses an update signed with another key and keeps the version you
+have. If an update fails, the banner shows Android's error. Tap **Update** to
+retry, or install the APK from **Release notes** over the app.
+
+Versions without the **Update** button open the APK in your browser. Install
+it that way once. Don't uninstall the app first, which deletes its data.
+
 ### Notifications and signing
 
 For phone alerts, install a

@@ -91,6 +91,17 @@ class MainActivity : ComponentActivity() {
     private lateinit var push: PushBridge
     private var gate: UpdateGate? = null
 
+    // web/src/components/auto-update.ts defines it. A page without it, such
+    // as an older server's, may hold anything, so it is never safe.
+    private val askUnsent = { answer: (safe: Boolean) -> Unit ->
+        if (gate?.isShown == true) {
+            // The gate already took the page down.
+            answer(true)
+        } else {
+            web.evaluateJavascript("typeof cloudfieldUnsent === 'function' && !cloudfieldUnsent()") { answer(it == "true") }
+        }
+    }
+
     /** The running gateway's address, once it has printed it. */
     private var gatewayUrl: String? = null
 
@@ -235,6 +246,7 @@ class MainActivity : ComponentActivity() {
             }
 
         push = PushBridge(this)
+        AppUpdate.askWindow = askUnsent
         applyInsets()
         syncBarIcons()
         configureWebView()
@@ -294,6 +306,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (AppUpdate.askWindow === askUnsent) AppUpdate.askWindow = null
         updates?.destroy()
         gate?.destroy()
         // A first launch with nothing set up finishes before the bridge exists.

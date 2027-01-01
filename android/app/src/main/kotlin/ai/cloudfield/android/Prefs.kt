@@ -15,6 +15,8 @@ private const val UPDATE_CHECK = "update_check"
 private const val UPDATE_BEHIND_SINCE = "update_behind_since"
 private const val UPDATE_DISMISSED = "update_dismissed"
 private const val UPDATE_VIA = "update_via"
+private const val UPDATE_AUTO = "update_auto"
+private const val UPDATE_TRIED = "update_tried"
 private const val PUSH_ENDPOINT = "push_endpoint"
 private const val PUSH_P256DH = "push_p256dh"
 private const val PUSH_AUTH = "push_auth"
@@ -100,6 +102,21 @@ fun Context.storeUpdate(update: StoredUpdate) {
         .putLong(UPDATE_FAILURE_DISMISSED_AT, update.failureDismissedAt)
         .putString(UPDATE_VIA, update.via)
         .apply()
+}
+
+/** Whether offered releases install while the phone is idle. */
+fun Context.autoUpdate(): Boolean = prefs().getBoolean(UPDATE_AUTO, true)
+
+fun Context.storeAutoUpdate(enabled: Boolean) {
+    prefs().edit().putBoolean(UPDATE_AUTO, enabled).apply()
+}
+
+/** The last release an idle install handed to Android, so a refused one is not downloaded every night. */
+fun Context.triedUpdate(): String? = prefs().getString(UPDATE_TRIED, null)
+
+// Written before the install ends this process.
+fun Context.storeTriedUpdate(tag: String) {
+    prefs().edit().putString(UPDATE_TRIED, tag).commit()
 }
 
 /**

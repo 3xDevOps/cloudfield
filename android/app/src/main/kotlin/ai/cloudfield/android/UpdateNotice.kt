@@ -1,11 +1,8 @@
 package ai.cloudfield.android
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -26,8 +23,8 @@ private const val CHECK_TIMEOUT_SECONDS = 30L
  * Connected through the gateway, the server's release from its
  * `update.check` decides that, as the update gate does. Otherwise the
  * bundled CLI's `update --check --json` does, so the release lookup and
- * version ordering are the desktop's. Its button opens Google Play or
- * the release APK in the browser; this app downloads and installs nothing.
+ * version ordering are the desktop's. Its button updates the app
+ * ([UpdateButton]); left alone, the offer installs while the phone is idle.
  * Once the last answer is a day old, a failed check shows as one line.
  */
 class UpdateNotice(private val activity: Activity, private val banner: View) {
@@ -46,7 +43,7 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
     private val error = banner.findViewById<TextView>(R.id.update_error)
     private val failed = banner.findViewById<TextView>(R.id.update_check_failed)
     private val offer = banner.findViewById<View>(R.id.update_offer)
-    private val action = banner.findViewById<Button>(R.id.update_action)
+    private val action = UpdateButton(activity, banner.findViewById(R.id.update_action), error)
     private val notes = banner.findViewById<Button>(R.id.update_notes)
 
     init {
@@ -60,10 +57,6 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
                 ),
             )
             banner.visibility = View.GONE
-        }
-        action.setOnClickListener {
-            val source = facts?.source ?: return@setOnClickListener
-            openUpdate(activity, updateTargets(source, activity.packageName, shown).orEmpty(), error)
         }
         notes.setOnClickListener {
             openUpdate(activity, listOfNotNull(releaseNotesUrl(shown)?.let(::UpdateTarget)), error)
@@ -104,6 +97,7 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
 
     fun destroy() {
         destroyed = true
+        action.destroy()
         check?.cancel(true)
         executor.shutdownNow()
     }
@@ -122,18 +116,13 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
         val offered = if (found != null) View.VISIBLE else View.GONE
         for (view in listOf(title, running, offer)) view.visibility = offered
         if (found != null) {
-            if (found.latest != shown) error.visibility = View.GONE
             shown = found.latest
             val play = read.source == InstallSource.PLAY
             title.text = activity.getString(R.string.update_title, found.latest)
             running.text = activity.getString(R.string.update_running, found.version)
-            detail.text =
-                if (play) {
-                    activity.getString(R.string.update_play_detail)
-                } else {
-                    activity.getString(R.string.update_release_detail, RELEASE_APK)
-                }
-            action.setText(if (play) R.string.update_open_play else R.string.update_download)
+            detail.setText(if (play) R.string.update_play_detail else R.string.update_release_detail)
+            action.offer(read.source, found.latest)
+            if (installsUnattended(read.source) && activity.autoUpdate()) scheduleIdleUpdate(activity)
         }
         banner.visibility = View.VISIBLE
     }
@@ -173,30 +162,6 @@ fun recordCheck(context: Context, run: CheckRun, appUpdatedAt: Long): StoredUpda
         )
     context.storeUpdate(next)
     return next
-}
-
-/**
- * Opens the first of [targets] some app on the phone handles. When none
- * does, [error] shows each one's failure verbatim.
- */
-fun openUpdate(activity: Activity, targets: List<UpdateTarget>, error: TextView) {
-    val failures = mutableListOf<String>()
-    for (target in targets) {
-        val intent =
-            Intent(Intent.ACTION_VIEW, Uri.parse(target.url)).addCategory(Intent.CATEGORY_BROWSABLE)
-        target.packageName?.let(intent::setPackage)
-        try {
-            activity.startActivity(intent)
-            error.visibility = View.GONE
-            return
-        } catch (e: ActivityNotFoundException) {
-            failures += "${target.url}: ${e.message}"
-        } catch (e: SecurityException) {
-            failures += "${target.url}: ${e.message}"
-        }
-    }
-    error.text = failures.joinToString("\n")
-    error.visibility = View.VISIBLE
 }
 
 /**

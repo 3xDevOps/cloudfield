@@ -49,7 +49,7 @@ Remove review access when it is no longer needed.
 | Category | Productivity |
 | Contact email | Aether Cloud Inc., <team@cloudfield.ai> |
 | Website | <https://github.com/cloudfield-ai/cloudfield> |
-| Release file | Upload only the signed `cloudfield-android.aab` for `ai.cloudfield.android`. The Makefile builds it with `bundleRelease`. See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
+| Release file | Upload only the signed `cloudfield-android.aab` for `ai.cloudfield.android`. The Makefile builds it with `bundlePlayRelease`. Never upload the APK: it installs its own updates, which Play's [Device and Network Abuse policy](https://support.google.com/googleplay/android-developer/answer/9888379) forbids. See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
 
 Play's asset rules are at
 <https://support.google.com/googleplay/android-developer/answer/9866151>.

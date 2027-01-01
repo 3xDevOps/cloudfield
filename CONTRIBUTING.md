@@ -465,6 +465,9 @@ make android-debug   # build a debug APK without tests
 Install the debug APK with `adb install -r dist/cloudfield-android-debug.apk`.
 The release APK and bundle use `ai.cloudfield.android` from
 `android/app/build.gradle.kts`. Unsigned filenames include `-unsigned`.
+The APK is the `github` flavor, which installs its own updates
+(`AppUpdate.kt`). The bundle is the `play` flavor. It lacks the install
+permission, because Google Play forbids apps that update themselves.
 
 `make android` builds the dashboard first, then writes the CLI to
 `android/app/src/main/jniLibs/<abi>/libcloudfield.so`. A debug or unsigned APK
@@ -511,7 +514,7 @@ GRADLE=$(mktemp -d) && docker run --rm -u "$(id -u):$(id -g)" \
   -e HOME=/gradle -e GRADLE_USER_HOME=/gradle \
   ghcr.io/cirruslabs/android-sdk@sha256:f9b3ea9ed2b5fc9522adae82c7b4622ab7aa54207ef532c8e615a347dca08f31 \
   ./gradlew --write-verification-metadata sha256 \
-    test assembleRelease bundleRelease assembleDebug
+    test assembleGithubRelease bundlePlayRelease assembleGithubDebug
 ```
 
 </details>

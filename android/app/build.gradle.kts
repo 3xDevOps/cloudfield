@@ -55,6 +55,13 @@ android {
         versionName = cloudfieldVersionName
     }
 
+    // github updates itself from GitHub releases (src/github); play may not.
+    flavorDimensions += "store"
+    productFlavors {
+        create("github")
+        create("play")
+    }
+
     signingConfigs {
         if (keystore != null) {
             create("release") {

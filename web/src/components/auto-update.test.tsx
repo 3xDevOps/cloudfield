@@ -218,6 +218,15 @@ test("another gateway's install shows as under way, then as installed, and never
   expect(client.localUpdateApply).not.toHaveBeenCalled()
 }, 15_000)
 
+test('the Android app can ask whether the page holds unsent work', () => {
+  const ask = (window as unknown as { cloudfieldUnsent: () => boolean }).cloudfieldUnsent
+  expect(ask()).toBe(false)
+  act(() => saveComposerDraft('run_a', { body: 'half a thought' }))
+  expect(ask()).toBe(true)
+  act(() => saveComposerDraft('run_a', { body: '' }))
+  expect(ask()).toBe(false)
+})
+
 test('a page with unsent work says so to the gateway until it is gone', async () => {
   useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null, updateRequired: { message: 'too old', client_version: 'v1.2.3', server_version: 'v1.3.0', min_client_version: 'v1.3.0' } as never })
   type('textarea', 'half a task')

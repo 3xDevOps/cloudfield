@@ -899,6 +899,11 @@ origin can use the microphone when you tap the mic button. Other WebView
 permissions and origins are denied. Audio goes to your server for
 transcription and the app keeps no recording. See [phone storage](privacy.md#what-the-app-stores-on-the-phone).
 
+The GitHub APK [updates itself](client-install.md#update-the-app) over HTTPS
+from this repository's releases, through Android's package installer. The
+installer accepts only this app's package name, signing key and an equal or
+higher version code. The app asks to install no other package.
+
 ### Push notifications
 
 A push subscription comes from a member's browser and names a URL the server
