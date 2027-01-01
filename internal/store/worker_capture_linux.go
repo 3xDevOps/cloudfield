@@ -254,11 +254,19 @@ func (d *DB) FrozenWorker(ctx context.Context, i WorkerCaptureIntent, at time.Ti
 		if err = checkNativeRun(ctx, tx, i, *w.Native); err != nil {
 			return err
 		}
+		parks, err := shownParks(ctx, tx, i.Run)
+		if err != nil {
+			return err
+		}
+		for _, park := range parks {
+			if park.Generation >= i.Generation {
+				return ErrConflict
+			}
+		}
 		var raw []byte
 		err = tx.QueryRowContext(ctx, `SELECT c.id, p.point FROM worker_calls c
 			JOIN state_points p ON p.run_id = c.run_id AND p.generation = c.generation
-			WHERE c.run_id = ? AND c.generation = ? AND c.seq = ? AND p.manifest = ?
-			AND NOT EXISTS (SELECT 1 FROM parked_checkouts WHERE run_id = c.run_id)`,
+			WHERE c.run_id = ? AND c.generation = ? AND c.seq = ? AND p.manifest = ?`,
 			i.Run, i.Generation, n.Attempt, state[:]).Scan(&result.PauseID, &raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConflict

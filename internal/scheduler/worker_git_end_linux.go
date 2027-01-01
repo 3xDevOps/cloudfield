@@ -180,25 +180,25 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 			defer s.acp.lockOp(i.Run)()
 		}
 		c := artifact.Capture{Run: i.Run, Generation: i.Generation, Wake: i.Wake, At: target.At}
-		if err := capture.stage(ctx, c, counts, p); err != nil {
-			return err
+		if stageErr := capture.stage(ctx, c, counts, p); stageErr != nil {
+			return stageErr
 		}
 		if s.cfg.NativeDir == "" {
 			return nil
 		}
-		ref, err := db.WorkerNative(ctx, i, artifact.Digest{})
-		if err != nil {
-			return err
+		ref, proofErr := db.WorkerNative(ctx, i, artifact.Digest{})
+		if proofErr != nil {
+			return proofErr
 		}
 		if ref.Scope.CodexVM && !p.Clean {
 			return nil
 		}
-		proof, err := db.FrozenWorker(ctx, i, target.At, p.Manifest)
-		if err != nil {
-			return err
+		proof, proofErr := db.FrozenWorker(ctx, i, target.At, p.Manifest)
+		if proofErr != nil {
+			return proofErr
 		}
-		selection, err = frozenSelection(proof)
-		return err
+		selection, proofErr = frozenSelection(proof)
+		return proofErr
 	})
 	if err != nil {
 		return err

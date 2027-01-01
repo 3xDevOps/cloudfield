@@ -197,7 +197,8 @@ func (e *Engine) frozenWork(ctx context.Context, run *domain.Run, receipts []art
 	if err = checkWorkerMeta(run, c.meta); err != nil {
 		return w, err
 	}
-	if c.m.Head.Name != "refs/heads/"+cmp.Or(c.meta.WorkingBranch, c.meta.Branch) {
+	if cmp.Or(run.WorkingBranch, run.Branch) != cmp.Or(c.meta.WorkingBranch, c.meta.Branch) ||
+		c.m.Head.Name != "refs/heads/"+cmp.Or(c.meta.WorkingBranch, c.meta.Branch) {
 		return w, errors.New("gitengine: the frozen checkout is not on the replacement branch")
 	}
 	// readCaptured already walked the graph. Read the same manifest by
@@ -207,6 +208,21 @@ func (e *Engine) frozenWork(ctx context.Context, run *domain.Run, receipts []art
 		return w, err
 	}
 	return workerWork{meta: c.meta, repo: c.archive, head: c.m.Head.ID, tree: c.m.Tree, carry: carry, archive: c.archive, digest: c.m.Carry}, nil
+}
+
+// VerifyFrozenGit checks the same branch and capture the fresh checkout
+// will take, before any state is sent to its worker.
+func (e *Engine) VerifyFrozenGit(ctx context.Context, run *domain.Run, receipts []artifact.Receipt) error {
+	if run == nil {
+		return errors.New("gitengine: missing frozen checkout")
+	}
+	lock := e.snapshotLock(run.ID)
+	if err := lock.LockContext(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	_, err := e.frozenWork(ctx, run, receipts)
+	return err
 }
 
 // PrepareFrozenGit sends the captured HEAD before the replacement's first

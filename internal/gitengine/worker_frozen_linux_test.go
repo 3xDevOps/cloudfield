@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +43,7 @@ func TestRecoverFrozenGitOnAFreshCheckout(t *testing.T) {
 	g := &recoveryCheckout{t: t, dir: dir}
 	apply := func(_ context.Context, id domain.RunID, at, files string) error {
 		if id != run.ID || at != head || files != tree {
-			t.Fatalf("apply %s at %s with files %s", id, at, files)
+			return fmt.Errorf("apply %s at %s with files %s", id, at, files)
 		}
 		tmp := filepath.Join(t.TempDir(), "index")
 		g.git(tmp, nil, "read-tree", at)
@@ -65,6 +66,14 @@ func TestRecoverFrozenGitOnAFreshCheckout(t *testing.T) {
 	other[0].Wake++
 	other[1].Wake++
 	refuse(other)
+	if err = s.e.VerifyFrozenGit(ctx, run, proofs); err != nil {
+		t.Fatal(err)
+	}
+	changed := *run
+	changed.WorkingBranch = "other"
+	if err = s.e.VerifyFrozenGit(ctx, &changed, proofs); err == nil {
+		t.Fatal("accepted a different replacement branch")
+	}
 	got, err := s.e.PrepareFrozenGit(ctx, run, proofs, g)
 	if err != nil || got != head {
 		t.Fatalf("prepared %q, want %q: %v", got, head, err)
@@ -131,5 +140,34 @@ func TestFrozenGitDoesNotSelectARunningSave(t *testing.T) {
 		if err = s.e.RestoreFrozenGit(ctx, run, receipts, g, apply); err == nil {
 			t.Fatal("the live save was accepted as frozen")
 		}
+	}
+}
+
+func TestFrozenGitChecksTheCheckoutBeforeStaging(t *testing.T) {
+	for _, mode := range []string{"topic", "detached"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newProofSession(t)
+			run := capturedRun(s)
+			if mode == "topic" {
+				runCheckoutGit(t, s.checkout, "switch", "-c", "topic")
+			} else {
+				runCheckoutGit(t, s.checkout, "switch", "--detach")
+			}
+			pair := mustCapture(t, s.e, run, 1)
+			meta, err := s.e.readRunMeta(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta.VM = true
+			if err = s.e.writeRunMeta(run.ID, meta); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.e.VerifyCaptured(t.Context(), run, pair); err != nil {
+				t.Fatal(err)
+			}
+			if err = s.e.VerifyFrozenGit(t.Context(), run, pair); err == nil {
+				t.Fatal("accepted a different checkout head for staging")
+			}
+		})
 	}
 }

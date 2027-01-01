@@ -25,7 +25,7 @@ type FrozenRecovery struct {
 // ResumeNative fills a private staging home, never the source profile.
 // The caller supplies the restored controller history separately and, for
 // a VM-backed profile, the read-only view of the selected state disk.
-func (f *FrozenRecovery) ResumeNative(ctx context.Context, dst Target, profiles native.Profiles, target native.Profile, history io.ReadSeeker, uid, gid int) error {
+func (f *FrozenRecovery) ResumeNative(ctx context.Context, dst Target, profiles native.Profiles, target native.Profile, history io.ReaderAt, uid, gid int) error {
 	if _, err := f.check(ctx, dst); err != nil {
 		return err
 	}
@@ -33,16 +33,15 @@ func (f *FrozenRecovery) ResumeNative(ctx context.Context, dst Target, profiles 
 	if target.Home == nil || (target.VM != nil) != ref.Scope.CodexVM || (history != nil) != (ref.Scope.ACPHistory != (artifact.Digest{})) {
 		return store.ErrConflict
 	}
+	var original io.ReadSeeker
 	if history != nil {
-		if _, err := history.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		digest, err := acphost.SealedHistoryDigest(history)
-		if err != nil || digest != ref.Scope.ACPHistory {
+		section, err := acphost.FrozenHistory(history, ref.Scope.ACPHistory)
+		if err != nil {
 			return errors.Join(store.ErrConflict, err)
 		}
+		original = section
 	}
-	if err := profiles.Resume(ctx, target, ref, history, uid, gid); err != nil {
+	if err := profiles.Resume(ctx, target, ref, original, uid, gid); err != nil {
 		return err
 	}
 	_, err := f.check(ctx, dst)
@@ -101,7 +100,7 @@ func (f *FrozenRecovery) Restore(ctx context.Context, dst Target, _ Saves, insta
 	if _, err := f.check(ctx, dst); err != nil {
 		return artifact.Point{}, err
 	}
-	point, err := f.controller.Restore(ctx, dst, frozenPoint(f.proof.Point.Manifest), func(ctx context.Context, to Target, disks Restore) error {
+	point, err := f.controller.restore(ctx, dst, frozenPoint(f.proof.Point.Manifest), func(ctx context.Context, to Target, disks Restore) error {
 		if disks.Park != nil || disks.Point != f.proof.Point {
 			return store.ErrConflict
 		}
@@ -109,7 +108,7 @@ func (f *FrozenRecovery) Restore(ctx context.Context, dst Target, _ Saves, insta
 			return err
 		}
 		return install(ctx, to, disks)
-	})
+	}, true)
 	if err != nil {
 		return artifact.Point{}, err
 	}

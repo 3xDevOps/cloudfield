@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -135,11 +136,18 @@ func TestFrozenWorkerSelectsTheCurrentPause(t *testing.T) {
 	}
 	refused := func(at time.Time) {
 		t.Helper()
-		if got, err := db.FrozenWorker(ctx, i, at, point.Manifest); !errors.Is(err, ErrConflict) || got != (FrozenWorker{}) {
-			t.Fatalf("unexpected selection = %+v, %v", got, err)
+		if got, readErr := db.FrozenWorker(ctx, i, at, point.Manifest); !errors.Is(readErr, ErrConflict) || got != (FrozenWorker{}) {
+			t.Fatalf("unexpected selection = %+v, %v", got, readErr)
 		}
 	}
 	refused(point.At)
+	const data = "same wake checkout"
+	park := artifact.Park{Point: artifact.Point{Capture: c, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}, Checkout: run, Reason: "carry unavailable", Readable: true}
+	parkReceipt, err := db.ParkCheckout(ctx, objects, park, strings.NewReader(data))
+	must(err)
+	must(db.SelectParks(ctx, run, i.Generation, i.Wake, []domain.RunID{run}, []artifact.Receipt{parkReceipt}))
+	refused(c.At)
+	must(db.UnselectParks(ctx, run, []domain.RunID{run}))
 	_, err = db.CaptureState(ctx, objects, c, []string{"home"}, strings.NewReader("later"))
 	must(err)
 	refused(c.At)

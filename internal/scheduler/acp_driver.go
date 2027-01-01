@@ -2136,9 +2136,9 @@ func (d *acpDriver) disconnected(entry *supervised, err error) *acpRun {
 	}
 	r := &acpRun{err: err}
 	d.setRun(entry.runID, r)
-	title := "Enhanced agent failed"
+	title := acphost.AgentFailedNotice
 	if notRestored(err) {
-		title = "Conversation not restored"
+		title = acphost.NotRestoredNotice
 	}
 	d.notice(entry.runID, "error", title, err.Error())
 	d.unsentBehind(entry.runID)

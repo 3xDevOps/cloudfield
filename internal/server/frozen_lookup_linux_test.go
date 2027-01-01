@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/hex"
+	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,6 +62,38 @@ func TestLookupFrozenResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	original := current
+	original.Epoch = i.Epoch
+	admission := op.Request.Admission
+	stopped := inv
+	stopped.Stopped = false
+	if _, err = FrozenOperation(original, prior, proof, admission, stopped); err == nil {
+		t.Fatal("accepted a pause alone")
+	}
+	proposed, err := FrozenOperation(original, prior, proof, admission, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, raw, err := workerrelease.OperationRecord(proposed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := workerrelease.Pending(i.ID, func(path string) ([]byte, error) {
+		if path == name {
+			return raw, nil
+		}
+		if strings.HasSuffix(path, ".confirmation") {
+			return nil, fs.ErrNotExist
+		}
+		return nil, fs.ErrInvalid
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, digestErr := workerrelease.OperationDigest(pending); digestErr != nil || got != digest {
+		t.Fatal("changed pending operation")
+	}
+	op = pending
 	want := workerrelease.Confirmation{ID: op.ID, OperationDigest: digest}
 	link := &frozenAnswer{answer: want}
 	lookup := func() error { return LookupFrozenResult(t.Context(), current, prior, proof, op, want, link) }

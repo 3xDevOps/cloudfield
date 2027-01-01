@@ -3,16 +3,43 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/cloudfield-ai/cloudfield/internal/acphost"
 	"github.com/cloudfield-ai/cloudfield/internal/artifact"
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/harness/native"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 	"github.com/cloudfield-ai/cloudfield/internal/workerrecovery"
 )
+
+func retainEarlierPark(t *testing.T, f *workerCaptureFixture) {
+	t.Helper()
+	ctx, i := t.Context(), f.intent
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const data = "prior checkout"
+	park := artifact.Park{Checkout: i.Run, Reason: "prior", Readable: true, Point: artifact.Point{Capture: f.frozen, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))}}
+	receipt, err := f.db.ParkCheckout(ctx, f.objects, park, strings.NewReader(data))
+	must(err)
+	must(f.db.SelectParks(ctx, i.Run, i.Generation, i.Wake, []domain.RunID{i.Run}, []artifact.Receipt{receipt}))
+	must(f.db.UnplaceRun(ctx, i.Run, i.Generation, "released", f.at))
+	gen, err := f.db.ReserveWorkerGeneration(ctx, i.Run, i.Generation, f.at)
+	must(err)
+	must(f.db.PlaceRunOnWorker(ctx, i.Run, gen, i.Worker, f.at))
+	f.intent.Generation, f.frozen.Generation = gen, gen
+	f.intent.ID = fmt.Sprintf("stopped-%s-%d-%d", i.Run, gen, i.Wake)
+}
 
 func checkFrozenRestart(t *testing.T, f *workerCaptureFixture, point artifact.Point) {
 	t.Helper()
@@ -41,9 +68,9 @@ func checkFrozenRestart(t *testing.T, f *workerCaptureFixture, point artifact.Po
 		var sc sidecar
 		must(json.Unmarshal(raw, &sc))
 		change(sc.Ending)
-		b, err := json.Marshal(sc)
-		must(err)
-		if p, d, err := InspectFrozenWorker(ctx, f.db, b, i.Run); err == nil || p != (store.FrozenWorker{}) || d != (artifact.Digest{}) {
+		b, marshalErr := json.Marshal(sc)
+		must(marshalErr)
+		if p, d, inspectErr := InspectFrozenWorker(ctx, f.db, b, i.Run); inspectErr == nil || p != (store.FrozenWorker{}) || d != (artifact.Digest{}) {
 			t.Fatal("inspected a changed capture")
 		}
 	}
@@ -53,7 +80,7 @@ func checkFrozenRestart(t *testing.T, f *workerCaptureFixture, point artifact.Po
 	must(err)
 	bad := proof
 	bad.Tree.Manifest[0]++
-	if _, err := controller.Frozen(ctx, dst, bad); err == nil {
+	if _, frozenErr := controller.Frozen(ctx, dst, bad); frozenErr == nil {
 		t.Fatal("accepted another checkout")
 	}
 	cold, err := controller.Frozen(ctx, dst, proof)
@@ -64,8 +91,8 @@ func checkFrozenRestart(t *testing.T, f *workerCaptureFixture, point artifact.Po
 		if got != dst || disks.Point != point || disks.Park != nil || disks.Checkout != nil {
 			t.Fatal("unexpected replacement")
 		}
-		data, err := io.ReadAll(disks.State)
-		must(err)
+		data, readErr := io.ReadAll(disks.State)
+		must(readErr)
 		if string(data) != "state" {
 			t.Fatal("wrong disk")
 		}
@@ -95,8 +122,33 @@ func checkFrozenRestart(t *testing.T, f *workerCaptureFixture, point artifact.Po
 	if err = resume([]byte(workerNativeLog)); err == nil {
 		t.Fatal("accepted the history before the last notice")
 	}
+	path := f.s.cfg.PTY.ItemLogPath(i.Run)
+	f.s.acp.notice(i.Run, "error", "Enhanced agent failed", "disconnected")
+	extended, err := os.ReadFile(path)
+	must(err)
+	if len(extended) <= len(history) {
+		t.Fatal("no later notice")
+	}
+	must(resume(extended))
+	if resume(bytes.Replace(extended, []byte("Enhanced agent failed"), []byte("other"), 1)) == nil ||
+		resume(bytes.Replace(extended, []byte(`"description":"disconnected"`), []byte(`"description":"disconnected","action":{}`), 1)) == nil {
+		t.Fatal("accepted a different notice")
+	}
 	must(resume(history))
-	must(resume(history))
+	log, err := acphost.OpenLog(path)
+	must(err)
+	must(log.Append(&acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "later"}}))
+	must(log.Close())
+	changedLog, err := os.ReadFile(path)
+	must(err)
+	if resume(changedLog) == nil || resume(extended[:len(extended)-1]) == nil {
+		t.Fatal("accepted changed work after the freeze")
+	}
+	parks, err := f.db.SelectedParks(ctx, i.Run)
+	must(err)
+	if len(parks) != 1 || parks[i.Run].Generation != i.Generation-1 {
+		t.Fatal("earlier park changed")
+	}
 	turns, err := home.ReadFile(".claude/projects/-workspace/" + workerNativeID + ".jsonl")
 	must(err)
 	if string(turns) != workerNativeTurns {

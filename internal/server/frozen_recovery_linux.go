@@ -131,7 +131,7 @@ func (r FrozenReplay) inspect(ctx context.Context, cut FrozenCut) (store.FrozenW
 	if selection != r.Selection {
 		return none, empty, store.ErrConflict
 	}
-	if err = cut.Git.VerifyCaptured(ctx, row, []artifact.Receipt{proof.Tree, proof.Carry}); err != nil {
+	if err = cut.Git.VerifyFrozenGit(ctx, row, []artifact.Receipt{proof.Tree, proof.Carry}); err != nil {
 		return none, empty, err
 	}
 	if err = checkFrozenProfile(ctx, root, db, proof); err != nil {
@@ -163,12 +163,9 @@ func checkFrozenProfile(ctx context.Context, root *os.File, db *store.DB, p stor
 		if err != nil {
 			return err
 		}
-		digest, err := acphost.SealedHistoryDigest(history)
+		_, err = acphost.FrozenHistory(history, ref.Scope.ACPHistory)
 		if err = errors.Join(err, history.Close()); err != nil {
 			return err
-		}
-		if digest != ref.Scope.ACPHistory {
-			return store.ErrConflict
 		}
 	}
 	return ctx.Err()
@@ -204,8 +201,8 @@ func (r FrozenReplay) StageState(ctx context.Context, cut FrozenCut, live Frozen
 		return nil, err
 	}
 	if _, err = frozen.Restore(ctx, dst, nil, func(ctx context.Context, to workerrecovery.Target, disks workerrecovery.Restore) error {
-		if _, err := r.destination(ctx, live); err != nil {
-			return err
+		if _, liveErr := r.destination(ctx, live); liveErr != nil {
+			return liveErr
 		}
 		return install(ctx, to, disks)
 	}); err != nil {
