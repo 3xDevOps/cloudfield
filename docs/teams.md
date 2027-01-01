@@ -522,7 +522,9 @@ Closing a preview removes nothing. Space is freed only after collection.
 
 A template saves launch choices for one workspace. Workspace admins
 manage templates. Collaborators can launch and schedule them. A schedule
-starts billable work under its creator's access.
+starts billable work under its creator's access, with the template as it is
+then. An admin who changes the task or the permission changes what the
+schedule runs as you.
 
 1. Run `cloudfield agent list`. Replace `AGENT` with a name from the
    `AGENT` column and `web` with your workspace in both steps.
