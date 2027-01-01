@@ -57,9 +57,15 @@ func (l *Lifecycle) End(ctx context.Context, run domain.RunID) error {
 	return l.endPlaced(ctx, run, p, discardErr)
 }
 
+// FinishTerminalReturn retries local cleanup after the worker's confirmed
+// return. It cannot start a release or send anything to the worker.
+func (l *Lifecycle) FinishTerminalReturn(ctx context.Context, run domain.RunID, worker string, generation int64) error {
+	return l.endTerminal(ctx, run, worker, generation, true)
+}
+
 // endTerminal never reconciles a create or discards an unstarted sandbox.
 // Only the ordinary release of this exact generation can satisfy the call.
-func (l *Lifecycle) endTerminal(ctx context.Context, run domain.RunID, worker string, generation int64) error {
+func (l *Lifecycle) endTerminal(ctx context.Context, run domain.RunID, worker string, generation int64, returnedOnly bool) error {
 	if run == "" || worker == "" || generation < 1 || l.cfg.BeforeRelease == nil {
 		return ErrRefused
 	}
@@ -99,9 +105,9 @@ func (l *Lifecycle) endTerminal(ctx context.Context, run domain.RunID, worker st
 			q.Team != l.cfg.Scope.Team || q.Controller != l.cfg.Scope.Controller || answer.OperationDigest != src.Digest {
 			return ErrRefused
 		}
-		return nil
+		return l.cfg.Released(ctx, run, generation)
 	}
-	if p.Worker != worker || row.Machine != worker || (p.State != store.WorkerPlaced && p.State != store.WorkerReleasing) {
+	if returnedOnly || p.Worker != worker || row.Machine != worker || (p.State != store.WorkerPlaced && p.State != store.WorkerReleasing) {
 		return ErrRefused
 	}
 	if p.State == store.WorkerReleasing {

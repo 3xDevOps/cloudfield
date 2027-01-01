@@ -36,6 +36,19 @@ func TestWorkerReleaseAndReturnOverSessionLinks(t *testing.T) {
 	}
 }
 
+type returnStreams struct {
+	sessionStreams
+	attempts int
+}
+
+func (s *returnStreams) Released(ctx context.Context, run domain.RunID, generation int64) error {
+	s.attempts++
+	if s.attempts <= 2 {
+		return errors.New("route cleanup unavailable")
+	}
+	return s.sessionStreams.Released(ctx, run, generation)
+}
+
 func releaseOverLink(t *testing.T, mode string) {
 	t.Helper()
 	paused := mode == "pause"
@@ -381,6 +394,21 @@ func releaseOverLink(t *testing.T, mode string) {
 	}
 	if err = end(); err == nil || releases.Load() != 1 || len(checks) != 5 {
 		t.Fatalf("replayed confirmation: %v, %d checks, %d releases", err, len(checks), releases.Load())
+	}
+	if mode == "destroy" {
+		if s.FinishWorkerEnd(ctx, c.run, "w0", 1) == nil {
+			t.Fatal("finished an unconfirmed return")
+		}
+		streams := &returnStreams{sessionStreams: s.streams}
+		s.streams = streams
+		for attempt := 1; attempt <= 2; attempt++ {
+			if err = end(); err == nil || streams.attempts != attempt || releases.Load() != 2 {
+				t.Fatalf("local cleanup %d: %v, %d attempts, %d releases", attempt, err, streams.attempts, releases.Load())
+			}
+		}
+		if err = s.FinishWorkerEnd(ctx, c.run, "w0", 1); err != nil || streams.attempts != 3 {
+			t.Fatalf("finish the confirmed return: %v, %d attempts", err, streams.attempts)
+		}
 	}
 	if err = end(); err != nil || releases.Load() != 2 || parks.Load() != 3 || len(checks) != 6 {
 		t.Fatalf("retry: %v, %d exports, %d releases", err, parks.Load(), releases.Load())

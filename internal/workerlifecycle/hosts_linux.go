@@ -118,7 +118,7 @@ func (h Hosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallReq
 			break
 		}
 		if req.GetOp() == "destroy" && h.TerminalEnds {
-			err = h.Life.endTerminal(ctx, run, string(host), req.GetGeneration())
+			err = h.Life.endTerminal(ctx, run, string(host), req.GetGeneration(), false)
 			break
 		}
 		err = fmt.Errorf("%w: a sandbox on a worker takes no %q from its controller: it leaves by a release", ErrRefused, req.GetOp())

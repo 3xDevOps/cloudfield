@@ -33,6 +33,26 @@ func TestWorkerEndAfterRestart(t *testing.T) {
 	if err != nil || sc.Ending == nil || sc.Ending.WorkerEnd == nil || *sc.Ending.WorkerEnd != (workerEnd{Worker: "worker", Generation: 1}) {
 		t.Fatalf("recorded worker end: %v", err)
 	}
+	// Restore the row as it was between persisting the intent and
+	// committing the final status.
+	if err := f.db.UpdateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	delete(s.runs, run)
+	recovery := workerRecovery{s: s, run: run}
+	if err := recovery.try(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	entry = s.runs[run]
+	if entry == nil || entry.status != domain.RunRunning || entry.end == nil {
+		t.Fatal("lost the pending transition")
+	}
+	if err := s.writeEndOnce(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := f.db.GetRun(ctx, run); err != nil || row.Status != domain.RunAbandoned || row.FinishedAt == nil {
+		t.Fatalf("finish the recorded end: %v", err)
+	}
 	delete(s.runs, run)
 	now := time.Now().UTC()
 	if err := f.db.BeginWorkerRelease(ctx, run, 1, now); err != nil {
@@ -44,6 +64,7 @@ func TestWorkerEndAfterRestart(t *testing.T) {
 		func(sc *sidecar) { sc.Ending.WorkerEnd.Worker = "another" },
 		func(sc *sidecar) { sc.ContainerID = "another" },
 		func(sc *sidecar) { sc.Ending.Kind = endKindReleasing },
+		func(sc *sidecar) { sc.Ending.Outcome = domain.RunRunning },
 	} {
 		other := entry.sidecar()
 		copied, target := *sc.Ending, *sc.Ending.WorkerEnd
@@ -62,12 +83,20 @@ func TestWorkerEndAfterRestart(t *testing.T) {
 			}
 		}
 	}
+	// A relabel writes the new outcome to the sidecar first.
+	sc.Ending.Outcome = domain.RunMerged
 	if err := s.writeSidecar(sc); err != nil {
 		t.Fatal(err)
 	}
 	s.cleanupTerminalSidecars(ctx)
 	if got := s.runs[run]; got == nil || got.containerID != "vm" || got.end == nil || got.end.Step != protocol.SandboxStepRemove {
 		t.Fatal("did not resume the pending removal")
+	}
+	if err := s.writeEndOnce(ctx, s.runs[run]); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := f.db.GetRun(ctx, run); err != nil || row.Status != domain.RunMerged {
+		t.Fatalf("finish the recorded relabel: %v", err)
 	}
 	if _, err := s.resumeFresh(ctx, run, r.MemberID, nil, false, func() {}); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("resume during removal: %v", err)

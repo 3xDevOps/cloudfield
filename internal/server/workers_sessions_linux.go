@@ -450,6 +450,13 @@ func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker st
 	return s.packs.drop(string(run), generation)
 }
 
+func (s *workerSessions) FinishWorkerEnd(ctx context.Context, run domain.RunID, worker string, generation int64) error {
+	if !s.TimedReleaseEnabled() {
+		return workerlifecycle.ErrRefused
+	}
+	return s.lifecycle.FinishTerminalReturn(ctx, run, worker, generation)
+}
+
 // released is workerlifecycle.Config.Released: with the route goes what
 // was kept for the creates of run up to the released generation.
 func (s *workerSessions) released(ctx context.Context, run domain.RunID, generation int64) error {

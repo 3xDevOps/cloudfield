@@ -37,9 +37,14 @@ func (s *Scheduler) adoptWorkerEndLocked(ctx context.Context, r *domain.Run, sc 
 	}
 	db, run := s.cfg.StatePoints.(*store.DB), r.ID
 	end, at := sc.Ending, sc.Ending.WorkerEnd
+	// The intent is durable before the final status. An interrupted
+	// transition must finish through writeEnd before any worker release.
+	committed := r.Status.Terminal() && r.FinishedAt != nil
+	pending := (r.Status == domain.RunRunning || r.Status == domain.RunNeedsAttention) && r.FinishedAt == nil
 	if sc.RunID != string(run) || sc.WorkspaceID != string(r.WorkspaceID) || sc.HelperHost != "" || sc.TerminalMember != "" ||
 		sc.Starting != nil || end.Kind != endKindEnding || end.Step != protocol.SandboxStepRemove || end.Timed != nil ||
-		!r.Status.Terminal() || r.FinishedAt == nil || end.Outcome != r.Status || r.VMGeneration != at.Generation ||
+		(!committed && !pending) || !end.Outcome.Terminal() || r.Status != end.Outcome && !legalTransition(r.Status, end.Outcome) ||
+		r.VMGeneration != at.Generation ||
 		at.Generation < 1 || at.Worker == "" || at.Worker == store.WorkersNone {
 		return store.ErrConflict
 	}
@@ -47,7 +52,7 @@ func (s *Scheduler) adoptWorkerEndLocked(ctx context.Context, r *domain.Run, sc 
 	if err != nil {
 		return err
 	}
-	if p.Generation != at.Generation {
+	if p.Generation != at.Generation || pending && p.State != store.WorkerPlaced {
 		return store.ErrConflict
 	}
 	switch p.State {

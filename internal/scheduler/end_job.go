@@ -572,6 +572,17 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if !s.releasing(entry) {
 		s.captureEndEvidence(ctx, entry, evidenceKey, saved)
 	}
+	if at := intent.WorkerEnd; at != nil && cid == "" {
+		workers, ok := s.cfg.WorkerSessions.(workerEndFinisher)
+		if !ok {
+			s.retryEnd(entry, errors.New("scheduler: the recorded worker return is unavailable"))
+			return
+		}
+		if err := workers.FinishWorkerEnd(ctx, entry.runID, at.Worker, at.Generation); err != nil {
+			s.retryEnd(entry, fmt.Errorf("finish worker return: %w", err))
+			return
+		}
+	}
 	if !removedBeforeRestart && !s.removeSandbox(ctx, entry, cid) {
 		return
 	}
