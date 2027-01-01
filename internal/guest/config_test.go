@@ -29,7 +29,7 @@ func TestKernelArgsRoundTrip(t *testing.T) {
 		Sockets:     []Socket{{Port: 1025, Path: "/run/cloudfield/coord3.sock"}},
 		Serves:      []Socket{{Port: 2000, Path: "/run/dictation/engine.sock"}},
 		Loopbacks:   []Loopback{{Port: 47630, Path: "/run/cloudfield-omp/broker.sock"}},
-		MemoryLimit: 8 << 30, Swap: 2 << 30, Helpers: true, Bare: true, RequireProgram: true,
+		MemoryLimit: 8 << 30, Swap: 2 << 30, Helpers: true, Bare: true, RequireProgram: true, CacheSince: 1767225600,
 	}
 	line, err := cfg.KernelArgs("console=ttyS0 root=/dev/vda")
 	if err != nil {

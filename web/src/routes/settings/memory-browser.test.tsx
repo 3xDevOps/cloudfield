@@ -9,6 +9,14 @@ import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 import { memoryEntry, memoryServer, sampleEntries, shop } from '@/test/memory-fake'
 import { atViewport } from '@/test/viewport'
 
+// Dates of another year show it, so the clock stays in the fixtures' year.
+beforeEach(() => {
+  vi.setSystemTime('2026-12-16T12:00:00Z')
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 function seed(entry?: string) {
   useStore.setState({
     ...useStore.getInitialState(),

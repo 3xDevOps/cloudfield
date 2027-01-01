@@ -160,7 +160,7 @@ you can already open. They never answer or hold up a session.
 | --- | --- |
 | Recommendation | **Open question** in **Needs you**. Only you see your Assistant's pick alongside the agent's until the question changes or closes. An option named `none` can itself be the pick. |
 | Order | Open a row. On phones use **Start**, **Next** and **Back**. Completed rows read **Answered**. |
-| Button | Opens a session view, pull request, question, Needs you, Memory, Settings, Insights, Templates or workspace. On phones the Assistant closes first. |
+| Button | Opens a session view, pull request, question, Needs you, Memory, Settings, Insights, Automations or workspace. On phones the Assistant closes first. |
 
 ## Turn memory off
 

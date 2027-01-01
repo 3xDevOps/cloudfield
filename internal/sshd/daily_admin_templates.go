@@ -206,6 +206,10 @@ func templateFacts(t *store.Template, sc *store.Schedule) []protocol.DailyFact {
 		{Name: "schedule", Label: "Schedule", Value: schedule}}
 }
 
+func permissionOf(t *store.Template) string {
+	return string(cmp.Or(t.Permission, domain.PermissionDefault))
+}
+
 func budgetOf(usd float64) string {
 	if usd <= 0 {
 		return "none"
@@ -230,7 +234,7 @@ func (s *Server) templateSaveCard(ctx context.Context, a *adminCard, p protocol.
 		return protocol.DailyCard{}, perr
 	}
 	draft := &store.Template{WorkspaceID: a.workspace, Name: p.Name, Task: p.Task, Harness: p.Harness, Mode: domain.LaunchMode(p.Mode), Model: p.Model, Effort: p.Effort,
-		Params: p.Params, BudgetUSD: p.BudgetUSD}
+		Permission: domain.Permission(p.Permission), Params: p.Params, BudgetUSD: p.BudgetUSD}
 	if p.Model != "" || p.Effort != "" {
 		if err := s.cfg.Runs.ValidateLaunch(ctx, a.member, a.member, draft.Harness, cmp.Or(draft.Mode, domain.LaunchHeadless), draft.Model, draft.Effort); err != nil {
 			return protocol.DailyCard{}, invalidParams(err.Error())
@@ -257,6 +261,7 @@ func (s *Server) templateSaveCard(ctx context.Context, a *adminCard, p protocol.
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Template", Value: "replaces version " + cardDigest(templates.Digest(t))})
 	}
 	field("Agent", agentOf(old.Harness, string(old.Mode), old.Model, old.Effort), agentOf(draft.Harness, string(draft.Mode), draft.Model, draft.Effort))
+	field("Permission", permissionOf(old), permissionOf(draft))
 	field("Parameter defaults", paramsOf(old.Params), paramsOf(draft.Params))
 	field("Budget hint", budgetOf(old.BudgetUSD), budgetOf(draft.BudgetUSD))
 	card.Lines = append(card.Lines, s.scheduleLine(ctx, a, sc))
@@ -324,6 +329,7 @@ func (s *Server) scheduleSaveCard(ctx context.Context, a *adminCard, p protocol.
 		{Label: "Template", Value: p.Template},
 		{Label: "Runs as", Value: fmt.Sprintf("you, on your %s login the server picks at each run", t.Harness)},
 		{Label: "Agent", Value: agentOf(t.Harness, string(t.Mode), t.Model, t.Effort)},
+		{Label: "Permission", Value: permissionOf(t)},
 		{Label: "Each run", Value: fmt.Sprintf("%s Who may change it: %s.", runsAsSaved, changers)},
 		{Label: "Template version now", Value: cardDigest(templates.Digest(t))},
 	}, Body: &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: task}}

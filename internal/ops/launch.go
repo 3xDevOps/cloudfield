@@ -289,16 +289,18 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 			Required bool   `json:"required,omitempty"`
 		}
 		type template struct {
-			Name    string  `json:"name"`
-			Version string  `json:"version"`
-			Harness string  `json:"harness"`
-			Mode    string  `json:"mode"`
-			Model   string  `json:"model,omitempty"`
-			Params  []param `json:"params,omitempty"`
+			Name    string `json:"name"`
+			Version string `json:"version"`
+			Harness string `json:"harness"`
+			Mode    string `json:"mode"`
+			Model   string `json:"model,omitempty"`
+			// Permission is empty for default.
+			Permission string  `json:"permission,omitempty"`
+			Params     []param `json:"params,omitempty"`
 		}
 		templates, tasks, defaults := []template{}, map[string]string{}, map[string]map[string]string{}
 		for _, t := range res.Templates[:min(len(res.Templates), maxRows)] {
-			row := template{Name: t.Name, Version: t.Version, Harness: t.Harness, Mode: t.Mode, Model: t.Model}
+			row := template{Name: t.Name, Version: t.Version, Harness: t.Harness, Mode: t.Mode, Model: t.Model, Permission: t.Permission}
 			for _, name := range templatesvc.Placeholders(t.Task) {
 				value, ok := t.Params[name]
 				row.Params = append(row.Params, param{Name: name, Required: !ok})

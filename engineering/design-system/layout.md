@@ -40,7 +40,7 @@ frame: the top bar without page tabs over one main panel, inset on `--chrome` by
 
 ## Top bar
 
-Page tabs, in this order: **Home**, **Needs you**, **Review**, **Agents**, **Environment**, **Files**, **Memory**, **Templates**,
+Page tabs, in this order: **Home**, **Needs you**, **Review**, **Agents**, **Environment**, **Files**, **Memory**, **Automations**,
 **Insights**, **Activity**, then the tab of an optional integration while it is connected. Home is the landing page.
 Knowledge is a view inside Memory, not a tab. Members and Settings sit in the
 sidebar's account row; Workspaces opens from the workspace switcher.
@@ -219,7 +219,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 
 | Template | Use it for | Shape | Pages |
 | --- | --- | --- | --- |
-| List and detail | Browsing items, one open at a time | The list in the page column; the open item in the side panel | Memory, Templates, Members, Agents, Review |
+| List and detail | Browsing items, one open at a time | The list in the page column; the open item in the side panel | Memory, Automations, Members, Agents, Review |
 | Single list | One list or table with nothing to open beside it, or a queue worked through from the top | The list in the page column, no side panel; a queue with a view switch and no title in a centred column up to 800px | Activity, Manage workspaces, All workspaces, Linear; Needs you and its Past questions |
 | Board | Everything at a glance, by state | The full panel width; views in the toolbar's view switch | Home |
 | Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
@@ -296,7 +296,7 @@ Maximum widths of content columns:
 | A session's chat and its composer | 680px, less 56px of side margin when the card is narrower |
 | Settings sections | 658px; 800px for wide pages |
 | A single list or queue page with no title (Needs you, Review's list) | 800px |
-| The page column of every page with a title (Agents, Memory, Templates, Insights, Activity, Members, Manage workspaces, Workspace settings, All workspaces, Linear) | 1040px |
+| The page column of every page with a title (Agents, Memory, Automations, Insights, Activity, Members, Manage workspaces, Workspace settings, All workspaces, Linear) | 1040px |
 | A help line under a heading | 580px |
 
 - **One page column.** Every page with a title, other than Settings, sits in the same centred 1040px column

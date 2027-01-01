@@ -548,9 +548,9 @@ func (c *Client) CacheUse(ctx context.Context) (CacheUse, error) {
 	return CacheUse{FreeBlocks: r.GetFreeBlocks(), FreeInodes: r.GetFreeInodes()}, nil
 }
 
-// TrimCache deletes the least recently used Go build cache entries of the
-// cache volume until it holds keepBytes; an entry used in the last 2 hours
-// stays. A helper from before the call fails with errors.ErrUnsupported.
+// TrimCache deletes the least recently used Go build cache entries the
+// session added to the cache volume until all it added holds keepBytes; an
+// entry used in the last 2 hours stays. A helper from before the call fails with errors.ErrUnsupported.
 func (c *Client) TrimCache(ctx context.Context, keepBytes uint64) error {
 	_, err := retry(ctx, func() (*guestpb.TrimCacheReply, error) {
 		return c.api.TrimCache(ctx, &guestpb.TrimCacheRequest{KeepBytes: keepBytes})

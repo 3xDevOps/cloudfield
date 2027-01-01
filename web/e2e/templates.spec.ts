@@ -17,7 +17,7 @@ test('a long model label keeps the template fields and Save inside the dialog', 
     route.fulfill({ json: { source: 'agent', default_label: label, models: [] } }))
   await page.setViewportSize({ width: 2560, height: 800 })
   await page.goto(alice.url)
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Templates', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Automations', exact: true }).click()
   await page.getByRole('button', { name: 'New template' }).click()
   const dialog = page.getByRole('dialog', { name: 'New template' })
   await expect(dialog.getByText(`Agent default / ${label}`)).toBeAttached()
@@ -52,7 +52,7 @@ test('a template schedules weekly in the browser zone and launches with a parame
 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(alice.url)
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Templates', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Automations', exact: true }).click()
   await expect(page.getByRole('option', { name: 'Template nightly' })).toContainText('Background')
   const detail = page.getByRole('region', { name: 'nightly' })
   await expect(detail).toContainText('2 of 2 filled')

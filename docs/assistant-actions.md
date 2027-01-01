@@ -74,8 +74,8 @@ Unknown fields, invalid modes and invalid schedules fail before approval.
 | `schedule_delete` | `schedule.delete` | The schedule's creator or a workspace admin | **Stop schedule** |
 | `note_remove` | `memory.rm` with `id` | A member who may push. Another member's own note needs a workspace admin | **Remove note** |
 
-Compare the template task diff, agent, defaults, budget hint, version and
-schedule. A note removal deletes the shown text for everyone. To remove
+Compare the template task diff, agent, permission, defaults, budget hint,
+version and schedule. A note removal deletes the shown text for everyone. To remove
 **all** notes by a session yourself, use `cloudfield memory rm --run <session-id>`
 on your computer. Check [team memory](memory.md) afterward.
 

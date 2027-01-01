@@ -522,7 +522,9 @@ Closing a preview removes nothing. Space is freed only after collection.
 
 A template saves launch choices for one workspace. Workspace admins
 manage templates. Collaborators can launch and schedule them. A schedule
-starts billable work under its creator's access.
+starts billable work under its creator's access, with the template as it is
+then. An admin who changes the task or the permission changes what the
+schedule runs as you.
 
 1. Run `cloudfield agent list`. Replace `AGENT` with a name from the
    `AGENT` column and `web` with your workspace in both steps.
@@ -542,7 +544,8 @@ starts billable work under its creator's access.
 | Option | Behavior |
 | --- | --- |
 | `--mode`, `--model`, `--effort`, `--budget` | Mode defaults to `background`. Use [supported options](harnesses.md#choose-an-effort). The USD budget here is advisory. |
-| `{{name}}` | Supply defaults with `--param name=value` for unattended tasks. Use **Templates** to fill parameters or insert a draft. |
+| `--permission` | `root`, `default` or `isolated`, the [permission tier](security.md#permission-tiers) of every launch from the template. With `default`, a `sudo` command waits up to 10 minutes for you, then fails. For work that needs `sudo` while nobody watches, choose `root`. Saving a template without it keeps its tier. |
+| `{{name}}` | Supply defaults with `--param name=value` for unattended tasks. Use **Automations** to fill parameters and launch, or **Insert a template** in a session's message box to insert a draft. |
 | Cron | Five fields or an `@descriptor`. Prefix with `CRON_TZ=Europe/Berlin ` for local time. Skipped times and downtime miss a run. Repeated times fire once. The dashboard defaults to your browser zone. |
 | Manage | Run once with `cloudfield session --workspace web --template daily-triage`. Use `template list`, `template delete`, `schedule list` and `schedule delete`. Only the creator or workspace admin can replace or delete a schedule. |
 

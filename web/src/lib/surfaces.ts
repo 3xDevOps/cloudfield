@@ -4,7 +4,6 @@ import {
   ChartColumn,
   ClipboardCheck,
   Compass,
-  FileText,
   FolderGit2,
   FolderTree,
   History,
@@ -14,6 +13,7 @@ import {
   Settings,
   SquareTerminal,
   Users,
+  Zap,
   type LucideIcon,
 } from '@/components/icons'
 import type { Capability } from '@/lib/capability'
@@ -46,7 +46,7 @@ export function surfaces(cap: Capability): Surface[] {
   if (cap.hasMethod('knowledge.list') && cap.knowledgeOn)
     list.push({ name: 'knowledge', label: 'Knowledge', Icon: ScrollText, place: 'view', keywords: 'Rules directives proposals hold' })
   if (cap.hasMethod('template.save'))
-    list.push({ name: 'templates', label: 'Templates', Icon: FileText, place: 'nav' })
+    list.push({ name: 'templates', label: 'Automations', Icon: Zap, place: 'nav', keywords: 'templates schedules' })
   // A server older than insights.get still reports disk use, which Insights › System shows.
   if (cap.hasMethod('insights.get') || cap.hasMethod('server.disk'))
     list.push({ name: 'insights', label: 'Insights', Icon: ChartColumn, place: 'nav', keywords: 'Statistics outcomes' })

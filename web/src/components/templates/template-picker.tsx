@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { modeLabel } from '@/components/launch/modes'
+import { permissionLabel } from '@/components/launch/permission-control'
 import { ChevronLeft } from '@/components/icons'
 import { FillProgress, PromptFill, PromptFooter, runIfReady, useEntranceOnChange, useTypedValues, type PrimaryAction, type Typed } from '@/components/templates/prompt-fill'
 import { TemplateList } from '@/components/templates/template-list'
@@ -63,7 +64,7 @@ export function TemplatePicker({
         <EmptyState
           title="No templates yet"
           className="py-0"
-          action={onOpenTemplates && <Button variant="secondary" size="sm" onClick={onOpenTemplates}>Open Templates</Button>}
+          action={onOpenTemplates && <Button variant="secondary" size="sm" onClick={onOpenTemplates}>Open Automations</Button>}
         >
           This workspace has no templates.
         </EmptyState>
@@ -119,7 +120,7 @@ export function TemplatePicker({
                 </div>
                 <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
                   <AgentGlyph agent={selected.harness} />
-                  <span className="truncate">{names[selected.harness] ?? selected.harness} / {selected.model || 'Agent default'}{selected.effort && ` / ${selected.effort}`}</span>
+                  <span className="truncate">{names[selected.harness] ?? selected.harness} / {selected.model || 'Agent default'}{selected.effort && ` / ${selected.effort}`}{selected.permission && selected.permission !== 'default' && ` / ${permissionLabel(selected.permission)}`}</span>
                 </p>
               </div>
               <PromptFill

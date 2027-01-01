@@ -72,7 +72,7 @@ func runRun(args []string) error {
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
 	prompts := fs.String("permission-prompts", "", "ask leaves tool requests sent to Cloudfield for you. allow approves eligible ones once each. Built-in agents keep their own permission bypass either way. By default, Cloudfield approves eligible Enhanced and Background ACP requests. Standard leaves terminal prompts unchanged. Attached subsessions can inherit the choice. It also applies if you switch to Enhanced. Excludes sudo, plans and questions.")
-	permission := fs.String("permission", "", "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)")
+	permission := fs.String("permission", "", permissionHelp+" (default: default)")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	login := fs.String("login", "", "use your own login by name or id for this session. Codex uses your default unless you name a login from cloudfield agent logins codex. Claude Code uses the first automatic login in cloudfield agent logins unless you name one")
 	template := fs.String("template", "", "launch a saved task template instead of a prompt")

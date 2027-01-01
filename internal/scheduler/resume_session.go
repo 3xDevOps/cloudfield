@@ -202,6 +202,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if held := s.heldForLocked(ctx, run); held != nil {
 		return refuse(held)
 	}
+	if err := s.settleExpiredLocked(ctx, run); err != nil {
+		slog.Warn("scheduler: resume: settle the session's expired state", "run", run, "error", err)
+	}
 	latest, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return refuse(err)

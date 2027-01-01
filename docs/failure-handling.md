@@ -1064,7 +1064,7 @@ They can remove a sleeping sandbox before idle release. Preserve files as for [i
 | `--finished-release-after` | Default 6 hours. Counts from the latest finished report, use or sandbox work. |
 | `--helper-release-after` | Default 15 minutes. For an attached subsession in its own sandbox, counts from the parent reading the result, including failure, or later use or work. Before delivery the finished timer applies. A new message resets eligibility. |
 | Work | Forwarded traffic counts as use. More than half a CPU or a missing reading can count as busy. |
-| Session | Must sleep with no pending work, operation or human request. Paused, isolated, spare and Background sessions don’t qualify. Check the agent can reopen the conversation; an Enhanced subsession whose result its parent read needs only a recorded one. |
+| Session | Must sleep with no pending work, operation or human request. Paused, isolated, spare and Background sessions don’t qualify. The agent must have a recorded conversation and be able to reopen it in a new sandbox: check **Reopens after release** under [Supported agents](harnesses.md#supported-agents) for Enhanced. An Enhanced subsession whose result its parent read needs only a recorded one. A session whose only copy of the conversation goes with its sandbox stays, subsessions included: an Isolated or [carried](security.md#carried-sessions) session, and with `scoped-sessions` an agent whose conversation is in neither a folder the session shares with the home nor its own database. |
 | Recovery | A local VM server needs `carry-git-work` and `durable-commits`, and proof of saved work or verified [parked images](#a-parked-checkout). A failed wake or disk pause can hold release. These timers skip sandboxes on joined machines. |
 
 On **the server**, compare `run`, `rule` or `cause` and `duration_ms`.
@@ -1106,7 +1106,7 @@ du -xh --max-depth=1 /tmp | sort -h
 | Symptom | What to check |
 | --- | --- |
 | `the session supervisor cannot record the switch in /tmp/cloudfield-supervisor: ... No space left on device` | Free space in `/tmp` before switching modes or restarting the agent. Check both the data disk and total sandbox limit. |
-| `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...` | At 80% check the timeline and agent mail. VM cleanup trims the Go build cache toward 8 GiB while sparing entries used in the last two hours. The default limit is 32 GiB. |
+| `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...` | At 80% check the timeline and agent mail. VM cleanup trims the Go build entries the session added until its [tool caches](environment-home.md) hold 8 GiB, sparing entries used in the last two hours. The default limit is 32 GiB. |
 | `This session's sandbox is at its <limit> disk limit: <largest parts>. ...` | In a VM writes can fail while the session keeps running. Each checkout reserves 512 MiB for commits. Deleting files gives space back. Containers get notices without VM enforcement. |
 | `This session's sandbox started at <size>, over its <limit> disk limit: <its three largest parts>. It may keep that size; writes fail once it grows.` | A new sandbox can keep its first size until it drops under the limit. Growth of 64 MiB exhausts that allowance. A server restart grants no new allowance. |
 | Size differs from `df` | VM totals include root, data, cache, state and checkout writes. Base images, prepared checkout bases, shared home and saved memory are separate. Shared blocks can count twice. Check **Insights → System → Storage**. |
@@ -1444,9 +1444,37 @@ A named Codex login stays selected.
 | --- | --- |
 | Same ID and history | A kept checkout returns as left. Otherwise check the branch tip. A missing branch can be recreated at the last published commit or the original fork point. Check every extra repository. |
 | A login shell | A Standard session needs a recorded conversation and resume command. An ended Background session opens as Standard without repeating its task. Isolated conversation files can be lost. Check the timeline for the previous ID. |
+| `Removed this session's stored agent state` on the timeline | The session went [unused for 90 days](#stored-agent-state-expires). Check whether the agent starts a new conversation. |
 | **Waits for the sandbox**, **Sent**, **Not sent** or **Delivery uncertain** | Check whether the agent received the prompt before sending it again. A prompt passed to the resume command can’t be taken back. Check steering access for **Not sent**. |
 | **Waiting for room** | The server is short of memory, disk or CPU, or at its limit of awake sessions. The sandbox starts by itself once there is room, and a message waits for it. |
 | **Sandbox did not start**, `sandbox did not start: <error>`, `start failed  <error>` or `the server restarted while the sandbox was starting` | Check `sandbox  none since <time>; cloudfield resume <id> starts a new one`. Fix the cause and choose **Retry**. Startup has five minutes outside setup and its wait. Messages wait for an explicit retry. **Close session** can return a reopened session to its previous outcome. |
+
+#### Stored agent state expires
+
+On VM servers, 90 days after an ended session was last used or ended,
+whichever is later, Cloudfield removes its agent's databases. These are the
+session's state disk and its recovery points. Cloudfield checks hourly and
+at startup. The session, its chat, changes and branch stay, and **Resume**
+still works.
+
+| Agent | After a resume |
+| --- | --- |
+| OpenCode, GitHub Copilot CLI, Cursor CLI, Antigravity CLI | Cloudfield forgets the recorded conversation. An Enhanced agent starts a new one with a brief of the earlier chat. A Standard session opens a login shell with `no agent was started: no conversation was recorded.` Choose **Start a new conversation**. |
+| Codex, oh-my-pi | They keep conversations in your home, which expiry leaves alone, so they reopen the recorded one. |
+| Claude Code, pi, Gemini CLI | They keep no databases on the state disk. Nothing changes. |
+
+These sessions keep their state:
+
+- Open sessions, including **Needs you**, and sessions on a joined machine
+  or worker.
+- Protected sessions, and sessions held for their owner or by the operator.
+- Sessions with an unpublished branch, a kept or parked checkout or an
+  open subsession.
+
+Before starting a restored backup, see
+[old backups](server-recovery.md#keep-finished-sessions-from-an-old-backup).
+Set [`finished-state-expire-after`](server-admin.md#session-resources-and-data) to change the
+period. `0` turns expiry off.
 
 ## Tuning
 

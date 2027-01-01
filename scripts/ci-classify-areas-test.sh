@@ -195,7 +195,9 @@ kvm_files=$(grep -rl --include='*_test.go' -E '^//go:build .*kvm' internal)
 for file in $kvm_files; do
 	expect vm true "$file"
 done
-kvm_pkgs=$(printf '%s\n' "$kvm_files" | sed 's|/[^/]*$||; s|^|./|' | sort -u)
+# internal/server is left out: it compiles the whole server, and its VM test
+# waits for the nightly run unless a VM file changes.
+kvm_pkgs=$(printf '%s\n' "$kvm_files" | sed 's|/[^/]*$||; s|^|./|' | grep -vx ./internal/server | sort -u)
 # An assignment, so set -e stops the test when go list fails.
 deps=$(GOOS=linux go list -deps -test -tags kvm -f '{{if .Module}}{{if .Module.Main}}{{.Dir}}{{end}}{{end}}' $kvm_pkgs)
 for dir in $(printf '%s\n' "$deps" | sort -u); do

@@ -235,7 +235,13 @@ func mountVolume(v guest.Volume, root string, pinned []int) error {
 	if err != nil {
 		return err
 	}
-	if err = mountOnce(mountSpec{device, root, "ext4", 0, guestDiskOptions}); err != nil || v != guest.VolumeCache {
+	flags := uintptr(0)
+	if v == guest.VolumeCache {
+		// An access time written to an inherited inode copies its cluster
+		// into the session's layer.
+		flags = unix.MS_NOATIME
+	}
+	if err = mountOnce(mountSpec{device, root, "ext4", flags, guestDiskOptions}); err != nil || v != guest.VolumeCache {
 		return err
 	}
 	// Any user of the session writes the caches, as any writes /tmp, and

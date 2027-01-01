@@ -683,12 +683,13 @@ Team memory: the notes agents and people write, and what the next session gets.
 - **Empty:** "No notes yet", Add the first note, and a How it works fold with the CLI command.
 - What the Assistant keeps about you is Assistant memory, in Settings > Memory ([wording.md](wording.md#glossary)).
 
-## Templates
+## Automations
 
-Reusable tasks a person launches by hand or on a schedule.
+Templates: reusable tasks a person launches by hand or on a schedule.
 
-- **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Templates" and
-  holds **New template**. The controls row holds the search, All / Scheduled / By hand as a segmented control with a
+- **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Automations" and
+  holds **New template**. A line under the title ties the page to what it lists: "Templates your agents launch by hand
+  or on a schedule." The controls row holds the search, All / Scheduled / By hand as a segmented control with a
   count on each, and "3 of 9" while either narrows the list.
 - **Card:** the templates are cards in a grid of at most three columns. A card holds the agent's logo in colour and the
   name, on two lines at most, with the mode at the right; the task in two lines with its blanks as chips (a value in
@@ -700,15 +701,15 @@ Reusable tasks a person launches by hand or on a schedule.
   (Duplicate…, Delete…); the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
   `--control-border` before) and "1 of 2 filled", the sentence with a field at each blank, the Preview, the status line
   (the token estimate, the focused blank's default, "Fill 1 more to launch", "Copied to clipboard"), **Copy** and
-  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then the facts: Model, Effort, Schedule
-  with the rule first ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), Budget ("a hint, not a cap").
+  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then the facts: Model, Effort, Sandbox
+  access when it is not Default, Schedule with the rule first ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), Budget ("a hint, not a cap").
 - **Dialogs:** New, Edit and Duplicate template: Name, Task, the default of each parameter, Agent with its logo, Mode
-  as a segmented control with its line, Model and Effort. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
+  as a segmented control with its line, Model, Effort and Sandbox access as New session shows it. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
   segmented control, days as checkboxes, a time and a time zone, the rule it saves and, once saved, the next launch in
   your own time; **Unschedule** beside **Schedule**. Delete is an alert.
 - **Empty:** "No templates yet", one line, **New template**.
 - **Phone:** the same search and filter over the templates as rows; a template opens as its own page with
-  **Templates** to go back.
+  **Automations** to go back.
 
 ## Members
 

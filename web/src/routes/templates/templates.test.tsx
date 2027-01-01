@@ -7,7 +7,7 @@ import { reopen } from '@/components/failure'
 import { useStore } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { clockTime } from '@/lib/format'
-import { agentInfo, fakeApi, otherWorkspace, template, workspace } from '@/test/fixtures'
+import { agentInfo, fakeApi, otherWorkspace, serverInfo, template, workspace } from '@/test/fixtures'
 import { chooseModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
 import { atWindowWidth } from '@/test/viewport'
@@ -55,7 +55,7 @@ describe('templates view', () => {
     const option = await screen.findByRole('option', { name: `Template ${template.name}` })
     expect(option.getAttribute('aria-selected')).toBe('false')
     fireEvent.click(option)
-    fireEvent.click(await within(detail(template.name)).findByRole('button', { name: 'Templates' }))
+    fireEvent.click(await within(detail(template.name)).findByRole('button', { name: 'Automations' }))
     expect((await screen.findByRole('option', { name: `Template ${template.name}` })).getAttribute('aria-selected')).toBe('false')
   })
 
@@ -80,6 +80,44 @@ describe('templates view', () => {
       mode: 'tui',
       model: 'sonnet',
     })
+  })
+
+  it('saves the sandbox access a server that takes it offers, and shows it on the template', async () => {
+    const saved = { ...template, name: 'deploy', permission: 'root' as const }
+    const client = fakeApi({ scheduleList: vi.fn(async () => []), templateSave: vi.fn(async () => saved) })
+    seed({ info: { ...serverInfo, features: ['template-permission'] } })
+    render(<Templates client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New template' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText(/^Name/), { target: { value: 'deploy' } })
+    fireEvent.change(dialog.getByLabelText(/^Task/), { target: { value: 'deploy main' } })
+    fireEvent.click(within(dialog.getByRole('radiogroup', { name: 'Sandbox access' })).getByRole('radio', { name: 'Root access' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+
+    expect(client.templateSave).toHaveBeenCalledWith(expect.objectContaining({ name: 'deploy', permission: 'root' }))
+    await waitFor(() => expect(within(detail('deploy')).getByText('Root access')).toBeDefined())
+  })
+
+  it('clears a template back to Default by naming it, since a save that names no tier keeps it', async () => {
+    const root = { ...template, permission: 'root' as const }
+    const client = fakeApi({ templateList: vi.fn(async () => [root]), scheduleList: vi.fn(async () => []), templateSave: vi.fn(async () => template) })
+    seed({ info: { ...serverInfo, features: ['template-permission'] } })
+    render(<Templates client={client} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(within(dialog.getByRole('radiogroup', { name: 'Sandbox access' })).getByRole('radio', { name: 'Default' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+
+    expect(client.templateSave).toHaveBeenCalledWith(expect.objectContaining({ name: template.name, permission: 'default' }))
+  })
+
+  it('offers no sandbox access where the server would drop it', async () => {
+    seed()
+    render(<Templates client={fakeApi({ scheduleList: vi.fn(async () => []) })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New template' }))
+    expect(within(await screen.findByRole('dialog')).queryByRole('radiogroup', { name: 'Sandbox access' })).toBeNull()
   })
 
   it('saves the effort its agent offers and forgets it on an agent without effort levels', async () => {
@@ -719,7 +757,7 @@ describe('templates view', () => {
     expect(screen.getByRole('button', { name: 'Edit', hidden: true }).hasAttribute('disabled')).toBe(false)
   })
 
-  it('still offers no Delete after leaving Templates and coming back while a save is pending', async () => {
+  it('still offers no Delete after leaving Automations and coming back while a save is pending', async () => {
     const client = fakeApi({ scheduleList: vi.fn(async () => []), templateSave: vi.fn(() => new Promise<Template>(() => {})) })
     seed()
     const { unmount } = render(<Templates client={client} />)
@@ -736,7 +774,7 @@ describe('templates view', () => {
     expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete…' }).getAttribute('aria-disabled')).toBe('true')
   })
 
-  it('shows a save sent before leaving Templates on the list after coming back, over an older list read', async () => {
+  it('shows a save sent before leaving Automations on the list after coming back, over an older list read', async () => {
     vi.mocked(toast.success).mockClear()
     let answer: (saved: Template) => void = () => {}
     let list: (templates: Template[]) => void = () => {}
@@ -948,7 +986,7 @@ describe('templates view', () => {
     expect((reopened.getByLabelText(/^Task/) as HTMLTextAreaElement).value).toBe('sweep instead')
   })
 
-  it('toasts a save refused after leaving Templates, and Reopen opens the form there with what was typed', async () => {
+  it('toasts a save refused after leaving Automations, and Reopen opens the form there with what was typed', async () => {
     vi.mocked(toast.error).mockClear()
     let refuse: (cause: Error) => void = () => {}
     const client = fakeApi({

@@ -732,6 +732,27 @@ one reports `success` and finishes awaiting review, the only Background state
 that needs you; the other has its `needs-input` report refused and finishes
 without a report.
 
+`TestIntegrationReleasedAgentsReopenTheirConversation`
+(`internal/server/realagents_reopen_integration_test.go`) runs one Enhanced
+session of every shipped agent that has an Enhanced mode, and adds pi, omp
+and Copilot to the agents above. Each session runs a command, has
+its sandbox released as `cloudfield free` does, and is resumed in a new one.
+The model's next request must carry the command's output, which only the
+agent's own conversation holds, and the recorded conversation id must not
+change. The agents keep their databases in the directories a session VM
+mounts from the session's state disk, here part of the home.
+`TestKVMTimedReleaseReopensRealAgents` (`internal/server/kvm_realagents_test.go`)
+runs the same agents in session VMs, where the timed release works: each
+session reports `success`, sleeps and loses its VM to
+`--finished-release-after`, then must answer from before in its next VM.
+`Capabilities.Reopens` lets the timed release take an agent's sandbox. The
+test fails when it differs from the list of agents with a case, or when an
+agent has neither a case nor a reason in `unprovenReopen`. Cursor CLI has a
+reason: it asks only a server that speaks Cursor's own API, so the mock
+cannot answer it. So has Gemini CLI: as it starts it deletes the conversation
+file of every session in the home without a prompt yet, so a session or
+spare that starts beside another can cost it its conversation. `Capabilities.Sleep` is separate, and needs a sleep test.
+
 One more Enhanced session per agent runs a command, has its ACP server
 killed, and must restore its conversation: the model's next request must
 carry the command's output, which only the conversation holds. A Claude Code
@@ -844,9 +865,10 @@ mock received.
 ### Bumping the pinned versions
 
 `images/agents/Dockerfile` pins the CLIs in `CLAUDE_CODE_VERSION`,
-`CODEX_VERSION`, `OPENCODE_VERSION` (npm `opencode-ai`, OpenCode 1) and
-`OPENCODE2_VERSION` (npm `@opencode/cli`, OpenCode 2); the ACP adapters follow `internal/harness/acpregistry.json`,
-the versions members install. The smoke image takes each vendor's latest
+`CODEX_VERSION`, `OPENCODE_VERSION` (npm `opencode-ai`, OpenCode 1),
+`OPENCODE2_VERSION` (npm `@opencode/cli`, OpenCode 2), `PI_VERSION`
+and `COPILOT_VERSION`; the ACP adapters follow `internal/harness/acpregistry.json`,
+the versions members install, and omp follows `internal/serversetup/omp.go`. The smoke image takes each vendor's latest
 release; this one is pinned so a vendor release cannot fail an unrelated pull
 request.
 
@@ -855,7 +877,7 @@ each one it moved: the adapters in `acpregistry.json` and
 `internal/harness/acp.go` to the versions the
 [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)
 lists, each adapter's `CLIVersion` to the CLI that release installs, the
-four CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
+six CLIs above to npm's latest, and the oh-my-pi release session VMs' auth
 broker runs, in `internal/serversetup/omp.go`, to the newest GitHub release
 with its SHA-256 and size. It needs curl, jq and npm. Run the two commands
 above on the result, and fix what the new releases broke in the same pull
@@ -1830,6 +1852,7 @@ runs every package that has them:
 | `internal/vmimage` | `TestKVMStandardImageRunsDocker` | The standard image from store disks, with Docker inside ([The guest kernel](#the-guest-kernel)) |
 | `internal/guest/helper` | `TestKVMHelper` | The helper as PID 1, driven through its client ([The VM helper](#the-vm-helper)) |
 | `internal/guest/helper` | `TestKVMCheckHomeBinds` | No VM: binds a home and a login file as the helper does, then the check before `Boot` refuses a login never mounted, one covered at its target and one under a directory mounted over it |
+| `internal/guest/helper` | `TestKVMTrimCacheLeavesRoomToKeepTheDisk` | No VM: a loop disk a 16th of the cache disk's size, trimmed and then added to, takes no more than the size kept for the next session |
 | `internal/guest/helper` | `TestKVMStartExecsAProgramFromASlowHome` | No VM: the helper starts a program from a home the file service serves through a connection 100 ms slow, mounted with FUSE |
 | `internal/guest/home` | `TestKVMRepeatedCallsRunAtMostOnce` | No VM: through a FUSE mount, an exclusive create, an append and a rename, each cut after it ran by a restart of the file service, fail with EIO and run once; an append the service never read runs once |
 | `internal/guest/home` | `TestKVMSignalDuringACallDoesNotFailIt` | No VM: through a FUSE mount, a bind mount of a home file and a rename, each sent a signal after the file service ran it, succeed |
@@ -1838,7 +1861,7 @@ runs every package that has them:
 | `internal/workerdisks` | `TestKVMWorkerDisksRestoreAReleasedSessionOnAnotherMachine` | Two worker engines use separate data directories and image stores. The first VM writes state, stages one file and leaves another untracked. It cannot be released while running or lingering after its session ends. After shutdown, the test exports the state and flattened checkout disks and releases the VM. The second worker refuses a mismatched state directory or checkout digest, then restores both disks while another VM runs and a third checkout is prepared. The restored VM checks the state, branch and both files. After release, the test prepares and discards the next generation twice on the same branch from a newer base commit and checks that the other sessions kept their disks and the running VM kept its files. Allow about four minutes for three reads of the 128 GiB checkout image. |
 | `internal/workerdisks` | `TestKVMWorkerDisksExportAFinishedSessionThroughItsMachine` | The same two machines, with no call to a guest to stop it: after its session ended a VM lingers with its unit up, and an export of a stopped VM, an export of a finished one at another wake or one its caller does not allow, and a release all leave it up; the machine's export of a finished session at the stored wake powers it off under the VM's lock, and with the unit down the state disk is copied and the checkout flattened through the provider; after its release the two images make the next generation's disks on the second machine, whose VM finds the state, the staged file and the loose one, which the session never synced; that VM is ended the same way and released. About four minutes |
 | `internal/guest/home` | `TestKVMReaderOpensAFileReplacedInTheSameMount` | No VM: a file a shell replaces by rename in a loop, read in a loop through the same FUSE mount, never answers ENOENT or part of a file |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the read-only session directory and its socket at `/run/cloudfield` after boot, socket replacement and save/restore, with 17 checkout disks and a kernel command line within 16 bytes of the limit. With `CLOUDFIELD_VM_TEST_OLD_SERVER` set to a server whose guest cannot check for work a commit cannot carry, the VM boots again on the current helper for the check, which finds a stash and keeps the disk. The disk limit: each part of a session's measure against `du` of its files, a build cache trim giving its blocks back to the host, and a disk budget failing writes to `/tmp` with `No space left on device` while the session runs on, its checkout taking a write and a commit 512 MiB past the limit, a delete giving room back and a limit of 0 lifting the budget (`kvm_disk_budget_test.go`). The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the read-only session directory and its socket at `/run/cloudfield` after boot, socket replacement and save/restore, with 17 checkout disks and a kernel command line within 16 bytes of the limit. With `CLOUDFIELD_VM_TEST_OLD_SERVER` set to a server whose guest cannot check for work a commit cannot carry, the VM boots again on the current helper for the check, which finds a stash and keeps the disk. The disk limit: each part of a session's measure against `du` of its files, a build cache trim giving its blocks back to the host and sparing the entries a session started with, and a disk budget failing writes to `/tmp` with `No space left on device` while the session runs on, its checkout taking a write and a commit 512 MiB past the limit, a delete giving room back and a limit of 0 lifting the budget (`kvm_disk_budget_test.go`). The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
 | `internal/runtime/vm` | `TestKVMHelpersRunApartBesideTheirSession` | One session VM with two helpers of its session beside it, on made-up trees, sockets and files: a VM booted with the switch off refuses helpers and runs its session; each helper has its own branch, tree, `/tmp`, listener on `127.0.0.1:3000`, socket under the session's path and counters; a host socket that went away answers again; the git service starts again and each tree keeps what it staged; a park of uncommitted files fails and keeps them; one helper is removed, with a process that left its session, while the other serves; the removed incarnation cannot start again or reach its replacement; nothing of a removed helper is left |
 | `internal/runtime/vm` | `TestKVMHelperKeepsItsAgentsStateBesideItsSession` | One session VM with a made-up agent's home and two helpers beside it: a start that writes through a directory, a link or a missing file is refused and leaves no helper; a rename over a made-up login file a helper writes through fails, and its rewrite in place is read by the session, the other helper and the host, for a file mounted in place and for one that is not; a new file beside it, the conversation and a write elsewhere in the home stay in the helper's layer; a state directory of the helper's own starts with the session's config file and holds a WAL database; the loopback port reaches each helper's own socket and nothing in the session; all of it after the VM boots again and the helpers start again; a quiesced helper is not removed before its conversations are copied, the copy puts its transcript in the host home with the home owner's uid and keeps the session's file of a name the helper also wrote, and a repeat changes nothing; nothing of a removed helper is left |
 | `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
@@ -1895,7 +1918,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_SHARD` | none | One shard of the table below; it sets the three above |
 | `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 
-CI's `kvm` job runs the tests in twelve shards, each on a runner of its own
+CI's `kvm` job runs the tests in thirteen shards, each on a runner of its own
 and one package at a time there. A shard is the tests it names, so
 `make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
 
@@ -1912,6 +1935,7 @@ and one package at a time there. A shard is the tests it names, so
 | `scheduler` | `internal/scheduler` | Every test no `scheduler-` row names, which is where a test with a new name lands |
 | `workerdisks-export` | `internal/workerdisks` | `WorkerDisksExportAFinishedSessionThroughItsMachine` |
 | `workerdisks` | `internal/workerdisks` | Every test no `workerdisks-` row names, which is where a test with a new name lands |
+| `agents` | `internal/server` | `TimedReleaseReopensRealAgents`, built with the `integration` tag too. Run `make agents-image` first, and set `TMPDIR` outside `/tmp`, which the unit of omp's auth broker hides |
 | `packages` | Every other package | All of them, which is where a new package lands |
 
 The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
@@ -2203,7 +2227,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [twelve shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [thirteen shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a
