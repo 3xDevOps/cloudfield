@@ -20,6 +20,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler/supervisortest"
 )
 
 // saveRuntime runs every container as a session VM: a save ends it as a
@@ -93,7 +94,7 @@ func (r *saveRuntime) SetCommand(_ context.Context, id runtime.ID, command []str
 	if err != nil {
 		return err
 	}
-	if command, err = inlineSupervisor(c.spec, command); err != nil {
+	if command, err = supervisortest.Inline(c.spec, command); err != nil {
 		return err
 	}
 	r.saveMu.Lock()

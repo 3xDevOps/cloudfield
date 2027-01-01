@@ -1261,12 +1261,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 			return nil, fmt.Errorf("forget the previous sandbox's captured work: %w", err)
 		}
 	}
-	if err = s.spareVMBegins(ctx, entry); err != nil {
-		return nil, fmt.Errorf("create container: %w", err)
-	}
 	spec := s.sandboxSpec(run, actor, argv, plan, limits, boot)
 	if spec.Command, err = s.superviseFromFile(run.ID, spec.Command); err != nil {
 		return nil, err
+	}
+	if err = s.spareVMBegins(ctx, entry); err != nil {
+		return nil, fmt.Errorf("create container: %w", err)
 	}
 	var cid runtime.ID
 	if entry.helper != nil {

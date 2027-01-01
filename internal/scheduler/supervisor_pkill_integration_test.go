@@ -78,7 +78,7 @@ func TestIntegrationAgentPkillLeavesItsSandbox(t *testing.T) {
 	t.Run("enhanced", func(t *testing.T) {
 		run, cid := launch(t, "say pong", domain.LaunchACP)
 		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-		for i, word := range []string{"next", "sleep", "dev"} {
+		for i, word := range []string{"next", "sleep", "dev", "eval"} {
 			if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRun + "pkill -f " + word}, false, nil); err != nil {
 				t.Fatalf("the prompt for pkill -f %s: %v", word, err)
 			}

@@ -526,7 +526,7 @@ func newSetupSentinel() string {
 // main process, so a script there has an agent's pkill -f sleep stop its own
 // sandbox.
 func gateEntrypoint() []string {
-	return []string{"/bin/sh", "-c", `eval "$` + coordtransport.SetupGateEnv + `"`, "cloudfield-gate"}
+	return []string{"/bin/sh", "-c", `exec /bin/sh -c "$` + coordtransport.SetupGateEnv + `" cloudfield-gate "$@"`, "cloudfield-gate"}
 }
 
 // gateScript's fractional-sleep fallback covers strictly POSIX sleep
