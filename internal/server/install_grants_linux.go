@@ -40,8 +40,17 @@ type InstallImages interface {
 	Program(context.Context, *sql.Tx, draft.Request, draft.Result, *draft.Snapshot) (draft.Publication, string, error)
 }
 
+// InstallLaunchRequest identifies a new session and its owner's live editor grant.
+type InstallLaunchRequest struct {
+	Cluster, Team, Member, Workspace, Session, Image           string
+	ControllerRevision, MembershipRevision, PermissionRevision int64
+}
+
 type InstallGrants struct {
 	Observe func(context.Context, domain.MemberID) (InstallIdentity, error)
+	// RequestLaunch may wait for a controller decision until the context ends.
+	// Only a committed GrantInstallLaunch permits publication.
+	RequestLaunch func(context.Context, InstallLaunchRequest) error
 	// FenceEditor reserves the worker for the exact approved edit in tx.
 	// It must not issue work. A rollback releases the reservation.
 	FenceEditor func(context.Context, *sql.Tx, assistant.InstallJob) error
@@ -233,6 +242,47 @@ func (i *installations) access(ctx context.Context, tx *sql.Tx, member domain.Me
 	a.Granted = true
 	a.WorkerEditor = i.editors != nil
 	return a, nil
+}
+
+func (i *installations) requestLaunch(ctx context.Context, run, image string) error {
+	if run == "" || image == "" {
+		return errInstallScope
+	}
+	tx, err := i.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var member domain.MemberID
+	var workspace string
+	err = tx.QueryRowContext(ctx, `SELECT member_id, workspace_id FROM visible_runs
+ WHERE id=? AND member_id=COALESCE(account_member_id, member_id) AND adoption_needed=0
+ AND status IN ('queued','provisioning') AND started_at IS NULL AND finished_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM install_grants WHERE cluster=? AND team=? AND scope='launch' AND subject=visible_runs.id)`,
+		run, i.cluster, i.team).Scan(&member, &workspace)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	a, err := i.access(ctx, tx, member)
+	if err != nil {
+		return err
+	}
+	// The controller may commit its grant while the request waits.
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err = i.grants.RequestLaunch(ctx, InstallLaunchRequest{
+		Cluster: i.cluster, Team: i.team, Member: string(member), Workspace: workspace, Session: run, Image: image,
+		ControllerRevision: a.ControllerRevision, MembershipRevision: a.MembershipRevision, PermissionRevision: a.PermissionRevision,
+	}); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func (i *installations) checkLaunch(ctx context.Context, tx *sql.Tx, g InstallLaunchGrant) error {
