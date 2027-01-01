@@ -198,17 +198,34 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, intent *e
 
 func (s *Scheduler) returnWorkerGuest(ctx context.Context, db *store.DB, e *supervised, t *timedIntent, i store.WorkerCaptureIntent, err error) bool {
 	if p, readErr := db.WorkerPlacement(ctx, i.Run); readErr == nil && p.State == store.WorkerPlaced && p.Generation == i.Generation && p.Worker == i.Worker {
-		// The worker has not begun a stop. Return this still sleeping guest
-		// to the session, including a person who asked for it during staging.
+		// A manual release can have paused a previously awake guest.
+		// An unanswered pause still owes a wake, but keeps its awake slot.
+		halted := t == nil && s.runHalted(ctx, i.Run)
 		s.mu.Lock()
-		if s.runs[i.Run] == e && e.releasingLocked() && e.end.Timed == t && e.end.Step != protocol.SandboxStepRemove {
+		if s.runs[i.Run] == e && e.releasingLocked() && e.end.Timed == t && e.end.Step != protocol.SandboxStepRemove &&
+			(t != nil || e.end.StartAfter) {
 			start := e.end.StartAfter
-			old := e.end
-			e.end, e.finalizing = nil, false
-			if t != nil {
-				e.timed.Retry = s.cfg.Now().Add(timedRetry)
+			sc := e.sidecar()
+			sc.Ending = nil
+			mark := t == nil && e.asleepSince.IsZero()
+			if mark {
+				at := s.cfg.Now().UTC()
+				sc.AsleepSince, sc.Paused = &at, true
 			}
-			if writeErr := s.writeSidecar(e.sidecar()); writeErr == nil {
+			if t != nil {
+				sc.Timed.Retry = s.cfg.Now().Add(timedRetry)
+			}
+			if writeErr := s.writeSidecar(sc); writeErr == nil {
+				e.end, e.finalizing = nil, false
+				if mark {
+					e.asleepSince, e.paused = *sc.AsleepSince, true
+					e.asleepRunning, e.asleepHalted = true, halted
+					// Recovery adopts the end without an attached agent.
+					e.asleepHeld, e.captureAttached, e.asleepOnWorker = e.waitStarted, e.waitStarted, !e.waitStarted
+				}
+				if t != nil {
+					e.timed.Retry = sc.Timed.Retry
+				}
 				s.mu.Unlock()
 				if t != nil {
 					s.timedHeld(e, "F5: "+err.Error(), timedRetry, t)
@@ -216,7 +233,6 @@ func (s *Scheduler) returnWorkerGuest(ctx context.Context, db *store.DB, e *supe
 				s.publishSleep(e)
 				return start
 			} else {
-				e.end, e.finalizing = old, true
 				err = errors.Join(err, writeErr)
 			}
 		}

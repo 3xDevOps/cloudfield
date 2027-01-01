@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func (l *workerGitLink) CaptureWorkerGit(ctx context.Context, i store.WorkerCapt
 }
 
 func TestWorkerGitEnd(t *testing.T) {
-	for _, phase := range []string{"ordinary", "timed", "lost reply", "different point", "offline", "exit", "message", "resume", "gone", "timed restart"} {
+	for _, phase := range []string{"ordinary", "timed", "lost reply", "different point", "offline", "exit", "message", "resume", "gone", "timed restart", "manual offline"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, f := t.Context(), newWorkerCapture(t)
 			s, run := f.s, f.run.ID
@@ -87,7 +88,7 @@ func TestWorkerGitEnd(t *testing.T) {
 			}
 			e := s.entryFromSidecar(row, sidecar{ContainerID: "vm", AsleepSince: &at, AgentSessionID: "conversation-1", Timed: timedClock{Finished: at}})
 			s.runs[run] = e
-			link.offline = phase == "offline"
+			link.offline = phase == "offline" || phase == "manual offline"
 			wakeAttempted := false
 			if phase == "message" || phase == "resume" {
 				f.git.GitEngine = newFakeGit(t.TempDir())
@@ -103,6 +104,18 @@ func TestWorkerGitEnd(t *testing.T) {
 				s.markWorkerGitLocked(e, &marker)
 				if marker.WorkerGit != nil {
 					t.Fatal("a missing sandbox started capture")
+				}
+				return
+			}
+			if phase == "manual offline" {
+				e.lifecycleMu.Lock()
+				if done, releaseErr := s.startRelease(e, f.run.MemberID, nil); releaseErr != nil || done == nil {
+					e.lifecycleMu.Unlock()
+					t.Fatalf("manual release: %v", releaseErr)
+				}
+				s.wg.Wait()
+				if e.end == nil || !e.releasingLocked() || e.end.WorkerGit == nil || e.end.RetryAt.IsZero() || e.gone || link.attempts != 0 {
+					t.Fatalf("manual release lost its retry: %+v", e.end)
 				}
 				return
 			}
@@ -212,5 +225,55 @@ func TestWorkerGitEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestWorkerGitEndReturnsTheAwakeGuest(t *testing.T) {
+	ctx := t.Context()
+	env, vm, cid := newResidentVM(t, "say pong", nil)
+	s, run := env.sched, env.runOf(t, cid)
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(env.cfg.StateDir), "cloudfield.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	at := time.Now().UTC()
+	if err = db.AssignRunToWorkers(ctx, run, at); err != nil {
+		t.Fatal(err)
+	}
+	generation, err := db.ReserveWorkerGeneration(ctx, run, 0, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PlaceRunOnWorker(ctx, run, generation, "worker", at); err != nil {
+		t.Fatal(err)
+	}
+	i := store.WorkerCaptureIntent{Run: run, Worker: "worker", Generation: generation, Wake: 1}
+	e := env.entryOf(run)
+	delivered := func() <-chan error {
+		e.lifecycleMu.Lock()
+		defer e.lifecycleMu.Unlock()
+		s.mu.Lock()
+		s.cfg.StatePoints = db
+		e.end = &endIntent{Kind: endKindReleasing, Step: protocol.SandboxStepSave, WorkerGit: &workerGitEnd{timedWorker: timedWorker{Intent: i, At: at}}}
+		e.finalizing = true
+		s.mu.Unlock()
+		if err = vm.Halt(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		return env.holdPrompt(t, run, "after the pause")
+	}()
+	select {
+	case sendErr := <-delivered:
+		if sendErr != nil {
+			t.Fatal(sendErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("held message did not reach the guest")
+	}
+	waitItems(t, s, run, "message after capture", turnEnded("end_turn", 2))
+	sc, err := s.readSidecar(run)
+	if err != nil || sc.Ending != nil || sc.AsleepSince != nil || sc.Paused || vm.unhalts.Load() != 1 || vm.Halted(ctx, cid) || vm.restores != 0 {
+		t.Fatal("worker did not resume the same guest once")
 	}
 }
