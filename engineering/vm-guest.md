@@ -1021,10 +1021,13 @@ its request never reaches the server.
 
 When the path is an entry in a read-only share, as the coordination socket in
 the run's shared directory is, the helper binds its own socket over the
-entry. The server re-creates that socket on every restart, and the guest
-then drops the bind; the helper watches the mount table and binds again. The first
-connection after that can be refused once, which the coordination client
-retries.
+entry. Linux drops a bind once its path names another inode, and the server
+re-creates that socket on every restart, so the file service's mount gives a
+socket in a read-only share an inode number made from its path, which stays
+the same. The bind is still dropped when the guest looks the path up between
+the server's unlink and its listen, or when the share is virtio-fs. The helper
+watches the mount table and binds again, and a connection before that is
+refused, which the coordination client retries.
 
 ## Served sockets
 

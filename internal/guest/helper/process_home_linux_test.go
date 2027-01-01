@@ -106,7 +106,7 @@ func TestKVMStartExecsAProgramFromASlowHome(t *testing.T) {
 			return nil, dialErr
 		}
 		return newSlowConn(c), nil
-	}, nil)
+	}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
