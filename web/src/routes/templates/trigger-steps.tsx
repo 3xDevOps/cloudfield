@@ -51,7 +51,9 @@ export const secretName = (provider: TriggerProvider) => (provider === 'sentry' 
  * What to do in the tool, as docs/web-requests.md says it. `made` is the key while it can still be copied; `proof` is
  * the field for a secret the tool makes, or the way to replace a key Cloudfield made.
  */
-export function toolSteps({ url = '', provider, template }: Trigger, made: string | undefined, proof: ReactNode): { title: ReactNode; body?: ReactNode }[] {
+export function toolSteps({ url = '', provider, template }: Trigger, workspace: string, made: string | undefined, proof: ReactNode): { title: ReactNode; body?: ReactNode }[] {
+  // A Datadog monitor picks a webhook by its name, and one account may serve several workspaces.
+  const webhook = `cloudfield-${workspace}-${template}`.replace(/[^\w-]+/g, '-')
   const address = <Paste label="Address" value={url} />
   const keyed = (label: string, whole: (key: string) => string) => made
     ? (
@@ -80,12 +82,12 @@ export function toolSteps({ url = '', provider, template }: Trigger, made: strin
       ]
     case 'datadog':
       return [
-        { title: <>In Datadog, add a webhook named {code(`cloudfield-${template}`)}. <Away href="https://app.datadoghq.com/integrations/webhooks">Open Datadog</Away></> },
+        { title: <>In Datadog, add a webhook named {code(webhook)}. <Away href="https://app.datadoghq.com/integrations/webhooks">Open Datadog</Away></> },
         {
           title: 'Paste these into it.',
           body: <>{address}<Paste label="Payload" value={payload} />{keyed('Custom headers', (key) => `{"Authorization":"Bearer ${key}"}`)}</>,
         },
-        { title: <>Add {code(`@webhook-cloudfield-${template}`)} to the message of each monitor that should start an agent.</> },
+        { title: <>Add {code(`@webhook-${webhook}`)} to the message of each monitor that should start an agent.</> },
       ]
     case 'grafana':
       return [

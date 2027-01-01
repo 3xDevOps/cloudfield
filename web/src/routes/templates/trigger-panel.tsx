@@ -30,7 +30,7 @@ export function TriggerRow({ trigger, onOpen, children }: { trigger: Trigger; on
         <span className="ml-auto flex shrink-0 items-center gap-1 text-ui-sm text-muted [&_svg]:size-3.25">
           {trigger.needs_secret ? <><TriangleAlert aria-hidden className="text-state-warning" />Finish setup</>
             : trigger.last_request_at ? <><Check aria-hidden className="text-state-done" /><span>Last request <RelativeTime compact at={trigger.last_request_at} /></span></>
-            : 'No requests yet'}
+            : 'Waiting for a request'}
         </span>
       </span>
       {opens}

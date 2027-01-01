@@ -70,9 +70,9 @@ resolved. It also launches a session for **every** new issue.
 ### Datadog
 
 1. Open the [Webhooks integration](https://app.datadoghq.com/integrations/webhooks).
-   Add a webhook with the address. Name it after the template, such as
-   `cloudfield-fix-errors`: a monitor picks a webhook by its name, so each
-   template needs its own.
+   Add a webhook with the address. Name it after the workspace and template,
+   such as `cloudfield-web-fix-errors`: a monitor picks a webhook by its name,
+   so each template needs its own.
 2. Set its payload. `group` keeps repeats together.
 
    ```json
@@ -85,7 +85,7 @@ resolved. It also launches a session for **every** new issue.
    {"Authorization":"Bearer YOUR_KEY"}
    ```
 
-4. Add `@webhook-cloudfield-fix-errors` to the message of each monitor that
+4. Add `@webhook-cloudfield-web-fix-errors` to the message of each monitor that
    should start an agent. **Test Notifications** on the monitor sends a request.
 
 ### PagerDuty

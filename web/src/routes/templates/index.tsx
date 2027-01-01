@@ -391,6 +391,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     <>
       {unknown && <Callout tone="neutral">That template is not in this workspace.</Callout>}
       {readError && <FailureCallout error={readError} onRetry={read} />}
+      {!mayConnect && triggers.error && <FailureCallout error={triggers.error} onRetry={() => void triggers.reload()} />}
       {mayConnect && (templates || !readError) && <TriggerSection triggers={triggers} ready={triggers.known && templates !== null} onPick={(provider) => setConnecting({ provider })} />}
     </>
   )
@@ -411,6 +412,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
           templates={templates}
           schedules={schedules}
           triggers={triggers.list}
+          triggersKnown={triggers.known || !canTrigger}
           agentNames={agentNames}
           selected={selected?.name}
           onSelect={(name) => {
@@ -477,7 +479,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
       {deleting && (
         <DeleteTemplate
           template={deleting.template}
-          tools={triggers.list.filter((t) => t.template === deleting.template.name).map((t) => toolInWords(t.provider))}
+          tools={triggers.known || !canTrigger ? triggers.list.filter((t) => t.template === deleting.template.name).map((t) => toolInWords(t.provider)) : undefined}
           failure={deleting.failure}
           onClose={() => setDeleting(null)}
           onDelete={() => {

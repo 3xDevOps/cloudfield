@@ -66,7 +66,7 @@ function CardTriggers({ triggers, schedule }: { triggers: Trigger[]; schedule?: 
       <span className="flex h-5 min-w-0 shrink-0 items-center gap-3.5">{triggers.slice(0, 2).map((t) => <ToolName key={t.id} provider={t.provider} />)}</span>
       {triggers.length > 2 && <span className="shrink-0">+{triggers.length - 2}</span>}
       <span className="min-w-0 truncate">
-        {triggers.some((t) => t.needs_secret) ? 'Finish setup' : last ? <>{triggers.length === 1 && 'Last request '}<RelativeTime compact at={last} /></> : 'No requests yet'}
+        {triggers.some((t) => t.needs_secret) ? 'Finish setup' : last ? <>{triggers.length === 1 && 'Last request '}<RelativeTime compact at={last} /></> : 'Waiting for a request'}
         {schedule && <> / {scheduleWords(schedule).rule}</>}
       </span>
     </>
@@ -101,6 +101,7 @@ export function TemplateList({
   templates,
   schedules,
   triggers = [],
+  triggersKnown = true,
   agentNames,
   selected,
   onSelect,
@@ -111,6 +112,8 @@ export function TemplateList({
   templates: Template[]
   schedules: Schedule[]
   triggers?: Trigger[]
+  /** Whether `triggers` is all there is, so that none means by hand. */
+  triggersKnown?: boolean
   agentNames: Record<string, string>
   selected: string | undefined
   onSelect: (name: string) => void
@@ -210,7 +213,7 @@ export function TemplateList({
               {segment('all', 'All', templates.length)}
               {(triggers.length > 0 || show === 'request') && segment('request', 'On web request', count('request'))}
               {segment('scheduled', 'Scheduled', count('scheduled'))}
-              {segment('manual', 'By hand', count('manual'))}
+              {(triggersKnown || show === 'manual') && segment('manual', 'By hand', count('manual'))}
             </RadioPills>
             {narrowed && <span className="ml-auto shrink-0 text-ui-sm text-icon-faint tabular-nums">{visible.length} of {templates.length}</span>}
           </div>
@@ -268,7 +271,7 @@ export function TemplateList({
                 </span>
                 <TaskExcerpt template={template} typed={typedOf?.(template) ?? {}} />
                 <span className={cn('mt-1.5 flex min-w-0 items-center gap-1.5 text-ui-sm whitespace-nowrap tabular-nums [&_svg]:size-3.25 [&_svg]:shrink-0', quiet)}>
-                  {tools.length ? <CardTriggers triggers={tools} schedule={schedule} /> : schedule ? <><Clock aria-hidden /><CardSchedule schedule={schedule} /></> : <><Hand aria-hidden />By hand</>}
+                  {tools.length ? <CardTriggers triggers={tools} schedule={schedule} /> : schedule ? <><Clock aria-hidden /><CardSchedule schedule={schedule} /></> : triggersKnown ? <><Hand aria-hidden />By hand</> : <>&nbsp;</>}
                 </span>
               </Card>
             )

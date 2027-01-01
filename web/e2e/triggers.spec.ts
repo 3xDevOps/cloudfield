@@ -37,7 +37,7 @@ test.describe('with an edge', () => {
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^\{"Authorization":"Bearer \w{20,}"\}$/)
     await dialog.getByRole('button', { name: 'Done' }).click()
 
-    await expect(tools.getByRole('button', { name: 'Datadog: No requests yet' })).toBeVisible()
+    await expect(tools.getByRole('button', { name: 'Datadog: Waiting for a request' })).toBeVisible()
     await page.getByRole('region', { name: 'fix-errors' }).getByRole('button', { name: /^Datadog/ }).click()
     await expect(dialog.getByText('The key was shown once, when it was made.')).toBeVisible()
     await dialog.getByRole('button', { name: 'Disconnect…' }).click()

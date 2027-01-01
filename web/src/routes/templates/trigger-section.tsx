@@ -30,7 +30,7 @@ export function TriggerSection({ triggers, ready, onPick }: { triggers: Triggers
             const list = triggers.list.filter((t) => t.provider === provider)
             const unfinished = list.some((t) => t.needs_secret)
             const works = list.some((t) => t.last_request_at)
-            const state = unfinished ? 'Finish setup' : works ? `${list.length} template${list.length === 1 ? '' : 's'}` : list.length ? 'No requests yet' : 'Connect'
+            const state = unfinished ? 'Finish setup' : works ? `${list.length} template${list.length === 1 ? '' : 's'}` : list.length ? 'Waiting for a request' : 'Connect'
             return (
               <li key={provider} className={cn('min-w-0', i === tools.length - 1 && '@max-[40rem]:col-span-2')}>
                 {!ready ? <Skeleton className="h-18 rounded-card" /> : <Card className="h-18 justify-between bg-soft px-3 pt-2 pb-2">

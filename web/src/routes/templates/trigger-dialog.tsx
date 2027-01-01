@@ -288,6 +288,7 @@ function Setup({ trigger, made, secret, onSecret, newKey }: {
   newKey: ReactNode
 }) {
   const opened = useRef(trigger.last_request_at)
+  const workspace = useStore((s) => s.workspaces[trigger.workspace_id]?.name ?? '')
   const last = trigger.last_request_at
   const label = secretName(trigger.provider)
   const field = trigger.signs ? (
@@ -296,7 +297,7 @@ function Setup({ trigger, made, secret, onSecret, newKey }: {
   return (
     <>
       <ol className="flex min-w-0 flex-col gap-4">
-        {toolSteps(trigger, made, field).map((step, i) => <Step key={i} n={i + 1} title={step.title}>{step.body}</Step>)}
+        {toolSteps(trigger, workspace, made, field).map((step, i) => <Step key={i} n={i + 1} title={step.title}>{step.body}</Step>)}
       </ol>
       <p role="status" className="flex min-w-0 items-center gap-2.5 rounded-card bg-soft px-3 py-2.5 text-ui text-text">
         {trigger.needs_secret ? (

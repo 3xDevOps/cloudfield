@@ -696,6 +696,16 @@ func TestSavingATriggerAgain(t *testing.T) {
 	if code, _ := e.send(sentry.ID, http.Header{"Sentry-Hook-Signature": {signature("", "{}")}}, `{}`); code != http.StatusUnauthorized {
 		t.Fatalf("a request signed with an empty secret = %d, want 401", code)
 	}
+	const body = `{"action":"triggered"}`
+	e.connect("sentry", "one", 0)
+	e.send(sentry.ID, http.Header{"Sentry-Hook-Signature": {signature("one", body)}}, body)
+	if g, err := e.db.GetTrigger(t.Context(), sentry.ID); err != nil || g.LastRequestAt == nil {
+		t.Fatalf("a signed request left no last request: %+v, %v", g, err)
+	}
+	e.connect("sentry", "two", 0)
+	if g, err := e.db.GetTrigger(t.Context(), sentry.ID); err != nil || g.LastRequestAt != nil {
+		t.Fatalf("a new secret kept the last request of the old one: %+v, %v", g, err)
+	}
 	for what, p := range map[string]TriggerSave{
 		"an unknown tool":          {Provider: "nagios"},
 		"a secret for datadog":     {Provider: "datadog", Secret: "x"},

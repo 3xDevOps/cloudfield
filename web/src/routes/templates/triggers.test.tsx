@@ -81,7 +81,7 @@ describe('web request triggers', () => {
     expect(client.triggerSave).toHaveBeenCalledWith({ workspace_id: workspace.id, template: template.name, provider: 'datadog' })
     expect(screen.queryByText(/first-key/)).toBeNull()
     expect(dialog.getByText(/It is not shown again/)).toBeDefined()
-    expect(dialog.getByText(`@webhook-cloudfield-${template.name}`)).toBeDefined()
+    expect(dialog.getByText('@webhook-cloudfield-main-repo-nightly-triage')).toBeDefined()
     for (const copy of dialog.getAllByRole('button', { name: /Copy/ })) fireEvent.click(copy)
     await waitFor(() => expect(written.mock.calls.map(([text]) => text)).toEqual([
       'https://edge.example/mcp/srv/triggers/trg-1',
@@ -243,11 +243,14 @@ describe('web request triggers', () => {
 
   it('says which tools a delete disconnects', async () => {
     seed()
-    const { client } = server([trigger(), trigger({ id: 'trg-2', provider: 'sentry' })], { templateDelete: vi.fn(async () => {}) })
+    const { client, state } = server([trigger(), trigger({ id: 'trg-2', provider: 'sentry' })], { templateDelete: vi.fn(async () => void (state.list = [])) })
     render(<Templates client={client} />)
     await within(await waitFor(() => detail(template.name))).findByRole('button', { name: /^Datadog/ })
     await rowAction('Delete…')
-    expect(within(await screen.findByRole('alertdialog')).getByText(/and disconnects Datadog and Sentry\./)).toBeDefined()
+    const ask = within(await screen.findByRole('alertdialog'))
+    expect(ask.getByText(/and disconnects Datadog and Sentry\./)).toBeDefined()
+    fireEvent.click(ask.getByRole('button', { name: 'Delete' }))
+    expect(await section().findByRole('button', { name: 'Datadog: Connect' })).toBeDefined()
   })
 
   it('says why no tool can reach the server instead of offering one', async () => {
@@ -281,7 +284,7 @@ describe('web request triggers', () => {
     expect(filter.getByRole('radio', { name: 'By hand, 1' })).toBeDefined()
     const option = screen.getByRole('option', { name: `Template ${template.name}` })
     expect(within(option).getByRole('img', { name: 'PagerDuty' })).toBeDefined()
-    expect(option.textContent).toContain('No requests yet')
+    expect(option.textContent).toContain('Waiting for a request')
     expect(screen.queryByRole('option', { name: 'Template release notes' })).toBeNull()
   })
 
@@ -318,9 +321,15 @@ describe('web request triggers', () => {
     expect(section().queryByRole('button', { name: /Connect/ })).toBeNull()
     const pane = within(detail(template.name))
     expect(pane.queryByText('By hand')).toBeNull()
+    expect(screen.getByRole('option', { name: `Template ${template.name}` }).textContent).not.toContain('By hand')
+    expect(screen.queryByRole('radio', { name: /^By hand/ })).toBeNull()
+    await rowAction('Delete…')
+    const ask = within(await screen.findByRole('alertdialog'))
+    expect(ask.getByText(/and disconnects any tool that launches it\./)).toBeDefined()
+    fireEvent.click(ask.getByRole('button', { name: 'Cancel' }))
     expect(pane.queryByRole('button', { name: 'Connect tool…' })).toBeNull()
     fireEvent.click(section().getByRole('button', { name: 'Retry' }))
-    expect(await section().findByRole('button', { name: 'Datadog: No requests yet' })).toBeDefined()
+    expect(await section().findByRole('button', { name: 'Datadog: Waiting for a request' })).toBeDefined()
     expect(section().queryByText('trigger.list: permission denied')).toBeNull()
     expect(read).toHaveBeenCalledTimes(2)
     expect(state.list).toHaveLength(1)

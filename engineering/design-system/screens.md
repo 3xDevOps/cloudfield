@@ -693,7 +693,7 @@ Templates: reusable tasks launched by hand, on a schedule or by another tool's w
   hand as a segmented control with a count on each (On web request only once a tool is connected), and "3 of 9" while
   either narrows the list.
 - **Trigger on web request:** above the controls row, one 72px tile per tool: its [logo or
-  name](status-identity.md#tool-logos), then **Connect** in the accent, "No requests yet", "1 template" with a check
+  name](status-identity.md#tool-logos), then **Connect** in the accent, "Waiting for a request", "1 template" with a check
   once a request has arrived, or "Finish setup" as a [warning](foundations.md#warning). Five to a row, three in a
   narrow column, two on a phone; the last tile takes the room left and says what qualifies. The tiles hold their place
   while the list loads. A list that cannot be read, or a server no tool can reach, says so in place of the tiles. A
