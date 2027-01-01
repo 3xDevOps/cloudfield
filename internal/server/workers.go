@@ -98,6 +98,9 @@ type WorkerSessions struct {
 	// TimedRelease allows the scheduler to release a sleeping session
 	// through its worker. Joined machines never take this path.
 	TimedRelease bool
+	// CaptureGitOnly stages a worker's frozen Git work and state at end.
+	// It keeps the sandbox placed and never authorizes its removal.
+	CaptureGitOnly bool
 	// ConfirmRelease checks the required copies after local approval and
 	// before every release send, including an ordinary end. TimedRelease
 	// requires this trusted callback in addition to Mark.

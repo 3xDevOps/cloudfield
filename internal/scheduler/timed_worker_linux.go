@@ -28,7 +28,7 @@ func InspectTimedWorker(raw []byte, workspace domain.WorkspaceID, intent store.W
 	end := sc.Ending
 	if err != nil || !bytes.Equal(raw, b) || sc.RunID != string(intent.Run) || sc.WorkspaceID != string(workspace) ||
 		sc.ContainerID == "" || sc.TerminalMember != "" || sc.AsleepSince == nil || sc.AsleepSince.IsZero() ||
-		end == nil || end.Kind != endKindReleasing || !end.WorkerStopping || end.Step != protocol.SandboxStepRemove || end.Timed == nil {
+		end == nil || end.WorkerGit != nil || end.Kind != endKindReleasing || !end.WorkerStopping || end.Step != protocol.SandboxStepRemove || end.Timed == nil {
 		return errors.New("scheduler: no matching worker removal decision")
 	}
 	t := end.Timed
@@ -53,6 +53,13 @@ func (s *Scheduler) timedWorkers() timedWorkerReleaser {
 		return nil
 	}
 	return w
+}
+
+func (s *Scheduler) timedCaptureTarget() workerTarget {
+	if w := s.workerGitCapturer(); w != nil {
+		return w.TimedReleaseTarget
+	}
+	return s.timedTarget()
 }
 
 func (s *Scheduler) timedTarget() workerTarget {
@@ -182,29 +189,60 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, intent *e
 			result.saved, result.removed = true, true
 			return s.releaseDone(ctx, e, nil, result)
 		}
-	} else if p, readErr := db.WorkerPlacement(ctx, i.Run); readErr == nil && p.State == store.WorkerPlaced && p.Generation == i.Generation && p.Worker == i.Worker {
-		// The worker has not begun a stop. Return this still sleeping guest
-		// to the session, including a person who asked for it during staging.
+	} else {
+		return false, s.returnWorkerGuest(ctx, db, e, t, i, err)
+	}
+	s.retryEnd(e, err)
+	return false, false
+}
+
+func (s *Scheduler) returnWorkerGuest(ctx context.Context, db *store.DB, e *supervised, t *timedIntent, i store.WorkerCaptureIntent, err error) bool {
+	if p, readErr := db.WorkerPlacement(ctx, i.Run); readErr == nil && p.State == store.WorkerPlaced && p.Generation == i.Generation && p.Worker == i.Worker {
+		// A manual release can have paused a previously awake guest.
+		// An unanswered pause still owes a wake, but keeps its awake slot.
+		halted := t == nil && s.runHalted(ctx, i.Run)
 		s.mu.Lock()
-		if s.runs[i.Run] == e && e.releasingLocked() && e.end.Timed == t && e.end.Step != protocol.SandboxStepRemove {
+		if s.runs[i.Run] == e && e.releasingLocked() && e.end.Timed == t && e.end.Step != protocol.SandboxStepRemove &&
+			(t != nil || e.end.StartAfter) {
 			start := e.end.StartAfter
-			old := e.end
-			e.end, e.finalizing = nil, false
-			e.timed.Retry = s.cfg.Now().Add(timedRetry)
-			if writeErr := s.writeSidecar(e.sidecar()); writeErr == nil {
+			sc := e.sidecar()
+			sc.Ending = nil
+			mark := t == nil && e.asleepSince.IsZero()
+			if mark {
+				at := s.cfg.Now().UTC()
+				sc.AsleepSince, sc.Paused = &at, true
+			}
+			if t != nil {
+				sc.Timed.Retry = s.cfg.Now().Add(timedRetry)
+			}
+			if writeErr := s.writeSidecar(sc); writeErr == nil {
+				if start && e.end.WorkerGit != nil {
+					e.drainAfterCapture = true
+				}
+				e.end, e.finalizing = nil, false
+				if mark {
+					e.asleepSince, e.paused = *sc.AsleepSince, true
+					e.asleepRunning, e.asleepHalted = true, halted
+					// Recovery adopts the end without an attached agent.
+					e.asleepHeld, e.captureAttached, e.asleepOnWorker = e.waitStarted, e.waitStarted, !e.waitStarted
+				}
+				if t != nil {
+					e.timed.Retry = sc.Timed.Retry
+				}
 				s.mu.Unlock()
-				s.timedHeld(e, "F5: "+err.Error(), timedRetry, t)
+				if t != nil {
+					s.timedHeld(e, "F5: "+err.Error(), timedRetry, t)
+				}
 				s.publishSleep(e)
-				return false, start
+				return start
 			} else {
-				e.end, e.finalizing = old, true
 				err = errors.Join(err, writeErr)
 			}
 		}
 		s.mu.Unlock()
 	}
 	s.retryEnd(e, err)
-	return false, false
+	return false
 }
 
 func confirmTimedWorker(ctx context.Context, db *store.DB, i store.WorkerCaptureIntent, src store.WorkerReturn) error {

@@ -36,6 +36,88 @@ func TestWorkerReleaseAndReturnOverSessionLinks(t *testing.T) {
 	}
 }
 
+func TestWorkerGitCaptureOverSessionLink(t *testing.T) {
+	c := newRunningLinkCase(t)
+	ctx, s := c.ctx, c.e.s
+	const data = "state at the first wake"
+	var exports, releases atomic.Int32
+	send := sendState(s, func() string { return data })
+	c.lost.set(func(l *linkEnd) {
+		l.listed = []*hostpb.VMState{{RunId: c.id, Generation: 1, Booted: true, UnitActive: true, Wake: 1}}
+	})
+	if _, err := s.TimedReleaseTarget(ctx, c.run); err == nil {
+		t.Fatal("capture enabled by default")
+	}
+	s.captureGitOnly = true
+	i, err := s.TimedReleaseTarget(ctx, c.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.TimedReleaseEnabled() || s.beforeRelease(ctx, workerrelease.Operation{}) == nil {
+		t.Fatal("capture enabled removal")
+	}
+	c.lost.set(func(l *linkEnd) {
+		l.release = func(nc ssh.NewChannel) {
+			releases.Add(1)
+			_ = nc.Reject(ssh.Prohibited, "capture only")
+		}
+		l.export = func(nc ssh.NewChannel, ask linkwire.ExportAsk) {
+			if ask.Run != c.id || ask.Generation != 1 || ask.Create != i.CreateID || ask.Epoch != i.Epoch ||
+				ask.Kind != int(fleetsession.ExportFrozen) || ask.Finish != 0 {
+				t.Error("expected only a frozen state export")
+				_ = nc.Reject(ssh.Prohibited, "unexpected export")
+				return
+			}
+			if exports.Add(1) == 1 {
+				ch, _, acceptErr := nc.Accept()
+				if acceptErr == nil {
+					_ = ch.Close()
+				}
+				return
+			}
+			send(nc, ask)
+		}
+	})
+	var staged int
+	stage := func(ctx context.Context, point artifact.Point) error {
+		staged++
+		if !s.lifecycle.Busy(c.run) || point.Run != c.run || point.Generation != 1 || point.Wake != 1 ||
+			point.Live || point.Clean || point.Disk != sha256.Sum256([]byte(data)) || point.Size != int64(len(data)) {
+			return errors.New("wrong frozen state")
+		}
+		return s.recovery.CheckState(ctx, point)
+	}
+	other := i
+	other.CreateID += "-other"
+	stale := i
+	stale.Wake++
+	stale.ID = timedReleaseID(stale.Run, stale.Generation, stale.Wake)
+	for _, wrong := range []store.WorkerCaptureIntent{other, stale} {
+		if s.CaptureWorkerGit(ctx, wrong, stage) == nil || exports.Load() != 0 {
+			t.Fatal("accepted a different create or wake")
+		}
+	}
+	if err = s.CaptureWorkerGit(ctx, i, stage); err == nil || staged != 0 || exports.Load() != 1 {
+		t.Fatalf("interrupted export: %d stages, %d exports, %v", staged, exports.Load(), err)
+	}
+	if points, readErr := s.db.StatePoints(ctx, c.run); readErr != nil || len(points) != 0 {
+		t.Fatalf("points after interrupted export: %d, %v", len(points), readErr)
+	}
+	if err = s.CaptureWorkerGit(ctx, i, stage); err != nil || staged != 1 || exports.Load() != 2 {
+		t.Fatalf("retry: %d stages, %d exports, %v", staged, exports.Load(), err)
+	}
+	placement, err := s.db.WorkerPlacement(ctx, c.run)
+	if err != nil || placement.State != store.WorkerPlaced || placement.Worker != i.Worker || placement.Generation != i.Generation {
+		t.Fatalf("placement after capture: %+v, %v", placement, err)
+	}
+	if parked, readErr := s.db.HasParkedCheckouts(ctx, c.run); readErr != nil || parked || releases.Load() != 0 {
+		t.Fatalf("parked %t, releases %d, %v", parked, releases.Load(), readErr)
+	}
+	if got := askStream(t, c.lostEnd, "after capture"); got != "coord:after capture" {
+		t.Fatalf("original stream: %q", got)
+	}
+}
+
 type returnStreams struct {
 	sessionStreams
 	attempts int

@@ -34,7 +34,7 @@ func TestAVMCheckoutIsCapturedThroughItsGuestAndReleasedWithoutIt(t *testing.T) 
 	write("staged.txt", "v1\n")
 	runGit(t, p.checkout, "add", "staged.txt")
 	write("staged.txt", "edited since\n")
-	write("untracked.txt", "new\n")
+	write("untracked.txt", "draft\n")
 	head := runGit(t, p.checkout, "rev-parse", "HEAD")
 	state := func() string {
 		t.Helper()
@@ -49,11 +49,32 @@ func TestAVMCheckoutIsCapturedThroughItsGuestAndReleasedWithoutIt(t *testing.T) 
 
 	run := &domain.Run{ID: testRun, WorkspaceID: testWorkspace, Branch: p.branch, BaseBranch: "main", BaseCommit: p.base, VMGeneration: 2}
 	capture := artifact.Capture{Run: testRun, Generation: 2, Wake: 4, At: time.Unix(1_700_000_000, 0), Clean: true}
-	receipts, err := p.host.CaptureWork(ctx, run, capture)
+	receipts, first, err := p.host.CaptureWorkMeasured(ctx, run, capture)
 	if err != nil {
 		t.Fatalf("CaptureWork: %v", err)
 	}
-	if err = artifact.VerifyDelete(testRun, 2, 4, artifact.Digest{}, []domain.RunID{testRun}, receipts); err != nil {
+	if first.Read == 0 || first.Changed == 0 {
+		t.Fatalf("initial transfer: %+v", first)
+	}
+	if err = p.host.VerifyCaptured(ctx, run, receipts); err != nil {
+		t.Fatal(err)
+	}
+	capture.At = capture.At.Add(time.Second)
+	receipts, again, err := p.host.CaptureWorkMeasured(ctx, run, capture)
+	if err != nil || again.Read != 0 || again.Changed != 0 {
+		t.Fatalf("unchanged transfer: %+v, error %v", again, err)
+	}
+	if err = p.host.VerifyCaptured(ctx, run, receipts); err != nil {
+		t.Fatal(err)
+	}
+	write("untracked.txt", "new\n")
+	capture.Wake++
+	capture.At = capture.At.Add(time.Second)
+	receipts, changed, err := p.host.CaptureWorkMeasured(ctx, run, capture)
+	if err != nil || changed.Read <= 0 || changed.Read >= first.Read || changed.Changed != changed.Read {
+		t.Fatalf("later transfer: %+v after %+v, error %v", changed, first, err)
+	}
+	if err = artifact.VerifyDelete(testRun, 2, capture.Wake, artifact.Digest{}, []domain.RunID{testRun}, receipts); err != nil {
 		t.Fatalf("the proofs do not cover the checkout: %v", err)
 	}
 	if got := state(); got != before {

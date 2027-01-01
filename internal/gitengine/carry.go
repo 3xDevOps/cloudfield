@@ -408,7 +408,7 @@ func manifestOf(key domain.RunID, base string, held map[string]string, l guest.C
 // checkout with no such work, still at its fork point, forgets its carry,
 // and nil is returned. A capture is bound into the manifest it returns.
 // Nothing a carry holds enters repo under any ref.
-func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMeta, repo string, capture *artifact.Capture) (carryManifest, *Carry, error) {
+func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMeta, repo string, capture *artifact.Capture, transfer *captureTransfer) (carryManifest, *Carry, error) {
 	run, _ := domain.ParentRun(key)
 	archive := savedRepo(repo, run)
 	dir := carryDir(archive, key)
@@ -493,7 +493,7 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 		}
 	}
 	ids := m.ids()
-	packed, err := e.saveBranchPack(ctx, key, meta, archive, ids, haves, bound, false)
+	packed, err := e.saveBranchPack(ctx, key, meta, archive, ids, haves, bound, false, transfer)
 	if err != nil {
 		return carryManifest{}, nil, err
 	}
@@ -718,11 +718,7 @@ func (e *Engine) repoRefs(ctx context.Context, repo string) (map[string]string, 
 	return refs, nil
 }
 
-// verifiedCarry reads key's carry digest from archive and returns it once a
-// new reader, which borrows the archive alone, finds that the manifest is
-// the one the digest names, that the archive pins each of its objects and
-// that each is whole down to the fork point.
-func (e *Engine) verifiedCarry(ctx context.Context, key domain.RunID, archive, digest string) (carryManifest, error) {
+func (e *Engine) pinnedCarry(ctx context.Context, key domain.RunID, archive, digest string) (carryManifest, error) {
 	var m carryManifest
 	fail := func(err error) (carryManifest, error) {
 		return m, fmt.Errorf("gitengine: verify the carry %s of session %s: %w", digest, key, err)
@@ -756,12 +752,25 @@ func (e *Engine) verifiedCarry(ctx context.Context, key domain.RunID, archive, d
 			return fail(fmt.Errorf("the archive does not hold object %q under the carry", id))
 		}
 	}
+	return m, nil
+}
+
+// verifiedCarry checks both the pins and the graph down to the fork point
+// using a new reader which borrows the archive alone.
+func (e *Engine) verifiedCarry(ctx context.Context, key domain.RunID, archive, digest string) (carryManifest, error) {
+	m, err := e.pinnedCarry(ctx, key, archive, digest)
+	if err != nil {
+		return m, err
+	}
+	fail := func(err error) (carryManifest, error) {
+		return m, fmt.Errorf("gitengine: verify the carry %s of session %s: %w", digest, key, err)
+	}
 	reader, err := e.archiveReader(ctx, key, archive)
 	if err != nil {
 		return fail(err)
 	}
 	defer func() { _ = os.RemoveAll(reader) }()
-	walk := strings.Join(ids, "\n") + "\n"
+	walk := strings.Join(m.ids(), "\n") + "\n"
 	if validObjectID(m.Base) {
 		walk += "^" + m.Base + "\n"
 	}

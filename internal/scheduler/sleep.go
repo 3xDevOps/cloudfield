@@ -464,6 +464,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		s.mu.Lock()
 		failedBefore, failing := entry.wakeErr != nil, entry.wakeErrSince
+		drain := entry.drainAfterCapture
 		entry.waking, entry.wakingSince, entry.wakeBy = nil, time.Time{}, time.Time{}
 		// A wake a shutdown cut short has not failed, and leaves the failure
 		// before it standing: the next server wakes the session.
@@ -472,6 +473,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		switch {
 		case err == nil:
+			entry.drainAfterCapture = false
 			entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt = 0, 0, time.Time{}
 			s.clearGuestStoppedLocked(ctx, entry)
 		case how.started && s.superCtx.Err() == nil:
@@ -514,6 +516,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		runtime.LogSteps(wakeCtx, "scheduler: wake steps", steps...)
 		s.noteAwake("woke")
+		if drain {
+			s.acp.afterOpening(entry.runID, func() { s.unpark(entry.runID) })
+		}
 		return nil
 	}
 }

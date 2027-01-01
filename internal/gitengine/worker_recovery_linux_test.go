@@ -156,7 +156,7 @@ func TestRecoverFilesTheCheckoutIgnores(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, carry, err := s.e.carryCheckout(ctx, key, meta, s.repo, nil)
+			_, carry, err := s.e.carryCheckout(ctx, key, meta, s.repo, nil, nil)
 			if err != nil || carry == nil {
 				t.Fatalf("carry: %v, %v", carry, err)
 			}
@@ -311,7 +311,7 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, carry, err := s.e.carryCheckout(ctx, key, meta, s.repo, nil)
+	_, carry, err := s.e.carryCheckout(ctx, key, meta, s.repo, nil, nil)
 	if err != nil || carry == nil {
 		t.Fatalf("carry: %v, %v", carry, err)
 	}
@@ -771,7 +771,7 @@ func TestTheNewestFinishedSaveStaysWhole(t *testing.T) {
 	}
 	second := at(1)
 	second.At = second.At.UTC()
-	_, carry, err := s.e.carryCheckout(ctx, run.ID, meta, s.repo, &second)
+	_, carry, err := s.e.carryCheckout(ctx, run.ID, meta, s.repo, &second, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +783,7 @@ func TestTheNewestFinishedSaveStaysWhole(t *testing.T) {
 	writeCarryFile(t, filepath.Join(s.checkout, "work"), "another change")
 	runCheckoutGit(t, s.repo, "config", boundKey, "1")
 	runCheckoutGit(t, s.checkout, append(strings.Fields(testAuthor), "stash", "push", "--quiet", "-m", "newest")...)
-	if _, _, err = s.e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, at(2), &noState); err == nil {
+	if _, _, err = s.e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, at(2), &noState, nil); err == nil {
 		t.Fatal("a save over the workspace's limit was kept")
 	}
 	if _, err = s.e.verifiedCapture(ctx, run.ID, archive, string(finished)); err != nil {

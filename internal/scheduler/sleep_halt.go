@@ -172,6 +172,7 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 		}
 		s.mu.Lock()
 		entry.paused, entry.asleepRunning, entry.asleepHeld = true, running, false
+		entry.captureAttached = false
 		s.mu.Unlock()
 		letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
 		defer cancel()
@@ -188,7 +189,12 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 	runtime.Step(ctx, "resume")
 	s.mu.Lock()
 	entry.paused, entry.asleepHalted = false, false
+	attached := entry.captureAttached
+	entry.captureAttached = false
 	s.mu.Unlock()
+	if attached {
+		return s.recordAwake(entry)
+	}
 	// Still attached after haltLive; a take-up after a restart starts none.
 	err = s.cfg.Git.StartDiffWatch(ctx, entry.workspaceID, entry.runID)
 	runtime.Part(ctx, "diff_watch")

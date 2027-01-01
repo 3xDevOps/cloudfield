@@ -692,6 +692,10 @@ func (e *Engine) pinBehind(ctx context.Context, run domain.RunID, store string, 
 // migrateQuarantine moves the packs index-pack wrote into quarantine to
 // pack, each index last, so a reader never finds an index without its pack.
 func migrateQuarantine(quarantine, pack string) error {
+	return installPacks(quarantine, pack, nil)
+}
+
+func installPacks(quarantine, pack string, counts *CaptureBytes) error {
 	entries, err := os.ReadDir(filepath.Join(quarantine, "pack"))
 	if err != nil {
 		return err
@@ -704,8 +708,24 @@ func migrateQuarantine(quarantine, pack string) error {
 	}
 	slices.SortStableFunc(entries, func(a, b fs.DirEntry) int { return last(a) - last(b) })
 	for _, entry := range entries {
-		if err = os.Rename(filepath.Join(quarantine, "pack", entry.Name()), filepath.Join(pack, entry.Name())); err != nil {
+		dst := filepath.Join(pack, entry.Name())
+		var changed int64
+		if counts != nil && filepath.Ext(entry.Name()) == ".pack" {
+			if _, statErr := os.Lstat(dst); errors.Is(statErr, fs.ErrNotExist) {
+				info, infoErr := entry.Info()
+				if infoErr != nil {
+					return infoErr
+				}
+				changed = info.Size()
+			} else if statErr != nil {
+				return statErr
+			}
+		}
+		if err = os.Rename(filepath.Join(quarantine, "pack", entry.Name()), dst); err != nil {
 			return fmt.Errorf("gitengine: move received objects into the store: %w", err)
+		}
+		if counts != nil {
+			counts.Changed += changed
 		}
 	}
 	return nil

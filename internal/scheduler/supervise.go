@@ -185,6 +185,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	if s.runs[entry.runID] == entry && entry.end == nil {
 		intent := exitIntent(entry, code, detail)
 		intent.Kind, intent.Step = endKindEnding, protocol.SandboxStepSave
+		s.markWorkerGitLocked(entry, &intent)
 		entry.end = &intent
 		if err := s.writeSidecar(entry.sidecar()); err != nil {
 			slog.Warn("scheduler: record the end of an exited session", "run", entry.runID, "error", err)

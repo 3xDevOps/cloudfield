@@ -87,7 +87,7 @@ func (e *Engine) saveBranches(ctx context.Context, key domain.RunID, meta runMet
 	if err = e.openSavedRepo(ctx, key, run, meta, repo, archive); err != nil {
 		return err
 	}
-	if _, err = e.saveBranchPack(ctx, key, meta, archive, tips, []string{meta.Base}, bound, true); err != nil {
+	if _, err = e.saveBranchPack(ctx, key, meta, archive, tips, []string{meta.Base}, bound, true, nil); err != nil {
 		return err
 	}
 	_, err = e.gitInput(ctx, archive, e.gitEnv(), []byte(updates.String()), "update-ref", "--stdin", "-z")
@@ -188,7 +188,13 @@ func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
 // left out of the pack: the fork point, and commits archive itself holds.
 // commits requires every tip to be one. It returns the bytes it added to
 // archive.
-func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runMeta, archive string, tips, haves []string, bound int64, commits bool) (int64, error) {
+func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runMeta, archive string, tips, haves []string, bound int64, commits bool, transfer *captureTransfer) (int64, error) {
+	if transfer != nil {
+		haves = append(haves, transfer.prior...)
+		if allHeld(tips, haves) {
+			return 0, nil
+		}
+	}
 	grant, err := e.reserveVMReceive(archive, bound)
 	if err != nil {
 		return 0, err
@@ -217,6 +223,10 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 	if err = index.Start(); err != nil {
 		return 0, err
 	}
+	var dst io.Writer = in
+	if transfer != nil {
+		dst = capturePackWriter{in, transfer.counts}
+	}
 	var packErr error
 	if meta.VM {
 		g, guestErr := e.vmGit(ctx, key)
@@ -224,13 +234,13 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 		if guestErr == nil {
 			copyCtx, cancel := context.WithCancel(ctx)
 			idle := time.AfterFunc(guestReceiveIdleTimeout, cancel)
-			progress := &idleResetWriter{w: in, reset: func() { idle.Reset(guestReceiveIdleTimeout) }}
+			progress := &idleResetWriter{w: dst, reset: func() { idle.Reset(guestReceiveIdleTimeout) }}
 			packErr = vmErr(g.Objects(copyCtx, string(key), tips, haves, progress, grant))
 			idle.Stop()
 			cancel()
 		}
 	} else {
-		packErr = e.PackObjects(ctx, key, tips, haves, in)
+		packErr = e.PackObjects(ctx, key, tips, haves, dst)
 	}
 	_ = in.Close()
 	if err = index.Wait(); err != nil {
@@ -240,7 +250,7 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 		return 0, packErr
 	}
 	// A forged loose object can claim another object's ID. Require every
-	// object outside the pinned fork by its actual hash in this very pack,
+	// object outside the pinned history by its actual hash in this pack,
 	// never by finding an unrelated object in the workspace alternate.
 	sent, err := e.readSentPack(ctx, archive, filepath.Join(quarantine, "pack"), maxHeldIDs*sentObjectBytes, ErrSnapshotStorageLimit)
 	if err != nil {
@@ -268,6 +278,7 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 	if err != nil {
 		return 0, err
 	}
+	store := filepath.Join(archive, "objects", "pack")
 	var size int64
 	packed, err := os.ReadDir(filepath.Join(quarantine, "pack"))
 	if err != nil {
@@ -280,8 +291,11 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 		}
 		size += info.Size()
 	}
-	store := filepath.Join(archive, "objects", "pack")
-	if err = migrateQuarantine(quarantine, store); err != nil {
+	var counts *CaptureBytes
+	if transfer != nil && sent.len() > 0 {
+		counts = transfer.counts
+	}
+	if err = installPacks(quarantine, store, counts); err != nil {
 		return 0, err
 	}
 	moved := make([]string, len(packed))

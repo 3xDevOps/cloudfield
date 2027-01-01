@@ -91,6 +91,9 @@ func (s *Scheduler) recordStartAfterLocked(entry *supervised, resume bool) error
 		entry.end, entry.personPaused = recorded, entry.personPaused || lift
 		return fmt.Errorf("%w; recording that a new one starts after it failed: %w", errReleasing, err)
 	}
+	if next.WorkerGit != nil {
+		s.goEndLocked(entry)
+	}
 	return nil
 }
 
@@ -338,6 +341,7 @@ func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still
 // and entry's lifecycle lock, which the job lets go of.
 func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent) (<-chan struct{}, error) {
 	intent.Kind, intent.Prefix, intent.Step = endKindReleasing, "wip: ", protocol.SandboxStepSave
+	s.markWorkerGitLocked(entry, &intent)
 	entry.end = &intent
 	entry.finalizing, entry.releaseDue = true, ""
 	err := s.writeSidecar(entry.sidecar())
@@ -493,8 +497,7 @@ func (s *Scheduler) logRelease(run domain.RunID, intent endIntent, kept bool, be
 	slog.Info("scheduler: sandbox release done", "run", run, "cause", cause, "kept", kept, "duration_ms", duration)
 }
 
-// startAfterRelease builds a new sandbox for entry's session, as a person's
-// use would, once its release is done.
+// startAfterRelease wakes the retained guest or builds a new sandbox.
 func (s *Scheduler) startAfterRelease(entry *supervised) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

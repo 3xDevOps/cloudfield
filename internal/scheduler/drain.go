@@ -70,6 +70,7 @@ func (s *Scheduler) nextEndLocked(size map[runtime.ID]runtime.DiskParts) *superv
 		case e.endDone != nil:
 			return nil
 		case e.end == nil || s.cfg.Now().Before(e.end.RetryAt):
+		case e.end.WorkerGit != nil && (e.end.WorkerGit.Exited || e.end.gitStaged() && !e.end.StartAfter):
 		case next == nil || e.status.Terminal() != next.status.Terminal():
 			if next == nil || next.status.Terminal() {
 				next = e

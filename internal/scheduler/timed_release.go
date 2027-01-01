@@ -410,7 +410,7 @@ func (s *Scheduler) tryTimedRelease(ctx context.Context, e *supervised, now time
 	read, err := s.readTimed(ctx, e)
 	var target workerTarget
 	if read.remote && read.single {
-		target = s.timedTarget()
+		target = s.timedCaptureTarget()
 		read.remote = target == nil
 	}
 	s.mu.Lock()

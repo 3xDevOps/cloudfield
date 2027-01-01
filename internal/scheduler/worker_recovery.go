@@ -209,6 +209,20 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 	if sc.Ending != nil && sc.Ending.WorkerEnd != nil && s.timedTarget() != nil {
 		return s.recoverWorkerEnd(ctx, r.ID)
 	}
+	if sc.Ending != nil && sc.Ending.WorkerGit != nil {
+		i := sc.Ending.WorkerGit.Intent
+		if sc.RunID != string(r.ID) || sc.WorkspaceID != string(r.WorkspaceID) || sc.ContainerID == "" ||
+			sc.DestroyPending || sc.Starting != nil || sc.AccountSwap != nil || sc.HelperHost != "" ||
+			i.Run != r.ID || i.Worker != "" && (i.Worker != r.Machine || i.Generation != r.VMGeneration) {
+			return errWorkerLeft
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
+			s.adoptEnding(r, sc)
+		}
+		return nil
+	}
 	asleep := sc.AsleepSince != nil
 	// Each of these goes on from a step that may remove the sandbox.
 	if sc.RunID != string(r.ID) || sc.DestroyPending || sc.ExitObserved ||

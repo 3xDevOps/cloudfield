@@ -494,18 +494,19 @@ type workerSessions struct {
 	// basePack writes the pack of base in ws's repository.
 	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
 	// saveFiles copies the checkout of a session on a joined machine.
-	saveFiles    func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
-	recovery     *workerrecovery.Controller
-	kept         *workerrelease.Deliveries
-	streams      sessionStreams
-	packs        *checkoutPacks
-	state        workerpoint.Mapping
-	class        string
-	sandboxImage string
-	lifetime     time.Duration
-	joined       bool
-	timedRelease bool
-	native       *scheduler.Scheduler
+	saveFiles      func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
+	recovery       *workerrecovery.Controller
+	kept           *workerrelease.Deliveries
+	streams        sessionStreams
+	packs          *checkoutPacks
+	state          workerpoint.Mapping
+	class          string
+	sandboxImage   string
+	lifetime       time.Duration
+	joined         bool
+	timedRelease   bool
+	captureGitOnly bool
+	native         *scheduler.Scheduler
 	// confirmRelease runs for both ordinary and timed releases.
 	confirmRelease releasev1.Confirm
 	// environment is Config.Workers.Environment.
@@ -546,6 +547,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	}
 	if cfg.TimedRelease && cfg.ConfirmRelease == nil {
 		return nil, errors.New("timed release on workers requires confirmation of recovery copies")
+	}
+	if cfg.CaptureGitOnly && (cfg.Joined || cfg.TimedRelease || objects == nil) {
+		return nil, errors.New("worker Git capture requires recovery storage and excludes joined machines and release")
 	}
 	if cfg.SandboxImage != "" && (cfg.Joined || cfg.Build == nil || cfg.Holder == nil && (cfg.HoldPath == "" || cfg.FinalizePath == "")) {
 		return nil, errors.New("worker sandboxes require a shared worker, a verified build and held selection")
@@ -628,7 +632,8 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}})
 		},
 		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, timedRelease: cfg.TimedRelease, sandboxImage: cfg.SandboxImage,
-		environment: cfg.Environment, fleet: cfg.Fleet, confirmRelease: cfg.ConfirmRelease,
+		captureGitOnly: cfg.CaptureGitOnly,
+		environment:    cfg.Environment, fleet: cfg.Fleet, confirmRelease: cfg.ConfirmRelease,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
