@@ -86,7 +86,7 @@ class UpdateGate(
             val read = installFacts(context)
             val answer =
                 try {
-                    gateAnswer(postGateway(call, if (refresh) "{\"refresh\":true}" else "{}"))
+                    gateAnswer(postGateway(call, updateCheckBody(refresh)))
                 } catch (e: IOException) {
                     Result.failure(e)
                 }
@@ -160,6 +160,9 @@ class UpdateGate(
         }
     }
 }
+
+/** [refresh] asks past the gateway's cached answer. */
+fun updateCheckBody(refresh: Boolean): String = if (refresh) "{\"refresh\":true}" else "{}"
 
 fun postGateway(call: GatewayCall, body: String): String {
     val connection = URL(call.url).openConnection() as HttpURLConnection

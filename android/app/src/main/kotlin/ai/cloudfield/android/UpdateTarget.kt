@@ -10,7 +10,7 @@ enum class InstallSource {
     /** Google Play installed it, or Play App Signing signed it, so Play updates it. */
     PLAY,
 
-    /** Signed with the release key, so the APK on a GitHub release installs over it. */
+    /** The github flavor signed with the release key, so the APK on a GitHub release installs over it. */
     RELEASE,
 }
 
@@ -81,7 +81,7 @@ fun installFacts(context: Context): InstallFacts =
         // The flags overload is the only one before API 33.
         @Suppress("DEPRECATION")
         val updatedAt = pm.getPackageInfo(context.packageName, 0).lastUpdateTime
-        InstallFacts(installSourceFor(installerPackage(context), releaseSigned(context)), updatedAt)
+        InstallFacts(installSourceFor(installerPackage(context), BuildConfig.FLAVOR == "github" && releaseSigned(context)), updatedAt)
             .also { installFacts = it }
     }
 

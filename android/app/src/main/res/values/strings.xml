@@ -44,6 +44,7 @@
     <string name="update_installing">Installing…</string>
     <string name="update_confirm">Confirm update</string>
     <string name="update_failed">Could not update: %1$s</string>
+    <string name="update_needs_gateway">Open the dashboard first. In Cloudfield Edge mode your server decides which release the app installs.</string>
     <string name="update_auto">Install updates automatically, while the phone is idle on Wi-Fi</string>
     <string name="updated_title">Cloudfield is now %1$s</string>
     <string name="updated_detail">Tap to open it.</string>

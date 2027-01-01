@@ -368,14 +368,17 @@ When a release is out, the app shows a banner. Tap **Update**. The app
 downloads the release and Android installs it over the old one. Your
 settings and sign-in stay. The app closes to finish, so open it again.
 
-- Android 8 to 11 asks you to confirm each update. The first time, it also
-  asks you to allow Cloudfield to install apps.
-- Android 12 and later installs without asking. It also installs the offered
-  release by itself while the phone is idle on Wi-Fi, unless the
-  dashboard holds unsent text. To turn that off, touch and hold the app icon,
-  open **Connection** and clear **Install updates automatically**.
-- In **Cloudfield Edge** mode the banner offers your server's release, so
-  the app never gets ahead of the server.
+The first time, Android asks you to allow Cloudfield to install apps, then to
+confirm the update.
+
+- Android 8 to 11 asks you to confirm every update.
+- Android 12 and later doesn't ask again. After that first time, the app also
+  installs the offered release by itself while the phone is idle on Wi-Fi.
+  It waits while the open dashboard holds unsent text, or comes from a server
+  too old to say. To turn it on earlier or off, touch and hold the app icon,
+  open **Connection** and use **Install updates automatically**.
+- In **Cloudfield Edge** mode the app offers only your server's release, so
+  it never gets ahead of the server.
 
 Android refuses an update signed with another key and keeps the version you
 have. If an update fails, the banner shows Android's error. Tap **Update** to

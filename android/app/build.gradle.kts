@@ -57,6 +57,7 @@ android {
 
     // github updates itself from GitHub releases (src/github); play may not.
     flavorDimensions += "store"
+    buildFeatures { buildConfig = true }
     productFlavors {
         create("github")
         create("play")

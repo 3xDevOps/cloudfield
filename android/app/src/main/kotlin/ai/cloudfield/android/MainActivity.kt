@@ -94,8 +94,8 @@ class MainActivity : ComponentActivity() {
     // web/src/components/auto-update.ts defines it. A page without it, such
     // as an older server's, may hold anything, so it is never safe.
     private val askUnsent = { answer: (safe: Boolean) -> Unit ->
-        if (gate?.isShown == true) {
-            // The gate already took the page down.
+        if (gate?.isShown == true || reclaimedPage != null) {
+            // The gate, or Android, already took the page down.
             answer(true)
         } else {
             web.evaluateJavascript("typeof cloudfieldUnsent === 'function' && !cloudfieldUnsent()") { answer(it == "true") }
@@ -104,6 +104,10 @@ class MainActivity : ComponentActivity() {
 
     /** The running gateway's address, once it has printed it. */
     private var gatewayUrl: String? = null
+        set(value) {
+            field = value
+            ManualCheck.gatewayUrl = value
+        }
 
     /** A deep link's suffix held until the gateway has an address to append it to. */
     private var pendingSuffix = ""

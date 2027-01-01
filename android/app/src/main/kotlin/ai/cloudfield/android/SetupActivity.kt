@@ -2,9 +2,11 @@ package ai.cloudfield.android
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.KeyEvent
 import android.view.View
@@ -109,6 +111,13 @@ class SetupActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Only shown once it applies, when the permission may have changed in Android's settings.
+        val auto = findViewById<CheckBox>(R.id.update_auto)
+        if (auto.visibility == View.VISIBLE) auto.isChecked = installsUnattended(this, InstallSource.RELEASE)
+    }
+
     override fun onDestroy() {
         if (ManualCheck.listener === checkDone) ManualCheck.listener = null
         updateButton?.destroy()
@@ -122,13 +131,19 @@ class SetupActivity : ComponentActivity() {
         val openError = findViewById<TextView>(R.id.update_open_error)
         val auto = findViewById<CheckBox>(R.id.update_auto)
         val install = UpdateButton(this, get, openError).also { updateButton = it }
-        auto.isChecked = autoUpdate()
-        auto.setOnCheckedChangeListener { _, checked -> storeAutoUpdate(checked) }
+        auto.setOnClickListener {
+            storeAutoUpdate(auto.isChecked)
+            if (auto.isChecked && !packageManager.canRequestPackageInstalls()) {
+                // Ticked again by onResume if the member allows it there.
+                auto.isChecked = false
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+            }
+        }
 
         fun render(stored: StoredUpdate, facts: InstallFacts) {
             if (stored.checkedAt == 0L || (stored.line == null && stored.error == null)) return
             // A check from before this app was installed judged another version.
-            if (stored.checkedAt < facts.updatedAt) return
+            if (stored.checkedAt < facts.updatedAt || stored.via != trustedCheck(connectionMode())) return
             val time = DateFormat.getTimeFormat(this).format(Date(stored.checkedAt))
             val check = stored.line?.takeIf { stored.error == null }?.let(::parseUpdateCheck)
             val tag = check?.latest?.takeIf { check.updateAvailable && isReleaseTag(it) }
@@ -167,7 +182,10 @@ class SetupActivity : ComponentActivity() {
                 runOnUiThread {
                     // A check the member started since owns the status.
                     if (isDestroyed) return@runOnUiThread
-                    if (installsUnattended(facts.source)) auto.visibility = View.VISIBLE
+                    if (canInstallUnattended(facts.source)) {
+                        auto.isChecked = installsUnattended(this, facts.source)
+                        auto.visibility = View.VISIBLE
+                    }
                     if (!ManualCheck.running) render(storedUpdate(), facts)
                 }
             }
@@ -184,21 +202,31 @@ class SetupActivity : ComponentActivity() {
  * recreates SetupActivity mid-check, and the new one hears the answer.
  * Main thread only.
  */
-private object ManualCheck {
+object ManualCheck {
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
 
     var running = false
         private set
 
+    /** The gateway the open window runs in Edge mode, which alone knows the server's release. */
+    var gatewayUrl: String? = null
+
     var listener: ((InstallFacts) -> Unit)? = null
 
     fun start(context: Context) {
         if (running) return
         running = true
+        val edge = context.connectionMode() == ConnectionMode.EDGE
+        val url = gatewayUrl
         executor.execute {
             val facts = installFacts(context)
-            val run = runCheck(context)
+            val run =
+                when {
+                    !edge -> runCheck(context)
+                    url == null -> CheckRun(null, context.getString(R.string.update_needs_gateway), VIA_GATEWAY)
+                    else -> gatewayCheck(url, refresh = true) ?: CheckRun(null, "not a gateway: $url", VIA_GATEWAY)
+                }
             main.post {
                 recordCheck(context, run, facts.updatedAt)
                 running = false

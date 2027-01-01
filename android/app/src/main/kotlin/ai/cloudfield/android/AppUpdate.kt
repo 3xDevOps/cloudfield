@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val TAG = "cloudfield"
 private const val DOWNLOAD_TIMEOUT_MS = 30_000
 private const val JOB_ID = 1
+private const val NO_SESSION = -1
 private const val ACTION_STATUS = "ai.cloudfield.android.UPDATE_STATUS"
 private const val EXTRA_UNATTENDED = "ai.cloudfield.android.UNATTENDED"
 
@@ -52,6 +53,10 @@ object AppUpdate {
     private val main = Handler(Looper.getMainLooper())
     private var cancelled = AtomicBoolean()
 
+    /** The installer session in hand, null until this process starts one. */
+    @Volatile
+    private var session: Int? = null
+
     val listeners = mutableSetOf<() -> Unit>()
 
     var state: UpdateState = UpdateState.Idle
@@ -79,6 +84,8 @@ object AppUpdate {
         if (busy) return done()
         val app = context.applicationContext
         val stop = AtomicBoolean().also { cancelled = it }
+        // No session has this id, so answers about earlier ones are dropped from here on.
+        session = NO_SESSION
         state = UpdateState.Downloading(null)
         Thread {
                 val error =
@@ -100,6 +107,9 @@ object AppUpdate {
             .start()
     }
 
+    /** Whether Android's answer about [id] is for the install in hand, or one an earlier process began. */
+    fun owns(id: Int): Boolean = session.let { it == null || it == id }
+
     /** Stops a download; an APK Android already has still installs. */
     fun cancel() = cancelled.set(true)
 
@@ -111,7 +121,7 @@ object AppUpdate {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = DOWNLOAD_TIMEOUT_MS
         connection.readTimeout = DOWNLOAD_TIMEOUT_MS
-        var session = 0
+        var created: Int? = null
         try {
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) throw IOException("$url answered HTTP $code")
@@ -122,8 +132,10 @@ object AppUpdate {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
-            session = installer.createSession(params)
-            installer.openSession(session).use { open ->
+            val id = installer.createSession(params)
+            created = id
+            session = id
+            installer.openSession(id).use { open ->
                 open.openWrite(RELEASE_APK, 0, size).use { out ->
                     connection.inputStream.use { body ->
                         val buffer = ByteArray(64 * 1024)
@@ -146,10 +158,10 @@ object AppUpdate {
                 }
                 if (unattended) context.storeTriedUpdate(tag)
                 main.post { if (state is UpdateState.Downloading) state = UpdateState.Installing }
-                open.commit(statusReceiver(context, session, unattended))
+                open.commit(statusReceiver(context, id, unattended))
             }
         } catch (e: Exception) {
-            if (session != 0) runCatching { installer.abandonSession(session) }
+            created?.let { runCatching { installer.abandonSession(it) } }
             throw e
         } finally {
             connection.disconnect()
@@ -180,13 +192,14 @@ class UpdateReceiver : BroadcastReceiver() {
             return
         }
         if (intent.action != ACTION_STATUS) return
+        val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, 0)
+        if (!AppUpdate.owns(session)) return
         val unattended = intent.getBooleanExtra(EXTRA_UNATTENDED, false)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_SUCCESS -> AppUpdate.state = UpdateState.Idle
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 if (unattended) {
-                    val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, 0)
                     runCatching { context.packageManager.packageInstaller.abandonSession(session) }
                     AppUpdate.state = UpdateState.Idle
                     return
@@ -197,6 +210,10 @@ class UpdateReceiver : BroadcastReceiver() {
                 // background; the button then opens it.
                 AppUpdate.state = UpdateState.Confirm(dialog)
                 context.startActivity(dialog)
+            }
+            PackageInstaller.STATUS_FAILURE_ABORTED if AppUpdate.state is UpdateState.Confirm -> {
+                // The member said no in Android's own dialog.
+                AppUpdate.state = UpdateState.Idle
             }
             else -> {
                 Log.w(TAG, "update not installed: status $status: $message")
@@ -223,13 +240,22 @@ fun idleUpdate(
     appUpdatedAt: Long,
 ): String? {
     if (!enabled || mode == null || source != InstallSource.RELEASE) return null
-    val via = if (mode == ConnectionMode.EDGE) VIA_GATEWAY else VIA_CLI
-    return noticeFor(stored, source, now, appUpdatedAt, via)?.latest?.takeIf { it != tried }
+    return noticeFor(stored, source, now, appUpdatedAt, trustedCheck(mode))?.latest?.takeIf { it != tried }
 }
 
+/** The check whose release this app may install: in Edge mode only the server's, through the gateway. */
+fun trustedCheck(mode: ConnectionMode?): String = if (mode == ConnectionMode.EDGE) VIA_GATEWAY else VIA_CLI
+
 /** Before Android 12 every install asks, so there is nothing to do unattended. */
-fun installsUnattended(source: InstallSource): Boolean =
+fun canInstallUnattended(source: InstallSource): Boolean =
     source == InstallSource.RELEASE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+/**
+ * Whether idle installs are on. Android asks for every install until the
+ * member allows this app to install apps, which the first update does too.
+ */
+fun installsUnattended(context: Context, source: InstallSource): Boolean =
+    canInstallUnattended(source) && context.autoUpdate() && context.packageManager.canRequestPackageInstalls()
 
 /** Installs the offered release once the phone is idle on an unmetered network. */
 fun scheduleIdleUpdate(context: Context) {
@@ -274,7 +300,7 @@ class UpdateJob : JobService() {
                 storedUpdate(),
                 facts.source,
                 connectionMode(),
-                autoUpdate(),
+                installsUnattended(this, facts.source),
                 triedUpdate(),
                 System.currentTimeMillis(),
                 facts.updatedAt,

@@ -122,7 +122,7 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
             running.text = activity.getString(R.string.update_running, found.version)
             detail.setText(if (play) R.string.update_play_detail else R.string.update_release_detail)
             action.offer(read.source, found.latest)
-            if (installsUnattended(read.source) && activity.autoUpdate()) scheduleIdleUpdate(activity)
+            if (installsUnattended(activity, read.source)) scheduleIdleUpdate(activity)
         }
         banner.visibility = View.VISIBLE
     }
@@ -136,10 +136,10 @@ class CheckRun(val line: String?, val error: String, val via: String = VIA_CLI)
  * null when that is not a gateway URL. Blocks; never call it on the main
  * thread.
  */
-fun gatewayCheck(handshakeUrl: String): CheckRun? {
+fun gatewayCheck(handshakeUrl: String, refresh: Boolean = false): CheckRun? {
     val call = gatewayCall(handshakeUrl, "update.check") ?: return null
     return try {
-        serverReleaseCheck(postGateway(call, "{}"))
+        serverReleaseCheck(postGateway(call, updateCheckBody(refresh)))
     } catch (e: IOException) {
         CheckRun(null, e.message ?: e.toString(), VIA_GATEWAY)
     }
