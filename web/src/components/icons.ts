@@ -174,6 +174,7 @@ import {
   Move as LucideMove,
   type LucideIcon,
   type LucideProps,
+  Webhook as LucideWebhook,
   Zap as LucideZap,
 } from 'lucide-react'
 
@@ -385,3 +386,4 @@ export const Tablet = icon(LucideTablet)
 export const Bug = icon(LucideBug)
 export const FileSymlink = icon(LucideFileSymlink)
 export const Zap = icon(LucideZap)
+export const Webhook = icon(LucideWebhook)

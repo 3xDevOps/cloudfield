@@ -58,7 +58,7 @@ test('a template schedules weekly in the browser zone and launches with a parame
   await expect(detail).toContainText('2 of 2 filled')
   await expect(page.getByRole('form')).toHaveCount(0)
 
-  await detail.getByRole('button', { name: 'Schedule', exact: true }).click()
+  await detail.getByRole('button', { name: 'Add schedule…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Schedule nightly' })
   await dialog.getByRole('radio', { name: 'Weekly' }).click()
   await dialog.getByLabel('At', { exact: true }).fill('06:00')

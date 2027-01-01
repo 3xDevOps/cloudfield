@@ -74,16 +74,17 @@ func triggerSet(args []string) error {
 	limit := fs.Int("limit", 0, "most sessions it starts in an hour, 1 to 60 (default: 5, or what it has)")
 	secret := fs.Bool("secret", false, "save the signing secret sentry or pagerduty shows you; it is read from stdin")
 	newKey := fs.Bool("new-key", false, "replace the key datadog, grafana or another tool sends")
+	takeOver := fs.Bool("take-over", false, "as a workspace admin, make another member's trigger yours; the key or secret they saved stops")
 	rest, err := parseTwoArgs(fs, args)
 	if err != nil {
-		return errors.New(named("usage: cloudfield trigger set <template> <tool> [--limit <n>] [--secret | --new-key] [--workspace <name>]\ntool is sentry, datadog, pagerduty, grafana or other"))
+		return errors.New(named("usage: cloudfield trigger set <template> <tool> [--limit <n>] [--secret | --new-key] [--take-over] [--workspace <name>]\ntool is sentry, datadog, pagerduty, grafana or other"))
 	}
 	return withControl(func(c *protocol.Client) error {
 		wsID, err := resolveWorkspace(c, *workspace)
 		if err != nil {
 			return err
 		}
-		p := protocol.TriggerSaveParams{WorkspaceID: wsID, Template: rest[0], Provider: rest[1], HourlyLimit: *limit, NewKey: *newKey}
+		p := protocol.TriggerSaveParams{WorkspaceID: wsID, Template: rest[0], Provider: rest[1], HourlyLimit: *limit, NewKey: *newKey, TakeOver: *takeOver}
 		if *secret {
 			if p.Secret, err = readSecretValue("the signing secret", stdin); err != nil {
 				return err

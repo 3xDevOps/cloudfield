@@ -25,8 +25,18 @@ run as you, with your GitHub access and the template's
 
 ## Connect a tool
 
-On your computer, save the template, then set a trigger. Replace `web` and
-`AGENT` with your workspace and agent.
+In the dashboard:
+
+1. Open **Automations**. If no template does what you want, save one with
+   **New template**.
+2. Choose the tool under **Trigger on web request**, pick the template and
+   choose **Connect**.
+3. Follow the steps shown. **Copy** takes the whole value. Copy the key before
+   you close the dialog. It is not shown again.
+4. Send a test from the tool. The dialog says **Connected** when it arrives.
+
+Or use the CLI. On your computer, save the template, then set a trigger.
+Replace `web` and `AGENT` with your workspace and agent.
 
 ```sh
 cloudfield template save fix-errors --workspace web --agent AGENT \
@@ -60,7 +70,9 @@ resolved. It also launches a session for **every** new issue.
 ### Datadog
 
 1. Open the [Webhooks integration](https://app.datadoghq.com/integrations/webhooks).
-   Add a webhook named `cloudfield` with the address.
+   Add a webhook with the address. Name it after the workspace and template,
+   such as `cloudfield-web-fix-errors`: a monitor picks a webhook by its name,
+   so each template needs its own.
 2. Set its payload. `group` keeps repeats together.
 
    ```json
@@ -73,8 +85,8 @@ resolved. It also launches a session for **every** new issue.
    {"Authorization":"Bearer YOUR_KEY"}
    ```
 
-4. Add `@webhook-cloudfield` to the message of each monitor that should start
-   an agent. **Test Notifications** on the monitor sends a request.
+4. Add `@webhook-cloudfield-web-fix-errors` to the message of each monitor that
+   should start an agent. **Test Notifications** on the monitor sends a request.
 
 ### PagerDuty
 
@@ -120,8 +132,10 @@ The agent gets the body as sent. These JSON fields are optional.
 
 ## Check it
 
-Send a test from the tool. `cloudfield trigger list --workspace web` shows
-when the address last took a request. The session appears on **Home**.
+Send a test from the tool. Open the template on **Automations**: **Launches
+when** shows the last request and **Recent requests** what each one became,
+with its session. `cloudfield trigger list --workspace web` shows the last
+request too.
 
 ## What a request does
 
@@ -140,6 +154,10 @@ time and session.
 
 ## Change or remove a trigger
 
+In the dashboard, open the template on **Automations** and choose the tool
+under **Launches when**: set the hourly limit, make a **New key…**, save a new
+secret or **Disconnect…**. With the CLI:
+
 | To | Run |
 | --- | --- |
 | Replace a key that leaked | `cloudfield trigger set fix-errors datadog --new-key`. The old key stops at once. For Sentry and PagerDuty, replace the secret in the tool, then use `--secret`. |
@@ -148,7 +166,8 @@ time and session.
 Only the trigger's creator or a workspace admin may change or delete it. It
 stops launching when its creator loses access.
 
-An admin who changes another member's trigger, even its limit, takes it over:
+To change another member's trigger, even its limit, an admin takes it over,
+with **Make it mine** in the dashboard or `trigger set --take-over`:
 sessions run as the admin from then on, and the old key or secret stops. Put
 the new key in the tool, or save a new secret with `--secret`.
 

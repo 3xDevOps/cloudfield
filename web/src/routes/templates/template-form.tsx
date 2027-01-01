@@ -227,12 +227,15 @@ function TemplateFields({ children, onClose, canSave }: { children: ReactNode; o
 
 export function DeleteTemplate({
   template,
+  tools,
   failure,
   onClose,
   onDelete,
   onRetry,
 }: {
   template: Template
+  /** What launches it on a web request, as a sentence names it; undefined when that could not be read. */
+  tools?: string[]
   failure?: Failure
   onClose: () => void
   onDelete: () => void
@@ -244,7 +247,7 @@ export function DeleteTemplate({
         <AlertDialogHeader>
           <AlertDialogTitle className="break-words">Delete {template.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Deletes the template and its schedule. Sessions it already started stay.
+            Deletes the template and its schedule{(!tools || tools.length > 0) && <>, and disconnects {tools ? new Intl.ListFormat('en').format(tools) : 'any tool that launches it'}</>}. Sessions it already started stay.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {failure && <FailureCallout error={failure.error} onRetry={failure.unanswered ? onRetry : undefined} />}

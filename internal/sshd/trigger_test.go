@@ -82,6 +82,18 @@ func TestATriggerFromSaveToItsRequest(t *testing.T) {
 	if err := vic.Call(protocol.MethodTriggerList, protocol.TriggerListParams{WorkspaceID: ws}, &list); err != nil || len(list.Triggers) != 1 || list.Triggers[0].LastRequestAt == "" || list.Unavailable != "" {
 		t.Fatalf("trigger.list = %+v, %v", list, err)
 	}
+	if err := ada.Call(protocol.MethodTriggerSave, save, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || !strings.Contains(pe.Message, "take it over") {
+		t.Fatalf("an admin's plain trigger.save of Bob's trigger = %v, want CodeDenied naming the takeover", err)
+	}
+	mine := save
+	mine.TakeOver = true
+	if err := eve.Call(protocol.MethodTriggerSave, mine, nil); !errors.As(err, &pe) || pe.Code != protocol.CodeDenied {
+		t.Fatalf("a collaborator's takeover = %v, want CodeDenied", err)
+	}
+	var taken protocol.TriggerSaveResult
+	if err := ada.Call(protocol.MethodTriggerSave, mine, &taken); err != nil || taken.Trigger.ID != g.ID || taken.Trigger.MemberID == g.MemberID || taken.Key == "" || taken.Key == saved.Key {
+		t.Fatalf("an admin's takeover = %+v, a new key %t, %v", taken.Trigger, taken.Key != saved.Key, err)
+	}
 	if err := ada.Call(protocol.MethodTriggerDelete, protocol.TriggerDeleteParams{WorkspaceID: ws, ID: g.ID}, nil); err != nil {
 		t.Fatalf("an admin's trigger.delete: %v", err)
 	}
@@ -95,7 +107,7 @@ func TestATriggerFromSaveToItsRequest(t *testing.T) {
 			changes = append(changes, a.Method)
 		}
 	}
-	if want := []string{protocol.MethodTriggerDelete, protocol.MethodTriggerSave, protocol.MethodTriggerSave}; !slices.Equal(changes, want) {
+	if want := []string{protocol.MethodTriggerDelete, protocol.MethodTriggerSave, protocol.MethodTriggerSave, protocol.MethodTriggerSave}; !slices.Equal(changes, want) {
 		t.Fatalf("the security audit names the trigger in %q, want %q", changes, want)
 	}
 }

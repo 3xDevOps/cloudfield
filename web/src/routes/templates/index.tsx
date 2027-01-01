@@ -7,6 +7,7 @@ import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { launchParams } from '@/components/templates/placeholders'
 import { useTypedValues, type Typed } from '@/components/templates/prompt-fill'
 import { cardGrid, TemplateList } from '@/components/templates/template-list'
+import { toolInWords } from '@/components/templates/tool-name'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -18,15 +19,20 @@ import { api, ApiError, codeNotFound, type Api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence, message } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
-import type { Schedule, Template } from '@/lib/types'
+import { allowed } from '@/lib/permissions'
+import type { Schedule, Template, TriggerProvider } from '@/lib/types'
 import { redirectRoute } from '@/lib/url-state'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { DetailPane } from '@/routes/templates/detail-pane'
 import { ScheduleEditor } from '@/routes/templates/schedule-editor'
+import { TriggerDialog } from '@/routes/templates/trigger-dialog'
+import { LaunchesWhen, RecentRequests } from '@/routes/templates/trigger-panel'
+import { TriggerSection } from '@/routes/templates/trigger-section'
+import { useTriggers } from '@/routes/templates/triggers'
 import { DeleteTemplate, type Failure, type FormMode, type TemplateDraft, TemplateForm } from '@/routes/templates/template-form'
 import { sameIdentity, useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useSelf } from '@/store/hooks'
 import { optimistic, type Outcome } from '@/store/optimistic'
 import {
   answered,
@@ -79,13 +85,20 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
   const launchAction = (name: string) => JSON.stringify(['launch', workspaceID, name])
   const canSave = caps.hasMethod('template.save')
   const canSchedule = caps.hasMethod('schedule.save')
+  // The gateway offers every method, so only the server can say that it has these.
+  const canTrigger = useStore((s) => !!s.info?.features?.includes('web-request-triggers'))
+  const self = useSelf(workspaceID)
+  const mayConnect = canTrigger && allowed('launch', self)
+  const [connecting, setConnecting] = useState<{ provider: TriggerProvider; template?: string } | null>(null)
+  // While the dialog waits for a tool's first request, a person watches for it.
+  const triggers = useTriggers(client, workspaceID, canTrigger, connecting ? 3_000 : 30_000)
   // A failure of an action sent from another workspace toasts rather than opening its dialog over this one.
   const shown = useRef(workspaceID)
-  const dialogs = useRef({ form, deleting, scheduling })
+  const dialogs = useRef({ form, deleting, scheduling, connecting })
   const mounted = useRef(true)
   useEffect(() => {
     shown.current = workspaceID
-    dialogs.current = { form, deleting, scheduling }
+    dialogs.current = { form, deleting, scheduling, connecting }
   })
   useEffect(() => {
     mounted.current = true
@@ -162,7 +175,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     const open = () => dialogs.current.form ?? dialogs.current.deleting ?? dialogs.current.scheduling
     const current = open()
     let id: string | number | undefined
-    if (!mounted.current || shown.current !== workspaceID || (current && current !== own)) {
+    if (!mounted.current || shown.current !== workspaceID || dialogs.current.connecting || (current && current !== own)) {
       id = toastFailure(failure.error, { retry: failure.unanswered ? () => void (same() && retry()) : undefined, reopen: again(failed), same })
       failureToasts.set(action, id)
     } else set(failed)
@@ -270,8 +283,10 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     setDeleting((current) => (current?.template.name === template.name ? null : current))
     const start = started(deleteAction(template.name))
     const outcome = await attempt()
-    if (outcome.ok) toast.success('Template deleted')
-    else report({ template, failure: outcome }, setDeleting, (deleting) => ({ deleting }), () => void deleteTemplate(template, outcome.retry), start)
+    if (outcome.ok) {
+      toast.success('Template deleted')
+      void triggers.reload()
+    } else report({ template, failure: outcome }, setDeleting, (deleting) => ({ deleting }), () => void deleteTemplate(template, outcome.retry), start)
   }
 
   const scheduleSave = (template: string, cron: string) => {
@@ -341,7 +356,18 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
   const detail = selected && (
     <DetailPane
       template={selected}
-      schedule={schedules.find((s) => s.template === selected.name)}
+      launchesWhen={(
+        <LaunchesWhen
+          schedule={schedules.find((s) => s.template === selected.name)}
+          triggers={triggers.list.filter((t) => t.template === selected.name)}
+          saving={saving('template', selected.name)}
+          onSchedule={canSchedule ? () => setScheduling({ template: selected }) : undefined}
+          known={triggers.known || !canTrigger}
+          canAdd={mayConnect && triggers.known && !triggers.unavailable}
+          onTrigger={(provider) => setConnecting({ provider, template: selected.name })}
+        />
+      )}
+      requests={triggers.list.some((t) => t.template === selected.name) && <RecentRequests client={client} workspaceID={workspaceID} template={selected.name} />}
       agentName={agentNames[selected.harness] ?? selected.harness}
       typed={values.of(selected)}
       onValue={(name, value) => values.set(selected, name, value)}
@@ -356,7 +382,6 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
       }}
       onBack={docked ? undefined : () => navigate('templates')}
       onEdit={canSave ? () => setForm({ kind: 'edit', template: selected }) : undefined}
-      onSchedule={canSchedule ? () => setScheduling({ template: selected }) : undefined}
       onDuplicate={canSave ? () => setForm({ kind: 'duplicate', template: selected }) : undefined}
       onDelete={caps.hasMethod('template.delete') ? () => setDeleting({ template: selected }) : undefined}
     />
@@ -366,6 +391,8 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     <>
       {unknown && <Callout tone="neutral">That template is not in this workspace.</Callout>}
       {readError && <FailureCallout error={readError} onRetry={read} />}
+      {!mayConnect && triggers.error && <FailureCallout error={triggers.error} onRetry={() => void triggers.reload()} />}
+      {mayConnect && (templates || !readError) && <TriggerSection triggers={triggers} ready={triggers.known && templates !== null} onPick={(provider) => setConnecting({ provider })} />}
     </>
   )
 
@@ -373,7 +400,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     <>
       {notices}
       <EmptyState icon={<FileText />} title="No templates yet" action={newTemplate} className="py-12">
-        Save a task you launch often, then start it in one step or on a schedule.
+        Save a task you launch often, then start it in one step, on a schedule or from a web request.
       </EmptyState>
     </>
   ) : (
@@ -384,6 +411,8 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
           page
           templates={templates}
           schedules={schedules}
+          triggers={triggers.list}
+          triggersKnown={triggers.known || !canTrigger}
           agentNames={agentNames}
           selected={selected?.name}
           onSelect={(name) => {
@@ -422,7 +451,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
           <div className="mx-auto flex w-full max-w-260 min-w-0 flex-col gap-4 px-3 py-3 md:px-6 md:pt-12 md:pb-8">
             <div className="flex flex-col gap-1.5 max-md:hidden">
               <p aria-hidden className="text-page-title text-text">Automations</p>
-              <p className="max-w-145 text-ui text-muted">Templates your agents launch by hand or on a schedule.</p>
+              <p className="max-w-145 text-ui text-muted">Templates your agents launch by hand, on a schedule or when another tool asks.</p>
             </div>
             {body}
           </div>
@@ -450,6 +479,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
       {deleting && (
         <DeleteTemplate
           template={deleting.template}
+          tools={triggers.known || !canTrigger ? triggers.list.filter((t) => t.template === deleting.template.name).map((t) => toolInWords(t.provider)) : undefined}
           failure={deleting.failure}
           onClose={() => setDeleting(null)}
           onDelete={() => {
@@ -457,6 +487,22 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
             void deleteTemplate(deleting.template, () => templateDelete(deleting.template.name))
           }}
           onRetry={() => deleting.failure && void deleteTemplate(deleting.template, deleting.failure.retry)}
+        />
+      )}
+      {connecting && (
+        <TriggerDialog
+          key={JSON.stringify(connecting)}
+          client={client}
+          workspaceID={workspaceID}
+          provider={connecting.provider}
+          template={connecting.template}
+          templates={templates ?? []}
+          triggers={triggers}
+          onNewTemplate={canSave ? () => {
+            setConnecting(null)
+            setForm({ kind: 'new' })
+          } : undefined}
+          onClose={() => setConnecting(null)}
         />
       )}
       {scheduling && (

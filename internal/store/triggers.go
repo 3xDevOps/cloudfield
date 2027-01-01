@@ -26,7 +26,7 @@ type Trigger struct {
 	// HourlyLimit bounds the sessions it starts in any hour.
 	HourlyLimit int
 	CreatedAt   time.Time
-	// LastRequestAt is when it last took a request with the right key.
+	// LastRequestAt is when it last took a request with the key it has now.
 	LastRequestAt *time.Time
 }
 
@@ -90,8 +90,9 @@ type TriggerStore interface {
 	// DeleteTrigger removes a workspace's trigger. A non-empty owner limits
 	// it to one owner created; another member's returns ErrTriggerOwner.
 	DeleteTrigger(ctx context.Context, workspace domain.WorkspaceID, id string, owner domain.MemberID) error
-	// MarkTriggerRequest records that the trigger took a request at at.
-	MarkTriggerRequest(ctx context.Context, id string, at time.Time) error
+	// MarkTriggerRequest records when the trigger last took a request, nil
+	// for never.
+	MarkTriggerRequest(ctx context.Context, id string, at *time.Time) error
 
 	// AddTriggerRequest stores r, filling in r.ID, and drops the trigger's
 	// oldest requests past the newest keep of its limited ones and the
@@ -199,8 +200,8 @@ func (d *DB) DeleteTrigger(ctx context.Context, workspace domain.WorkspaceID, id
 	return err
 }
 
-func (d *DB) MarkTriggerRequest(ctx context.Context, id string, at time.Time) error {
-	last, err := encodeTime(at)
+func (d *DB) MarkTriggerRequest(ctx context.Context, id string, at *time.Time) error {
+	last, err := encodeTimePtr(at)
 	if err != nil {
 		return fmt.Errorf("store: mark trigger request: %w", err)
 	}

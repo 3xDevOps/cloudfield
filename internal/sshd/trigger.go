@@ -115,8 +115,11 @@ func (s *Server) triggerSave(ctx context.Context, member domain.MemberID, params
 	}
 	info, key, err := svc.SaveTrigger(ctx, templates.TriggerSave{
 		Workspace: workspace, Template: p.Template, Provider: p.Provider, HourlyLimit: p.HourlyLimit,
-		Secret: p.Secret, NewKey: p.NewKey, Member: member, ReplaceAny: admin,
+		Secret: p.Secret, NewKey: p.NewKey, Member: member, ReplaceAny: admin && p.TakeOver,
 	})
+	if admin && errors.Is(err, store.ErrTriggerOwner) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodTriggerSave + ": another member connected this tool to this template; take it over to change it, which stops the key or secret they saved"}
+	}
 	if err != nil {
 		return nil, triggerError(err, protocol.MethodTriggerSave)
 	}

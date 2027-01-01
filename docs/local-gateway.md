@@ -768,7 +768,9 @@ drops it and runs the agent as root. Session snapshots carry `permission`, and
 `launch.defaults.set` saves the `permission` the launch form preselects.
 `template.save` takes `permission` on a server that lists `template-permission`.
 Empty keeps the saved template's, `default` clears it. `template.list` omits it
-when it is `default`.
+when it is `default`. A server that lists `web-request-triggers` serves
+`trigger.list`, `trigger.save`, `trigger.delete` and `trigger.requests` for
+[web requests](web-requests.md).
 
 #### Saved launch choices
 

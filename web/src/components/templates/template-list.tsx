@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { modeLabel } from '@/components/launch/modes'
 import { Clock, Hand } from '@/components/icons'
+import { ToolName, toolName } from '@/components/templates/tool-name'
 import { effective, matchesSearch, segments } from '@/components/templates/placeholders'
 import type { Typed } from '@/components/templates/prompt-fill'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -12,7 +13,7 @@ import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { useIsMobile } from '@/lib/breakpoints'
-import type { Schedule, Template } from '@/lib/types'
+import type { Schedule, Template, Trigger } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 import { describeRule } from '@/routes/templates/schedule'
 
@@ -25,7 +26,7 @@ const moves: Record<string, (i: number, last: number) => number> = {
   End: (_, last) => last,
 }
 
-type Show = 'all' | 'scheduled' | 'manual'
+type Show = 'all' | 'request' | 'scheduled' | 'manual'
 
 /** Cards fill the row, three at most, each at least 15rem wide unless the row itself is narrower. */
 export const cardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(max(min(15rem,100%),calc((100%-1.5rem)/3)),1fr))] gap-3'
@@ -57,6 +58,21 @@ function CardSchedule({ schedule }: { schedule: Schedule }) {
   )
 }
 
+/** The tools that launch a template, and when one last did; the schedule, where it has one too, takes the room left. */
+function CardTriggers({ triggers, schedule }: { triggers: Trigger[]; schedule?: Schedule }) {
+  const last = triggers.map((t) => t.last_request_at ?? '').sort().at(-1)
+  return (
+    <>
+      <span className="flex h-5 min-w-0 shrink-0 items-center gap-3.5">{triggers.slice(0, 2).map((t) => <ToolName key={t.id} provider={t.provider} />)}</span>
+      {triggers.length > 2 && <span className="shrink-0">+{triggers.length - 2}</span>}
+      <span className="min-w-0 truncate">
+        {triggers.some((t) => t.needs_secret) ? 'Finish setup' : last ? <>{triggers.length === 1 && 'Last request '}<RelativeTime compact at={last} /></> : 'Waiting for a request'}
+        {schedule && <> / {scheduleWords(schedule).rule}</>}
+      </span>
+    </>
+  )
+}
+
 function TaskExcerpt({ template, typed }: { template: Template; typed: Typed }) {
   return (
     <p className="line-clamp-2 min-h-10 text-ui-sm leading-5 break-words text-muted">
@@ -79,11 +95,13 @@ function TaskExcerpt({ template, typed }: { template: Template; typed: Typed }) 
 /**
  * The searchable listbox of a workspace's templates, sorted as given. The arrow keys, Home and End move the
  * selection and focus together; ArrowDown in the search enters the list. On the Automations page (`page`) it adds the
- * All / Scheduled / By hand filter and, beside a phone's rows, shows each template as a card.
+ * All / On web request / Scheduled / By hand filter and, beside a phone's rows, shows each template as a card.
  */
 export function TemplateList({
   templates,
   schedules,
+  triggers = [],
+  triggersKnown = true,
   agentNames,
   selected,
   onSelect,
@@ -93,6 +111,9 @@ export function TemplateList({
 }: {
   templates: Template[]
   schedules: Schedule[]
+  triggers?: Trigger[]
+  /** Whether `triggers` is all there is, so that none means by hand. */
+  triggersKnown?: boolean
   agentNames: Record<string, string>
   selected: string | undefined
   onSelect: (name: string) => void
@@ -108,9 +129,16 @@ export function TemplateList({
   const phone = useIsMobile()
   const cards = page && !phone
   const scheduleOf = (name: string) => schedules.find((s) => s.template === name)
-  const scheduledCount = templates.filter((t) => scheduleOf(t.name)).length
+  const triggersOf = (name: string) => triggers.filter((t) => t.template === name)
+  const launches: Record<Show, (name: string) => boolean> = {
+    all: () => true,
+    request: (name) => triggersOf(name).length > 0,
+    scheduled: (name) => Boolean(scheduleOf(name)),
+    manual: (name) => !scheduleOf(name) && !triggersOf(name).length,
+  }
+  const count = (value: Show) => templates.filter((t) => launches[value](t.name)).length
   const visible = templates.filter((t) => {
-    if (show !== 'all' && (show === 'scheduled') !== Boolean(scheduleOf(t.name))) return false
+    if (!launches[show](t.name)) return false
     return matchesSearch(t, agentNames[t.harness] ?? t.harness, query)
   })
   const narrowed = Boolean(query.trim()) || show !== 'all'
@@ -183,8 +211,9 @@ export function TemplateList({
           <div className="flex min-w-0 flex-auto items-center gap-2">
             <RadioPills aria-label="Show" value={show} onValueChange={(value) => setShow(value as Show)} className="min-w-0">
               {segment('all', 'All', templates.length)}
-              {segment('scheduled', 'Scheduled', scheduledCount)}
-              {segment('manual', 'By hand', templates.length - scheduledCount)}
+              {(triggers.length > 0 || show === 'request') && segment('request', 'On web request', count('request'))}
+              {segment('scheduled', 'Scheduled', count('scheduled'))}
+              {(triggersKnown || show === 'manual') && segment('manual', 'By hand', count('manual'))}
             </RadioPills>
             {narrowed && <span className="ml-auto shrink-0 text-ui-sm text-icon-faint tabular-nums">{visible.length} of {templates.length}</span>}
           </div>
@@ -208,6 +237,7 @@ export function TemplateList({
         {visible.map((template) => {
           const on = template.name === selected
           const schedule = scheduleOf(template.name)
+          const tools = triggersOf(template.name)
           const option = {
             ref: (el: HTMLElement | null) => {
               if (el) options.current.set(template.name, el)
@@ -216,7 +246,7 @@ export function TemplateList({
             role: 'option',
             'aria-selected': on,
             'aria-label': `Template ${template.name}`,
-            'aria-describedby': schedule ? scheduledID : undefined,
+            'aria-describedby': [schedule && scheduledID, tools.length > 0 && !cards && `${scheduledID}-${template.name}`].filter(Boolean).join(' ') || undefined,
             tabIndex: template.name === focusable ? 0 : -1,
             onClick: () => onSelect(template.name),
             onKeyDown: (e: KeyboardEvent) => onOptionKey(e, template.name),
@@ -241,8 +271,7 @@ export function TemplateList({
                 </span>
                 <TaskExcerpt template={template} typed={typedOf?.(template) ?? {}} />
                 <span className={cn('mt-1.5 flex min-w-0 items-center gap-1.5 text-ui-sm whitespace-nowrap tabular-nums [&_svg]:size-3.25 [&_svg]:shrink-0', quiet)}>
-                  {schedule ? <Clock aria-hidden /> : <Hand aria-hidden />}
-                  {schedule ? <CardSchedule schedule={schedule} /> : 'By hand'}
+                  {tools.length ? <CardTriggers triggers={tools} schedule={schedule} /> : schedule ? <><Clock aria-hidden /><CardSchedule schedule={schedule} /></> : triggersKnown ? <><Hand aria-hidden />By hand</> : <>&nbsp;</>}
                 </span>
               </Card>
             )
@@ -260,6 +289,11 @@ export function TemplateList({
             >
               <AgentGlyph agent={template.harness} className="size-3.25" />
               <span className={cn('min-w-0 flex-1 truncate', on ? 'font-medium text-text' : 'text-muted')}>{template.name}</span>
+              {tools.length > 0 && (
+                <span id={`${scheduledID}-${template.name}`} className={cn('max-w-2/5 shrink-0 truncate text-ui-sm', on ? 'text-muted' : 'text-icon-faint')}>
+                  {tools.some((t) => t.needs_secret) ? 'Finish setup' : tools.map((t) => toolName(t.provider)).join(', ')}
+                </span>
+              )}
               {schedule && <Clock aria-hidden className="size-3.25 shrink-0 text-icon-faint" />}
             </div>
           )

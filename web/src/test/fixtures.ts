@@ -856,6 +856,10 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     scheduleList: vi.fn(async () => [schedule()]),
     scheduleSave: vi.fn(async () => schedule()),
     scheduleDelete: vi.fn(async () => ({})),
+    triggerList: vi.fn<Api['triggerList']>(async () => ({ triggers: [] })),
+    triggerSave: vi.fn<Api['triggerSave']>(async () => needsOverride('triggerSave')),
+    triggerDelete: vi.fn(async () => ({})),
+    triggerRequests: vi.fn<Api['triggerRequests']>(async () => []),
     homeTree: vi.fn(async () => ({ entries: [] })),
     homeRead: vi.fn(async () => ({
       content: '', size: 0, binary: false, truncated: false, revision: '', writable: true,

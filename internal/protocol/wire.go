@@ -577,6 +577,10 @@ const FeaturePermission = "permission"
 // permission; an older one drops it and launches with Default.
 const FeatureTemplatePermission = "template-permission"
 
+// FeatureTriggers marks a server that serves trigger.*: a tool's web
+// request can launch a template.
+const FeatureTriggers = "web-request-triggers"
+
 // FeatureWorkspaceAccess marks a server with workspace-scoped access: it
 // reports its administrator as super_admin and serves workspace.access.*. An
 // older server reports admin for the same role.

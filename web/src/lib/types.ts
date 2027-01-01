@@ -2027,6 +2027,43 @@ export interface Schedule {
   next_fire_at?: string | null
 }
 
+/** The tools whose web requests launch a template; `other` is any tool. */
+export type TriggerProvider = 'sentry' | 'datadog' | 'pagerduty' | 'grafana' | 'other'
+
+/** One tool's address that launches one template. */
+export interface Trigger {
+  id: string
+  workspace_id: string
+  template: string
+  provider: TriggerProvider
+  /** Where the tool sends its requests; absent while the server has no edge. */
+  url?: string
+  member_id: string
+  /** The most sessions it starts in an hour. */
+  hourly_limit: number
+  /** The tool signs with a secret of its own; until it is saved, `needs_secret`, every request is refused. */
+  signs?: boolean
+  needs_secret?: boolean
+  created_at: string
+  last_request_at?: string
+}
+
+/** One problem a tool reported, with its repeats. `title` and `link` are the tool's text. */
+export interface TriggerRequest {
+  id: string
+  provider: TriggerProvider
+  title: string
+  link?: string
+  state: 'queued' | 'launched' | 'limited' | 'withdrawn' | 'failed'
+  error?: string
+  /** The session it started, absent once deleted. */
+  run?: Run
+  seen: number
+  resolved?: boolean
+  first_at: string
+  last_at: string
+}
+
 /** The wire names of Standard, Enhanced and Background. */
 export type LaunchMode = 'tui' | 'acp' | 'headless'
 

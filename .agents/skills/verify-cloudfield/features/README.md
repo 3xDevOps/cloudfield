@@ -69,3 +69,4 @@ Ordinary wrapped tasks such as `demo` get `pong`. Prefix prompts such as the inv
 - [Assistant reads through a scripted Assistant](assistant-reads.md): `launch --scripted-assistant`; the prompt lines `call <tool> <json>` and `raw <method> <json>`.
 - [Member colors](member-colors.md): `cloudfield member list` shows each member's color per theme; `cloudfield member color <#rrggbb>` and `cloudfield member color auto`.
 - [Session usage](session-usage.md): Insights › System draws a dot per sandbox by memory and a block per session by disk; ranges filter, dots and blocks open sessions.
+- [Automations](automations.md): templates with `cloudfield template` and the page, and the tools that launch them with `cloudfield trigger`.

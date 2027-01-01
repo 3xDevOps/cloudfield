@@ -141,6 +141,9 @@ import type {
   FilesSearchResult,
   FilesTreeResult,
   Permission,
+  Trigger,
+  TriggerProvider,
+  TriggerRequest,
   CloseOutcome,
   LaunchWaiting,
   Run,
@@ -1326,6 +1329,14 @@ export const api = {
     call<{ schedule: Schedule }>('schedule.save', params).then(
       (r) => r.schedule,
     ),
+  triggerList: (workspaceID: string) =>
+    call<{ triggers: Trigger[]; unavailable?: string }>('trigger.list', { workspace_id: workspaceID }),
+  triggerSave: (params: { workspace_id: string; template: string; provider: TriggerProvider; hourly_limit?: number; secret?: string; new_key?: boolean; take_over?: boolean }) =>
+    call<{ trigger: Trigger; key?: string }>('trigger.save', params),
+  triggerDelete: (workspaceID: string, id: string) =>
+    call<unknown>('trigger.delete', { workspace_id: workspaceID, id }),
+  triggerRequests: (workspaceID: string, template: string) =>
+    call<{ requests: TriggerRequest[] }>('trigger.requests', { workspace_id: workspaceID, template }).then((r) => r.requests),
   scheduleDelete: (workspaceID: string, template: string) =>
     call<unknown>('schedule.delete', { workspace_id: workspaceID, template }),
   agentList: () => call<{ agents: AgentInfo[] }>('agent.list', {}).then((r) => r.agents),

@@ -685,31 +685,50 @@ Team memory: the notes agents and people write, and what the next session gets.
 
 ## Automations
 
-Templates: reusable tasks a person launches by hand or on a schedule.
+Templates: reusable tasks launched by hand, on a schedule or by another tool's web request.
 
 - **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Automations" and
-  holds **New template**. A line under the title ties the page to what it lists: "Templates your agents launch by hand
-  or on a schedule." The controls row holds the search, All / Scheduled / By hand as a segmented control with a
-  count on each, and "3 of 9" while either narrows the list.
+  holds **New template**. A line under the title ties the page to what it lists: "Templates your agents launch by hand,
+  on a schedule or when another tool asks." The controls row holds the search, All / On web request / Scheduled / By
+  hand as a segmented control with a count on each (On web request only once a tool is connected), and "3 of 9" while
+  either narrows the list.
+- **Trigger on web request:** above the controls row, one 72px tile per tool: its [logo or
+  name](status-identity.md#tool-logos), then **Connect** in the accent, "Waiting for a request", "1 template" with a check
+  once a request has arrived, or "Finish setup" as a [warning](foundations.md#warning). Five to a row, three in a
+  narrow column, two on a phone; the last tile takes the room left and says what qualifies. The tiles hold their place
+  while the list loads. A list that cannot be read, or a server no tool can reach, says so in place of the tiles. A
+  member who may not launch does not get the section.
 - **Card:** the templates are cards in a grid of at most three columns. A card holds the agent's logo in colour and the
   name, on two lines at most, with the mode at the right; the task in two lines with its blanks as chips (a value in
   `--accent-text` on its soft fill, an empty blank outlined); then when it launches next and the schedule in words
-  ("Launches tomorrow / Mondays at 06:00 Europe/Berlin"; a narrow card cuts the rule), or "By hand". The whole card is
-  one option of the list: a click or the arrow keys open it in the side panel, and the selected card takes
-  `bg-selection`.
-- **Side panel:** the agent and mode, the name in `text-title`, "Saved 3 weeks ago"; **Edit**, **Schedule** and `⋯`
-  (Duplicate…, Delete…); the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
+  ("Launches tomorrow / Mondays at 06:00 Europe/Berlin"; a narrow card cuts the rule), the tools that launch it with
+  when the last request came, or "By hand". The whole card is one option of the list: a click or the arrow keys open it
+  in the side panel, and the selected card takes `bg-selection`.
+- **Side panel:** the agent and mode, the name in `text-title`, "Saved 3 weeks ago"; **Edit** and `⋯` (Duplicate…,
+  Delete…); "Launches when", a list with a row for each tool and the schedule ("Mondays at 06:00 Europe/Berlin,
+  launches tomorrow"), each opening its dialog, over **Connect tool…** and, until there is a schedule, **Add
+  schedule…**; the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
   `--control-border` before) and "1 of 2 filled", the sentence with a field at each blank, the Preview, the status line
   (the token estimate, the focused blank's default, "Fill 1 more to launch", "Copied to clipboard"), **Copy** and
-  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then the facts: Model, Effort, Sandbox
-  access when it is not Default, Schedule with the rule first ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), Budget ("a hint, not a cap").
+  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then, where a tool launches it, "Recent
+  requests", five rows and **Show 3 more**: the problem's title, which opens its session, the session's state badge or
+  what became of the request, "seen 14 times", the time, and a link to the problem in the tool; then the facts: Model,
+  Effort, Sandbox access when it is not Default, Budget ("a hint, not a cap").
 - **Dialogs:** New, Edit and Duplicate template: Name, Task, the default of each parameter, Agent with its logo, Mode
-  as a segmented control with its line, Model, Effort and Sandbox access as New session shows it. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
-  segmented control, days as checkboxes, a time and a time zone, the rule it saves and, once saved, the next launch in
-  your own time; **Unschedule** beside **Schedule**. Delete is an alert.
+  as a segmented control with its line, Model, Effort and Sandbox access as New session shows it. Schedule: Repeats
+  (Daily, Weekly, Monthly, Cron) as a segmented control, days as checkboxes, a time and a time zone, the rule it saves
+  and, once saved, the next launch in your own time; **Unschedule** beside **Schedule**. Delete is an alert. A
+  connected tool's tile opens its connections, each with its state, and **Connect another template**; any other opens
+  on the template to pick, none chosen, with its task in a well over what the task decides and who can put words in a
+  request, and **Connect**. Then that tool's own steps, numbered, each value with **Copy**, a key behind dots that Copy
+  takes whole, with "Copy the key now. It is not shown again."; a line that listens for the first request and turns to
+  "Connected" when it arrives; the hourly limit. The main button is **Save** while a secret or limit is typed, **Finish
+  later** (secondary) while the secret is missing, else **Done**. **New key…** and **Disconnect…** confirm in a
+  [popover](surfaces.md#popovers). Another member's connection shows whose it is and, to an admin, **Make it mine**
+  with what that stops.
 - **Empty:** "No templates yet", one line, **New template**.
 - **Phone:** the same search and filter over the templates as rows; a template opens as its own page with
-  **Automations** to go back.
+  **Automations** to go back. A row names the tools that launch it, or says "Finish setup".
 
 ## Members
 
