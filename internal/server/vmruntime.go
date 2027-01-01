@@ -52,13 +52,16 @@ const DefaultVMKernel = "/usr/local/lib/cloudfield/vmlinux"
 // this server's: their containers left in Docker are retired. ledger is the
 // data filesystem's, in which the image store books what it writes. hosts,
 // when set, is the machines that run the VMs of the sessions it names.
-func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, minFreeDisk int64, ledger *disk.Ledger, members []string, docker *runtime.Docker, checkouts vm.CheckoutDisks, helpers bool, hosts vm.Hosts) (*vm.Runtime, *vmimage.Store, error) {
+func newVMRuntime(ctx context.Context, dataDir, serverBinary, kernel, browserImage string, minFreeDisk int64, ledger *disk.Ledger, members []string, docker *runtime.Docker, checkouts vm.CheckoutDisks, helpers bool, hosts vm.Hosts) (*vm.Runtime, *vmimage.Store, error) {
 	if os.Geteuid() != 0 {
 		return nil, nil, errors.New("server: session-runtime vm needs the server to run as root: it starts each VM in a systemd unit and sets up its network")
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, nil, fmt.Errorf("server: find the server binary for session VMs: %w", err)
+	exe := serverBinary
+	if exe == "" {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			return nil, nil, fmt.Errorf("server: find the server binary for session VMs: %w", err)
+		}
 	}
 	images, err := vmimage.Open(filepath.Join(dataDir, "vm", "images"), kernel, docker, ledger)
 	if err != nil {

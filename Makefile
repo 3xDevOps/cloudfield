@@ -319,11 +319,11 @@ test-integration-apart:
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
 
-# Real Claude Code, Codex and OpenCode runs in AGENTS_IMAGE against a mock model. It
+# Real agent runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
 	CLOUDFIELD_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
-		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationRealCodexStartsBesideSavedConversations|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
+		-run '^(TestIntegrationRealAgents|TestIntegrationReleasedAgentsReopenTheirConversation|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationRealCodexStartsBesideSavedConversations|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
 # against a real `cloudfield gui` gateway and a real cloudfield-server, so it runs on
@@ -393,6 +393,7 @@ vet:
 	go vet ./...
 	go vet -tags edgeupgrade ./internal/edge/edgetest/
 	go vet -tags kvm $(KVM_PKGS)
+	go vet -tags kvm,integration $(KVM_AGENTS_PKG)
 	cd wire && go vet ./...
 
 # golangci-lint cannot decode export data produced by a Go newer than the one
@@ -414,6 +415,7 @@ lint:
 	$(GOLANGCI_LINT) run --build-tags integration
 	$(GOLANGCI_LINT) run --build-tags edgeupgrade ./internal/edge/edgetest/
 	$(GOLANGCI_LINT) run --build-tags kvm $(KVM_PKGS)
+	$(GOLANGCI_LINT) run --build-tags kvm,integration $(KVM_AGENTS_PKG)
 	cd wire && $(GOLANGCI_LINT) run
 	$(MAKE) vet-client
 
