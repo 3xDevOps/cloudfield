@@ -33,8 +33,9 @@ func TestJoinedReturnLab(t *testing.T) {
 	if len(args) == 0 {
 		t.Skip("disposable joined machine lab only")
 	}
-	if len(args) < 3 || !(args[0] == "saved" && len(args) == 3 ||
-		(args[0] == "choose" || args[0] == "check") && len(args) == 5) {
+	valid := len(args) == 3 && args[0] == "saved" ||
+		len(args) == 5 && (args[0] == "choose" || args[0] == "check")
+	if !valid {
 		t.Fatal("expected saved SESSION A, choose SESSION A B DIGEST or check SESSION A B DIGEST")
 	}
 	marker, err := os.ReadFile("/run/cloudfield-joined-return-lab")
