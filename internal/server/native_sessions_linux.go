@@ -15,7 +15,7 @@ import (
 )
 
 func nativeSessions(cfg Config, objects *artifact.Folder) (string, func(context.Context, store.WorkerCaptureIntent, artifact.Point, func(*os.Root) error) error) {
-	if !cfg.ControllerOnly || cfg.Workers == nil || !(cfg.Workers.TimedRelease || cfg.Workers.CaptureGitOnly) || cfg.Installs == nil || !cfg.Installs.workerEditors {
+	if !cfg.ControllerOnly || cfg.Workers == nil || (!cfg.Workers.TimedRelease && !cfg.Workers.CaptureGitOnly) || cfg.Installs == nil || !cfg.Installs.workerEditors {
 		return "", nil
 	}
 	dir := filepath.Join(cfg.DataDir, "native")

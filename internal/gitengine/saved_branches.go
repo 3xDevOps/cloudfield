@@ -279,7 +279,7 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 		return 0, err
 	}
 	store := filepath.Join(archive, "objects", "pack")
-	var size, changed int64
+	var size int64
 	packed, err := os.ReadDir(filepath.Join(quarantine, "pack"))
 	if err != nil {
 		return 0, err
@@ -290,19 +290,13 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 			return 0, infoErr
 		}
 		size += info.Size()
-		if transfer != nil && sent.len() > 0 && filepath.Ext(file.Name()) == ".pack" {
-			if _, statErr := os.Lstat(filepath.Join(store, file.Name())); errors.Is(statErr, fs.ErrNotExist) {
-				changed = info.Size()
-			} else if statErr != nil {
-				return 0, statErr
-			}
-		}
 	}
-	if err = migrateQuarantine(quarantine, store); err != nil {
+	var counts *CaptureBytes
+	if transfer != nil && sent.len() > 0 {
+		counts = transfer.counts
+	}
+	if err = installPacks(quarantine, store, counts); err != nil {
 		return 0, err
-	}
-	if transfer != nil {
-		transfer.counts.Changed += changed
 	}
 	moved := make([]string, len(packed))
 	for i, file := range packed {

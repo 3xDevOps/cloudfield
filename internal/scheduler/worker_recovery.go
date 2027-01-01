@@ -213,7 +213,7 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 		i := sc.Ending.WorkerGit.Intent
 		if sc.RunID != string(r.ID) || sc.WorkspaceID != string(r.WorkspaceID) || sc.ContainerID == "" ||
 			sc.DestroyPending || sc.Starting != nil || sc.AccountSwap != nil || sc.HelperHost != "" ||
-			i.Run != r.ID || i.Worker != r.Machine || i.Generation != r.VMGeneration {
+			i.Run != r.ID || i.Worker != "" && (i.Worker != r.Machine || i.Generation != r.VMGeneration) {
 			return errWorkerLeft
 		}
 		s.mu.Lock()

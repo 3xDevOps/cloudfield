@@ -85,6 +85,32 @@ func TestMeasuredCaptureCountsTheRetryOnlyOnceOnDisk(t *testing.T) {
 	}
 }
 
+func TestMeasuredCaptureCountsPackBeforeIndex(t *testing.T) {
+	quarantine, store := t.TempDir(), t.TempDir()
+	src := filepath.Join(quarantine, "pack")
+	blocker := filepath.Join(store, "test.idx")
+	for _, dir := range []string{src, blocker} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const data = "pack data"
+	writeCarryFile(t, filepath.Join(src, "test.pack"), data)
+	writeCarryFile(t, filepath.Join(src, "test.idx"), "index")
+	var first CaptureBytes
+	if err := installPacks(quarantine, store, &first); err == nil || first.Changed != int64(len(data)) {
+		t.Fatalf("interrupted install = %+v, %v, want pack counted before index fails", first, err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	writeCarryFile(t, filepath.Join(src, "test.pack"), data)
+	var retry CaptureBytes
+	if err := installPacks(quarantine, store, &retry); err != nil || retry.Changed != 0 {
+		t.Fatalf("retry = %+v, %v, want no new pack", retry, err)
+	}
+}
+
 func TestMeasuredCaptureNeedsThePriorPins(t *testing.T) {
 	for _, kind := range []string{"tree", "carry"} {
 		t.Run(kind, func(t *testing.T) {

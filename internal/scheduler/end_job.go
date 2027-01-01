@@ -85,6 +85,7 @@ type workerGitEnd struct {
 	timedWorker
 	State  artifact.Digest `json:"state,omitzero"`
 	Staged bool            `json:"staged,omitempty"`
+	Exited bool            `json:"exited,omitempty"`
 }
 
 func (end *endIntent) gitStaged() bool {
@@ -159,6 +160,7 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 		next.Note, next.Accept, next.Prefix, next.StartAfter = intent.Note, intent.Accept, intent.Prefix, false
 		intent = next
 	}
+	s.markWorkerGitLocked(entry, &intent)
 	entry.end, entry.finalizing = &intent, true
 	err := s.writeSidecar(entry.sidecar())
 	if err == nil {
@@ -310,7 +312,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 // sandbox runs as the job stops.
 func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	began := time.Now()
-	var released, startAfter bool
+	var released, startAfter, retainedGuest bool
 	defer func() {
 		s.mu.Lock()
 		entry.endDone = nil
@@ -325,7 +327,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		case released && waits:
 			s.runEnd(entry)
 		case startAfter:
-			s.startAfterRelease(entry)
+			s.startAfterRelease(entry, retainedGuest)
 		case !waits && s.moves != nil:
 			// One that ended as its first build after a removed machine ran.
 			s.finishMoves(map[domain.RunID]string{entry.runID: store.TransferPublishing})
@@ -364,7 +366,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	// A hold that is live now: the disk guard's or an operator's.
 	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
-	if s.holdWorkerGit(ctx, entry, &intent) {
+	if heldGit, wake := s.holdWorkerGit(ctx, entry, &intent); heldGit {
+		startAfter, retainedGuest = wake, true
 		return
 	}
 	if releasing && intent.Timed != nil && intent.Timed.Worker != nil {

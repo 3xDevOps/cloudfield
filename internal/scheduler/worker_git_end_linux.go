@@ -26,42 +26,64 @@ func (s *Scheduler) workerGitCapturer() workerGitCapturer {
 	return nil
 }
 
-// holdWorkerGit intercepts both ordinary and timed ends before stopForEnd
-// can change the guest's index. A recorded capture cannot fall through to
-// a different end path after a restart with different settings.
-func (s *Scheduler) holdWorkerGit(ctx context.Context, e *supervised, end *endIntent) bool {
-	w := s.workerGitCapturer()
-	if end.WorkerGit == nil && w == nil {
-		return false
+// Persist capture-only mode with the first end record. A failed lookup
+// must not turn into a release on a different server configuration.
+func (s *Scheduler) markWorkerGitLocked(e *supervised, end *endIntent) {
+	if end.WorkerGit != nil || s.workerGitCapturer() == nil || e.gone || e.helper != nil || e.containerID == "" {
+		return
 	}
-	if end.gitStaged() {
-		return true
+	if end.Timed != nil {
+		if end.Timed.Worker != nil {
+			end.WorkerGit = &workerGitEnd{timedWorker: *end.Timed.Worker}
+		}
+		return
 	}
-	if w == nil {
-		s.retryEnd(e, store.ErrConflict)
-		return true
+	i := store.WorkerCaptureIntent{Run: e.runID}
+	if r, err := s.cfg.Store.GetRun(s.superCtx, e.runID); err == nil {
+		if !elsewhere(r) {
+			return
+		}
+		i.Worker, i.Generation = r.Machine, r.VMGeneration
 	}
-	r, err := s.cfg.Store.GetRun(ctx, e.runID)
-	if err != nil {
-		s.retryEnd(e, err)
-		return true
+	end.WorkerGit = &workerGitEnd{timedWorker: timedWorker{Intent: i}, Exited: e.exitObserved}
+}
+
+// holdWorkerGit runs before stopForEnd can change the guest's index.
+// The second result requests the wake queued during a timed capture.
+func (s *Scheduler) holdWorkerGit(ctx context.Context, e *supervised, end *endIntent) (bool, bool) {
+	if end.WorkerGit == nil {
+		return false, false
 	}
-	if !elsewhere(r) && end.WorkerGit == nil {
-		return false
+	if end.WorkerGit.Exited || end.gitStaged() && !end.StartAfter {
+		return true, false
 	}
 	if end.WorkerStopping || end.Step != protocol.SandboxStepSave {
 		s.retryEnd(e, store.ErrConflict)
-		return true
+		return true, false
 	}
-	started := time.Now()
-	var counts gitengine.CaptureBytes
-	err = s.stageWorkerEnd(ctx, e, end, w, &counts)
-	slog.Info("scheduler: worker Git capture", "git_read_bytes", counts.Read, "git_changed_bytes", counts.Changed,
-		"duration_ms", time.Since(started).Milliseconds(), "staged", err == nil)
+	w := s.workerGitCapturer()
+	var err error
+	switch {
+	case end.StartAfter:
+		err = store.ErrConflict
+	case w == nil:
+		s.retryEnd(e, store.ErrConflict)
+		return true, false
+	default:
+		started := time.Now()
+		var counts gitengine.CaptureBytes
+		err = s.stageWorkerEnd(ctx, e, end, w, &counts)
+		slog.Info("scheduler: worker Git capture", "git_read_bytes", counts.Read, "git_changed_bytes", counts.Changed,
+			"duration_ms", time.Since(started).Milliseconds(), "staged", err == nil)
+	}
 	if err != nil {
+		db, _ := s.cfg.StatePoints.(*store.DB)
+		if t := end.Timed; db != nil && end.Kind == endKindReleasing && (t == nil || t.Worker != nil && *t.Worker == end.WorkerGit.timedWorker) {
+			return true, s.returnWorkerGuest(ctx, db, e, t, end.WorkerGit.Intent, err)
+		}
 		s.retryEnd(e, err)
 	}
-	return true
+	return true, false
 }
 
 func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endIntent, w workerGitCapturer, counts *gitengine.CaptureBytes) error {
@@ -79,7 +101,12 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 		}
 		target = *t.Worker
 	}
-	if prev := end.WorkerGit; prev != nil {
+	prev := end.WorkerGit
+	if prev.Intent.ID == "" {
+		if prev.Intent.Run != i.Run || prev.Intent.Worker != "" && (prev.Intent.Worker != i.Worker || prev.Intent.Generation != i.Generation) {
+			return store.ErrConflict
+		}
+	} else {
 		if prev.Intent != i || end.Timed != nil && !prev.At.Equal(target.At) {
 			return store.ErrConflict
 		}
@@ -96,8 +123,8 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 	}
 	check := func(ctx context.Context) error {
 		if end.Timed != nil {
-			if err := s.checkTimedWorker(ctx, e, end.Timed, false); err != nil {
-				return err
+			if timedErr := s.checkTimedWorker(ctx, e, end.Timed, false); timedErr != nil {
+				return timedErr
 			}
 		}
 		s.mu.Lock()
@@ -112,7 +139,7 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 	if err != nil {
 		return err
 	}
-	if end.WorkerGit == nil {
+	if prev.Intent.ID == "" {
 		if err = s.persistEnd(e, func(next *endIntent) {
 			next.WorkerGit = &workerGitEnd{timedWorker: target}
 		}); err != nil {
@@ -125,20 +152,20 @@ func (s *Scheduler) stageWorkerEnd(ctx context.Context, e *supervised, end *endI
 			p.Live || p.Manifest == (artifact.Digest{}) || p.Disk == (artifact.Digest{}) || p.At.IsZero() {
 			return store.ErrConflict
 		}
-		points, err := db.StatePoints(ctx, i.Run)
-		if err != nil {
-			return err
+		points, readErr := db.StatePoints(ctx, i.Run)
+		if readErr != nil {
+			return readErr
 		}
 		if len(points) == 0 || points[0] != p {
 			return store.ErrConflict
 		}
 		pending = workerGitEnd{timedWorker: target, State: p.Manifest}
-		if prev := end.WorkerGit; prev == nil || prev.State == (artifact.Digest{}) {
+		if prev.State == (artifact.Digest{}) {
 			// Keep the state selection before staging. A retry must not
 			// combine an older tree with a different state point.
 			record := pending
-			if err := s.persistEnd(e, func(next *endIntent) { next.WorkerGit = &record }); err != nil {
-				return err
+			if recordErr := s.persistEnd(e, func(next *endIntent) { next.WorkerGit = &record }); recordErr != nil {
+				return recordErr
 			}
 		} else if prev.State != p.Manifest {
 			return store.ErrConflict

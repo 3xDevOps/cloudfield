@@ -69,8 +69,8 @@ func TestWorkerGitCaptureOverSessionLink(t *testing.T) {
 				return
 			}
 			if exports.Add(1) == 1 {
-				ch, _, err := nc.Accept()
-				if err == nil {
+				ch, _, acceptErr := nc.Accept()
+				if acceptErr == nil {
 					_ = ch.Close()
 				}
 				return

@@ -189,7 +189,15 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, intent *e
 			result.saved, result.removed = true, true
 			return s.releaseDone(ctx, e, nil, result)
 		}
-	} else if p, readErr := db.WorkerPlacement(ctx, i.Run); readErr == nil && p.State == store.WorkerPlaced && p.Generation == i.Generation && p.Worker == i.Worker {
+	} else {
+		return false, s.returnWorkerGuest(ctx, db, e, t, i, err)
+	}
+	s.retryEnd(e, err)
+	return false, false
+}
+
+func (s *Scheduler) returnWorkerGuest(ctx context.Context, db *store.DB, e *supervised, t *timedIntent, i store.WorkerCaptureIntent, err error) bool {
+	if p, readErr := db.WorkerPlacement(ctx, i.Run); readErr == nil && p.State == store.WorkerPlaced && p.Generation == i.Generation && p.Worker == i.Worker {
 		// The worker has not begun a stop. Return this still sleeping guest
 		// to the session, including a person who asked for it during staging.
 		s.mu.Lock()
@@ -197,12 +205,16 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, intent *e
 			start := e.end.StartAfter
 			old := e.end
 			e.end, e.finalizing = nil, false
-			e.timed.Retry = s.cfg.Now().Add(timedRetry)
+			if t != nil {
+				e.timed.Retry = s.cfg.Now().Add(timedRetry)
+			}
 			if writeErr := s.writeSidecar(e.sidecar()); writeErr == nil {
 				s.mu.Unlock()
-				s.timedHeld(e, "F5: "+err.Error(), timedRetry, t)
+				if t != nil {
+					s.timedHeld(e, "F5: "+err.Error(), timedRetry, t)
+				}
 				s.publishSleep(e)
-				return false, start
+				return start
 			} else {
 				e.end, e.finalizing = old, true
 				err = errors.Join(err, writeErr)
@@ -211,7 +223,7 @@ func (s *Scheduler) runTimedWorker(ctx context.Context, e *supervised, intent *e
 		s.mu.Unlock()
 	}
 	s.retryEnd(e, err)
-	return false, false
+	return false
 }
 
 func confirmTimedWorker(ctx context.Context, db *store.DB, i store.WorkerCaptureIntent, src store.WorkerReturn) error {
