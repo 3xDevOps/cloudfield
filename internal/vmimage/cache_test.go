@@ -121,6 +121,10 @@ func TestCachePoolLayersCachesOverRawBases(t *testing.T) {
 	if next.Format != FormatQcow2 || !sameFile(next.Backing, newest.Path) || info.Backing != next.Backing || info.BackingFormat != "raw" {
 		t.Errorf("the next session's cache is %+v, %+v; want a qcow2 disk over the newest cache as raw", next, info)
 	}
+	taken := snapshotSeq(snapshot) / int64(time.Second)
+	if since := next.CacheSince(); since != taken || disk.CacheSince() != 0 {
+		t.Errorf("the inherited files are older than %d and an empty cache's than %d, want %d, when the snapshot was taken, and 0", since, disk.CacheSince(), taken)
+	}
 	qemuWrite(t, next.Path, 0xcd)
 	if got := head(t, newest.Path, len(header)); !bytes.Equal(got, header) {
 		t.Errorf("a session's write reached the pool's newest cache: %q", got)

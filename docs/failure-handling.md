@@ -1106,7 +1106,7 @@ du -xh --max-depth=1 /tmp | sort -h
 | Symptom | What to check |
 | --- | --- |
 | `the session supervisor cannot record the switch in /tmp/cloudfield-supervisor: ... No space left on device` | Free space in `/tmp` before switching modes or restarting the agent. Check both the data disk and total sandbox limit. |
-| `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...` | At 80% check the timeline and agent mail. VM cleanup trims the Go build cache toward 8 GiB while sparing entries used in the last two hours. The default limit is 32 GiB. |
+| `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...` | At 80% check the timeline and agent mail. VM cleanup trims the Go build entries the session added until its [tool caches](environment-home.md) hold 8 GiB, sparing entries used in the last two hours. The default limit is 32 GiB. |
 | `This session's sandbox is at its <limit> disk limit: <largest parts>. ...` | In a VM writes can fail while the session keeps running. Each checkout reserves 512 MiB for commits. Deleting files gives space back. Containers get notices without VM enforcement. |
 | `This session's sandbox started at <size>, over its <limit> disk limit: <its three largest parts>. It may keep that size; writes fail once it grows.` | A new sandbox can keep its first size until it drops under the limit. Growth of 64 MiB exhausts that allowance. A server restart grants no new allowance. |
 | Size differs from `df` | VM totals include root, data, cache, state and checkout writes. Base images, prepared checkout bases, shared home and saved memory are separate. Shared blocks can count twice. Check **Insights → System → Storage**. |
