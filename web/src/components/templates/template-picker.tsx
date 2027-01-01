@@ -63,7 +63,7 @@ export function TemplatePicker({
         <EmptyState
           title="No templates yet"
           className="py-0"
-          action={onOpenTemplates && <Button variant="secondary" size="sm" onClick={onOpenTemplates}>Open Templates</Button>}
+          action={onOpenTemplates && <Button variant="secondary" size="sm" onClick={onOpenTemplates}>Open Automations</Button>}
         >
           This workspace has no templates.
         </EmptyState>

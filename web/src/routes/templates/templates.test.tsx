@@ -55,7 +55,7 @@ describe('templates view', () => {
     const option = await screen.findByRole('option', { name: `Template ${template.name}` })
     expect(option.getAttribute('aria-selected')).toBe('false')
     fireEvent.click(option)
-    fireEvent.click(await within(detail(template.name)).findByRole('button', { name: 'Templates' }))
+    fireEvent.click(await within(detail(template.name)).findByRole('button', { name: 'Automations' }))
     expect((await screen.findByRole('option', { name: `Template ${template.name}` })).getAttribute('aria-selected')).toBe('false')
   })
 
@@ -719,7 +719,7 @@ describe('templates view', () => {
     expect(screen.getByRole('button', { name: 'Edit', hidden: true }).hasAttribute('disabled')).toBe(false)
   })
 
-  it('still offers no Delete after leaving Templates and coming back while a save is pending', async () => {
+  it('still offers no Delete after leaving Automations and coming back while a save is pending', async () => {
     const client = fakeApi({ scheduleList: vi.fn(async () => []), templateSave: vi.fn(() => new Promise<Template>(() => {})) })
     seed()
     const { unmount } = render(<Templates client={client} />)
@@ -736,7 +736,7 @@ describe('templates view', () => {
     expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete…' }).getAttribute('aria-disabled')).toBe('true')
   })
 
-  it('shows a save sent before leaving Templates on the list after coming back, over an older list read', async () => {
+  it('shows a save sent before leaving Automations on the list after coming back, over an older list read', async () => {
     vi.mocked(toast.success).mockClear()
     let answer: (saved: Template) => void = () => {}
     let list: (templates: Template[]) => void = () => {}
@@ -948,7 +948,7 @@ describe('templates view', () => {
     expect((reopened.getByLabelText(/^Task/) as HTMLTextAreaElement).value).toBe('sweep instead')
   })
 
-  it('toasts a save refused after leaving Templates, and Reopen opens the form there with what was typed', async () => {
+  it('toasts a save refused after leaving Automations, and Reopen opens the form there with what was typed', async () => {
     vi.mocked(toast.error).mockClear()
     let refuse: (cause: Error) => void = () => {}
     const client = fakeApi({
