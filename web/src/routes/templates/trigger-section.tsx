@@ -6,6 +6,7 @@ import { Card, CardTitle } from '@/components/ui/card'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { ServerText } from '@/components/ui/server-text'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useDelayed } from '@/lib/hooks'
 import type { TriggerProvider } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import type { Triggers } from '@/routes/templates/triggers'
@@ -13,6 +14,7 @@ import type { Triggers } from '@/routes/templates/triggers'
 /** The tools that can launch a template, each with how many it launches or the way to connect it. */
 export function TriggerSection({ triggers, ready, onPick }: { triggers: Triggers; ready: boolean; onPick: (provider: TriggerProvider) => void }) {
   const id = useId()
+  const waiting = useDelayed(!ready)
   return (
     <section aria-labelledby={id} className="@container flex min-w-0 flex-col gap-2.5">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -33,7 +35,7 @@ export function TriggerSection({ triggers, ready, onPick }: { triggers: Triggers
             const state = unfinished ? 'Finish setup' : works ? `${list.length} template${list.length === 1 ? '' : 's'}` : list.length ? 'Waiting for a request' : 'Connect'
             return (
               <li key={provider} className={cn('min-w-0', i === tools.length - 1 && '@max-[40rem]:col-span-2')}>
-                {!ready ? <Skeleton className="h-18 rounded-card" /> : <Card className="h-18 justify-between bg-soft px-3 pt-2 pb-2">
+                {!ready ? <div className="h-18">{waiting && <Skeleton className="h-full rounded-card" />}</div> : <Card className="h-18 justify-between bg-soft px-3 pt-2 pb-2">
                   <CardTitle label={`${name}: ${state}`} onOpen={() => onPick(provider)} className="flex h-7 max-w-full items-center">
                     <ToolName provider={provider} />
                   </CardTitle>

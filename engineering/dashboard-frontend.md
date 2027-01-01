@@ -9054,7 +9054,7 @@ server's error with **Retry**.
 `triggers.ts` reads `trigger.list` every 30 seconds, every 3 while the
 connect dialog waits for a tool's first request, and `trigger.requests` of
 the open template every 10, all only while the window is visible: no event
-carries them. `trigger-steps.tsx` holds each tool's steps and must say what
+carries them. `useKept` holds the last answers, so the page opens on them. `trigger-steps.tsx` holds each tool's steps and must say what
 [web-requests.md](../docs/web-requests.md) says. A key made by
 `trigger.save` lives only in the open dialog: it is drawn as dots, copied
 whole, and dropped when the dialog closes. Saving another member's trigger

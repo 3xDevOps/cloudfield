@@ -351,6 +351,26 @@ describe('web request triggers', () => {
     await waitFor(() => expect(client.triggerDelete).toHaveBeenCalledWith(workspace.id, 'trg-1'))
   })
 
+  it('draws the connections it knew at once when the page opens again', async () => {
+    seed()
+    const { client, state } = server([trigger({ provider: 'sentry', last_request_at: '2026-12-31T10:00:00Z' })], { triggerRequests: vi.fn(async () => [request()]) })
+    const first = render(<Templates client={client} />)
+    await section().findByRole('button', { name: 'Sentry: 1 template' })
+    await screen.findByText('TypeError: total is undefined')
+    first.unmount()
+    vi.mocked(client.triggerList).mockReturnValueOnce(new Promise(() => {}))
+    vi.mocked(client.triggerRequests).mockReturnValueOnce(new Promise(() => {}))
+    const again = render(<Templates client={client} />)
+    expect(section().getByRole('button', { name: 'Sentry: 1 template' })).toBeDefined()
+    expect(screen.getByText('TypeError: total is undefined')).toBeDefined()
+    again.unmount()
+    // Another member starts over.
+    state.list = []
+    act(() => useStore.setState({ identityKey: 'bob@one' }))
+    render(<Templates client={client} />)
+    expect(screen.queryByRole('button', { name: 'Sentry: 1 template' })).toBeNull()
+  })
+
   it('drops a list that answers after the workspace changed', async () => {
     seed()
     let answer = (_: { triggers: Trigger[] }) => {}

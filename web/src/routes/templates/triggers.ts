@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect } from 'react'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { Trigger, TriggerRequest } from '@/lib/types'
 import { sameIdentity } from '@/store'
+import { useKept } from '@/store/kept'
 
 export type Triggers = {
   list: Trigger[]
@@ -14,59 +15,45 @@ export type Triggers = {
   reload: () => Promise<void>
 }
 
-const none: Trigger[] = []
+type Read<T> = { answer?: T; error?: string }
 
-/** Calls `read` now and every `ms` while the window is visible; `read` takes whether its answer is still wanted. */
-function usePolled(read: (wanted: () => boolean) => Promise<void>, ms: number) {
+/**
+ * Reads now and every `ms` while the window is visible. The last answer stays under `key`, so the page draws it at once
+ * when it opens again; a read that fails keeps it beside the error.
+ */
+function usePolled<T>(key: string, ask: (() => Promise<T>) | undefined, ms: number): [Read<T>, () => Promise<void>] {
+  const [kept, setKept] = useKept<Read<T>>(key, {})
+  const read = useCallback(async () => {
+    if (!ask) return
+    const same = sameIdentity()
+    try {
+      const answer = await ask()
+      if (same()) setKept({ answer })
+    } catch (err) {
+      if (same()) setKept(({ answer }) => ({ answer, error: message(err) }))
+    }
+  }, [ask, setKept])
   useEffect(() => {
-    let live = true
-    const ask = () => {
-      const same = sameIdentity()
-      void read(() => live && same())
-    }
-    ask()
-    const timer = setInterval(() => document.visibilityState === 'visible' && ask(), ms)
-    return () => {
-      live = false
-      clearInterval(timer)
-    }
+    void read()
+    const timer = setInterval(() => document.visibilityState === 'visible' && void read(), ms)
+    return () => clearInterval(timer)
   }, [read, ms])
+  return [kept, read]
 }
+
+const none: Trigger[] = []
 
 /** A workspace's web request triggers, read again every `ms`, as while a person waits for a tool's first request. */
 export function useTriggers(client: Api, workspaceID: string, offered: boolean, ms: number): Triggers {
-  const [state, setState] = useState<{ workspaceID: string; list?: Trigger[]; unavailable?: string; error?: string }>()
-  const read = useCallback(async (wanted: () => boolean) => {
-    if (!workspaceID || !offered) return
-    try {
-      const { triggers, unavailable } = await client.triggerList(workspaceID)
-      if (wanted()) setState({ workspaceID, list: triggers, unavailable: unavailable && `${unavailable[0]!.toUpperCase()}${unavailable.slice(1)}.` })
-    } catch (err) {
-      if (wanted()) setState((s) => ({ ...(s?.workspaceID === workspaceID && s), workspaceID, error: message(err) }))
-    }
-  }, [client, workspaceID, offered])
-  usePolled(read, ms)
-  const shown = useRef(workspaceID)
-  useEffect(() => {
-    shown.current = workspaceID
-  })
-  const reload = useCallback(() => read(() => shown.current === workspaceID), [read, workspaceID])
-  const current = state?.workspaceID === workspaceID ? state : undefined
-  return { list: current?.list ?? none, known: !!current?.list, unavailable: current?.unavailable, error: current?.error, reload }
+  const ask = useCallback(() => client.triggerList(workspaceID), [client, workspaceID])
+  const [{ answer, error }, reload] = usePolled(`triggers:${workspaceID}`, workspaceID && offered ? ask : undefined, ms)
+  const why = answer?.unavailable
+  return { list: answer?.triggers ?? none, known: !!answer, unavailable: why && `${why[0]!.toUpperCase()}${why.slice(1)}.`, error, reload }
 }
 
-/** The newest requests a template took; null until the first answer. */
-export function useTriggerRequests(client: Api, workspaceID: string, template: string): { requests: TriggerRequest[] | null; error?: string } {
-  const key = JSON.stringify([workspaceID, template])
-  const [state, setState] = useState<{ key: string; requests: TriggerRequest[] | null; error?: string }>()
-  const read = useCallback(async (wanted: () => boolean) => {
-    try {
-      const requests = await client.triggerRequests(workspaceID, template)
-      if (wanted()) setState({ key, requests })
-    } catch (err) {
-      if (wanted()) setState((s) => ({ key, requests: s?.key === key ? s.requests : null, error: message(err) }))
-    }
-  }, [client, workspaceID, template, key])
-  usePolled(read, 10_000)
-  return state?.key === key ? state : { requests: null }
+/** The newest requests a template took; undefined until the first answer. */
+export function useTriggerRequests(client: Api, workspaceID: string, template: string): { requests?: TriggerRequest[]; error?: string } {
+  const ask = useCallback(() => client.triggerRequests(workspaceID, template), [client, workspaceID, template])
+  const [{ answer, error }] = usePolled(`trigger-requests:${JSON.stringify([workspaceID, template])}`, ask, 10_000)
+  return { requests: answer, error }
 }
