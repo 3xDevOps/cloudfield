@@ -345,6 +345,29 @@ func releaseOverLink(t *testing.T, paused bool) {
 	if checks[0] != want {
 		t.Fatal("confirmation did not cover the delivered operation and capture")
 	}
+	if !paused {
+		lab := returnLab{t: t, dir: c.e.dir, db: s.db, run: c.run}
+		src, readErr := s.db.WorkerReturnOf(ctx, c.run)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if scope, checkErr := lab.saved(ctx, s.kept, src); checkErr != nil || scope != s.placing {
+			t.Fatalf("confirmed return: %v", checkErr)
+		}
+		for name, change := range map[string]func(*store.WorkerReturn){
+			"worker":     func(x *store.WorkerReturn) { x.Worker = "w1" },
+			"generation": func(x *store.WorkerReturn) { x.Generation++ },
+			"wake":       func(x *store.WorkerReturn) { x.Wake++ },
+			"digest":     func(x *store.WorkerReturn) { x.Digest[0] ^= 1 },
+			"operation":  func(x *store.WorkerReturn) { x.Operation += "-other" },
+		} {
+			wrong := src
+			change(&wrong)
+			if _, checkErr := lab.saved(ctx, s.kept, wrong); checkErr == nil {
+				t.Errorf("accepted another %s", name)
+			}
+		}
+	}
 	if err = end(); err != nil || paused && (staged != 1 || decisions != 3+len(checks)) || releases.Load() != 2 || len(checks) != 6 {
 		t.Fatalf("replay: %v, %d stages, %d decisions, %d checks", err, staged, decisions, len(checks))
 	}
