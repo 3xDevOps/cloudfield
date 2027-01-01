@@ -92,7 +92,8 @@ fun checkDue(now: Long, stored: StoredUpdate, appUpdatedAt: Long, via: String = 
 
 /**
  * [stored] after a check at [now] that printed [line], or failed with
- * [error]. A failed check keeps the last answer. The next check is due an
+ * [error]. A failed check keeps the last answer, unless another kind of check
+ * gave it: GitHub's newest release is no answer about the Edge server. The next check is due an
  * interval later, moved by [jitter], a fraction within [CHECK_JITTER].
  */
 fun afterCheck(
@@ -107,7 +108,8 @@ fun afterCheck(
     val next = now + (CHECK_INTERVAL_MS * (1 + jitter.coerceIn(-CHECK_JITTER, CHECK_JITTER))).toLong()
     val check =
         line?.let(::parseUpdateCheck)
-            ?: return stored.copy(checkedAt = now, nextCheckAt = next, error = error.ifBlank { "the check printed nothing" }, via = via)
+            ?: return (if (stored.via == via) stored else stored.copy(line = null, answeredAt = 0, behindSince = 0))
+                .copy(checkedAt = now, nextCheckAt = next, error = error.ifBlank { "the check printed nothing" }, via = via)
     val stillBehind = stored.behindSince != 0L && stored.behindSince >= appUpdatedAt
     return stored.copy(
         checkedAt = now,

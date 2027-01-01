@@ -180,7 +180,7 @@ and lets you review it. Sharing alone never starts an agent.
   reuses results for an hour. GitHub and its download hosts can see your IP
   and release requests, including signed files. An app installed from GitHub
   downloads its update from there when you tap **Update**, or while the phone
-  is idle on Wi-Fi unless you turn that off
+  is idle on an unmetered network unless you turn that off
   ([Update the app](client-install.md#update-the-app)). An app from Google
   Play opens Google Play.
 - **DNS** on stock Android uses plain port 53 for CLI update checks in both

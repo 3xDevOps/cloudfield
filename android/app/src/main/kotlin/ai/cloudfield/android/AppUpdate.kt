@@ -10,6 +10,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,7 @@ private const val DOWNLOAD_TIMEOUT_MS = 30_000
 private const val JOB_ID = 1
 private const val NO_SESSION = -1
 private const val ACTION_STATUS = "ai.cloudfield.android.UPDATE_STATUS"
+private const val EXTRA_RELEASE = "ai.cloudfield.android.RELEASE"
 private const val EXTRA_UNATTENDED = "ai.cloudfield.android.UNATTENDED"
 
 /** How far the update this process is installing has got. */
@@ -36,8 +38,8 @@ sealed interface UpdateState {
 
     data object Installing : UpdateState
 
-    /** Android wants the member's yes; [dialog] is its own screen for that. */
-    data class Confirm(val dialog: Intent) : UpdateState
+    /** Android wants the member's yes to [tag]; [dialog] is its own screen for that. */
+    data class Confirm(val tag: String, val dialog: Intent) : UpdateState
 
     data class Failed(val message: String) : UpdateState
 }
@@ -77,10 +79,11 @@ object AppUpdate {
     /**
      * Downloads [tag] and hands it to Android, which ends this process to
      * replace it. An [unattended] install never shows anything: it gives up
-     * where Android would ask. [done] runs once Android has the APK, or with
+     * where Android would ask. [network] carries the download, null for the
+     * default one. [done] runs once Android has the APK, or with
      * the failure.
      */
-    fun install(context: Context, tag: String, unattended: Boolean = false, done: () -> Unit = {}) {
+    fun install(context: Context, tag: String, unattended: Boolean = false, network: Network? = null, done: () -> Unit = {}) {
         if (busy) return done()
         val app = context.applicationContext
         val stop = AtomicBoolean().also { cancelled = it }
@@ -90,7 +93,7 @@ object AppUpdate {
         Thread {
                 val error =
                     try {
-                        stage(app, tag, unattended, stop)
+                        stage(app, tag, unattended, network, stop)
                         null
                     } catch (e: Exception) {
                         // Besides I/O, the installer throws SecurityException
@@ -113,12 +116,12 @@ object AppUpdate {
     /** Stops a download; an APK Android already has still installs. */
     fun cancel() = cancelled.set(true)
 
-    private fun stage(context: Context, tag: String, unattended: Boolean, stop: AtomicBoolean) {
-        val url = checkNotNull(releaseApkUrl(tag)) { "not a release tag: $tag" }
+    private fun stage(context: Context, tag: String, unattended: Boolean, network: Network?, stop: AtomicBoolean) {
+        val url = URL(checkNotNull(releaseApkUrl(tag)) { "not a release tag: $tag" })
         val installer = context.packageManager.packageInstaller
         // What an earlier process left half written keeps its disk space until abandoned.
         for (old in installer.mySessions) installer.abandonSession(old.sessionId)
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val connection = (network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
         connection.connectTimeout = DOWNLOAD_TIMEOUT_MS
         connection.readTimeout = DOWNLOAD_TIMEOUT_MS
         var created: Int? = null
@@ -158,7 +161,7 @@ object AppUpdate {
                 }
                 if (unattended) context.storeTriedUpdate(tag)
                 main.post { if (state is UpdateState.Downloading) state = UpdateState.Installing }
-                open.commit(statusReceiver(context, id, unattended))
+                open.commit(statusReceiver(context, id, tag, unattended))
             }
         } catch (e: Exception) {
             created?.let { runCatching { installer.abandonSession(it) } }
@@ -171,11 +174,14 @@ object AppUpdate {
 
 // Mutable because Android adds the outcome to it; explicit, so it reaches
 // only this app's own receiver.
-private fun statusReceiver(context: Context, session: Int, unattended: Boolean) =
+private fun statusReceiver(context: Context, session: Int, tag: String, unattended: Boolean) =
     PendingIntent.getBroadcast(
             context,
             session,
-            Intent(context, UpdateReceiver::class.java).setAction(ACTION_STATUS).putExtra(EXTRA_UNATTENDED, unattended),
+            Intent(context, UpdateReceiver::class.java)
+                .setAction(ACTION_STATUS)
+                .putExtra(EXTRA_RELEASE, tag)
+                .putExtra(EXTRA_UNATTENDED, unattended),
             PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
         )
@@ -208,7 +214,7 @@ class UpdateReceiver : BroadcastReceiver() {
                 dialog.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 // Android ignores the start when Cloudfield is in the
                 // background; the button then opens it.
-                AppUpdate.state = UpdateState.Confirm(dialog)
+                AppUpdate.state = UpdateState.Confirm(intent.getStringExtra(EXTRA_RELEASE).orEmpty(), dialog)
                 context.startActivity(dialog)
             }
             PackageInstaller.STATUS_FAILURE_ABORTED if AppUpdate.state is UpdateState.Confirm -> {
@@ -305,14 +311,15 @@ class UpdateJob : JobService() {
                 System.currentTimeMillis(),
                 facts.updatedAt,
             )
-        if (tag == null || AppUpdate.busy) return jobFinished(params, false)
+        // A dialog the member left open stays theirs to answer.
+        if (tag == null || AppUpdate.busy || AppUpdate.state is UpdateState.Confirm) return jobFinished(params, false)
         val install = { safe: Boolean ->
             when {
                 stopped -> Unit
                 !safe -> jobFinished(params, true)
                 else -> {
                     installing = true
-                    AppUpdate.install(this, tag, unattended = true) { if (!stopped) jobFinished(params, false) }
+                    AppUpdate.install(this, tag, unattended = true, network = params.network) { if (!stopped) jobFinished(params, false) }
                 }
             }
         }

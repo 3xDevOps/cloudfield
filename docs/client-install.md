@@ -372,8 +372,9 @@ The first time, Android asks you to allow Cloudfield to install apps, then to
 confirm the update.
 
 - Android 8 to 11 asks you to confirm every update.
-- Android 12 and later doesn't ask again. After that first time, the app also
-  installs the offered release by itself while the phone is idle on Wi-Fi.
+- Android 12 and later normally doesn't ask again. After that first time, the
+  app also installs the offered release by itself while the phone is idle on
+  an unmetered network, such as Wi-Fi.
   It waits while the open dashboard holds unsent text, or comes from a server
   too old to say. To turn it on earlier or off, touch and hold the app icon,
   open **Connection** and use **Install updates automatically**.

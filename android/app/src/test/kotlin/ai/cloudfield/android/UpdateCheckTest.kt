@@ -199,4 +199,16 @@ class UpdateCheckTest {
         assertEquals("v1.3.0", idle(stored = offered.copy(via = VIA_GATEWAY), mode = ConnectionMode.EDGE))
         assertNull(idle(stored = offered.copy(via = VIA_GATEWAY)))
     }
+
+    @Test
+    fun aFailedCheckNeverPassesOffTheOtherModesAnswer() {
+        // Tailscale was offered GitHub's newest; the switch to Edge finds the server away.
+        val toEdge = afterCheck(offered, 2 * DAY, null, "no route to host", 0, 0.0, VIA_GATEWAY)
+        assertNull(noticeFor(toEdge, InstallSource.RELEASE, 2 * DAY, 0))
+        assertNull(idle(stored = toEdge, mode = ConnectionMode.EDGE))
+        val toTailscale = afterCheck(offered.copy(via = VIA_GATEWAY), 2 * DAY, null, "offline", 0, 0.0, VIA_CLI)
+        assertNull(idle(stored = toTailscale))
+        // The same kind of check failing keeps its answer.
+        assertEquals("v1.3.0", idle(stored = answer(offered, 2 * DAY, null, 0)))
+    }
 }

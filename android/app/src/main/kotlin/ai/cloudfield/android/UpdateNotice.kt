@@ -65,10 +65,11 @@ class UpdateNotice(private val activity: Activity, private val banner: View) {
 
     /**
      * [gatewayUrl] is the running gateway's handshake URL. [awaitGateway]
-     * says one is on its way, so no check is made before it is up.
+     * says this is Edge mode, where only its answer counts, so no check is
+     * made before it is up.
      */
     fun resume(gatewayUrl: String?, awaitGateway: Boolean) {
-        via = if (gatewayUrl != null) VIA_GATEWAY else VIA_CLI
+        via = if (awaitGateway) VIA_GATEWAY else VIA_CLI
         val stored = activity.storedUpdate()
         render(stored)
         // A running check for another gateway must not swallow this one.

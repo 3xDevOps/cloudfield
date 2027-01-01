@@ -39,9 +39,11 @@ class UpdateButton(private val activity: Activity, private val button: Button, p
             openUpdate(activity, updateTargets(source, activity.packageName, tag).orEmpty(), error)
             return
         }
-        when (val state = AppUpdate.state) {
-            is UpdateState.Confirm -> activity.startActivity(state.dialog)
-            else -> AppUpdate.install(activity, tag)
+        val state = AppUpdate.state
+        if (state is UpdateState.Confirm && state.tag == tag) {
+            activity.startActivity(state.dialog)
+        } else {
+            AppUpdate.install(activity, tag)
         }
     }
 
@@ -58,7 +60,7 @@ class UpdateButton(private val activity: Activity, private val button: Button, p
                     state.percent?.let { activity.getString(R.string.update_downloading_percent, it) }
                         ?: activity.getString(R.string.update_downloading)
                 UpdateState.Installing -> activity.getString(R.string.update_installing)
-                is UpdateState.Confirm -> activity.getString(R.string.update_confirm)
+                is UpdateState.Confirm -> activity.getString(if (state.tag == tag) R.string.update_confirm else R.string.update_now)
                 else -> activity.getString(R.string.update_now)
             }
         if (state is UpdateState.Failed) error.text = activity.getString(R.string.update_failed, state.message)
