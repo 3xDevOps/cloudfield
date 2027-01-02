@@ -214,9 +214,13 @@ func readStateUpTo(home *os.Root, rel string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
+// piLogin is pi's login file.
+const piLogin = ".pi/agent/auth.json"
+
 // LoginFound reports whether any of the home-relative login paths rels
 // exists in member's home as a non-empty directory or file. An empty one is
-// a mountpoint Cloudfield created, not a login. Only presence is checked: a
+// a mountpoint Cloudfield created, not a login, and pi's holds {} from its
+// first start on. Only presence is checked: a
 // path that is there may still hold an expired login.
 func (m *Manager) LoginFound(member domain.MemberID, rels []string) (bool, error) {
 	home, err := m.openExistingHome(member)
@@ -236,7 +240,12 @@ func (m *Manager) LoginFound(member domain.MemberID, rels []string) (bool, error
 			return false, fmt.Errorf("memberhome: login path %s in %q: %w", rel, member, err)
 		}
 		if !info.IsDir() {
-			if info.Size() > 0 {
+			empty := info.Size() == 0
+			if rel == piLogin && info.Size() == int64(len("{}")) {
+				data, readErr := home.ReadFile(rel)
+				empty = readErr == nil && string(data) == "{}"
+			}
+			if !empty {
 				return true, nil
 			}
 			continue

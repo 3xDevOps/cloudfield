@@ -180,6 +180,12 @@ func TestLoginFound(t *testing.T) {
 			t.Errorf("LoginFound(%v) = %v, %v; want %v", tc.rels, got, err, tc.want)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(owner, ".pi", "agent", "auth.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := manager.LoginFound("owner", []string{".pi/agent/auth.json"}); err != nil || got {
+		t.Errorf("LoginFound of pi's first start = %v, %v; want no login", got, err)
+	}
 	// An empty directory is a mountpoint too.
 	if got, err := manager.LoginFound("other", []string{".omp/agent"}); err != nil || got {
 		t.Errorf("LoginFound of an empty .omp/agent = %v, %v; want false", got, err)
