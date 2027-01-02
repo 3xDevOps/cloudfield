@@ -5,7 +5,7 @@ Save any work you need and check [which files to keep](#data-to-keep).
 Skip components you never installed. Remove only what you can identify.
 
 - [Computer: Linux, macOS or Windows](#client)
-- [Android: revoke the phone and uninstall the app](privacy.md#clear-a-phone)
+- [Android: uninstall the app](privacy.md#clear-a-phone)
 - [Linux server](#server)
 
 Uninstalling the app does not [delete your edge account](privacy.md#delete-your-cloudfield-edge-account).

@@ -270,6 +270,27 @@ For untrusted agents, mount the data directory `nosuid,nodev`
 within 107 bytes. Otherwise launch fails with
 `coord: socket path <path> is <n> bytes, over the 107-byte limit: use a shorter state directory`.
 
+## Uninstalling
+
+Follow the [uninstall guide](uninstall.md) for the components you installed.
+
+<a name="client"></a>
+<a name="windows-client"></a>
+<a name="linked-repositories"></a>
+
+- [Disconnect the client](uninstall.md#client), including
+  [linked repositories](uninstall.md#linked-repositories), before removing
+  the app on [Linux or macOS](uninstall.md#linux-or-macos) or
+  [Windows](uninstall.md#windows-client).
+
+<a name="server"></a>
+<a name="data-to-keep"></a>
+<a name="optional-docker-cleanup"></a>
+
+- [Check which data to keep](uninstall.md#data-to-keep) before
+  [removing the server](uninstall.md#server) or
+  [cleaning up Docker resources](uninstall.md#optional-docker-cleanup).
+
 ## Limits
 
 - The server requires Linux. Setup supports Sysbox on Ubuntu and Debian.
