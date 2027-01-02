@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
 import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
-import { defaultMode, enhancedSupported, label, suggestsEnhanced } from '@/components/agents/agent-copy'
+import { defaultMode, enhancedSupported, guidedSignIn, label, suggestsEnhanced } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
@@ -154,6 +154,8 @@ function AgentsPage({ client }: { client: Api }) {
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => {
     if (settingUp || screen === addScreen) setFocus({ name: screen, identity, waitForInstall: false })
+    // Setup can have installed the agent before the person left it.
+    if (settingUp) reload()
     setScreen('')
   }
   // Done returns before agent.list moves the new installation out of More agents.
@@ -410,7 +412,7 @@ function AgentsPage({ client }: { client: Api }) {
             ) : screen === addScreen ? (
               <AddAgent client={client} onAdded={(agent) => { reload(); setScreen(agent.name) }} onCancel={close} />
             ) : settingUp ? (
-              <AgentSetup key={settingUp.name} agent={settingUp} client={client} onDone={(agent) => {
+              <AgentSetup showStepJump key={settingUp.name} agent={settingUp} client={client} onDone={(agent) => {
                 setFocus({ name: agent.name, identity, waitForInstall: true })
                 reload()
                 setScreen('')
@@ -452,7 +454,7 @@ function AgentsPage({ client }: { client: Api }) {
                 onSetUp={(agent) => setScreen(agent.name)}
                 onRun={caps.hasMethod('run.launch') ? run : undefined}
                 onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
-                onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
+                onSignIn={canSignIn ? (agent) => guidedSignIn(agent) ? openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : setScreen(agent.name) : undefined}
                 settings={(agent, runnable, recovery) => {
                   const canSwitch = runnable && agent.login_found && !agent.login_problem
                   const switchClaude = canSignIn && agent.name === loginAgent && agent.console_login_command

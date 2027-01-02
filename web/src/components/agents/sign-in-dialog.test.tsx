@@ -545,7 +545,7 @@ describe('sign-in dialog: default login', () => {
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     act(() => { expect(xterm.onLink!('https://github.com/login/device')).toBe(true) })
-    expect(within(dialog).getByText('https://github.com/login/device').closest('p')!.textContent).toBe('Not opened: Cloudfield opens only the sign-in pages it knows, and it knows none for Copilot. Copy the link from the terminal: https://github.com/login/device')
+    expect(within(dialog).getByText('https://github.com/login/device').closest('p')!.textContent).toBe('Not opened: Cloudfield opens only the sign-in pages it knows, and it knows none for Copilot. Check the link, then copy it into your browser: https://github.com/login/device')
   })
 
   it('shows Done for a default login only from the list read after the exit, with a failed read verbatim and Retry', async () => {

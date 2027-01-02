@@ -99,6 +99,25 @@ export function loginFor(agent: AgentInfo): Login | null {
   return logins[agent.name] ?? null
 }
 
+/**
+ * Whether a login that appears proves that the person signed in. omp fills the directory it keeps its login in when it starts.
+ * pi writes an empty login file then, which a server without agent.install.output also takes for a login.
+ */
+export function provesSignIn(agent: AgentInfo, currentServer: boolean): boolean {
+  if (agent.source !== 'shipped') return agent.login_found !== undefined
+  return agent.name !== 'omp' && (agent.name !== 'pi' || currentServer)
+}
+
+/** Whether setup may end the agent's sign-in once its login shows. Gemini's setup hint has the person write a file that counts as one. */
+export function loginEndsSignIn(agent: AgentInfo, currentServer: boolean): boolean {
+  return provesSignIn(agent, currentServer) && !(agent.source === 'shipped' && agent.name === 'gemini')
+}
+
+/** Whether the sign-in dialog leads through the agent's sign-in, or says where else it happens; the others run their own in a terminal, on the setup screen. */
+export function guidedSignIn(agent: AgentInfo): boolean {
+  return (agent.source === 'shipped' && (agent.name === 'claude' || agent.name === 'codex')) || !!(agent.sign_in_refused || agent.sign_in_sandbox)
+}
+
 /** A login file that cannot sign the agent in is signed out; an agent's refusal alone may be a stale copy of a sound login. */
 export function signedOutState(agent: AgentInfo): string {
   return agent.login_blocks_launch ? 'Signed out' : 'Sign-in refused'

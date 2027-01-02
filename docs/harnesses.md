@@ -460,7 +460,12 @@ Task text can disappear during compaction. Recover with
 
 ### Custom and unlisted agents
 
-On your computer, replace `mycli` with an unused name and its commands.
+In the dashboard, open **Agents** and choose **Add agent…**. Give a name and
+the command that starts it, then follow the steps: install it with its own
+command, and sign in. If the install puts the command outside `~/.local/bin`,
+where sessions look for it, setup offers to link it there.
+
+Or use a terminal on your computer. Replace `mycli` with an unused name and its commands.
 
 ```sh
 cloudfield agent add mycli --standard "mycli {task}" --background "mycli -p {task}"

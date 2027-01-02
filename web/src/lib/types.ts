@@ -1320,6 +1320,13 @@ export interface GatewayCapabilities {
   fresh_port?: boolean
 }
 
+/** terminal.exec: a command that ran to its end in the caller's Environment. */
+export interface TerminalExecResult {
+  exit_code: number
+  stdout: string
+  stderr: string
+}
+
 export interface TerminalStatusResult {
   running: boolean
   image?: string

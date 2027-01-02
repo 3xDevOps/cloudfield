@@ -283,6 +283,7 @@ describe('the agent the step set up', () => {
       agentInfo({ name: 'mycli', display_name: 'mycli', source: 'member', glyph: 'custom', installed: false, install_script: undefined, enhanced: 'native' }),
     ])
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'mycli' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Optional settings' }))
     fireEvent.change(screen.getByLabelText('Enhanced command'), { target: { value: 'mycli acp' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }))
 
@@ -306,7 +307,9 @@ describe('add agent form', () => {
       agentInfo({ name: 'mycursor', display_name: 'mycursor', source: 'member', glyph: 'custom', executable: 'agent' }),
     ])
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'mycursor' } })
-    fireEvent.change(screen.getByLabelText('Standard command'), { target: { value: 'agent {task}' } })
+    fireEvent.change(screen.getByLabelText('Command that starts it'), { target: { value: 'agent {task}' } })
+    expect(screen.queryByLabelText('Background command')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Optional settings' }))
     expect((screen.getByLabelText('Background command') as HTMLInputElement).value).toBe('agent -p {task}')
     fireEvent.change(screen.getByLabelText('Enhanced command'), { target: { value: 'agent acp' } })
     fireEvent.change(screen.getByLabelText('Enhanced start mode'), { target: { value: 'agent' } })

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Code } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import type { Api } from '@/lib/api'
@@ -35,7 +37,8 @@ export function AddAgent({
   const base = trimmed || 'myagent'
   const standardValue = standard ?? `${base} {task}`
   const tui = splitArgv(standardValue)
-  const backgroundValue = background ?? `${tui[0] ?? base} -p {task}`
+  const defaultBackground = `${tui[0] ?? base} -p {task}`
+  const backgroundValue = background ?? defaultBackground
 
   const submit = async () => {
     setBusy(true)
@@ -47,9 +50,9 @@ export function AddAgent({
         name: trimmed,
         executable: tui[0] ?? '',
         tui_args: tui,
-        headless_args: splitArgv(backgroundValue),
+        headless_args: splitArgv(backgroundValue.trim() || defaultBackground),
         ...(acp.length ? { acp_args: acp } : {}),
-        ...(mode.trim() ? { acp_mode: mode.trim() } : {}),
+        ...(acp.length && mode.trim() ? { acp_mode: mode.trim() } : {}),
         ...(credentials.length ? { credential_paths: credentials } : {}),
       })
       const listed = (await client.agentList()).find((agent) => agent.name === trimmed)
@@ -72,25 +75,31 @@ export function AddAgent({
       }}
     >
       <h2 className="text-title text-text">Add agent</h2>
-      <p className="text-ui text-muted">Any coding CLI you install in your Environment can run as an agent.</p>
-      <FormField label="Name" help="Shown in New session.">
-        <Input autoFocus required placeholder="myagent" value={name} onChange={(event) => setName(event.target.value)} />
+      <p className="text-ui text-text">Any coding CLI can run as an agent. Next, you install it and sign in.</p>
+      <FormField label="Name" help="Shown in New session. No spaces.">
+        <Input autoFocus required placeholder="mycli" autoComplete="off" spellCheck={false} value={name} onChange={(event) => setName(event.target.value)} />
       </FormField>
-      <FormField label="Standard command" help="First word: the executable in ~/.local/bin. {task} becomes the session's task.">
-        <Input required className={code} value={standardValue} onChange={(event) => setStandard(event.target.value)} />
+      <FormField label="Command that starts it" help={<>Its first word is the command, not a path. Cloudfield puts your task where <Code>{'{task}'}</Code> is. Leave it out if the CLI takes no task when it starts.</>}>
+        <Input required className={code} autoComplete="off" spellCheck={false} value={standardValue} onChange={(event) => setStandard(event.target.value)} />
       </FormField>
-      <FormField label="Background command" help="Runs the task once with no terminal.">
-        <Input required className={code} value={backgroundValue} onChange={(event) => setBackground(event.target.value)} />
-      </FormField>
-      <FormField label="Enhanced command" optional help="Serves the Agent Client Protocol on stdio, such as myagent acp.">
-        <Input className={code} value={enhanced} onChange={(event) => setEnhanced(event.target.value)} />
-      </FormField>
-      <FormField label="Enhanced start mode" optional help="Use a mode that does not ask before each tool, or the agent stalls on prompts.">
-        <Input className={code} value={mode} onChange={(event) => setMode(event.target.value)} />
-      </FormField>
-      <FormField label="Login file" optional help="Exists once the agent signs in, such as ~/.cursor/auth.json. Without one the agent shows Installed, never Ready.">
-        <Input className={code} value={login} onChange={(event) => setLogin(event.target.value)} />
-      </FormField>
+      <Collapsible>
+        <CollapsibleTrigger>Optional settings</CollapsibleTrigger>
+        <CollapsibleContent className="flex flex-col gap-4 pt-3">
+          <p className="text-ui-sm text-muted">{trimmed || 'The agent'} works in Standard without these. To change them later, choose Add agent and give the same name: it replaces this one.</p>
+          <FormField label="Login file" optional help="A file that exists only once you are signed in, such as ~/.mycli/auth.json. With it, Cloudfield can tell when you are signed in.">
+            <Input className={code} autoComplete="off" spellCheck={false} placeholder="~/.mycli/auth.json" value={login} onChange={(event) => setLogin(event.target.value)} />
+          </FormField>
+          <FormField label="Background command" optional help="Does the task once with no terminal, then exits. Used only for Background sessions.">
+            <Input className={code} autoComplete="off" spellCheck={false} value={backgroundValue} onChange={(event) => setBackground(event.target.value)} />
+          </FormField>
+          <FormField label="Enhanced command" optional help="For a CLI that speaks the Agent Client Protocol (ACP). Its messages and tool calls then show in Chat.">
+            <Input className={code} autoComplete="off" spellCheck={false} placeholder="mycli acp" value={enhanced} onChange={(event) => setEnhanced(event.target.value)} />
+          </FormField>
+          <FormField label="Enhanced start mode" optional help="The ACP session mode to start in. Pick one that does not ask before each tool, or the agent waits for you.">
+            <Input className={code} autoComplete="off" spellCheck={false} disabled={!enhanced.trim()} value={mode} onChange={(event) => setMode(event.target.value)} />
+          </FormField>
+        </CollapsibleContent>
+      </Collapsible>
       {error && <Callout tone="failed" role="alert" title="Agent not added">{error}</Callout>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" busy={busy} disabled={!trimmed || tui.length === 0}>

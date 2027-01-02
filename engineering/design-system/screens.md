@@ -592,8 +592,10 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   for a new session when you don't name one. A usage limit never changes that choice.
 - **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%. A login has one for
   every window its plan reports, each model's own included; the agent's row shows the 5 hour and 7 day ones alone.
-- **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
-  the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
+- **Set up** is a page of numbered steps (how sessions show it, install, sign in, finish); a step that is done takes
+  the Check mark in place of its number, and the one ink button sits in the first step that still needs something.
+  A sign-in or install that runs in a terminal opens it under its step, from 200px tall, with its grip on the bottom
+  edge: the hint and the state in one line above it, Check now and Cancel below. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
   still preview each. Where Set up suggests Enhanced, its card comes first with a Recommended tag, one line above the
   cards says why, and choosing Standard shows a warning [callout](surfaces.md#banners-and-callouts) under them that
   lists what it leaves out, with **Use Enhanced**. A running install is a well: a head with a spinner, the phase, one

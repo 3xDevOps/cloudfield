@@ -9219,9 +9219,10 @@ beside **Default mode** and keep Standard and Background available.
 which agent **New session** preselects.
 **Run** remembers the agent and its default mode and opens **New session** on it;
 in onboarding it moves to First session with that agent preselected. **Add
-agent…** (`add-agent.tsx`) asks for a name, a Standard and a Background
-command and an optional Enhanced command, Enhanced start mode and login file,
-sent through `agent.register`. The Background default follows the Standard
+agent…** (`add-agent.tsx`) asks for a name and the command that starts it.
+**Optional settings** holds the login file, the Background command, the
+Enhanced command and its start mode. They go through `agent.register`, then
+setup opens on the new agent. The Background default follows the Standard
 command's first word, which is also the executable. A session that is not
 signed in offers its terminal login method, typed as the ACP server command
 (`agent_command` in the session state) with the method's args.
@@ -9602,8 +9603,14 @@ the member's Profile and opens it with **Set it in Profile**.
 It gives the member a prompt for an agent on their computer to upload
 its configuration.
 
-**Set up** opens `agent-setup.tsx`, three numbered steps: **Choose how sessions
-show it**, **Install and log in** and **Check**. The first is
+**Set up** opens `agent-setup.tsx`, numbered steps: **Choose how sessions
+show it**, **Install**, **Sign in** and **Finish**. An agent without Enhanced
+support has no choice, so its steps start at **Install**. A step that is done
+takes the Check mark; the one filled button belongs to the first step that
+still needs something, and **Sign in** says it opens once the agent is
+installed. When a step ends, setup moves focus to the next one's heading and
+scrolls it into view, at once under reduced motion. Opened on an installed
+agent that is not signed in, it starts at **Sign in**. The first step is
 `mode-comparison.tsx`: a `radiogroup` of two cards (`ModeOverview` draws the
 same cards as a static list, Enhanced first, with agent-neutral notes), side by side
 when its container is at least 640px wide and stacked below, each with a mock
@@ -9637,7 +9644,7 @@ Other agents get Standard first and none of these. For every agent the
 Standard card's trade-off says that Chat shows none of the agent's messages,
 tool calls or diffs, since on a phone the callout is below the fold.
 
-**Install and log in** calls `agent.install` with `enhanced` set when Enhanced
+**Install** calls `agent.install` with `enhanced` set when Enhanced
 is chosen. `useAgentInstall` (`agent-install.ts`) reads `agent.install.output`
 once when setup opens and every second while an install runs. It writes the
 raw output to an xterm that is never opened and takes the text from its
@@ -9654,11 +9661,11 @@ was lost. Another agent's install shows in the same panel and keeps
 **Install** busy. A server without the method shows a waiting line, then
 the log tail in an **Install output** disclosure, open when `error` is set.
 While **Install** or **Done** is filled, the phone’s **New** tab stays plain.
-Once Codex is installed, **Codex sign-in** replaces the step heading.
-**ChatGPT device code** and **OpenAI API key**
+
+For Codex, **ChatGPT device code** and **OpenAI API key**
 open the same sign-in sheet with the chosen method selected. Setup mounts
 the sheet locally so it also works in onboarding without `AppShell`.
-Closing it refreshes **Check**. A gateway without a terminal can still
+Closing it reads the agent again. A gateway without a terminal can still
 serve the key method. Even a gateway that only lists agents offers setup
 for installed shipped agents so the CLI instructions stay reachable.
 
@@ -9667,25 +9674,58 @@ terminal socket, gets **Sign in to Claude Code** first: the same local sheet
 runs `DefaultSignIn`, as a signed-in default login's switch when one is
 found. When the sheet closes, setup checks. If the agent could not run when
 the sheet opened and now can, setup finishes at once (`signedIn` in
-`agent-setup.tsx`); otherwise it stays, with **Check** or **Done**.
-The manual steps below sit in **Use the terminal instead**.
+`agent-setup.tsx`); otherwise it stays. **Use the terminal instead** holds
+the terminal sign-in below, for a Claude subscription or the Anthropic
+Console.
 
-For other agents setup mounts an Environment dock. Claude Code offers
-**Claude subscription** or **Anthropic Console** when both commands are
-available. The login or install command appears above the dock.
-Use **Copy login command** or
-**Copy install command**, paste at a shell prompt, review the command, then
-press Enter. Resize the dock by dragging its visible top grip or using the expand/shrink button;
-both stop at the space available to the dock. A gateway without a terminal
-socket prints the `cloudfield terminal` commands.
-**Check** re-reads `agent.list` and lists
+The other agents sign in with `TerminalSignIn` (`terminal-sign-in.tsx`).
+**Sign in to <agent>** opens `SetupTerminal` under the step: a fresh
+Environment tab that types `<login command>; exit` by itself, with the
+agent's hint above it. It scrolls into view and takes the keyboard. Its
+height follows the grip on its bottom edge (`Splitter`) and is remembered as
+`setupTerminalHeight`; the bottom dock elsewhere keeps its own. The link well
+shows only for an agent whose sign-in hosts `sign-in-prompt.ts` knows, since a
+full-screen agent prints no link. A link of another agent is never opened: a
+press on it shows the address with **Copy link**. `loginEndsSignIn` in
+`agent-copy.ts` says for which agents a login that appears ends the sign-in:
+not for omp, which fills its login directory when it starts, nor for Gemini,
+whose hint has the person write a file that counts as a login. For the
+others, setup reads `agent.list` every 4 seconds while the terminal is open
+and the page is visible. Once it finds a login it says so, waits until
+the terminal has been quiet for 5 seconds, stops the agent and goes on. For
+omp and Gemini, and for an agent that was already signed in, the person presses **I
+signed in**. **Check now** shows what a read found. A command that ends
+without a login says so and offers **Try again**. **Cancel** stops the agent
+before the terminal goes.
+
+A custom agent, and a shipped one on a gateway without `agent.install`,
+installs with `CommandInstall` (`command-install.tsx`). The person gives the
+command, which runs in the same kind of terminal as `(<command>) && exit`, so
+a failure stays on screen in a live shell. A command with several lines, a
+tab, a `#` or a `!` is typed as one `eval $'...'`, since a shell's prompt
+acts on those keys. When it ends, and on **Find installed command** or
+**Check now**, setup reads `agent.list`. If the executable is
+not in `~/.local/bin`, `findExecutable` (`find-executable.ts`) looks for it
+with `terminal.exec` on the PATH of an interactive shell and where installers
+put commands. Setup then says what it looked for and offers what it found,
+with the exact command it will run: a link for one in the home, a small
+script and `env.save` for one outside it, since `agent.list` follows links
+inside the home only, or a link to an executable the install added to
+`~/.local/bin` under another name. Signing in starts the
+agent with a command the person can change, or **No sign-in needed** skips
+it. Without a login file to check, **Finish** says that it cannot tell.
+A gateway without a terminal socket prints the `cloudfield terminal`
+commands.
+
+**Finish** lists
 **Installed**, **Enhanced installed** and **Login found** or **No login
 found**, or **Signed out:** or **Sign-in refused:** with `login_problem` when
 the server reports one;
 the copy never says "signed in", because the probe checks for a
 file. **Done** appears once the agent is installed with no missing login and
-calls `rememberLaunch` with the chosen mode, which seeds **New session** and
-First session. Setup does not save the Environment image: the install lands in
+calls `rememberChoice` with the chosen mode, which seeds **New session** and
+First session. **Finish without signing in** saves the mode only, so that an
+agent without a login does not become the one New session starts with. Setup does not save the Environment image: the install lands in
 the member's home directory, which every container mounts.
 
 **GitHub (member-scoped terminal setup).** `github-connect.tsx` remains the

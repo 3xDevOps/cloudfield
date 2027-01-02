@@ -65,7 +65,8 @@ export interface Cloudfield {
    * Puts a stub `npm` in a member's environment home, so `agent.install`
    * runs the real install command for codex and its adapter without a
    * registry. It records each call and writes the executable the package
-   * would link. While `npm-hold` exists in the home, it waits.
+   * would link: a copy of `npm-<executable>` in the home where there is
+   * one. While `npm-hold` exists there, it waits.
    */
   installStubNpm: (memberID: string) => void
   /** Writes the file agent.list reads as a member's codex login. */
@@ -200,6 +201,8 @@ for a; do
 	case "$a" in
 	@openai/codex) bin=codex ;;
 	@agentclientprotocol/codex-acp@*) bin=codex-acp ;;
+	@earendil-works/pi-coding-agent) bin=pi ;;
+	@github/copilot) bin=copilot ;;
 	esac
 done
 if [ -z "$bin" ]; then
@@ -207,7 +210,11 @@ if [ -z "$bin" ]; then
 	exit 1
 fi
 mkdir -p "$HOME/.local/bin"
-printf '#!/bin/sh\\n' > "$HOME/.local/bin/$bin"
+if [ -f "$HOME/npm-$bin" ]; then
+	cp "$HOME/npm-$bin" "$HOME/.local/bin/$bin"
+else
+	printf '#!/bin/sh\\n' > "$HOME/.local/bin/$bin"
+fi
 chmod +x "$HOME/.local/bin/$bin"
 echo "added 1 package ($bin)"
 `

@@ -123,6 +123,7 @@ const persistedUi = (s: RootState) => ({
   assistantOpen: s.assistantOpen && !onPhone(),
   assistantWidth: s.assistantWidth,
   terminalDockHeight: s.terminalDockHeight,
+  setupTerminalHeight: s.setupTerminalHeight,
   detailsOpen: s.detailsOpen,
   detailsFolded: s.detailsFolded,
   workflowOpen: s.workflowOpen,
