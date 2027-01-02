@@ -1,8 +1,13 @@
 package server
 
 import (
+	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"os"
@@ -11,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/cloudfield-ai/cloudfield/internal/domain"
 	edgeagent "github.com/cloudfield-ai/cloudfield/internal/edge/agent"
 	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/cloudfield-ai/cloudfield/internal/events"
@@ -21,7 +29,31 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
+type advancingOwnerStore struct{ *store.DB }
+
+func (d advancingOwnerStore) StartFirstOwnerHistory(ctx context.Context, owner store.AcceptedOwner) (store.MembershipPosition, error) {
+	p, err := d.DB.StartFirstOwnerHistory(ctx, owner)
+	if err != nil {
+		return p, err
+	}
+	// The next membership may commit before the operator reads the reply.
+	m := &domain.Member{DisplayName: "second", Role: domain.RoleCollaborator}
+	if err = d.CreateMember(ctx, m); err != nil {
+		return p, err
+	}
+	return p, d.BindIdentity(ctx, &domain.Identity{Member: m.ID, Provider: "github", Subject: "7001"})
+}
+
 func TestOperatorFirstOwner(t *testing.T) {
+	for _, kind := range []string{"ed25519", "ecdsa", "advance"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			testOperatorFirstOwner(t, kind)
+		})
+	}
+}
+
+func testOperatorFirstOwner(t *testing.T, kind string) {
 	const route = "/v1/first-owner/acceptance"
 	dir := t.TempDir()
 	db, err := openStore(filepath.Join(dir, "test.db"))
@@ -45,6 +77,22 @@ func TestOperatorFirstOwner(t *testing.T) {
 	if _, err = sshd.New(cfg); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("before preparation: %v", err)
 	}
+	if kind == "ecdsa" {
+		private, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		block, keyErr := ssh.MarshalPrivateKey(private, "")
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		if err = os.MkdirAll(filepath.Dir(cfg.HostKeyPath), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(cfg.HostKeyPath, pem.EncodeToMemory(block), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	keyOnDisk, err := sshd.LoadOrCreateHostKey(cfg.HostKeyPath)
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +105,9 @@ func TestOperatorFirstOwner(t *testing.T) {
 	path := filepath.Join(dir, "order.json")
 	deps := Deps{Config: Config{OperatorFirstOwner: true, OperatorMembership: true, ProvisioningFile: path}, DataDir: dir, Store: db,
 		SSHServer: func() *sshd.Server { return srv }}
+	if kind == "advance" {
+		deps.Store = advancingOwnerStore{db}
+	}
 	acc := edgeproto.Account{Provider: "github", Subject: "12345", Login: "first"}
 	iss := provisiontest.New(t)
 	serverID := edgeproto.ServerID(keyOnDisk.PublicKey())
@@ -205,7 +256,16 @@ func TestOperatorFirstOwner(t *testing.T) {
 		t.Fatalf("initial position: %d %q", code, original)
 	}
 	noStart()
-	if code, current := call(position, team); code != http.StatusOK || current != original {
+	code, current := call(position, team)
+	var nextPosition store.MembershipPosition
+	if code != http.StatusOK || json.Unmarshal([]byte(current), &nextPosition) != nil || nextPosition.Stream != p.Stream {
+		t.Fatalf("current position: %d %q", code, current)
+	}
+	if kind == "advance" {
+		if nextPosition.Sequence != 2 || nextPosition.Prefix == p.Prefix {
+			t.Fatalf("next position: %q", current)
+		}
+	} else if current != original {
 		t.Fatalf("repeated position: %d %q", code, current)
 	}
 	req.Nonce = strings.Repeat("34", 32)

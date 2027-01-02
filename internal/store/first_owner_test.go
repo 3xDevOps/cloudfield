@@ -48,7 +48,7 @@ func TestFirstOwnerHistory(t *testing.T) {
 				}
 				mustBind(t, db, m.ID, i.Subject)
 			}
-			if err = db.StartFirstOwnerHistory(ctx, o); err == nil {
+			if _, err = db.StartFirstOwnerHistory(ctx, o); err == nil {
 				t.Fatal("unexpected initial checkpoint")
 			}
 			if _, err = db.MembershipPosition(ctx); err == nil {

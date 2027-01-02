@@ -820,8 +820,7 @@ recover an earlier claim.
 
 With `operator-first-owner` and `operator-membership` enabled together,
 [prepare the SSH host key](edge.md#a-server-a-program-made) before startup.
-Start membership history while the confirmed first owner is still the only
-member. If the key is missing, restore the original before retrying.
+If the key is missing later, restore the original before retrying.
 
 1. Set `operator-file` and `provisioning-file`. Before starting the server
    for its first edge connection, run
@@ -854,6 +853,17 @@ owner. Changing the original super admin's role, approval, merge state
 or account binding invalidates confirmation, even if reversed. So does
 transferring ownership to another account. An explicit edge refusal
 preserves confirmation. An unknown transfer outcome withholds it.
+
+If your provisioning program also starts membership history, do this once
+on the verified new database while the confirmed first owner is the only
+member. Keep membership changes paused. On `operator.sock`, send
+`POST /v1/membership/history/start` with only the same `team` field in a
+JSON object. Keep the exact response. Send the same body to
+`POST /v1/membership/position` and require an identical reply with
+`Sequence` equal to 1. If the start reply is lost, read the position from
+the same verified server process and require `Sequence` 1. Never repeat
+the start or infer a new database from a failed read. Stop if you cannot
+confirm the original database or position.
 
 ### Keep the server reachable under load
 
