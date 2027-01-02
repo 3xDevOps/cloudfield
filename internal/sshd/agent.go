@@ -15,6 +15,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/permissions"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
+	"github.com/cloudfield-ai/cloudfield/internal/scheduler"
 	"github.com/cloudfield-ai/cloudfield/internal/signinfile"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
@@ -24,6 +25,7 @@ func init() {
 	registerMethod(protocol.MethodAgentList, (*Server).agentList)
 	registerGuarded(protocol.MethodAgentModels, permissions.Launch, nil, (*Server).agentModels)
 	registerGuarded(protocol.MethodAgentInstall, permissions.Launch, nil, (*Server).agentInstall)
+	registerGuarded(protocol.MethodAgentInstallOutput, permissions.Launch, nil, (*Server).agentInstallOutput)
 	registerGuarded(protocol.MethodAgentRemove, permissions.Launch, nil, (*Server).agentRemove)
 }
 
@@ -286,7 +288,7 @@ func (s *Server) agentInstall(ctx context.Context, member domain.MemberID, raw j
 	}
 	result := protocol.AgentInstallResult{LogTail: tail}
 	if code != 0 {
-		result.Error = fmt.Sprintf("the install command exited %d", code)
+		result.Error = scheduler.InstallExited(code)
 	}
 	info, err := s.describeAgent(member, member, profile, "shipped", profile.TUIArgs[0])
 	if err != nil {
@@ -294,6 +296,14 @@ func (s *Server) agentInstall(ctx context.Context, member domain.MemberID, raw j
 	}
 	result.Installed, result.EnhancedInstalled = info.Installed, info.EnhancedInstalled
 	return result, nil
+}
+
+func (s *Server) agentInstallOutput(_ context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.AgentInstallOutputParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	return s.cfg.Runs.AgentInstallOutput(member, p.Offset), nil
 }
 
 // agentRemove resolves name the way a launch does: a shipped name wins over

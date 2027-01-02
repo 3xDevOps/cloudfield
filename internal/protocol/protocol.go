@@ -102,7 +102,10 @@ const (
 	// MethodAgentInstall answers when the install command ends or
 	// AgentInstallTimeout passes, whichever is first.
 	MethodAgentInstall = "agent.install"
-	MethodAgentModels  = "agent.models"
+	// MethodAgentInstallOutput reads the caller's running install, or their
+	// last one, and what it printed.
+	MethodAgentInstallOutput = "agent.install.output"
+	MethodAgentModels        = "agent.models"
 	// MethodAgentRemove deletes a shipped agent's ~/.local/bin links, or a
 	// member agent's definition, in the caller's own environment.
 	MethodAgentRemove = "agent.remove"
@@ -110,6 +113,15 @@ const (
 
 // AgentInstallTimeout bounds one agent.install.
 const AgentInstallTimeout = 10 * time.Minute
+
+// The phases of an agent.install: an update of the member's agents that was
+// already running ends, their environment terminal starts, the install command
+// runs.
+const (
+	AgentInstallWaiting    = "waiting"
+	AgentInstallStarting   = "starting"
+	AgentInstallInstalling = "installing"
+)
 
 // EnvSaveCheckTimeout bounds the check env.save runs on the committed image.
 const EnvSaveCheckTimeout = 10 * time.Minute

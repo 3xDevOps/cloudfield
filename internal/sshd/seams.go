@@ -345,6 +345,7 @@ type RunController interface {
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, profile harness.Profile, command string) (string, int, error)
+	AgentInstallOutput(member domain.MemberID, offset int64) protocol.AgentInstallOutputResult
 	RemoveAgent(ctx context.Context, member domain.MemberID, executables []string) ([]string, error)
 	// DefineAgent runs store, which saves member's definition of the agent
 	// name that keeps its login at credentialPaths, once nothing of

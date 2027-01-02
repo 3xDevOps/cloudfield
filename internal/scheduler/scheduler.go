@@ -638,6 +638,7 @@ type Scheduler struct {
 	// agentInstalls maps a member with an agent.install in flight to its home's
 	// host path.
 	agentInstalls map[domain.MemberID]string
+	installLogs   map[domain.MemberID]*installLog
 	agentModelsMu sync.Mutex
 	agentModels   map[agentModelsKey]agentModelsEntry
 	modelProbes   singleflight.Group

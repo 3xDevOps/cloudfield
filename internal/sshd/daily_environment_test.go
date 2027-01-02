@@ -114,6 +114,10 @@ func (r *envRuns) held() string {
 	return r.current
 }
 
+func (r *envRuns) AgentInstallOutput(member domain.MemberID, offset int64) protocol.AgentInstallOutputResult {
+	return protocol.AgentInstallOutputResult{Name: string(member), Offset: offset}
+}
+
 func (r *envRuns) InstallAgent(_ context.Context, member domain.MemberID, _ harness.Profile, command string) (string, int, error) {
 	if err := r.record("agent-install:" + string(member) + ":" + command); err != nil {
 		return "", 0, err

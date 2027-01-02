@@ -50,6 +50,17 @@ func TestIntegrationAgentInstall(t *testing.T) {
 		result.Installed || result.EnhancedInstalled {
 		t.Fatalf("agent.install = %+v, want the installer's own failure", result)
 	}
+	if strings.ContainsAny(result.LogTail, "\x1b\r") {
+		t.Fatalf("log_tail = %q, want plain text", result.LogTail)
+	}
+	var output protocol.AgentInstallOutputResult
+	if err := ctrl.Call(protocol.MethodAgentInstallOutput, protocol.AgentInstallOutputParams{}, &output); err != nil {
+		t.Fatalf("agent.install.output: %v", err)
+	}
+	if output.Name != "claude" || output.Running || output.EndedAt == "" || output.Error != result.Error ||
+		output.Phase != protocol.AgentInstallInstalling || !strings.Contains(output.Output, "not found\r\n") {
+		t.Fatalf("agent.install.output = %+v, want the same install as its terminal showed it", output)
+	}
 	var status protocol.TerminalStatusResult
 	if err := ctrl.Call(protocol.MethodTerminalStatus, struct{}{}, &status); err != nil || !status.Running {
 		t.Fatalf("terminal.status = %+v, %v; want the environment terminal the install started", status, err)

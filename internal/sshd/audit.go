@@ -145,6 +145,7 @@ var assistantReads = map[string]bool{
 	protocol.MethodSlackStatus:           true,
 	protocol.MethodConnectorList:         true,
 	protocol.MethodAgentLoginList:        true,
+	protocol.MethodAgentInstallOutput:    true,
 	protocol.MethodMemberDeviceList:      true,
 	protocol.MethodMemoryBrief:           true,
 	protocol.MethodWorkspaceMirrorStatus: true,

@@ -376,7 +376,7 @@ func init() {
 			protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginCancel,
 			protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginRemove,
 			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginUseAtLimit, protocol.MethodAgentModels,
-			protocol.MethodAgentRegister, protocol.MethodAgentRemove,
+			protocol.MethodAgentRegister, protocol.MethodAgentRemove, protocol.MethodAgentInstallOutput,
 		},
 		"exports or imports the caller's own sign-ins, preferences, memory and agent files as one file; it names no session": {
 			protocol.MethodMemberSignInsExport, protocol.MethodMemberSignInsImport, protocol.MethodMemberImport,
@@ -451,6 +451,7 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodConfigWrite:                   protocol.ConfigFileReadResult{},
 	protocol.MethodConfigImport:                  protocol.ConfigImportResult{},
 	protocol.MethodAgentInstall:                  protocol.AgentInstallResult{},
+	protocol.MethodAgentInstallOutput:            protocol.AgentInstallOutputResult{},
 	protocol.MethodGitHubConnect:                 protocol.GitHubConnectResult{},
 	protocol.MethodGitHubOAuthStart:              protocol.GitHubOAuthResult{},
 	protocol.MethodGitHubProbe:                   protocol.GitHubProbeResult{},

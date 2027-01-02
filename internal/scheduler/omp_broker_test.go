@@ -192,6 +192,7 @@ func TestOnlyOMPItselfDownloadsTheBrokersOMP(t *testing.T) {
 	if _, err = e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
 	}
+	e.rt.execTTYHook = runInstalls(func(string, io.Writer) int { return 0 })
 	if _, _, err = e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-claude"); err != nil {
 		t.Fatal(err)
 	}
