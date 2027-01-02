@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -156,3 +157,69 @@ func TestEveryOMPInASessionVMUsesItsAccountsBroker(t *testing.T) {
 type noUserImage struct{ vmRuntime }
 
 func (noUserImage) ImageUser(context.Context, string) (string, error) { return "", nil }
+
+// A session VM reaches the broker whatever its agent, so only an install or
+// launch of omp itself makes the server download it.
+func TestOnlyOMPItselfDownloadsTheBrokersOMP(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = vmFakeRuntime{cfg.Runtime.(*fakeRuntime)} })
+	state, err := os.MkdirTemp("", "omp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	e.sched.cfg.StateDir = state
+	fetched := make(chan struct{}, 9)
+	downloaded := make(chan struct{})
+	binary := filepath.Join(state, "omp")
+	e.sched.cfg.OMPBrokers = ompbroker.NewManager(ompbroker.Config{Dir: t.TempDir(), Binary: binary, Release: "oh-my-pi 1.2.3", UID: 1,
+		Fetch: func(context.Context, io.Writer) error {
+			fetched <- struct{}{}
+			<-downloaded
+			return os.WriteFile(binary, nil, 0o755)
+		}})
+	e.sched.useOMPBroker(e.sched.cfg.OMPBrokers)
+	launch := func(agent string) error {
+		_, launchErr := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "work", agent, domain.LaunchTUI)
+		return launchErr
+	}
+	for _, agent := range []string{"claude", "omp"} {
+		installInHome(t, e, agent)
+	}
+	if err = launch("claude"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-claude"); err != nil {
+		t.Fatal(err)
+	}
+	if len(fetched) != 0 {
+		t.Fatal("a Claude Code session, its install or an environment terminal downloaded omp")
+	}
+
+	omp, _ := harness.Lookup("omp")
+	if _, _, err = e.sched.InstallAgent(t.Context(), e.member.ID, omp, "install-omp"); err != nil {
+		t.Fatal(err)
+	}
+	<-fetched
+	began := time.Now()
+	if err = launch("omp"); err == nil || !strings.Contains(err.Error(), "the server is downloading oh-my-pi 1.2.3") {
+		t.Fatalf("an omp launch during the download = %v", err)
+	}
+	// Every launch on the server waits for this one's refusal.
+	if took := time.Since(began); took > 4*time.Second {
+		t.Errorf("the launch was refused after %s", took)
+	}
+	close(downloaded)
+	for e.sched.cfg.OMPBrokers.Check() != nil {
+		time.Sleep(time.Millisecond)
+	}
+	if err = launch("omp"); err != nil {
+		t.Fatalf("an omp launch once it is in place: %v", err)
+	}
+	if len(fetched) != 0 {
+		t.Error("omp was downloaded twice")
+	}
+}

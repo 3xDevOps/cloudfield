@@ -376,6 +376,12 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
+	// Refused at once: callers hold the lock every launch on the server takes.
+	if profile.LoginBroker && s.ompFront != nil {
+		if err = s.cfg.OMPBrokers.Check(); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+		}
+	}
 	var awake awakeHold
 	var ask domain.StartAsk
 	if sp == nil {

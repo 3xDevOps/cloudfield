@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
@@ -34,13 +35,13 @@ func TestInstallAgentHoldsTheGuardPastADroppedRequest(t *testing.T) {
 	}
 	first := make(chan result, 1)
 	go func() {
-		tail, _, err := e.sched.InstallAgent(request, e.member.ID, "install-it")
+		tail, _, err := e.sched.InstallAgent(request, e.member.ID, harness.Profile{}, "install-it")
 		first <- result{tail, err}
 	}()
 	<-started
 	drop()
 
-	if _, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, "install-again"); !errors.Is(err, ErrAgentInstallRunning) {
+	if _, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-again"); !errors.Is(err, ErrAgentInstallRunning) {
 		t.Fatalf("second install while the first sessions: error = %v, want %v", err, ErrAgentInstallRunning)
 	}
 	close(release)
@@ -48,7 +49,7 @@ func TestInstallAgentHoldsTheGuardPastADroppedRequest(t *testing.T) {
 	if got.err != nil || got.tail != "installed" {
 		t.Fatalf("first install = (%q, %v), want its output after the request dropped", got.tail, got.err)
 	}
-	if _, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, "install-again"); err != nil {
+	if _, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-again"); err != nil {
 		t.Fatalf("install after the first finished: %v", err)
 	}
 }
@@ -83,7 +84,7 @@ func TestInstallAgentWaitsForTheHarnessUpdateInItsHome(t *testing.T) {
 
 	installed := make(chan error, 1)
 	go func() {
-		_, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, "install-it")
+		_, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-it")
 		installed <- err
 	}()
 	select {
@@ -105,7 +106,7 @@ func TestHarnessUpdateSkipsAHomeAnAgentInstallHolds(t *testing.T) {
 	e, rt, installStarted, releaseInstall := installHomeEnv(t)
 	installed := make(chan error, 1)
 	go func() {
-		_, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, "install-it")
+		_, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-it")
 		installed <- err
 	}()
 	<-installStarted
@@ -165,7 +166,7 @@ func TestRemoveAgentIsRefusedWhileAnInstallRuns(t *testing.T) {
 	e, _, installStarted, releaseInstall := installHomeEnv(t)
 	installed := make(chan error, 1)
 	go func() {
-		_, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, "install-it")
+		_, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-it")
 		installed <- err
 	}()
 	<-installStarted

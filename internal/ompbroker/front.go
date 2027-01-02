@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // SocketName is each session's socket in its directory under Front's.
@@ -134,7 +135,7 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := f.brokers.ensure(r.Context(), account)
 	if err != nil {
-		http.Error(w, "cloudfield: "+err.Error(), http.StatusBadGateway)
+		refuse(w, "cloudfield: "+err.Error())
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -154,6 +155,20 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// refuse answers 502 with why in the status line too: omp shows a person a
+// failed request's status line and not its body.
+func refuse(w http.ResponseWriter, why string) {
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, why, http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	line := strings.Join(strings.FieldsFunc(why, unicode.IsControl), " ")
+	_, _ = fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+		http.StatusBadGateway, line, len(why), why)
 }
 
 // sharedRoute reports whether a session on another member's account may

@@ -133,7 +133,7 @@ func TestASessionReachesOnlyItsAccountsBrokerWhileItMay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var unbound []string
-	m := NewManager(Config{Binary: binary, Dir: filepath.Join(dir, "accounts"), DataDir: dir, Units: units, Bind: symlinkBind,
+	m := NewManager(Config{Binary: binary, Fetch: inPlace, Dir: filepath.Join(dir, "accounts"), DataDir: dir, Units: units, Bind: symlinkBind,
 		Unbind: func(target string) error { unbound = append(unbound, target); return os.Remove(target) },
 		UID:    os.Getuid(), GID: os.Getgid(), Ready: 5 * time.Second})
 	var mu sync.Mutex

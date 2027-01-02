@@ -181,19 +181,24 @@ path). Only `mkfs.xfs` may stay missing, which they report as
 `mkfs.xfs is not on PATH, so new checkout disks are ext4, whose files a session cannot clone`
 ([environments.md](environments.md#sessions-in-virtual-machines)). They
 also install Cloud Hypervisor v55.0 at `/usr/local/bin/cloud-hypervisor`
-after checking its SHA-256, the oh-my-pi release whose auth broker holds
-session VMs' omp logins at `/usr/local/libexec/cloudfield/omp` after checking
-its SHA-256
-([harnesses.md](harnesses.md#oh-my-pi-in-session-vms)), and the
+after checking its SHA-256, and the
 release's guest kernel `cloudfield-vmlinux-x86_64` at
 `/usr/local/lib/cloudfield/vmlinux` after checking it against the signed release
 manifest, noting the release in `vmlinux.release` beside it. Nothing is
 replaced until every download has checked out. A `vm-kernel` set to another
 path, or a development build, keeps the kernel already there. With
-`session-runtime vm` the server manages `/usr/local/bin/cloud-hypervisor` and
-`/usr/local/libexec/cloudfield/omp`: replace either, and the next start puts the
-pinned one back, the omp in the background after the server is up. The server
+`session-runtime vm` the server manages `/usr/local/bin/cloud-hypervisor`:
+replace it, and the next start puts the pinned one back. The server
 also adds the system user `cloudfield-omp` that omp's auth brokers run as.
+
+The server downloads the oh-my-pi release whose auth broker holds session VMs'
+omp logins when someone first installs or uses omp, to
+`/usr/local/libexec/cloudfield/omp` after checking its SHA-256
+([harnesses.md](harnesses.md#oh-my-pi-in-session-vms)). On a server whose
+members have used omp, a start after an upgrade replaces it in the background
+when the release pins another; each account's broker moves to it when that
+broker next starts.
+
 `install` leaves
 Sysbox out: sessions and environment terminals run their own Docker daemon in
 their VM.

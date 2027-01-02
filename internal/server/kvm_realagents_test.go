@@ -65,6 +65,14 @@ func TestKVMTimedReleaseReopensRealAgents(t *testing.T) {
 		}
 	}
 	srv := e.seed(ctx, t, false)
+	// A launch of omp is refused until the server has downloaded it.
+	for err = srv.srv.ompBrokers.Check(); err != nil; err = srv.srv.ompBrokers.Check() {
+		select {
+		case <-ctx.Done():
+			t.Fatal(err)
+		case <-time.After(time.Second):
+		}
+	}
 	e.signInAgents(t, modelServer.URL)
 	if err = srv.srv.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Variables: copilotModelEnv}); err != nil {
 		t.Fatal(err)

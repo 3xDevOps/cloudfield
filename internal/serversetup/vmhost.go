@@ -129,7 +129,7 @@ func InstallAll(ctx context.Context, files []Pinned) error {
 		}
 	}()
 	for _, p := range files {
-		tmp, err := p.download(ctx)
+		tmp, err := p.download(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -146,11 +146,27 @@ func InstallAll(ctx context.Context, files []Pinned) error {
 	return nil
 }
 
+// Ensure puts p at its path unless it is there, writing selfupdate's
+// progress lines to progress.
+func (p Pinned) Ensure(ctx context.Context, progress io.Writer) error {
+	if ok, err := Installed(p.Path, p.Asset); ok || err != nil {
+		return err
+	}
+	tmp, err := p.download(ctx, progress)
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, p.Path); err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
+
 // download writes p to a new file beside its path and returns that file's
 // name once its bytes match the pin. Files an interrupted download left
 // there are removed first; one written to in the last ten minutes may be
 // another install's, still running.
-func (p Pinned) download(ctx context.Context) (string, error) {
+func (p Pinned) download(ctx context.Context, progress io.Writer) (string, error) {
 	dir, base := filepath.Split(p.Path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -170,7 +186,7 @@ func (p Pinned) download(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	err = selfupdate.DownloadPinned(ctx, p.URL, f, p.Asset, nil)
+	err = selfupdate.DownloadPinned(ctx, p.URL, f, p.Asset, progress)
 	if err == nil {
 		err = f.Chmod(p.Mode)
 	}

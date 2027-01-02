@@ -96,13 +96,19 @@ func TestTheRealOMPGetsItsLoginFromTheBroker(t *testing.T) {
 		t.Skip("set OMP_BROKER_E2E_BINARY to an omp release binary")
 	}
 	dir := t.TempDir()
+	installed, downloaded := filepath.Join(dir, "omp"), make(chan struct{})
 	units := &execUnits{procs: map[string]*exec.Cmd{}}
 	t.Cleanup(func() { _ = units.Stop(context.Background(), unitName("ada")) })
 	accountHome := filepath.Join(dir, "homes", "ada")
 	if err := os.MkdirAll(filepath.Join(accountHome, ".omp", "agent"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(Config{Binary: binary, Dir: filepath.Join(dir, "brokers"), DataDir: dir, Units: units, Bind: symlinkBind,
+	m := NewManager(Config{Binary: installed, Release: "the pinned omp", Grace: time.Second,
+		Fetch: func(context.Context, io.Writer) error {
+			<-downloaded
+			return os.Symlink(binary, installed)
+		},
+		Dir: filepath.Join(dir, "brokers"), DataDir: dir, Units: units, Bind: symlinkBind,
 		Unbind: os.Remove, UID: os.Getuid(), GID: os.Getgid(), Ready: time.Minute})
 	var mu sync.Mutex
 	allowed, shared := true, false
@@ -119,6 +125,34 @@ func TestTheRealOMPGetsItsLoginFromTheBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := relay(t, sock)
+	client := filepath.Join(dir, "session-home")
+	for _, d := range []string{".local/share/omp", ".local/state/omp", ".cache/omp"} {
+		if err = os.MkdirAll(filepath.Join(client, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	modelURL := "http://127.0.0.1:1"
+	runOMP := func() string {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, "-p", "--model=anthropic/claude-sonnet-4-5", "say hi")
+		cmd.Env = []string{
+			"HOME=" + client, "PATH=/usr/bin:/bin", "TERM=dumb",
+			"XDG_DATA_HOME=" + filepath.Join(client, ".local/share"), "XDG_STATE_HOME=" + filepath.Join(client, ".local/state"),
+			"XDG_CACHE_HOME=" + filepath.Join(client, ".cache"),
+			"OMP_AUTH_BROKER_URL=http://" + addr, "OMP_AUTH_BROKER_TOKEN=cloudfield-session", "OMP_AUTH_BROKER_SNAPSHOT_TTL_MS=0",
+			"ANTHROPIC_BASE_URL=" + modelURL,
+		}
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		_ = cmd.Run()
+		return out.String()
+	}
+	if out := runOMP(); !strings.Contains(out, "the server is downloading the pinned omp") {
+		t.Fatalf("omp during the server's download said:\n%s", out)
+	}
+	close(downloaded)
+	<-underWay(m)
 	resp, err := http.Post("http://"+addr+"/v1/credential", "application/json",
 		strings.NewReader(`{"provider":"anthropic","credential":{"type":"api_key","key":"fake-key-for-the-broker-test"}}`))
 	if err != nil {
@@ -147,28 +181,8 @@ func TestTheRealOMPGetsItsLoginFromTheBroker(t *testing.T) {
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"authentication_error","message":"fake"}}`)
 	}))
 	t.Cleanup(model.Close)
-	client := filepath.Join(dir, "session-home")
-	for _, d := range []string{".local/share/omp", ".local/state/omp", ".cache/omp"} {
-		if err = os.MkdirAll(filepath.Join(client, d), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	runOMP := func() string {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, binary, "-p", "--model=anthropic/claude-sonnet-4-5", "say hi")
-		cmd.Env = []string{
-			"HOME=" + client, "PATH=/usr/bin:/bin", "TERM=dumb",
-			"XDG_DATA_HOME=" + filepath.Join(client, ".local/share"), "XDG_STATE_HOME=" + filepath.Join(client, ".local/state"),
-			"XDG_CACHE_HOME=" + filepath.Join(client, ".cache"),
-			"OMP_AUTH_BROKER_URL=http://" + addr, "OMP_AUTH_BROKER_TOKEN=cloudfield-session", "OMP_AUTH_BROKER_SNAPSHOT_TTL_MS=0",
-			"ANTHROPIC_BASE_URL=" + model.URL,
-		}
-		var out bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &out
-		_ = cmd.Run()
-		return out.String()
-	}
+	modelURL = model.URL
+
 	out := runOMP()
 	mu.Lock()
 	got := strings.Join(keys, ",")

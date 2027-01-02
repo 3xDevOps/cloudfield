@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/domain"
+	"github.com/cloudfield-ai/cloudfield/internal/harness"
 	"github.com/cloudfield-ai/cloudfield/internal/memberhome"
 	"github.com/cloudfield-ai/cloudfield/internal/protocol"
 )
@@ -24,8 +25,12 @@ const execKillGrace = 30 * time.Second
 
 // InstallAgent runs an agent's install command in the member's environment
 // terminal, starting it if needed. The terminal lock is not held across the
-// exec, so opening a tab never waits on an installer.
-func (s *Scheduler) InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error) {
+// exec, so opening a tab never waits on an installer. An install of omp
+// starts the server's own download for its auth broker beside it.
+func (s *Scheduler) InstallAgent(ctx context.Context, member domain.MemberID, profile harness.Profile, command string) (string, int, error) {
+	if profile.LoginBroker && s.ompFront != nil {
+		s.cfg.OMPBrokers.Prefetch()
+	}
 	homePath, err := s.cfg.Homes.Path(member)
 	if err != nil {
 		return "", 0, fmt.Errorf("agent install: resolve the member home: %w", err)

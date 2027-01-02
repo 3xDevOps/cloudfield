@@ -394,6 +394,9 @@ type Server struct {
 
 	closeOnce sync.Once
 	closeErr  error
+
+	// ompBrokers hold omp's logins for session VMs; nil in Docker.
+	ompBrokers *ompbroker.Manager
 }
 
 type runTitleSetter interface {
@@ -606,7 +609,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
-	var ompBrokers *ompbroker.Manager
 	var captureBootLimit time.Duration
 	if s.rt == nil {
 		if !cfg.ControllerOnly {
@@ -655,8 +657,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if userErr != nil {
 				slog.Warn("server: no user for omp's auth broker; omp in session VMs cannot sign in", "error", userErr)
 			}
-			ompBrokers = ompbroker.NewManager(ompbroker.Config{
-				Binary: serversetup.OMPBroker.Path, Dir: filepath.Join(cfg.DataDir, "omp-broker"),
+			s.ompBrokers = ompbroker.NewManager(ompbroker.Config{
+				Binary: serversetup.OMPBroker.Path, Release: serversetup.OMPBroker.Name, Fetch: serversetup.OMPBroker.Ensure,
+				Dir:     filepath.Join(cfg.DataDir, "omp-broker"),
 				DataDir: cfg.DataDir, Units: vm.SystemdUnits{}, Unbind: vm.Unbind, UID: uid, GID: gid,
 				Bind: func(target, base, subpath string, onDiskUID, onDiskGID int) error {
 					return vm.BindBeneath(target, base, subpath, vm.IDMap{OnDiskUID: onDiskUID, OnDiskGID: onDiskGID, ShownUID: uid, ShownGID: gid})
@@ -863,7 +866,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		DataDir:        cfg.DataDir,
 		Homes:          homes,
 		Logins:         logins,
-		OMPBrokers:     ompBrokers,
+		OMPBrokers:     s.ompBrokers,
 		Signing:        s.signing,
 		Memory:         mem,
 		RemoveAll:      removeAgentFiles,
@@ -1638,6 +1641,14 @@ func (s *Server) Run(ctx context.Context) error {
 	default:
 	}
 	return closeErr
+}
+
+// RefreshOMP brings omp's auth broker to this release's pin, in the
+// background, where members have used omp in session VMs.
+func (s *Server) RefreshOMP() {
+	if s.ompBrokers != nil {
+		s.ompBrokers.Refresh()
+	}
 }
 
 // Close shuts the components down in dependency order: the PTY host is

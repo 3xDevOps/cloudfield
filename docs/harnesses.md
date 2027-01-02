@@ -391,6 +391,11 @@ start, not on wake. Other files in these directories stay session-local.
 
 Sign in with `/login` in **Environment**. A broker on the server refreshes
 `~/.omp/agent/agent.db` for the account. The session socket identifies it.
+The first install or use of omp on a server downloads the broker's own copy of
+omp, about 276 MB, once for all members. With `scoped-sessions` only an omp
+session reaches the broker, so `omp` in **Environment** starts no download. Until it is in place, `omp` exits and a
+launch is refused with how far it is, such as
+`the server is downloading oh-my-pi 18.20.3, which holds omp's logins, 42 of 276 MB (15%); start omp again when it finishes`.
 Don't override the broker or point XDG paths outside this layout when
 running omp manually. Doing so can reopen the live database.
 
@@ -404,6 +409,7 @@ running omp manually. Doing so can reopen the live database.
 | Check | Action |
 | --- | --- |
 | Shared files | Plugins, saved sessions, blobs and `~/.omp/agent/config.yml` normally reach the home. Isolated writes stay private. `PI_NATIVES_DIR` defaults to `/cloudfield-cache/omp/natives` for shared tool caches. |
+| `the server could not download oh-my-pi ...` | The rest of the line is the download's error. Check that the server reaches `github.com`, then start omp again; each attempt retries. |
 | Missing broker | Check `/usr/local/libexec/cloudfield/omp` and `journalctl -u cloudfield-omp-broker-<member id>` on the server. The restricted systemd service starts on demand per account. |
 
 ### Choose a model

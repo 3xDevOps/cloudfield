@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -33,8 +34,13 @@ type Units interface {
 
 // Config is where brokers run from.
 type Config struct {
-	// Binary is the pinned omp release, serversetup.OMPBroker.Path.
-	Binary string
+	// Binary is where the pinned omp, Release, goes:
+	// serversetup.OMPBroker.Path.
+	Binary  string
+	Release string
+	// Fetch puts Release at Binary unless it is there, and writes a line to
+	// progress now and then.
+	Fetch func(ctx context.Context, progress io.Writer) error
 	// Dir is a root-only directory holding each account's broker home.
 	Dir string
 	// DataDir is the server's data directory, which a broker never sees.
@@ -47,8 +53,10 @@ type Config struct {
 	Unbind func(target string) error
 	// UID and GID are the broker's own unprivileged user, never root.
 	UID, GID int
-	// Ready bounds a broker's start.
+	// Ready bounds a broker's start, once its omp is in place.
 	Ready time.Duration
+	// Grace bounds a request's wait for the download of its omp.
+	Grace time.Duration
 }
 
 // Account is whose logins a broker serves: their home on the host.
@@ -85,6 +93,12 @@ type account struct {
 	started bool
 }
 
+func (a *account) broker() *broker {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.b
+}
+
 // Manager starts each account's broker on first use and keeps it.
 type Manager struct {
 	cfg    Config
@@ -92,11 +106,16 @@ type Manager struct {
 
 	mu       sync.Mutex
 	accounts map[string]*account
+	// download is this server process's last one, nil before the first.
+	download *download
 }
 
 func NewManager(cfg Config) *Manager {
 	if cfg.Ready == 0 {
 		cfg.Ready = 30 * time.Second
+	}
+	if cfg.Grace == 0 {
+		cfg.Grace = fetchGrace
 	}
 	return &Manager{cfg: cfg, client: &http.Client{Timeout: 2 * time.Second}, accounts: map[string]*account{}}
 }
@@ -119,9 +138,16 @@ func (m *Manager) account(id string) *account {
 // again after a request failed only once the broker no longer answers.
 func (m *Manager) ensure(ctx context.Context, a Account) (*broker, error) {
 	if m.cfg.UID == 0 {
-		return nil, errors.New("omp broker: refusing to run as root; the server could not find or add the broker's own user, see its log")
+		return nil, errNoUser
 	}
 	st := m.account(a.ID)
+	if b := st.broker(); b != nil {
+		return b, nil
+	}
+	// Not under st.mu, so that requests of one account wait side by side.
+	if err := m.ready(ctx); err != nil {
+		return nil, err
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.b != nil {
@@ -245,9 +271,6 @@ func freePort() (string, error) {
 // files the account's sessions own as its own and creates its files as
 // theirs, so their owner on the host never changes for Docker sessions.
 func (m *Manager) start(ctx context.Context, home string, a Account, b *broker) error {
-	if _, err := os.Stat(m.cfg.Binary); err != nil {
-		return fmt.Errorf("the pinned omp is not installed (cloudfield-server vm install puts it there): %w", err)
-	}
 	name := unitName(a.ID)
 	if err := m.cfg.Units.Stop(ctx, name); err != nil {
 		return err

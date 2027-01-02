@@ -280,7 +280,7 @@ func (s *Server) agentInstall(ctx context.Context, member domain.MemberID, raw j
 	if p.Enhanced && profile.EnhancedSupport() == harness.EnhancedNone {
 		return nil, invalidParams(fmt.Sprintf("agent %q has no enhanced mode", p.Name))
 	}
-	tail, code, err := s.cfg.Runs.InstallAgent(ctx, member, profile.InstallCommand(p.Enhanced))
+	tail, code, err := s.cfg.Runs.InstallAgent(ctx, member, profile, profile.InstallCommand(p.Enhanced))
 	if err != nil {
 		return nil, rpcError(err)
 	}
