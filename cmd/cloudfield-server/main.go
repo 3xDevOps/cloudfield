@@ -804,6 +804,10 @@ func serve(args []string) error {
 		if err != nil {
 			slog.Error("session VMs: could not install this release's Cloud Hypervisor and guest kernel; `sudo "+selfupdate.ServerCommand()+" vm install` retries", "error", err)
 		}
+		// Outside an update's startup check: the older omp serves meanwhile.
+		if os.Getenv(selfupdate.OptOutEnv) == "" {
+			srv.RefreshOMP()
+		}
 	}
 	go commitWhenServing(ctx, srv, trial, func(bound net.Addr) {
 		_, _ = fmt.Fprintf(os.Stderr, "%s %s serving SSH on %s (data dir %s)%s\n",

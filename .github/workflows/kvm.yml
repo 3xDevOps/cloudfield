@@ -137,6 +137,8 @@ jobs:
           mkdir "$RUNNER_TEMP/data"
           sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
           sudo "$RUNNER_TEMP/cloudfield-server" vm install --vm-kernel "$PWD/dist/cloudfield-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+          # Only a first use of omp downloads it.
+          test ! -e /usr/local/libexec/cloudfield/omp
       - name: Build the image of the pinned agent CLIs
         if: ${{ matrix.shard == 'agents' }}
         run: make agents-image

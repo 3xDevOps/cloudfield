@@ -344,7 +344,7 @@ type RunController interface {
 	ResetEnvironmentOf(ctx context.Context, member domain.MemberID, generation string) error
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
-	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)
+	InstallAgent(ctx context.Context, member domain.MemberID, profile harness.Profile, command string) (string, int, error)
 	RemoveAgent(ctx context.Context, member domain.MemberID, executables []string) ([]string, error)
 	// DefineAgent runs store, which saves member's definition of the agent
 	// name that keeps its login at credentialPaths, once nothing of

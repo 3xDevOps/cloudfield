@@ -71,7 +71,7 @@ func TestKVMBrokerUnitRunsUnprivilegedOnARootOwnedHome(t *testing.T) {
 	bind := func(target, base, subpath string, onDiskUID, onDiskGID int) error {
 		return vm.BindBeneath(target, base, subpath, vm.IDMap{OnDiskUID: onDiskUID, OnDiskGID: onDiskGID, ShownUID: nobody, ShownGID: nobody})
 	}
-	m := NewManager(Config{Binary: binary, Dir: filepath.Join(data, "omp-broker"), DataDir: data, Units: vm.SystemdUnits{},
+	m := NewManager(Config{Binary: binary, Fetch: inPlace, Dir: filepath.Join(data, "omp-broker"), DataDir: data, Units: vm.SystemdUnits{},
 		Bind: bind, Unbind: vm.Unbind, UID: nobody, GID: nobody, Ready: time.Minute})
 	t.Cleanup(func() { _ = m.Stop(context.Background(), "kvmtest") })
 	owner := func(context.Context) (int, int, error) { return session, session, nil }

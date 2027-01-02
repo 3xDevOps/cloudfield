@@ -61,6 +61,35 @@ func TestInstallAllReplacesNothingUnlessEveryFileMatches(t *testing.T) {
 	}
 }
 
+func TestEnsureDownloadsAMissingOrOlderFileAndKeepsNothingThatFails(t *testing.T) {
+	served, requests := "omp, tampered", 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(served))
+	}))
+	defer srv.Close()
+	dir := filepath.Join(t.TempDir(), "libexec")
+	p := Pinned{Name: "omp", URL: srv.URL, Path: filepath.Join(dir, "omp"), Mode: 0o755, Asset: asset([]byte("omp, expected"))}
+	if err := p.Ensure(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("a download that does not match its pin = %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("a failed download left %v", entries)
+	}
+	for _, served = range []string{"omp, expected", "omp, next pin"} {
+		p.Asset = asset([]byte(served))
+		before := requests
+		for range 2 {
+			if err := p.Ensure(t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, _ := os.ReadFile(p.Path); string(got) != served || requests != before+1 {
+			t.Errorf("installed %q with %d downloads, want %q with 1", got, requests-before, served)
+		}
+	}
+}
+
 func TestReleaseKernelComesFromTheSignedManifest(t *testing.T) {
 	kernel := []byte("vmlinux")
 	rel := releasetest.Serve(t, "v1.2.3", map[string][]byte{KernelAsset: kernel})

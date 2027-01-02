@@ -123,7 +123,7 @@ func (s *Server) runAgentChange(ctx context.Context, member domain.MemberID, c e
 		return protocol.DailyEnvironmentResult{Removed: out.(protocol.AgentRemoveResult).Removed}, nil
 	}
 	var result protocol.DailyEnvironmentResult
-	if _, code, err := s.cfg.Runs.InstallAgent(ctx, member, c.agent.InstallCommand(p.Enhanced)); errors.Is(err, scheduler.ErrAgentInstallRunning) {
+	if _, code, err := s.cfg.Runs.InstallAgent(ctx, member, c.agent, c.agent.InstallCommand(p.Enhanced)); errors.Is(err, scheduler.ErrAgentInstallRunning) {
 		return nil, rpcError(err)
 	} else if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: environmentMethod + ": the install did not finish. Run it in the environment terminal to see its output."}

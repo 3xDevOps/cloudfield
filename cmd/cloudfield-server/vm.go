@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/selfupdate"
 	"github.com/cloudfield-ai/cloudfield/internal/server"
@@ -106,7 +105,7 @@ func prepareVMInstall(ctx context.Context, w io.Writer, baseURL, kernel, dataDir
 			_, _ = fmt.Fprintf(w, "%s is not on PATH, so %s\n", tool.Program, tool.Without)
 		}
 	}
-	files := []serversetup.Pinned{serversetup.CloudHypervisor, serversetup.OMPBroker}
+	files := []serversetup.Pinned{serversetup.CloudHypervisor}
 	if kernel == server.DefaultVMKernel && selfupdate.ValidTag(version.Version) {
 		k, err := serversetup.ReleaseKernel(ctx, baseURL, version.Version, kernel)
 		if err != nil {
@@ -175,9 +174,7 @@ func splitInstalled(files []serversetup.Pinned) (installed, missing []serversetu
 // any VM, so an update from a client or the dashboard, or the rollback of
 // one, runs VMs on the files the running server expects, and one this host
 // cannot run replaces nothing. It reaches the network only when the
-// kernel in place came from another release. The pinned omp downloads in
-// the background, outside an update's startup check: a broker refuses to
-// start until it is in place.
+// kernel in place came from another release.
 func ensureVMFiles(ctx context.Context, kernel string) error {
 	if vmHostSupported() != nil || os.Getenv(selfupdate.OptOutEnv) != "" {
 		return nil
@@ -185,7 +182,6 @@ func ensureVMFiles(ctx context.Context, kernel string) error {
 	if err := serversetup.CheckKVM(kvmDevice); err != nil {
 		return err
 	}
-	go installOMPBroker()
 	files := []serversetup.Pinned{serversetup.CloudHypervisor}
 	if kernel == server.DefaultVMKernel && selfupdate.ValidTag(version.Version) && serversetup.ReleaseOf(kernel) != version.Version {
 		k, err := serversetup.ReleaseKernel(ctx, selfupdate.DefaultChecker().BaseURL(), version.Version, kernel)
@@ -205,21 +201,4 @@ func ensureVMFiles(ctx context.Context, kernel string) error {
 		slog.Info("session VMs: installed "+f.Name, "path", f.Path)
 	}
 	return nil
-}
-
-// installOMPBroker puts the pinned omp at its path for omp's auth brokers,
-// logging the outcome.
-func installOMPBroker() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	f := serversetup.OMPBroker
-	ok, err := serversetup.Installed(f.Path, f.Asset)
-	if err == nil && !ok {
-		if err = serversetup.InstallAll(ctx, []serversetup.Pinned{f}); err == nil {
-			slog.Info("session VMs: installed "+f.Name, "path", f.Path)
-		}
-	}
-	if err != nil {
-		slog.Warn("session VMs: install "+f.Name+" for omp's auth broker; omp sessions in VMs cannot sign in until `"+selfupdate.ServerCommand()+" vm install` installs it", "path", f.Path, "error", err)
-	}
 }

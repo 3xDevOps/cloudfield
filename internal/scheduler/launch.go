@@ -376,6 +376,12 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
+	// Refused rather than held: the dashboard gives a launch a minute.
+	if profile.LoginBroker && s.ompFront != nil {
+		if err = s.cfg.OMPBrokers.Ready(ctx); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+		}
+	}
 	var awake awakeHold
 	var ask domain.StartAsk
 	if sp == nil {
