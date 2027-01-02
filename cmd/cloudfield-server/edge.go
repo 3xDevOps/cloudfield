@@ -213,6 +213,8 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned, s
 	}
 	notices, noticesErr := state.Notices(id)
 
+	// A row's last cell sets no column width, so color there keeps the table aligned.
+	c := attribution.ColorsFor(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "edge\t%s\n", edgeURL)
 	_, _ = fmt.Fprintf(tw, "server id\t%s\n", id)
@@ -311,21 +313,21 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned, s
 	}
 	switch {
 	case !ran:
-		_, _ = fmt.Fprintf(tw, "connection\tnever connected: no server using %s has recorded an attempt to reach the edge\n", dataDir)
+		_, _ = fmt.Fprintf(tw, "connection\t%s\n", c.Warn(fmt.Sprintf("never connected: no server using %s has recorded an attempt to reach the edge", dataDir)))
 		_, _ = fmt.Fprintln(tw, "why\tthe service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart")
 		_, _ = fmt.Fprintln(tw, serviceLogNext())
 	case stale != nil:
-		_, _ = fmt.Fprintf(tw, "connection\tstale: reported connected since %s, but %v\n", status.Since.Local().Format(time.DateTime), stale)
+		_, _ = fmt.Fprintf(tw, "connection\t%s\n", c.Warn(fmt.Sprintf("stale: reported connected since %s, but %v", status.Since.Local().Format(time.DateTime), stale)))
 		_, _ = fmt.Fprintln(tw, serviceLogNext())
 	case status.Connected && status.Heartbeat.IsZero():
-		_, _ = fmt.Fprintf(tw, "connection\tconnected since %s, unchecked: the running server records no heartbeat, so it predates this version\n",
-			status.Since.Local().Format(time.DateTime))
+		_, _ = fmt.Fprintf(tw, "connection\t%s\n", c.Warn(fmt.Sprintf("connected since %s, unchecked: the running server records no heartbeat, so it predates this version",
+			status.Since.Local().Format(time.DateTime))))
 		_, _ = fmt.Fprintln(tw, "next\tsudo systemctl restart "+serverunit.RestartName())
 	case status.Connected:
-		_, _ = fmt.Fprintf(tw, "connection\tconnected since %s; the edge last answered %s ago\n",
-			status.Since.Local().Format(time.DateTime), now.Sub(status.Heartbeat).Round(time.Second))
+		_, _ = fmt.Fprintf(tw, "connection\t%s\n", c.Done(fmt.Sprintf("connected since %s; the edge last answered %s ago",
+			status.Since.Local().Format(time.DateTime), now.Sub(status.Heartbeat).Round(time.Second))))
 	default:
-		_, _ = fmt.Fprintf(tw, "connection\tdisconnected since %s: %s\n", status.Since.Local().Format(time.DateTime), status.Error)
+		_, _ = fmt.Fprintf(tw, "connection\t%s\n", c.Warn(fmt.Sprintf("disconnected since %s: %s", status.Since.Local().Format(time.DateTime), status.Error)))
 	}
 	if ran {
 		_, _ = fmt.Fprintln(tw, "measures\tthe server->edge control connection; it does not prove clients can reach the server")
