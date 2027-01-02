@@ -12,11 +12,13 @@ import (
 )
 
 const (
-	// fetchGrace is how long Ready waits for a download. omp gives a request
+	// fetchGrace is how long a request waits for a download. omp gives a request
 	// ten seconds, and the broker has yet to start in them.
 	fetchGrace   = 5 * time.Second
 	fetchTimeout = 30 * time.Minute
 )
+
+var errNoUser = errors.New("omp broker: refusing to run as root; the server could not find or add the broker's own user, see its log")
 
 // download is one attempt to put the pinned omp at Config.Binary.
 type download struct {
@@ -82,13 +84,22 @@ func (m *Manager) installed() bool {
 	return err == nil
 }
 
-// Ready returns nil once a broker can start. The first use of omp on a
-// server downloads the pinned release, which every caller shares and which
-// goes on after Ready gives up waiting and says how far it is.
-func (m *Manager) Ready(ctx context.Context) error {
+// Check returns nil when a broker can start, and otherwise starts the
+// download, which every caller shares, and says at once how far it is.
+func (m *Manager) Check() error {
 	if m.cfg.UID == 0 {
-		return errors.New("omp broker: refusing to run as root; the server could not find or add the broker's own user, see its log")
+		return errNoUser
 	}
+	d := m.fetch()
+	if d == nil || m.installed() {
+		return nil
+	}
+	return m.said(d)
+}
+
+// ready is Check for a request, which first gives the check of the omp in
+// place, or a fast download, Grace to finish.
+func (m *Manager) ready(ctx context.Context) error {
 	d := m.fetch()
 	if d == nil {
 		return nil
@@ -97,16 +108,25 @@ func (m *Manager) Ready(ctx context.Context) error {
 	defer grace.Stop()
 	select {
 	case <-d.done:
-		if d.err != nil && !m.installed() {
-			return fmt.Errorf("the server could not download %s, which holds omp's logins; start omp again to retry: %w", m.cfg.Release, d.err)
-		}
-		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-grace.C:
 	}
 	if m.installed() {
 		return nil
+	}
+	return m.said(d)
+}
+
+// said is why d has not put omp in place.
+func (m *Manager) said(d *download) error {
+	select {
+	case <-d.done:
+		if d.err != nil {
+			return fmt.Errorf("the server could not download %s, which holds omp's logins; start omp again to retry: %w", m.cfg.Release, d.err)
+		}
+		return nil
+	default:
 	}
 	said := "the server is downloading " + m.cfg.Release + ", which holds omp's logins"
 	if at := d.progress.Load(); at != nil {

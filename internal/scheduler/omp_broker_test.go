@@ -172,7 +172,7 @@ func TestOnlyOMPItselfDownloadsTheBrokersOMP(t *testing.T) {
 	fetched := make(chan struct{}, 9)
 	downloaded := make(chan struct{})
 	binary := filepath.Join(state, "omp")
-	e.sched.cfg.OMPBrokers = ompbroker.NewManager(ompbroker.Config{Dir: t.TempDir(), Binary: binary, Release: "oh-my-pi 1.2.3", UID: 1, Grace: time.Millisecond,
+	e.sched.cfg.OMPBrokers = ompbroker.NewManager(ompbroker.Config{Dir: t.TempDir(), Binary: binary, Release: "oh-my-pi 1.2.3", UID: 1,
 		Fetch: func(context.Context, io.Writer) error {
 			fetched <- struct{}{}
 			<-downloaded
@@ -204,11 +204,16 @@ func TestOnlyOMPItselfDownloadsTheBrokersOMP(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-fetched
+	began := time.Now()
 	if err = launch("omp"); err == nil || !strings.Contains(err.Error(), "the server is downloading oh-my-pi 1.2.3") {
 		t.Fatalf("an omp launch during the download = %v", err)
 	}
+	// Every launch on the server waits for this one's refusal.
+	if took := time.Since(began); took > 4*time.Second {
+		t.Errorf("the launch was refused after %s", took)
+	}
 	close(downloaded)
-	for e.sched.cfg.OMPBrokers.Ready(t.Context()) != nil {
+	for e.sched.cfg.OMPBrokers.Check() != nil {
 		time.Sleep(time.Millisecond)
 	}
 	if err = launch("omp"); err != nil {

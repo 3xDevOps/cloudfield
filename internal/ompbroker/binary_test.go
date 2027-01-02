@@ -107,11 +107,11 @@ func TestTheFirstRequestDownloadsOMPOnceForEveryAccount(t *testing.T) {
 	}
 }
 
-func TestReadySaysWhyADownloadFailed(t *testing.T) {
+func TestARequestSaysWhyADownloadFailed(t *testing.T) {
 	m := NewManager(Config{Binary: filepath.Join(t.TempDir(), "omp"), Release: "oh-my-pi 1.2.3", UID: 1,
 		Fetch: func(context.Context, io.Writer) error { return errors.New("GET https://example.com/omp: 503") }})
-	if err := m.Ready(t.Context()); err == nil || !strings.Contains(err.Error(), "could not download oh-my-pi 1.2.3") || !strings.Contains(err.Error(), "GET https://example.com/omp: 503") {
-		t.Fatalf("Ready = %v", err)
+	if err := m.ready(t.Context()); err == nil || !strings.Contains(err.Error(), "could not download oh-my-pi 1.2.3") || !strings.Contains(err.Error(), "GET https://example.com/omp: 503") {
+		t.Fatalf("ready = %v", err)
 	}
 }
 
@@ -137,8 +137,8 @@ func TestAnOlderOMPServesWhileTheNewPinDownloads(t *testing.T) {
 		m.Refresh()
 		for range 2 {
 			began := time.Now()
-			if err := m.Ready(t.Context()); err != nil || time.Since(began) != 0 {
-				t.Errorf("Ready beside an older omp = %v after %s", err, time.Since(began))
+			if err := m.ready(t.Context()); err != nil || time.Since(began) != 0 {
+				t.Errorf("ready beside an older omp = %v after %s", err, time.Since(began))
 			}
 			time.Sleep(2 * time.Minute)
 		}

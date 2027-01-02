@@ -55,7 +55,7 @@ type Config struct {
 	UID, GID int
 	// Ready bounds a broker's start, once its omp is in place.
 	Ready time.Duration
-	// Grace bounds a caller's wait for the download of its omp.
+	// Grace bounds a request's wait for the download of its omp.
 	Grace time.Duration
 }
 
@@ -137,12 +137,15 @@ func (m *Manager) account(id string) *account {
 // replaces one an earlier server left with this server's omp, and starts it
 // again after a request failed only once the broker no longer answers.
 func (m *Manager) ensure(ctx context.Context, a Account) (*broker, error) {
+	if m.cfg.UID == 0 {
+		return nil, errNoUser
+	}
 	st := m.account(a.ID)
 	if b := st.broker(); b != nil {
 		return b, nil
 	}
 	// Not under st.mu, so that requests of one account wait side by side.
-	if err := m.Ready(ctx); err != nil {
+	if err := m.ready(ctx); err != nil {
 		return nil, err
 	}
 	st.mu.Lock()

@@ -376,9 +376,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	if err != nil {
 		return nil, err
 	}
-	// Refused rather than held: the dashboard gives a launch a minute.
+	// Refused at once: callers hold the lock every launch on the server takes.
 	if profile.LoginBroker && s.ompFront != nil {
-		if err = s.cfg.OMPBrokers.Ready(ctx); err != nil {
+		if err = s.cfg.OMPBrokers.Check(); err != nil {
 			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 		}
 	}
