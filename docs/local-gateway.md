@@ -2576,8 +2576,9 @@ changes, the gateway refuses the request. Reopen setup on the intended server.
 
 Start ensures the member's Environment exists and runs native `gh` without a
 visible terminal. Only one active attempt exists per member; repeated starts
-return it. `starting` can last up to 65 minutes, while a new server prepares the Environment.
-Approval then has 15 minutes. `expires_at` is absent until the Environment runs. Cancel, expiry, Environment stop
+return it. `starting` can last over an hour while a new server builds the
+Environment's image. Approval then has 15 minutes, and `expires_at` is absent
+until the Environment runs. Cancel, expiry, Environment stop
 and scheduler shutdown stop the authorization process. Cancel is not logout.
 An explicit stale or another member's `session_id` is rejected, not applied to
 the latest attempt. Omit `session_id` on a fresh visit to inspect the current

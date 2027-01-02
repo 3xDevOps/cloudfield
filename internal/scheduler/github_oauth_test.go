@@ -439,26 +439,40 @@ func TestGitHubOAuthApprovalTimeStartsOnceTheEnvironmentRuns(t *testing.T) {
 	requireGitHubOAuthStopped(t, command)
 }
 
-type stalledCreateRuntime struct{ *githubOAuthTestRuntime }
+type stalledImageRuntime struct {
+	*githubOAuthTestRuntime
+	waiting chan struct{}
+}
 
-func (stalledCreateRuntime) Create(ctx context.Context, _ runtime.Spec) (runtime.ID, error) {
+func (r stalledImageRuntime) ImageUser(ctx context.Context, _ string) (string, error) {
+	close(r.waiting)
 	<-ctx.Done()
 	return "", ctx.Err()
 }
 
-func TestGitHubOAuthFailsWhenTheEnvironmentNeverStarts(t *testing.T) {
+// The wait for an image can take as long as its build, so it must leave the
+// member's terminal lock free and still end.
+func TestGitHubOAuthWaitsForTheImageWithoutTheTerminalLock(t *testing.T) {
 	t.Parallel()
-	e, _, _ := newGitHubOAuthTestEnv(t, func(rt *githubOAuthTestRuntime) runtime.Runtime { return stalledCreateRuntime{rt} })
+	waiting := make(chan struct{})
+	e, _, _ := newGitHubOAuthTestEnv(t, func(rt *githubOAuthTestRuntime) runtime.Runtime { return stalledImageRuntime{rt, waiting} })
 	ctx, cancel := context.WithCancel(e.sched.superCtx)
-	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, prepare: 100 * time.Millisecond, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "stalled-attempt"}}
+	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, prepare: time.Second, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "stalled-attempt"}}
 	e.sched.githubOAuthMu.Lock()
 	e.sched.githubOAuth = map[domain.MemberID]*githubOAuthAttempt{e.member.ID: a}
 	e.sched.githubOAuthWG.Add(1)
 	e.sched.githubOAuthMu.Unlock()
 	go e.sched.runGitHubOAuth(e.member.ID, a)
+	<-waiting
+	lock := e.sched.terminalLock(e.member.ID)
+	if !lock.TryLock() {
+		t.Error("the wait for the image holds the member's terminal lock")
+	} else {
+		lock.Unlock()
+	}
 	result := waitGitHubOAuthAttempt(t, e, e.member.ID)
-	if result.State != "failed" || !strings.Contains(result.Error, "the Environment did not start within 100ms") {
-		t.Fatalf("stalled start = %+v, want a failure that names the Environment", result)
+	if result.State != "failed" || !strings.Contains(result.Error, "the Environment's image was not ready within 1s") {
+		t.Fatalf("stalled image = %+v, want a failure that names the image", result)
 	}
 }
 

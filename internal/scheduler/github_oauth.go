@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -287,7 +288,30 @@ func (s *Scheduler) authorizeGitHubOAuth(member domain.MemberID, a *githubOAuthA
 	return conn, err
 }
 
+// waitGitHubOAuthImage waits for the image a stopped Environment starts from,
+// which a new server may still be building. It holds no lock: one member's
+// terminal lock can hold up the admission of every other. Any failure but
+// running out of time is left to the start, which reports it or falls back.
+func (s *Scheduler) waitGitHubOAuthImage(member domain.MemberID, a *githubOAuthAttempt) error {
+	if s.lookupLiveTerminal(member) != nil {
+		return nil
+	}
+	m, err := s.cfg.Store.GetMember(a.ctx, member)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, a.prepare)
+	defer cancel()
+	if _, err = s.resolveContainerUser(ctx, cmp.Or(m.Image, s.cfg.StandardImage)); err != nil && ctx.Err() != nil && a.ctx.Err() == nil {
+		return fmt.Errorf("github: the Environment's image was not ready within %s; connect again: %w", a.prepare, err)
+	}
+	return nil
+}
+
 func (s *Scheduler) startGitHubOAuthExec(member domain.MemberID, a *githubOAuthAttempt) error {
+	if err := s.waitGitHubOAuthImage(member, a); err != nil {
+		return err
+	}
 	lock := s.terminalLock(member)
 	lock.Lock()
 	defer lock.Unlock()
@@ -296,11 +320,11 @@ func (s *Scheduler) startGitHubOAuthExec(member domain.MemberID, a *githubOAuthA
 	}
 	// Same admission/adoption path as EnsureTerminal, with the lock retained
 	// through command publication so Stop cannot miss a just-started login.
-	prepare, cancelPrepare := context.WithTimeout(a.ctx, a.prepare)
-	defer cancelPrepare()
-	if _, err := s.ensureTerminalAdmittedLocked(prepare, member); err != nil {
-		if prepare.Err() != nil && a.ctx.Err() == nil {
-			return fmt.Errorf("github: the Environment did not start within %s; connect again: %w", a.prepare, err)
+	start, cancelStart := context.WithTimeout(a.ctx, githubOAuthLifetime)
+	defer cancelStart()
+	if _, err := s.ensureTerminalAdmittedLocked(start, member); err != nil {
+		if start.Err() != nil && a.ctx.Err() == nil {
+			return fmt.Errorf("github: the Environment did not start within %s; connect again: %w", githubOAuthLifetime, err)
 		}
 		return err
 	}
