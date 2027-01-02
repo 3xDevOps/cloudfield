@@ -514,6 +514,7 @@ var keptReads = map[string]bool{
 	protocol.MethodServerEdge:         true,
 	protocol.MethodLinearStatus:       true,
 	protocol.MethodAgentList:          true,
+	protocol.MethodAgentInstallOutput: true,
 	protocol.MethodBudgetGet:          true,
 	protocol.MethodPresenceRoster:     true,
 	protocol.MethodLaunchDefaultsGet:  true,

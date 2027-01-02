@@ -88,6 +88,43 @@ func renderLastLine(data []byte, cols, rows uint) (string, error) {
 	return line, nil
 }
 
+// RenderText is data as a terminal of the given size shows it, one line for
+// each wrapped line, without the blank lines after the last one. It keeps
+// the screen and snapshotScrollback lines above it.
+func RenderText(data []byte, cols, rows uint) string {
+	screen, err := newTerminalScreen(cols, rows)
+	if err != nil {
+		return plainText(data)
+	}
+	defer screen.dispose()
+	screen.write(data)
+	text := ""
+	if screen.term != nil {
+		screen.guard(func() { text = screen.text() })
+	}
+	if screen.term == nil {
+		text = plainText(data)
+	}
+	return strings.TrimRight(text, "\n")
+}
+
+func (s *terminalScreen) text() string {
+	buf, cols := s.term.Buffer(), int(s.cols)
+	var text strings.Builder
+	for y := range buf.Lines.Length() {
+		line := buf.Lines.Get(y)
+		if line == nil {
+			continue
+		}
+		if y > 0 && !line.IsWrapped {
+			text.WriteByte('\n')
+		}
+		next := buf.Lines.Get(y + 1)
+		text.WriteString(line.TranslateToString(next == nil || !next.IsWrapped, 0, cols))
+	}
+	return text.String()
+}
+
 func (s *terminalScreen) lastLine() string {
 	buf, cols := s.term.Buffer(), int(s.cols)
 	for y := buf.Lines.Length() - 1; y >= 0; y-- {
@@ -111,19 +148,27 @@ func (s *terminalScreen) lastLine() string {
 	return ""
 }
 
+// plainText is data without its control sequences, each carriage return a new
+// line.
+func plainText(data []byte) string {
+	text := controlSequence.ReplaceAllString(strings.ToValidUTF8(string(data), ""), "")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\r':
+			return '\n'
+		case unicode.IsControl(r) && r != '\n' && r != '\t':
+			return -1
+		}
+		return r
+	}, text)
+}
+
 // plainLastLine returns the last non-empty line of data without its control
 // sequences.
 func plainLastLine(data []byte) string {
-	text := controlSequence.ReplaceAllString(strings.ToValidUTF8(string(data), ""), "")
-	lines := strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' })
+	lines := strings.Split(plainText(data), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, lines[i])
-		if line = strings.TrimSpace(line); line != "" {
+		if line := strings.TrimSpace(lines[i]); line != "" {
 			return line
 		}
 	}

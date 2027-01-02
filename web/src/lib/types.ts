@@ -2151,6 +2151,26 @@ export interface AgentInstallResult {
   error?: string
 }
 
+/** agent.install.output: the caller's running install, or the last one since the server started; `name` is absent when there is none. */
+export interface AgentInstallOutput {
+  name?: string
+  command?: string
+  phase?: 'waiting' | 'starting' | 'installing'
+  running: boolean
+  started_at?: string
+  ended_at?: string
+  elapsed_ms?: number
+  error?: string
+  /** Where `output` begins; not the offset asked for when that is gone or another install began. */
+  start: number
+  output: string
+  offset: number
+  /** Bytes the Environment received since the command started. */
+  received?: number
+  /** Output past `offset` is ready now. */
+  more?: boolean
+}
+
 /** agent.remove: the `~/.local/bin` links a shipped agent's removal deleted; none for a member's agent. */
 export interface AgentRemoveResult {
   removed?: string[]

@@ -65,7 +65,7 @@ export interface Cloudfield {
    * Puts a stub `npm` in a member's environment home, so `agent.install`
    * runs the real install command for codex and its adapter without a
    * registry. It records each call and writes the executable the package
-   * would link.
+   * would link. While `npm-hold` exists in the home, it waits.
    */
   installStubNpm: (memberID: string) => void
   /** Writes the file agent.list reads as a member's codex login. */
@@ -189,9 +189,13 @@ case "$1 $2" in
 esac
 `
 
-/** busybox `sh`; fails loudly on a package it does not know. */
+/**
+ * busybox `sh`; fails loudly on a package it does not know. It prints one line and waits while `~/npm-hold` exists.
+ */
 const stubNpm = `#!/bin/sh
 echo "$*" >> "$HOME/npm-calls.log"
+printf 'npm http fetch\\r\\033[Knpm http fetch GET 200\\n'
+while [ -f "$HOME/npm-hold" ]; do sleep 0.1; done
 for a; do
 	case "$a" in
 	@openai/codex) bin=codex ;;

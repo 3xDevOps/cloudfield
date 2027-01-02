@@ -1518,6 +1518,39 @@ type AgentInstallResult struct {
 	Error             string `json:"error,omitempty"`
 }
 
+// AgentInstallOutputParams names where the last result ended: its Offset,
+// and its StartedAt, which tells its install from a newer one.
+type AgentInstallOutputParams struct {
+	Offset    int64  `json:"offset,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+}
+
+// AgentInstallOutputResult is empty when the caller installed nothing since
+// the server started. Output is what the command wrote to its terminal,
+// control sequences included, from byte Start on; Start differs from the
+// offset asked for when that output is gone or the install is another one.
+type AgentInstallOutputResult struct {
+	Name    string `json:"name,omitempty"`
+	Command string `json:"command,omitempty"`
+	// Phase is the last one an ended install reached.
+	Phase     string `json:"phase,omitempty"`
+	Running   bool   `json:"running"`
+	StartedAt string `json:"started_at,omitempty"`
+	EndedAt   string `json:"ended_at,omitempty"`
+	// ElapsedMS is how long it has run, or ran, by the server's clock.
+	ElapsedMS int64  `json:"elapsed_ms,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Start     int64  `json:"start"`
+	Output    string `json:"output"`
+	Offset    int64  `json:"offset"`
+	// Received is how many bytes the environment terminal received over the
+	// network since the command started, for installers that print nothing
+	// while they download; 0 when not known.
+	Received int64 `json:"received,omitempty"`
+	// More says that output past Offset is ready now.
+	More bool `json:"more,omitempty"`
+}
+
 type AgentRemoveParams struct {
 	Name string `json:"name"`
 }

@@ -596,7 +596,9 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
   still preview each. Where Set up suggests Enhanced, its card comes first with a Recommended tag, one line above the
   cards says why, and choosing Standard shows a warning [callout](surfaces.md#banners-and-callouts) under them that
-  lists what it leaves out, with **Use Enhanced**.
+  lists what it leaves out, with **Use Enhanced**. A running install is a well: a head with a spinner, the phase, one
+  line on how long it can take and what comes next, the bytes received and the elapsed time, over 192px of its output
+  in code. It folds to "Installed in 1m 28s" after a success and stays open under the failed callout after a failure.
 - **Sign-in dialog:** 640px, a [step bar](surfaces.md#steps) (Name, Sign in, Done), a spinner beside every wait, the
   sign-in link and Paste code in a well over the terminal. Where the server keeps a default sign-in out of the
   dashboard, the dialog and Set up show the `cloudfield agent login <agent>` command in a code well with Copy, or the

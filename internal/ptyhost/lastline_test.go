@@ -59,3 +59,16 @@ func TestPlainLastLineControls(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderTextShowsWhatTheTerminalShows(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ name, output, want string }{
+		{"a redrawn line once", "10%\r50%\r\x1b[32m100%\x1b[0m\r\ndone\r\n", "100%\ndone"},
+		{"a wrapped line whole", strings.Repeat("a", 25) + "\r\nb", strings.Repeat("a", 25) + "\nb"},
+		{"no window titles", "\x1b]0;npm\aadded 1 package", "added 1 package"},
+	} {
+		if got := RenderText([]byte(test.output), 20, 4); got != test.want {
+			t.Errorf("%s: RenderText(%q) = %q, want %q", test.name, test.output, got, test.want)
+		}
+	}
+}

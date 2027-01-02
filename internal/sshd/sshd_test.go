@@ -1362,6 +1362,10 @@ func (f *fakeRuns) DraftEnvironment(_ context.Context, member domain.MemberID) (
 	return "#!/bin/sh\nset -e\n# drafted for " + string(member) + "\n", nil
 }
 
+func (f *fakeRuns) AgentInstallOutput(member domain.MemberID, offset int64, _ string) protocol.AgentInstallOutputResult {
+	return protocol.AgentInstallOutputResult{Name: string(member), Offset: offset}
+}
+
 func (f *fakeRuns) InstallAgent(_ context.Context, member domain.MemberID, _ harness.Profile, command string) (string, int, error) {
 	if err := f.record(fmt.Sprintf("agent-install:%s:%s", member, command)); err != nil {
 		return "", 0, err
