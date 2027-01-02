@@ -30,6 +30,16 @@ func startMembershipSocket(t *testing.T, dir string, db store.Store, accepted, o
 
 func startLookupSocket(t *testing.T, d Deps, accepted bool, path string) func(body string) (int, string) {
 	t.Helper()
+	post := startLookupServer(t, d, accepted)
+	return func(body string) (int, string) {
+		t.Helper()
+		code, raw := post(path, body)
+		return code, strings.TrimSpace(raw)
+	}
+}
+
+func startLookupServer(t *testing.T, d Deps, accepted bool) func(path, body string) (int, string) {
+	t.Helper()
 	dir := d.DataDir
 	if accepted {
 		data := []byte(`{"seq":1,"team_id":"` + membershipTeam + `","operator-owns":true,"compute":"active","limits":{"vcpus":4}}`)
@@ -53,7 +63,7 @@ func startLookupSocket(t *testing.T, d Deps, accepted bool, path string) func(bo
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}}
 	t.Cleanup(client.CloseIdleConnections)
-	return func(body string) (int, string) {
+	return func(path, body string) (int, string) {
 		t.Helper()
 		resp, postErr := client.Post("http://localhost"+path, "application/json", strings.NewReader(body))
 		if postErr != nil {
@@ -67,7 +77,7 @@ func startLookupSocket(t *testing.T, d Deps, accepted bool, path string) func(bo
 		if resp.StatusCode == http.StatusOK && resp.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("Cache-Control = %q", resp.Header.Get("Cache-Control"))
 		}
-		return resp.StatusCode, strings.TrimSpace(string(out))
+		return resp.StatusCode, string(out)
 	}
 }
 

@@ -818,6 +818,11 @@ A [provisioning program](edge.md#a-server-a-program-made) can verify when
 the server accepted its first owner. Enabling recording later cannot
 recover an earlier claim.
 
+With `operator-first-owner` and `operator-membership` enabled together,
+[prepare the SSH host key](edge.md#a-server-a-program-made) before startup.
+Start membership history while the confirmed first owner is still the only
+member. If the key is missing, restore the original before retrying.
+
 1. Set `operator-file` and `provisioning-file`. Before starting the server
    for its first edge connection, run
    `sudo cfd-server config set operator-first-owner true`.

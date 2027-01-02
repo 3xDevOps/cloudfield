@@ -32,11 +32,26 @@ const approvedRoster = `SELECT i.subject,m.role,i.revision FROM member_identitie
 // StartMembershipHistory permanently opts this database into local recording.
 // Existing approved bindings are the first entries. Never replace an existing stream.
 func (d *DB) StartMembershipHistory(ctx context.Context) error {
+	return d.startMembershipHistory(ctx, nil)
+}
+
+// StartFirstOwnerHistory seeds the stream only from the original, unchanged
+// binding. A pending member or a second account would make this ambiguous.
+func (d *DB) StartFirstOwnerHistory(ctx context.Context, owner AcceptedOwner) error {
+	return d.startMembershipHistory(ctx, &owner)
+}
+
+func (d *DB) startMembershipHistory(ctx context.Context, owner *AcceptedOwner) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if owner != nil {
+		if err = owner.verifySoleMember(ctx, tx); err != nil {
+			return err
+		}
+	}
 	// Observe the revision assignment, independent of INSERT trigger ordering.
 	// A subject move also retires the old key before the new revision is assigned.
 	_, err = tx.ExecContext(ctx, `

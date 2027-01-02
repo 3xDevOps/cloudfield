@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/cloudfield-ai/cloudfield/internal/provision"
 	"github.com/cloudfield-ai/cloudfield/internal/provision/provisiontest"
 	"github.com/cloudfield-ai/cloudfield/internal/sshd"
+	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
 func TestOperatorFirstOwner(t *testing.T) {
@@ -38,18 +40,26 @@ func TestOperatorFirstOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bus.Close() })
-	srv, err := sshd.New(sshd.Config{HostKeyPath: HostKeyPath(dir), Store: db, Bus: bus,
-		Git: noGit{}, PTY: noPTY{}, Runs: noRuns{}})
+	cfg := sshd.Config{HostKeyPath: HostKeyPath(dir), RequireHostKey: true, Store: db, Bus: bus,
+		Git: noGit{}, PTY: noPTY{}, Runs: noRuns{}}
+	if _, err = sshd.New(cfg); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("before preparation: %v", err)
+	}
+	keyOnDisk, err := sshd.LoadOrCreateHostKey(cfg.HostKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := sshd.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	path := filepath.Join(dir, "order.json")
-	deps := Deps{Config: Config{OperatorFirstOwner: true, ProvisioningFile: path}, DataDir: dir, Store: db,
+	deps := Deps{Config: Config{OperatorFirstOwner: true, OperatorMembership: true, ProvisioningFile: path}, DataDir: dir, Store: db,
 		SSHServer: func() *sshd.Server { return srv }}
 	acc := edgeproto.Account{Provider: "github", Subject: "12345", Login: "first"}
 	iss := provisiontest.New(t)
-	serverID := edgeproto.ServerID(srv.HostKey().PublicKey())
+	serverID := edgeproto.ServerID(keyOnDisk.PublicKey())
 	now := time.Now()
 	st := iss.Statement(serverID, acc, now)
 	st.NotAfter = st.IssuedAt.Add(6 * time.Second)
@@ -74,7 +84,17 @@ func TestOperatorFirstOwner(t *testing.T) {
 		}
 		return string(b)
 	}
-	post := startLookupSocket(t, deps, true, route)
+	call := startLookupServer(t, deps, true)
+	post := func(data string) (int, string) { return call(route, data) }
+	const start = "/v1/membership/history/start"
+	const position = "/v1/membership/position"
+	const team = `{"team":"` + membershipTeam + `"}`
+	noStart := func() {
+		t.Helper()
+		if code, out := call(start, team); code != http.StatusServiceUnavailable || out != "" {
+			t.Fatalf("start returned %d %q", code, out)
+		}
+	}
 	refuse := func(data string, want int) {
 		t.Helper()
 		if code, out := post(data); code != want || out != "" {
@@ -111,6 +131,7 @@ func TestOperatorFirstOwner(t *testing.T) {
 	usePath := filepath.Join(edgeagent.StateDir(dir), "first_owner.json")
 	write(usePath, use)
 	refuse(body(), http.StatusConflict)
+	noStart()
 	if u, _, readErr := state.FirstOwnerUse(); readErr != nil || u.Taken {
 		t.Fatalf("read finished an incomplete claim: %+v %v", u, readErr)
 	}
@@ -133,6 +154,22 @@ func TestOperatorFirstOwner(t *testing.T) {
 		return answer
 	}
 	first := check()
+	if err = os.Rename(cfg.HostKeyPath, cfg.HostKeyPath+".held"); err != nil {
+		t.Fatal(err)
+	}
+	noStart()
+	refuse(body(), http.StatusConflict)
+	if _, err = os.Stat(cfg.HostKeyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing key: %v", err)
+	}
+	if _, err = sshd.LoadOrCreateHostKey(cfg.HostKeyPath); err != nil {
+		t.Fatal(err)
+	}
+	noStart()
+	refuse(body(), http.StatusConflict)
+	if err = os.Rename(cfg.HostKeyPath+".held", cfg.HostKeyPath); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range []string{body() + body(), `{"nonce":"` + req.Nonce + `",` + body()[1:],
 		`{"extra":"x",` + body()[1:], strings.Replace(body(), "nonce", "Nonce", 1),
 		strings.Replace(body(), req.Nonce, strings.ToUpper(req.Nonce), 1), strings.Repeat(" ", 4096) + body()} {
@@ -155,4 +192,24 @@ func TestOperatorFirstOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuse(body(), http.StatusConflict)
+	noStart()
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := call(position, team); code != http.StatusServiceUnavailable {
+		t.Fatalf("position before start: %d", code)
+	}
+	code, original := call(start, team)
+	var p store.MembershipPosition
+	if code != http.StatusOK || !strings.HasSuffix(original, "\n") || json.Unmarshal([]byte(original), &p) != nil || p.Sequence != 1 {
+		t.Fatalf("initial position: %d %q", code, original)
+	}
+	noStart()
+	if code, current := call(position, team); code != http.StatusOK || current != original {
+		t.Fatalf("repeated position: %d %q", code, current)
+	}
+	req.Nonce = strings.Repeat("34", 32)
+	if next := check(); next.ClaimedAt != first.ClaimedAt {
+		t.Fatal("history changed the original acceptance")
+	}
 }

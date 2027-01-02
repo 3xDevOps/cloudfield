@@ -15,6 +15,7 @@ import (
 
 type membershipRecorder interface {
 	StartMembershipHistory(context.Context) error
+	StartFirstOwnerHistory(context.Context, store.AcceptedOwner) error
 	MembershipPosition(context.Context) (store.MembershipPosition, error)
 }
 
@@ -42,12 +43,13 @@ func (s *operatorService) membershipPosition(start bool) http.HandlerFunc {
 			return
 		}
 		recorder, ok := s.d.Store.(membershipRecorder)
-		if !ok || start && recorder.StartMembershipHistory(r.Context()) != nil {
+		if !ok || start && !s.startMembershipHistory(r.Context(), recorder, team) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		pos, err := recorder.MembershipPosition(r.Context())
-		if err != nil || s.d.Config.Operator.CheckTeam(team) != nil {
+		if err != nil || s.d.Config.Operator.CheckTeam(team) != nil ||
+			start && s.d.Config.OperatorFirstOwner && pos.Sequence != 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

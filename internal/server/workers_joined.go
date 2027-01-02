@@ -68,8 +68,10 @@ func joinedFailed(err error) string {
 // is after New built it.
 func (s *Server) openJoined(cfg Config) (*WorkerSessions, error) {
 	path := HostKeyPath(cfg.DataDir)
-	if _, err := sshd.LoadOrCreateHostKey(path); err != nil {
-		return nil, err
+	if !cfg.OperatorFirstOwner || !cfg.OperatorMembership {
+		if _, err := sshd.LoadOrCreateHostKey(path); err != nil {
+			return nil, err
+		}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

@@ -62,6 +62,7 @@ type Config struct {
 	ConnectionAccess func(context.Context, domain.MemberID) bool
 	Addr             string // default ":2222"
 	HostKeyPath      string // <data>/ssh/host_ed25519_key; generated on first start if absent
+	RequireHostKey   bool   // a provisioning order already names this server
 	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
@@ -492,7 +493,11 @@ func New(cfg Config) (*Server, error) {
 		running := selfupdate.Running()
 		cfg.release, cfg.build, cfg.hotfix = running.Version, running.Build, running.Hotfix
 	}
-	signer, err := LoadOrCreateHostKey(cfg.HostKeyPath)
+	loadKey := LoadOrCreateHostKey
+	if cfg.RequireHostKey {
+		loadKey = LoadHostKey
+	}
+	signer, err := loadKey(cfg.HostKeyPath)
 	if err != nil {
 		return nil, err
 	}

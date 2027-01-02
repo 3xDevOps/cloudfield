@@ -954,6 +954,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Operator:        cfg.Operator,
 		Addr:            cfg.Addr,
 		HostKeyPath:     HostKeyPath(cfg.DataDir),
+		RequireHostKey:  cfg.OperatorFirstOwner && cfg.OperatorMembership,
 		Store:           s.db,
 		SessionVMs:      cfg.SessionRuntime == SessionRuntimeVM,
 		ScopedSessions:  cfg.ScopedSessions,
