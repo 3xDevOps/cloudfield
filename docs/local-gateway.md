@@ -143,6 +143,10 @@ click and type as in any browser. **Annotate** picks elements on the shared
 page, which still scrolls while you pick. While the agent drives, **Take
 control** gives you control. Click outside the pane to give it back.
 
+Choose **Viewport** (under **Browser actions** in a narrow pane) to try
+**Desktop**, **Tablet** or **Phone**. Reloading keeps the size. Choose
+**Fit the pane** to follow the pane size again.
+
 To use the server browser instead, open **Browser actions** (the three dots)
 and choose **Server browser**. The session stays on it until you choose
 **This computer** or restart the app. Closing the pane or disconnecting ends the
