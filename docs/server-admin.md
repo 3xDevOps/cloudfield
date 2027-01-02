@@ -196,7 +196,8 @@ omp logins when someone first installs or uses omp, to
 `/usr/local/libexec/cloudfield/omp` after checking its SHA-256
 ([harnesses.md](harnesses.md#oh-my-pi-in-session-vms)). On a server whose
 members have used omp, a start after an upgrade replaces it in the background
-when the release pins another; the older one serves until then.
+when the release pins another; each account's broker moves to it when that
+broker next starts.
 
 `install` leaves
 Sysbox out: sessions and environment terminals run their own Docker daemon in

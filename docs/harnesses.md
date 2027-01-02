@@ -392,7 +392,8 @@ start, not on wake. Other files in these directories stay session-local.
 Sign in with `/login` in **Environment**. A broker on the server refreshes
 `~/.omp/agent/agent.db` for the account. The session socket identifies it.
 The first install or use of omp on a server downloads the broker's own copy of
-omp, about 276 MB, once for all members. Until it is in place, `omp` exits and a
+omp, about 276 MB, once for all members. With `scoped-sessions` only an omp
+session reaches the broker, so `omp` in **Environment** starts no download. Until it is in place, `omp` exits and a
 launch is refused with how far it is, such as
 `the server is downloading oh-my-pi 18.20.3, which holds omp's logins, 42 of 276 MB (15%); start omp again when it finishes`.
 Don't override the broker or point XDG paths outside this layout when
