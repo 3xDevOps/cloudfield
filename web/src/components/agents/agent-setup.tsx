@@ -1,5 +1,5 @@
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
-import { enhancedSupported, label, loginFor, provesSignIn, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
+import { enhancedSupported, label, loginEndsSignIn, loginFor, provesSignIn, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
 import { useAgentInstall } from '@/components/agents/agent-install'
 import { InstallPanel } from '@/components/agents/install-panel'
 import { CommandInstall } from '@/components/agents/command-install'
@@ -123,6 +123,7 @@ export function AgentSetup({
   showStepJump?: boolean
 }) {
   const nextStep = useRef<HTMLHeadingElement>(null)
+  const root = useRef<HTMLElement>(null)
   const caps = useCapability()
   const cli = useCommandName()
   const [agent, setAgent] = useState(initial)
@@ -152,7 +153,8 @@ export function AgentSetup({
   const shipped = agent.source === 'shipped'
   const canInstall = shipped && !!agent.install_script && caps.hasMethod('agent.install')
   const installed = agent.installed === true
-  const needsInstall = !installed || (shipped && enhanced && agent.enhanced_installed !== true)
+  const needs = (read: AgentInfo) => read.installed !== true || (enhanced && read.enhanced_installed !== true)
+  const needsInstall = needs(agent)
   const hasTerminal = caps.hasWS('terminal')
   const identity = useStore((s) => s.identityKey)
   const [kind, setKind] = useState<SignInKind>('subscription')
@@ -162,7 +164,7 @@ export function AgentSetup({
   const { read: readCodex, changed } = useCodexLogin(client, isCodex)
   const typedInstall = enhanced ? agent.enhanced_install_script ?? agent.install_script : agent.install_script
 
-  const reread = async (): Promise<AgentInfo | null> => {
+  const peek = async (): Promise<AgentInfo | null> => {
     const at = useStore.getState().identityKey
     const list = isCodex ? await readCodex() : await client.agentList()
     if (!list) return null
@@ -170,7 +172,11 @@ export function AgentSetup({
     if (!isCodex && useStore.getState().identityKey === at) useStore.getState().setAgentList(at, list)
     const listed = list.find((item) => item.name === agent.name)
     if (!listed) throw new Error(`agent.list no longer lists ${agent.name}`)
-    setAgent(listed)
+    return listed
+  }
+  const reread = async () => {
+    const listed = await peek()
+    if (listed) setAgent(listed)
     return listed
   }
   const check = async () => {
@@ -189,7 +195,8 @@ export function AgentSetup({
 
   const landInstall = async () => {
     await check()
-    moveOn()
+    // Someone can be signing in on a terminal meanwhile.
+    if (!root.current?.querySelector('[data-sign-in-terminal]')) moveOn()
   }
   // A success found on arrival is old news, which the agent's own state already tells.
   const [followed, setFollowed] = useState(false)
@@ -230,15 +237,17 @@ export function AgentSetup({
   const finish = (done = agent) => {
     if (!requireEnhanced) {
       const chosen = enhanced && done.enhanced_installed ? 'acp' : 'tui'
+      // One left without a login does not become the agent New session starts with.
+      const preferred = ready(done) || saidSignedIn
       const known = !caps.hasMethod('launch.defaults.get') || (saved.fresh && !saved.error && saved.result !== null)
       // A mode nobody picked never replaces a saved one: neither one just read, Background included, nor one that could not be read.
-      if (picked) rememberChoice(done.name, chosen)
-      else if (known) rememberChoice(done.name, remembered ?? chosen)
+      if (picked) rememberChoice(done.name, chosen, undefined, preferred)
+      else if (known) rememberChoice(done.name, remembered ?? chosen, undefined, preferred)
     }
     onDone(done)
   }
 
-  const runnable = (read: AgentInfo) => read.installed === true && (!shipped || !enhanced || read.enhanced_installed === true) && ready(read)
+  const runnable = (read: AgentInfo) => !needs(read) && ready(read)
   const loginUnknown = agent.login_found === undefined && !agent.login_problem
   const proves = provesSignIn(agent, live)
   const signInDone = installed && (shipped ? ready(agent) && (proves || saidSignedIn || ready(opened)) : saidSignedIn || (ready(agent) && !loginUnknown))
@@ -258,7 +267,8 @@ export function AgentSetup({
 
   const choosesMode = !requireEnhanced && enhancedSupported(agent)
   const first = choosesMode ? 2 : 1
-  const jump = next === 'done' ? 'sign-in' : next
+  // A custom agent's sign-in is the person's to answer, here or with No sign-in needed.
+  const finishWaits = !installed || (!shipped && hasTerminal && !signInDone)
   const headingRef = (step: typeof next) => (step === next ? nextStep : undefined)
 
   const terminalSignIn = (command: string) => (
@@ -272,7 +282,8 @@ export function AgentSetup({
       client={client}
       read={readAgent}
       primary={next === 'sign-in'}
-      proves={proves}
+      proves={loginEndsSignIn(agent, live)}
+      settled={signInDone}
       onDone={() => {
         setSaidSignedIn(true)
         void check().then(moveOn)
@@ -313,23 +324,23 @@ export function AgentSetup({
     </h2>
   )
   return (
-    <section aria-label={`Set up ${name}`} className="flex min-w-0 flex-col gap-6">
+    <section ref={root} aria-label={`Set up ${name}`} className="flex min-w-0 flex-col gap-6">
       {showStepJump ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           {title}
-          <Button variant="link" onClick={() => {
+          {next !== 'done' && <Button variant="link" onClick={() => {
             nextStep.current?.focus({ preventScroll: true })
             nextStep.current?.scrollIntoView({ block: 'start' })
           }}>
-            {jump === 'sign-in' ? 'Go to sign-in' : 'Go to installation'}<ArrowDown />
-          </Button>
+            {next === 'sign-in' ? 'Go to sign-in' : 'Go to installation'}<ArrowDown />
+          </Button>}
         </div>
       ) : title}
 
       {requireEnhanced && <p className="text-ui text-text">The assistant uses {name} in Enhanced mode, so its Enhanced adapter is installed too.</p>}
       {!requireEnhanced && !choosesMode && <p className="text-ui text-text">Sessions of {name} use Standard: you work in the agent&apos;s own terminal.</p>}
       {choosesMode && (
-        <SetupStep number={1} title="Choose how sessions show it">
+        <SetupStep number={1} title="Choose how sessions show it" done={!needsInstall}>
           <ModeComparison agent={agent} value={mode} onChange={setPicked} />
         </SetupStep>
       )}
@@ -360,9 +371,10 @@ export function AgentSetup({
             name={name}
             suggested={typedInstall}
             client={client}
-            read={readAgent}
+            read={async () => (await peek()) ?? agent}
+            needs={needs}
             canSearch={caps.hasMethod('terminal.exec')}
-            onInstalled={moveOn}
+            onInstalled={() => void check().then(moveOn)}
           />
         ) : (
           <>
@@ -371,7 +383,7 @@ export function AgentSetup({
           </>
         )}
         {showInstall && (
-          <InstallPanel install={shown} name={installingLabel} retry={<Button size="sm" variant="secondary" onClick={() => void install()}>Try again</Button>} />
+          <InstallPanel install={shown} name={installingLabel} retry={<Button size="sm" variant={needsInstall ? 'primary' : 'secondary'} onClick={() => void install()}>Try again</Button>} />
         )}
         {installError && !installFailed && (
           <Callout tone="failed" role="alert" title="Install failed">
@@ -406,20 +418,20 @@ export function AgentSetup({
       </SetupStep>
 
       <SetupStep number={first + 2} title="Finish" done={next === 'done'} headingRef={headingRef('done')}>
-        {!installed ? <p className="text-ui-sm text-muted">Opens once {name} is installed and signed in.</p> : <ul aria-label={`${name} status`} className="flex flex-col gap-1">
+        {finishWaits ? <p className="text-ui-sm text-muted">{installed ? 'Opens once you sign in or say that none is needed.' : `Opens once ${name} is installed and signed in.`}</p> : <ul aria-label={`${name} status`} className="flex flex-col gap-1">
           <Fact ok>Installed</Fact>
           {enhanced && <Fact ok={agent.enhanced_installed === true}>{agent.enhanced_installed ? 'Enhanced installed' : 'Enhanced not installed'}</Fact>}
           {agent.login_problem
             ? <Fact ok={false}>{signedOutState(agent)}: <span className="min-w-0 font-code text-ui-sm break-words">{agent.login_problem}</span></Fact>
             : agent.login_found !== undefined && <Fact ok={agent.login_found}>{agent.login_found ? 'Login found' : 'No login found'}</Fact>}
         </ul>}
-        {installed && loginUnknown && !shipped && <p className="text-ui-sm text-muted">Cloudfield does not know where {name} keeps its login, so it cannot check that one.</p>}
+        {!finishWaits && loginUnknown && !shipped && <p className="text-ui-sm text-muted">Cloudfield cannot check the sign-in of {name}: no login file is set.</p>}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <div className="flex flex-wrap items-center gap-2">
-          {done && <Button variant={next === 'done' ? 'primary' : 'secondary'} onClick={() => finish()}>Done</Button>}
-          {!needsInstall && !done && <Button variant="secondary" onClick={() => finish()}>Finish without signing in</Button>}
+          {done && !finishWaits && <Button variant={next === 'done' ? 'primary' : 'secondary'} onClick={() => finish()}>Done</Button>}
+          {!needsInstall && !done && !finishWaits && <Button variant="secondary" onClick={() => finish()}>Finish without signing in</Button>}
           {/* Where setup installs nothing itself, only a check shows what the person installed. */}
-          {(installed || !(canInstall || hasTerminal)) && <Button variant="secondary" busy={checking} onClick={() => void check()}>Check again</Button>}
+          {(!finishWaits || !(canInstall || hasTerminal)) && <Button variant="secondary" busy={checking} onClick={() => void check()}>Check again</Button>}
         </div>
       </SetupStep>
     </section>

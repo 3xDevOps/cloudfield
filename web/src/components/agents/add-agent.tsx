@@ -85,7 +85,7 @@ export function AddAgent({
       <Collapsible>
         <CollapsibleTrigger>Optional settings</CollapsibleTrigger>
         <CollapsibleContent className="flex flex-col gap-4 pt-3">
-          <p className="text-ui-sm text-muted">{trimmed || 'The agent'} works in Standard without these. To change one later, add the agent again with the same name.</p>
+          <p className="text-ui-sm text-muted">{trimmed || 'The agent'} works in Standard without these. To change them later, choose Add agent and give the same name: it replaces this one.</p>
           <FormField label="Login file" optional help="A file that exists only once you are signed in, such as ~/.mycli/auth.json. With it, Cloudfield can tell when you are signed in.">
             <Input className={code} autoComplete="off" spellCheck={false} placeholder="~/.mycli/auth.json" value={login} onChange={(event) => setLogin(event.target.value)} />
           </FormField>

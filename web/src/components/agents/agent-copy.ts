@@ -108,6 +108,11 @@ export function provesSignIn(agent: AgentInfo, currentServer: boolean): boolean 
   return agent.name !== 'omp' && (agent.name !== 'pi' || currentServer)
 }
 
+/** Whether setup may end the agent's sign-in once its login shows. Gemini's setup hint has the person write a file that counts as one. */
+export function loginEndsSignIn(agent: AgentInfo, currentServer: boolean): boolean {
+  return provesSignIn(agent, currentServer) && !(agent.source === 'shipped' && agent.name === 'gemini')
+}
+
 /** Whether the sign-in dialog leads through the agent's sign-in, or says where else it happens; the others run their own in a terminal, on the setup screen. */
 export function guidedSignIn(agent: AgentInfo): boolean {
   return (agent.source === 'shipped' && (agent.name === 'claude' || agent.name === 'codex')) || !!(agent.sign_in_refused || agent.sign_in_sandbox)

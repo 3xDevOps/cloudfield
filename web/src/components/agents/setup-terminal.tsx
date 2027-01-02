@@ -12,9 +12,16 @@ export function freshTab(kind: 'login' | 'install', agent: string): string {
 
 // Full-screen agents quit on the second of two quick Ctrl-Cs, and omp's setup screen takes a pair of its own. What is then at an empty
 // prompt, the shell or an agent that stayed, ends on Ctrl-D, which no agent takes for a message.
-const stopKeys: [number, string][] = [[300, '\x03'], [1000, '\x03'], [1300, '\x03'], [2000, '\x15\x04']]
+const endShell = '\x15\x04'
+const stopKeys: [number, string][] = [[300, '\x03'], [1000, '\x03'], [1300, '\x03'], [2000, endShell]]
 // One that ignores all of it keeps its tab, and the steps go on without it.
 const stopWithinMs = 4000
+
+/**
+ * Ends what runs in a setup terminal, then calls `stopped`. With `letFinish` only the shell ends: now at its prompt, or else once
+ * its command is done.
+ */
+export type StopTerminal = (stopped: () => void, letFinish?: boolean) => void
 
 /**
  * Runs `line` in a fresh Environment terminal tab under the step that asked for it, scrolled into view. The tab's shell closes with
@@ -27,7 +34,7 @@ export function SetupTerminal({ agent, name, kind, line, client, stop, onExit, o
   kind: 'login' | 'install'
   line: string
   client: Api
-  stop: RefObject<((stopped: () => void) => void) | null>
+  stop: RefObject<StopTerminal | null>
   onExit: () => void
   onActivity?: () => void
   /** Shown over the terminal. */
@@ -41,16 +48,23 @@ export function SetupTerminal({ agent, name, kind, line, client, stop, onExit, o
   const input = useRef<SignInInput | null>(null)
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
   const stopped = useRef<(() => void) | null>(null)
+  const over = useRef(false)
   useEffect(() => {
     // From the step's heading, so that the terminal shows with what it is for.
     box.current?.closest('section')?.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
     const pending = timers.current
     return () => pending.forEach(clearTimeout)
   }, [])
-  useImperativeHandle(stop, () => (after) => {
+  useImperativeHandle(stop, () => (after, letFinish = false) => {
     if (stopped.current) return
+    if (over.current) return after()
     stopped.current = after
     const send = (data: string) => input.current?.send(data)
+    if (letFinish) {
+      send(endShell)
+      timers.current.push(setTimeout(after, stopWithinMs))
+      return
+    }
     send('\x03')
     timers.current.push(...stopKeys.map(([ms, keys]) => setTimeout(() => send(keys), ms)), setTimeout(after, stopWithinMs))
   }, [])
@@ -67,6 +81,7 @@ export function SetupTerminal({ agent, name, kind, line, client, stop, onExit, o
         resizable
         onActivity={onActivity}
         onExit={() => {
+          over.current = true
           setExited(true)
           if (stopped.current) stopped.current()
           else onExit()

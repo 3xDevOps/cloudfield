@@ -121,18 +121,18 @@ test('a custom agent installs with its own command, is found where it landed, an
   await form.getByRole('button', { name: 'Add agent' }).click()
 
   const install = step(page, 'Install')
-  await install.getByRole('button', { name: 'Already installed' }).click()
+  await install.getByRole('button', { name: 'Find installed command' }).click()
   await expect(install.getByRole('status')).toContainText('~/.local/bin/weird, and there is no such file', { timeout: 5 * 60_000 })
 
   const command = install.getByLabel('Install command')
   await command.fill('echo no such package >&2; exit 3')
   await install.getByRole('button', { name: 'Run install' }).click()
   await expect(rows(install)).toContainText('no such package', { timeout: 60_000 })
-  await install.getByRole('button', { name: 'Cancel' }).click()
+  await install.getByRole('button', { name: 'Stop and change the command' }).click()
 
   await command.fill(`mkdir -p ~/.cargo/bin && printf '#!/bin/sh\\necho "weird is ready"\\n' > ~/.cargo/bin/weird && chmod +x ~/.cargo/bin/weird`)
   await install.getByRole('button', { name: 'Run install' }).click()
-  await expect(install.getByText('weird is at ~/.cargo/bin/weird.')).toBeVisible({ timeout: 60_000 })
+  await expect(install.getByText('weird is installed, but sessions cannot find it yet.')).toBeVisible({ timeout: 60_000 })
   await expect(install.getByText('mkdir -p ~/.local/bin && ln -sf ~/.cargo/bin/weird ~/.local/bin/weird')).toBeVisible()
   await install.getByRole('button', { name: 'Link it' }).click()
 

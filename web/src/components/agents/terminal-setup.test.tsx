@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { api, type Api } from '@/lib/api'
-import type { AgentInfo } from '@/lib/types'
+import type { AgentInfo, AgentInstallResult } from '@/lib/types'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { agentInfo, fakeApi, serverInfo } from '@/test/fixtures'
@@ -105,6 +105,33 @@ describe('signing in on a terminal under the step', () => {
     await waitFor(() => expect(document.activeElement).toBe(heading(/^Finish/)))
   })
 
+  it('keeps the keyboard in the terminal when an install ends meanwhile', async () => {
+    let answer: (result: AgentInstallResult) => void = () => {}
+    const client = fakeApi({
+      agentList: vi.fn(async () => [pi]),
+      agentInstall: vi.fn(() => new Promise<AgentInstallResult>((resolve) => { answer = resolve })),
+    })
+    setUp(pi, client)
+    press('Install again')
+    press('Sign in to pi')
+    await opened('login')
+    const check = screen.getByRole('button', { name: 'Check now' })
+    check.focus()
+    await act(async () => answer({ log_tail: '', installed: true, enhanced_installed: false }))
+    await waitFor(() => expect(client.agentList).toHaveBeenCalled())
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    expect(document.activeElement).toBe(check)
+  })
+
+  it('does not make an agent left without a login the one New session starts with', async () => {
+    const { onDone } = setUp(pi)
+    await waitFor(() => expect(useLaunchDefaults.getState().result).not.toBeNull())
+    press('Finish without signing in')
+    expect(onDone).toHaveBeenCalledOnce()
+    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.launchDefaultsSet).mock.calls[0]![0].defaults).toEqual({ agents: { pi: { mode: 'tui' } } })
+  })
+
   it('stops the agent before Cancel closes its terminal', async () => {
     setUp(pi)
     press('Sign in to pi')
@@ -151,15 +178,15 @@ describe('a custom agent', () => {
 
   it('keeps several lines, and a comment, apart from the exit', async () => {
     setUp(missing)
-    fireEvent.change(screen.getByLabelText('Install command'), { target: { value: 'cd /tmp\nmake install # slow' } })
+    fireEvent.change(screen.getByLabelText('Install command'), { target: { value: "cd '/tmp'\n\tmake install # it's slow!" } })
     press('Run install')
-    expect(typed(await opened('install'))).toEqual(['(\rcd /tmp\rmake install # slow\r) && exit\r'])
+    expect(typed(await opened('install'))).toEqual([String.raw`(eval $'cd \x27/tmp\x27\n\tmake install # it\x27s slow\x21') && exit` + '\r'])
   })
 
   it('links an executable that landed elsewhere in the home', async () => {
-    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('found\t/root/go/bin/mycli\nhome\t/root\n') })
+    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\t/root\nfound\t/root/go/bin/mycli\t/root/go/bin/mycli\n') })
     setUp(missing, client)
-    press('Already installed')
+    press('Find installed command')
     const command = 'mkdir -p ~/.local/bin && ln -sf ~/go/bin/mycli ~/.local/bin/mycli'
     expect(await screen.findByText(command)).toBeDefined()
     vi.mocked(client.agentList).mockResolvedValue([installed])
@@ -170,28 +197,58 @@ describe('a custom agent', () => {
   })
 
   it('wraps one outside the home and saves the Environment with it', async () => {
-    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('found\t/opt/mycli/bin/mycli\nhome\t/root\n') })
+    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\t/root\nhere\t/root/.local/bin/mycli\t/opt/mycli/bin/mycli\n') })
     setUp(missing, client)
-    press('Already installed')
+    press('Find installed command')
     fireEvent.click(await screen.findByRole('button', { name: 'Add it and save' }))
     await waitFor(() => expect(client.envSave).toHaveBeenCalledOnce())
-    expect(client.terminalExec).toHaveBeenCalledWith(`mkdir -p ~/.local/bin && printf '#!/bin/sh\\nexec %s "$@"\\n' /opt/mycli/bin/mycli > ~/.local/bin/mycli && chmod +x ~/.local/bin/mycli`)
+    expect(client.terminalExec).toHaveBeenCalledWith(`mkdir -p ~/.local/bin && rm -f ~/.local/bin/mycli && printf '#!/bin/sh\\nexec %s "$@"\\n' /opt/mycli/bin/mycli > ~/.local/bin/mycli && chmod +x ~/.local/bin/mycli`)
   })
 
   it('offers a command the install added under another name, and says so when there is nothing', async () => {
-    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\nadded\t/root/.local/bin/my-cli\n') })
+    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\t/root\nadded\t/root/.local/bin/my-cli\t/root/.local/bin/my-cli\n') })
     setUp(missing, client)
-    press('Already installed')
+    press('Find installed command')
     expect(await screen.findByRole('button', { name: 'Use this one' })).toBeDefined()
-    vi.mocked(client.terminalExec).mockResolvedValue({ exit_code: 0, stdout: 'home\t/root\n', stderr: '' })
-    press('Already installed')
+    vi.mocked(client.terminalExec).mockResolvedValue({ exit_code: 0, stdout: 'home\t/root\t/root\n', stderr: '' })
+    press('Find installed command')
     expect(await screen.findByText(/No command named mycli is on your Environment's PATH either/)).toBeDefined()
   })
 
-  it('shows why a link could not be made', async () => {
-    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('found\t/root/bin/mycli\nhome\t/root\n') })
+  it('wraps one that a link in the home leads out of', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\t/root\nfound\t/root/.nix-profile/bin/mycli\t/nix/store/x/bin/mycli\n') })
     setUp(missing, client)
-    press('Already installed')
+    press('Find installed command')
+    expect((await screen.findByText(/exec %s/)).textContent).toContain('/nix/store/x/bin/mycli > ~/.local/bin/mycli')
+  })
+
+  it('ends the shell a failed install left once Check now finds the command', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]) })
+    setUp(missing, client)
+    fireEvent.change(screen.getByLabelText('Install command'), { target: { value: 'false' } })
+    press('Run install')
+    const tab = await opened('install')
+    press('Check now')
+    await waitFor(() => expect(typed(tab)).toEqual(['(false) && exit\r', '\x15\x04']))
+    expect(heading(/^Install/)).toBeDefined()
+    expect(screen.getByRole('separator', { name: 'Resize terminal' })).toBeDefined()
+    await exit(tab)
+    await waitFor(() => expect(document.activeElement).toBe(heading('Sign in')))
+  })
+
+  it('asks for a missing Enhanced command instead of saving Standard', async () => {
+    const acp = { ...installed, enhanced: 'native' as const, enhanced_installed: false }
+    setUp(acp, fakeApi({ agentList: vi.fn(async () => [acp]) }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Enhanced' }))
+    press('Find installed command')
+    expect(await screen.findByText('mycli is installed, but its Enhanced command is not in ~/.local/bin.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+  })
+
+  it('shows why a link could not be made', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\t/root\nfound\t/root/bin/mycli\t/root/bin/mycli\n') })
+    setUp(missing, client)
+    press('Find installed command')
     const link = await screen.findByRole('button', { name: 'Link it' })
     vi.mocked(client.terminalExec).mockResolvedValue({ exit_code: 1, stdout: '', stderr: 'ln: Read-only file system\n' })
     fireEvent.click(link)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { SetupTerminal } from '@/components/agents/setup-terminal'
+import { SetupTerminal, type StopTerminal } from '@/components/agents/setup-terminal'
 import { LoginAlternative } from '@/components/agents/sign-in-parts'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -22,7 +22,7 @@ const signedIn = (agent: AgentInfo) => agent.login_found === true && !agent.logi
  * Signs an agent in by running its own command in a terminal under the step. It reads the agent again while the terminal is open and
  * goes on by itself once a login shows; an agent with no login file to look for waits for the person to say so.
  */
-export function TerminalSignIn({ agent, name, command: suggested, hint, alternative, client, read, primary, proves, onDone }: {
+export function TerminalSignIn({ agent, name, command: suggested, hint, alternative, client, read, primary, proves, settled, onDone }: {
   agent: AgentInfo
   name: string
   command: string
@@ -36,6 +36,8 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
   proves: boolean
   /** The sign-in is over, or the person says none is needed. */
   onDone: () => void
+  /** The sign-in step needs nothing more. */
+  settled: boolean
 }) {
   const own = agent.source === 'member'
   const [command, setCommand] = useState(suggested)
@@ -45,8 +47,9 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
   const [found, setFound] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [checking, setChecking] = useState(false)
+  const [reopened, setReopened] = useState(false)
   const [result, setResult] = useState<{ text: string; failed?: boolean } | null>(null)
-  const stop = useRef<((stopped: () => void) => void) | null>(null)
+  const stop = useRef<StopTerminal | null>(null)
   const moved = useRef(0)
   const reading = useRef(read)
   reading.current = read
@@ -63,7 +66,9 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
   }
   const close = useCallback((over: boolean) => {
     setRunning(null)
-    if (over) done.current()
+    if (!over) return
+    setReopened(false)
+    done.current()
   }, [])
 
   const watching = running?.watching === true && !ended && !found
@@ -113,6 +118,14 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
     }
   }
 
+  if (!running && settled && !reopened) {
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="text-ui text-text">{signedIn(agent) ? `${name} has a login in your home on the server, for all your workspaces.` : `You said that ${name} is ready.`}</p>
+        <Button variant="secondary" onClick={() => setReopened(true)}>{signedIn(agent) ? 'Sign in again' : `Start ${name} again`}</Button>
+      </div>
+    )
+  }
   if (!running) {
     return (
       <form className="flex min-w-0 flex-col gap-3" onSubmit={(event) => {
@@ -135,7 +148,7 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
           <Button type="submit" variant={primary ? 'primary' : 'secondary'} disabled={!command.trim()}>
             {own ? `Start ${name}` : signedIn(agent) ? `Sign in to ${name} again` : `Sign in to ${name}`}
           </Button>
-          {own && <Button type="button" variant="secondary" onClick={onDone}>No sign-in needed</Button>}
+          {own && <Button type="button" variant="secondary" onClick={() => close(true)}>No sign-in needed</Button>}
         </div>
         {alternative && <LoginAlternative text={alternative} />}
       </form>
@@ -160,8 +173,9 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
       actions={ended ? (
         <>
           {!running.watching && <Button size="sm" onClick={() => close(true)}>I signed in</Button>}
+          {own && !running.watching && <Button size="sm" variant="secondary" onClick={() => close(true)}>No sign-in needed</Button>}
           <Button size="sm" variant={running.watching ? 'primary' : 'secondary'} onClick={start}>Try again</Button>
-          <Button size="sm" variant="secondary" onClick={() => close(false)}>Close</Button>
+          <Button size="sm" variant="secondary" onClick={() => close(false)}>{own ? 'Change the command' : 'Close'}</Button>
         </>
       ) : (
         <>
@@ -181,7 +195,7 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
             {found
               ? <><StatusMark tone="done" />Login found. The terminal closes once {name} is quiet for 5 seconds.</>
               : ended
-                ? <><Code>{running.command}</Code> {result?.text}</>
+                ? <span><Code>{running.command}</Code> ended. If you signed in, go on.{own && ' If signing in has its own command, change it.'}</span>
                 : running.watching
                   ? <><Spinner />{result ? `${result.text} ` : ''}Waiting for your login. The next step opens by itself once it is saved.</>
                   : <>Finish in the terminal, then choose I signed in.</>}

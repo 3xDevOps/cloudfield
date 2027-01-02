@@ -9686,12 +9686,14 @@ height follows the grip on its bottom edge (`Splitter`) and is remembered as
 `setupTerminalHeight`; the bottom dock elsewhere keeps its own. The link well
 shows only for an agent whose sign-in hosts `sign-in-prompt.ts` knows, since a
 full-screen agent prints no link. A link of another agent is never opened: a
-press on it shows the address with **Copy link**. `provesSignIn` in
-`agent-copy.ts` says for which agents a login that appears proves a sign-in:
-not for omp, which fills its login directory when it starts. For those, setup reads `agent.list` every 4 seconds while the terminal is
-open and the page is visible. Once it finds a login it says so, waits until
+press on it shows the address with **Copy link**. `loginEndsSignIn` in
+`agent-copy.ts` says for which agents a login that appears ends the sign-in:
+not for omp, which fills its login directory when it starts, nor for Gemini,
+whose hint has the person write a file that counts as a login. For the
+others, setup reads `agent.list` every 4 seconds while the terminal is open
+and the page is visible. Once it finds a login it says so, waits until
 the terminal has been quiet for 5 seconds, stops the agent and goes on. For
-the rest, and for an agent that was already signed in, the person presses **I
+omp and Gemini, and for an agent that was already signed in, the person presses **I
 signed in**. **Check now** shows what a read found. A command that ends
 without a login says so and offers **Try again**. **Cancel** stops the agent
 before the terminal goes.
@@ -9699,8 +9701,10 @@ before the terminal goes.
 A custom agent, and a shipped one on a gateway without `agent.install`,
 installs with `CommandInstall` (`command-install.tsx`). The person gives the
 command, which runs in the same kind of terminal as `(<command>) && exit`, so
-a failure stays on screen in a live shell. When it ends, and on **Already
-installed** or **Check now**, setup reads `agent.list`. If the executable is
+a failure stays on screen in a live shell. A command with several lines, a
+tab, a `#` or a `!` is typed as one `eval $'...'`, since a shell's prompt
+acts on those keys. When it ends, and on **Find installed command** or
+**Check now**, setup reads `agent.list`. If the executable is
 not in `~/.local/bin`, `findExecutable` (`find-executable.ts`) looks for it
 with `terminal.exec` on the PATH of an interactive shell and where installers
 put commands. Setup then says what it looked for and offers what it found,
@@ -9719,8 +9723,9 @@ found**, or **Signed out:** or **Sign-in refused:** with `login_problem` when
 the server reports one;
 the copy never says "signed in", because the probe checks for a
 file. **Done** appears once the agent is installed with no missing login and
-calls `rememberLaunch` with the chosen mode, which seeds **New session** and
-First session. Setup does not save the Environment image: the install lands in
+calls `rememberChoice` with the chosen mode, which seeds **New session** and
+First session. **Finish without signing in** saves the mode only, so that an
+agent without a login does not become the one New session starts with. Setup does not save the Environment image: the install lands in
 the member's home directory, which every container mounts.
 
 **GitHub (member-scoped terminal setup).** `github-connect.tsx` remains the

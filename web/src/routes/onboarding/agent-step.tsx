@@ -85,7 +85,7 @@ export function AgentStep({
         ) : setup === addAgentSubStep ? (
           <AddAgent client={client} onAdded={(agent) => { reload(); openSetup(agent.name) }} onCancel={() => onSetup('')} />
         ) : settingUp ? (
-          <AgentSetup key={settingUp.name} agent={settingUp} client={client} onDone={() => onSetup('')} />
+          <AgentSetup showStepJump key={settingUp.name} agent={settingUp} client={client} onDone={() => onSetup('')} />
         ) : (
           <div className="h-20"><Skeleton className="size-full" /></div>
         )}

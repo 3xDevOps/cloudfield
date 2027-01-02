@@ -221,7 +221,7 @@ export function DefaultSignInRuns({ agent, name }: { agent: string; name: string
 export function LoginAlternative({ text }: { text: string }) {
   return (
     <p className="text-ui-sm break-words text-muted">
-      <span className="font-medium text-text">Environment alternative:</span> {text} Set the variable on the server or as a workspace secret. Anyone who can start or message a session there can read the secret.
+      <span className="font-medium text-text">Use an API key instead:</span> {text} Set the variable on the server or as a workspace secret. Anyone who can start or message a session there can read the secret.
     </p>
   )
 }

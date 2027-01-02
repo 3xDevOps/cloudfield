@@ -412,7 +412,7 @@ function AgentsPage({ client }: { client: Api }) {
             ) : screen === addScreen ? (
               <AddAgent client={client} onAdded={(agent) => { reload(); setScreen(agent.name) }} onCancel={close} />
             ) : settingUp ? (
-              <AgentSetup key={settingUp.name} agent={settingUp} client={client} onDone={(agent) => {
+              <AgentSetup showStepJump key={settingUp.name} agent={settingUp} client={client} onDone={(agent) => {
                 setFocus({ name: agent.name, identity, waitForInstall: true })
                 reload()
                 setScreen('')

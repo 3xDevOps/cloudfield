@@ -1,7 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { type Candidate, findExecutable, type Lookup } from '@/components/agents/find-executable'
-import { SetupTerminal } from '@/components/agents/setup-terminal'
+import { SetupTerminal, type StopTerminal } from '@/components/agents/setup-terminal'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code, well } from '@/components/ui/code'
@@ -16,10 +16,15 @@ import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
 /**
- * The person's command as it is typed: only a success closes the shell, so a failure stays on screen where it can be fixed. On lines
- * of its own where it has several or may end in a comment.
+ * The person's command as it is typed: only a success closes the shell, so a failure stays on screen where it can be fixed. One that
+ * keys at a prompt would change is quoted on one line.
  */
-const installLine = (command: string) => (/[\n#]/.test(command) ? `(\n${command}\n) && exit` : `(${command}) && exit`)
+function installLine(command: string): string {
+  if (!/[\n\t#!]/.test(command)) return `(${command}) && exit`
+  // Typed as it is, a tab would complete a word and a ! recall a command.
+  const quoted = command.replaceAll('\r', '').replaceAll('\\', '\\\\').replaceAll("'", '\\x27').replaceAll('!', '\\x21').replaceAll('\n', '\\n').replaceAll('\t', '\\t')
+  return `(eval $'${quoted}') && exit`
+}
 
 /** One executable the search found, with the command that puts it in place. */
 function Found({ candidate, label, primary = false, busy, disabled, onUse, children }: { candidate: Candidate; label: string; primary?: boolean; busy: boolean; disabled: boolean; onUse: () => void; children: ReactNode }) {
@@ -39,14 +44,16 @@ function Found({ candidate, label, primary = false, busy, disabled, onUse, child
  * Installs an agent with a command the person gives or confirms, run in a terminal under the step, then looks for its executable and
  * offers to put one that landed elsewhere in ~/.local/bin.
  */
-export function CommandInstall({ agent, name, suggested = '', client, read, canSearch, onInstalled }: {
+export function CommandInstall({ agent, name, suggested = '', client, read, needs, canSearch, onInstalled }: {
   agent: AgentInfo
   name: string
   /** The vendor's own install command. */
   suggested?: string
   client: Api
-  /** Reads the agent again and shows what it found. */
+  /** Reads the agent again. */
   read: () => Promise<AgentInfo>
+  /** Whether the step still needs something of the agent, such as its Enhanced command. */
+  needs: (agent: AgentInfo) => boolean
   canSearch: boolean
   onInstalled: () => void
 }) {
@@ -56,11 +63,11 @@ export function CommandInstall({ agent, name, suggested = '', client, read, canS
   const [running, setRunning] = useState<number | null>(null)
   const [ended, setEnded] = useState(false)
   const [searching, setSearching] = useState(false)
-  const [lookup, setLookup] = useState<Lookup | null>(null)
+  const [lookup, setLookup] = useState<(Lookup & { enhancedMissing?: boolean }) | null>(null)
   const [using, setUsing] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const others = useStore(useShallow((s) => s.agentList?.agents.flatMap((other) => other.name === agent.name || !other.executable ? [] : [other.executable]) ?? []))
-  const stop = useRef<((stopped: () => void) => void) | null>(null)
+  const stop = useRef<StopTerminal | null>(null)
   const [stopping, setStopping] = useState(false)
 
   const look = async () => {
@@ -68,9 +75,18 @@ export function CommandInstall({ agent, name, suggested = '', client, read, canS
     setError(null)
     setLookup(null)
     try {
-      if ((await read()).installed === true) {
-        setRunning(null)
-        onInstalled()
+      const next = await read()
+      if (!needs(next)) {
+        // A shell left at its prompt by a failed install would hold one of the Environment's few tabs.
+        if (running === null || !stop.current) onInstalled()
+        else {
+          setStopping(true)
+          stop.current(onInstalled, true)
+        }
+        return
+      }
+      if (next.installed === true) {
+        setLookup({ enhancedMissing: true, added: [] })
         return
       }
       // After an install here, only what it added; else what the last hour did, without the other agents.
@@ -112,20 +128,24 @@ export function CommandInstall({ agent, name, suggested = '', client, read, canS
       {error && <Callout tone="failed" role="alert"><span className="break-words">{error}</span></Callout>}
       {lookup && (
         <div className="flex min-w-0 flex-col gap-2">
-          <Callout tone="warning" role="status" title={`${executable} is not installed yet.`}>
+          {lookup.enhancedMissing ? (
+            <Callout tone="warning" role="status" title={`${name} is installed, but its Enhanced command is not in ~/.local/bin.`}>
+              Install that too, or choose Standard above.
+            </Callout>
+          ) : lookup.found ? null : <Callout tone="warning" role="status" title={`${executable} is not installed yet.`}>
             {lookup.broken
               ? lookup.broken.link ? `${target} is a link to ${lookup.broken.link}, which does not exist.` : `${target} exists, but is not executable.`
               : `Sessions start it as ${target}, and there is no such file.`}
             {!lookup.found && canSearch && ` No command named ${executable} is on your Environment's PATH either.`}
             {!lookup.found && running !== null && ' If the install failed, its error is in the terminal.'}
             {!lookup.found && !lookup.added.length && ' If it installs a command with another name, add the agent again with that name.'}
-          </Callout>
-          {lookup.broken && !lookup.broken.link && (
+          </Callout>}
+          {lookup.broken && !lookup.broken.link && !lookup.broken.outside && (
             <Button size="sm" className="self-start" busy={using === makeExecutable} disabled={!!using} onClick={() => void put(makeExecutable)}>Make it executable</Button>
           )}
           {lookup.found && (
             <Found primary candidate={lookup.found} label={lookup.found.outsideHome ? 'Add it and save' : 'Link it'} busy={using === lookup.found.command} disabled={!!using} onUse={() => void put(lookup.found!.command, lookup.found!.outsideHome)}>
-              <Code>{executable}</Code> is at <Code>{lookup.found.path}</Code>.
+              <span className="font-medium">{name} is installed, but sessions cannot find it yet.</span> They look in ~/.local/bin; <Code>{executable}</Code> is at <Code>{lookup.found.path}</Code>.
             </Found>
           )}
           {!lookup.found && lookup.added.map((added) => (
@@ -152,7 +172,7 @@ export function CommandInstall({ agent, name, suggested = '', client, read, canS
         </FormField>
         <div className="flex flex-wrap gap-2">
           <Button type="submit" variant={lookup?.found || lookup?.added.length ? 'secondary' : 'primary'} disabled={!command.trim()}>Run install</Button>
-          <Button type="button" variant="secondary" busy={searching} onClick={() => void look()}>Already installed</Button>
+          <Button type="button" variant="secondary" busy={searching} onClick={() => void look()}>Find installed command</Button>
         </div>
         {report}
       </form>
@@ -178,7 +198,7 @@ export function CommandInstall({ agent, name, suggested = '', client, read, canS
             if (ended) return setRunning(null)
             setStopping(true)
             stop.current?.(() => setRunning(null))
-          }}>{ended ? 'Change the command' : 'Cancel'}</Button>
+          }}>{ended ? 'Change the command' : 'Stop and change the command'}</Button>
         </>
       )}
     >
