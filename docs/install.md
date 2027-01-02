@@ -84,7 +84,8 @@ This clears your draft. Reopen onboarding from **Settings → Setup guide → Op
 
 - [Verify a release](client-install.md#verified-releases)
 - [Server administration](server-admin.md) covers host requirements, configuration and resource limits.
-- [Back up, restore or remove Cloudfield](server-recovery.md).
+- [Back up or restore Cloudfield](server-recovery.md).
+- [Uninstall Cloudfield](uninstall.md).
 - [Connect another device or add a server](../user-docs/install.md).
 - [Troubleshoot installation](../user-docs/failure-handling.md).
 

@@ -7,6 +7,7 @@ Choose your platform, install the client and check the connection.
 - [Windows](#windows-install-script)
 - [Desktop app](#desktop-app)
 - [Android](#android-app)
+- [Uninstall the client](uninstall.md)
 
 The client command is `cloudfield` or `cfd`. On the server, use
 `cloudfield-server` or `cfd-server`.

@@ -1562,15 +1562,19 @@ in, contact <team@cloudfield.ai> for the public edge or your edge operator.
 
 ### Clear a phone
 
-1. Turn off notifications. If keeping your account, revoke the phone on
-   the edge's **Devices** page and [on your server](edge.md#revoking-access).
-2. Clear app storage or uninstall. Check for downloads and delete them
+1. Turn off notifications.
+2. If you used **Cloudfield Edge** and are keeping your account, revoke the
+   phone on the edge's **Devices** page and [on your server](edge.md#revoking-access).
+3. If you used **Tailscale**, uninstalling Cloudfield leaves the phone's
+   [tailnet access](networking.md#the-dashboard) intact. If you're retiring
+   the phone, ask your tailnet administrator to remove it from the network.
+4. Clear app storage or uninstall. Check for downloads and delete them
    separately.
 
 ### Remove server data
 
 Administrators control the data directory and can delete a session,
-member home or [the whole directory](server-recovery.md#uninstalling). Session
+member home or [the whole directory](uninstall.md#server). Session
 deletion can leave copies in member homes, Git repositories, downloads
 and third-party services.
 
