@@ -1,6 +1,7 @@
 import { waitFor } from '@testing-library/react'
 import { StubSocket } from '@/test/stub-socket'
 import { PreviewHost, type PreviewBridge } from './preview-host'
+import { viewportPresets } from './viewport'
 
 const session = 'preview-29d9b18d-f7e0-4096-92ef-99a28bd28616'
 const replacement = 'preview-b3fcece0-a37c-42ec-a7ee-542bc5342787'
@@ -41,6 +42,9 @@ it('isolates two tabs, revokes native input before takeover and destroys the par
     return JSON.parse(socket.sent[index - 1])
   }
   const first = (await request('open')).result.page
+  await host.resize(first, viewportPresets.phone!)
+  const resize = command.mock.calls.at(-1)![2]
+  expect(structuredClone(resize)).toMatchObject({ operation: 'viewport', width: 390, height: 844 })
   const second = (await request('open')).result.page
   expect(first.page_id).not.toBe(second.page_id)
   expect(host.selectedTab(first)).toBeUndefined()

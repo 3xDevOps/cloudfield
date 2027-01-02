@@ -168,7 +168,9 @@ export class PreviewHost {
   }
 
   sync(page: DevBrowserPage) { return this.direct(page, { operation: 'pages' }) }
-  resize(page: DevBrowserPage, size: { width: number; height: number }) { return this.direct(page, { operation: 'viewport', ...size }) }
+  resize(page: DevBrowserPage, { width, height }: { width: number; height: number }) {
+    return this.direct(page, { operation: 'viewport', width, height })
+  }
   /** Hands the page a wheel as Chromium would, so it glides like any other. Electron counts a wheel up as positive. */
   wheel(page: DevBrowserPage, at: { x: number; y: number }, by: { x: number; y: number }) {
     return this.selectedTab(page)?.guest.sendInputEvent({ type: 'mouseWheel', x: Math.round(at.x), y: Math.round(at.y), deltaX: -by.x, deltaY: -by.y, canScroll: true })
