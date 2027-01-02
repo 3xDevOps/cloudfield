@@ -47,10 +47,12 @@ The [installer](install.md) sets up [virtual machines](#hosts-for-vm-sessions) f
   memory while it runs; install it with `sudo cfd-server dictation install`
   ([dictation.md](dictation.md)).
 
-A server whose `session-runtime` is `docker`, the option's default,
-runs every session and member environment in a Docker container. It may be
-amd64 or arm64, and needs 6 GiB of free disk but neither `/dev/kvm` nor XFS.
-For such a server:
+A server whose `session-runtime` is `docker` runs every session and member
+environment in a Docker container. It may be amd64 or arm64, and needs 6 GiB
+of free disk but neither `/dev/kvm` nor XFS. To set up a new one, install the
+program with `--server --role none` as in
+[Start and claim a new server](#start-and-claim-a-new-server), then run
+`sudo cloudfield-server install --session-runtime docker`. For such a server:
 
 - Check `uname -r` for Linux 5.14 or newer.
   Naming which session holds a lock on a home file (`home.locks`,
@@ -134,7 +136,7 @@ take minutes.
 
 Wait for each question. Type `yes` to agree. Pressing Enter or typing
 `no` stops installation. To leave the spare alone, decline and rerun
-the installer with `--data-storage file` after `--vm-server`.
+the installer with `--data-storage file` after `--server`.
 
 Check that `findmnt -no FSTYPE,TARGET -T /var/lib/cloudfield` shows
 `xfs`. For a new disk or file, `cloudfield-data.service` mounts the
@@ -144,7 +146,7 @@ reuses working storage without resizing the file.
 #### Without a terminal
 
 Use root or passwordless sudo. **These choices authorize storage and
-missing packages without a prompt.** Append one to `--vm-server`.
+missing packages without a prompt.** Append one to `--server`.
 
 | Option | Action |
 | --- | --- |
@@ -383,8 +385,8 @@ For automation, `install` takes [server options](#server-options) as flags.
 `/etc/systemd/system/cloudfield-server.service` and
 `/etc/systemd/system/cloudfield.slice`. Both keep an existing
 `/etc/cloudfield/server.conf` unless you pass `--force`, which replaces it
-with service defaults plus your answers or flags. Omitted settings,
-including the VM runtime, can be lost. Neither command starts Cloudfield
+with service defaults plus your answers or flags. Omitted settings
+can be lost, so pass `--session-runtime` with `install --force`. Neither command starts Cloudfield
 by default. `sudo cloudfield-server install --session-runtime vm --start`
 installs missing prerequisites and starts Docker and Cloudfield. Add
 `--data-storage auto` to offer storage setup in a terminal. Storage and
@@ -394,19 +396,20 @@ A custom data directory must already support XFS with reflink.
 1. Run `sudo cloudfield-server setup`. Enter accepts the displayed default,
    usually the saved value. Setup proposes the configured edge or
    [Cloudfield's edge](#start-and-claim-a-new-server) automatically.
-   It defaults to containers and never asks for a runtime.
+   It never asks for a runtime. After v0.16.0 a new server uses VMs.
 2. Review the preview. Answer no to `Write it` to cancel. Ctrl-D before
    confirmation stops setup. At the final Sysbox question it can still
    write files. Decline Sysbox for VMs. Accepting can change Docker
    network defaults in `/etc/docker/daemon.json`.
 3. Check `wrote` or `kept`, then `Done:` and `Next:`. With Docker responding,
    the edge enabled and no members, owner or provisioning file, setup
-   prints a private claim code and link. For VMs, run these commands
-   before first start.
+   prints a private claim code and link. After v0.16.0 setup also checks KVM,
+   asks about storage and installs the VM files before it writes the server.
+   On v0.16.0 and older, run these commands before first start to use VMs.
 
    ```sh
-   sudo cfd-server vm install &&
-   sudo cfd-server config set session-runtime vm
+   sudo cloudfield-server vm install &&
+   sudo cloudfield-server config set session-runtime vm
    ```
 
 4. [Start the service](#start-and-claim-a-new-server) at step 2. Skip
@@ -423,7 +426,7 @@ A custom data directory must already support XFS with reflink.
 | `Keep signing in members by their Tailscale login` | Saved `tailnet-sign-in`, otherwise yes. Asked with a local tailscaled socket and existing tailnet logins. No disables those logins. With no such logins setup proposes `false` silently. GitHub devices still connect directly over [Tailscale](networking.md#tailscale). |
 | `Dashboard HTTPS port (0 = off)` | Only after yes. Saved port, otherwise 443 if available or 0 with the reason. The [dashboard](networking.md#the-dashboard) needs MagicDNS and HTTPS certificates. |
 | `Write it` | Yes. Without `--force` the existing file wins. |
-| `Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)` | Yes. Skipped if Docker already has Sysbox or does not answer. VMs have their own Docker. |
+| `Let agents use Docker inside their sessions? This installs the Sysbox runtime (Ubuntu/Debian)` | Yes. Skipped for VMs, which have their own Docker, and if Docker already has Sysbox or does not answer. |
 
 For containers, `install` tries Sysbox under the same conditions unless
 you pass `--sysbox=false`. Failure is nonfatal. Check
@@ -502,7 +505,7 @@ The session stays open. A message, mail or **Resume** starts a new sandbox.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `session-runtime` | `docker` | Containers or `vm` for [session VMs](#hosts-for-vm-sessions). |
+| `session-runtime` | `vm` | [Session VMs](#hosts-for-vm-sessions), or `docker` for containers. A `server.conf` without this line is from an older server and means `docker`, as does an older server with no `server.conf`. |
 | `container-runtime` | `auto` | Use `sysbox-runc` if registered with Docker, otherwise Docker's default. Set `runc` to opt out. |
 | `vm-kernel` | `/usr/local/lib/cloudfield/vmlinux` | Guest kernel for session VMs. Supply the kernel yourself for a custom path. |
 | `run-cpus`, `run-memory`, `run-pids` | `0` each | Each session or member environment gets ceilings of up to 8 host CPUs, 8 GiB and 4096 processes. Specify memory in bytes. No capacity is reserved. |

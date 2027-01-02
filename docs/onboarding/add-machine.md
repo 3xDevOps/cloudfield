@@ -79,7 +79,7 @@ The agent must never format or mount a disk.
 address as reached from the new machine. Select **Make a join code**.
 Run the displayed command privately on the new machine. Its
 `--server --role none` flags install the server program for the join.
-Never use `--vm-server` here.
+Keep both flags. `--server` alone or `--vm-server` sets up a separate server.
 If the storage check fails, follow step 3 before retrying.
 
 **User** · Enter the code when asked and give the machine a name.

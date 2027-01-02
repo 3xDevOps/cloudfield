@@ -37,7 +37,7 @@ Check for Ubuntu 24.04, `x86_64`, Linux 6.8 or newer, a KVM device and both comm
 **User** · Run this in an interactive server terminal. Never supply answers or add storage flags.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server
 ```
 
 **User** · Only the user can approve the choice. Device names and sizes vary. The scan can take minutes. The installer skips disks containing data.
@@ -58,7 +58,7 @@ Require `Done: the server is running.` A successful exit alone is insufficient.
 
 - If the installer reports an already running server, stop. Do not restart it.
 - If it says `Without a terminal`, have the user open an interactive terminal. Do not substitute unattended storage options.
-- If it says the release `does not support --vm-server here`, stop. Do not switch to a different installation method.
+- If it says the release `does not support --server here`, stop. Do not switch to a different installation method.
 
 **User** · Run this privately on the server.
 

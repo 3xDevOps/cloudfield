@@ -558,9 +558,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.containerRuntime = fs.String("container-runtime", server.DefaultContainerRuntime,
 		"OCI runtime for run and member environment containers: auto uses sysbox-runc when Docker has it registered "+
 			"(Docker inside sessions without --privileged), otherwise the daemon default; any other value is used as given, e.g. runc to opt out")
-	o.sessionRuntime = fs.String("session-runtime", server.SessionRuntimeDocker,
-		"where sessions run: docker, or vm for one Cloud Hypervisor VM per session (needs /dev/kvm, cloud-hypervisor and virtiofsd; "+
-			"every other container stays on Docker)")
+	o.sessionRuntime = fs.String("session-runtime", server.SessionRuntimeVM,
+		"where sessions run: vm for one Cloud Hypervisor VM per session (needs /dev/kvm, cloud-hypervisor and virtiofsd; "+
+			"every other container stays on Docker), or docker")
 	o.vmKernel = fs.String("vm-kernel", server.DefaultVMKernel, "the guest kernel session VMs boot with -session-runtime vm")
 	return o
 }
@@ -907,7 +907,7 @@ func applyConfigFile(fs *flag.FlagSet, path string, optional bool) (map[string]s
 			return nil, "", fmt.Errorf("--config: %w", err)
 		}
 	}
-	values, err := serversetup.Load(path)
+	values, err := loadConfig(path, fs.Lookup("data-dir").Value.String())
 	if err != nil {
 		return nil, "", err
 	}
@@ -925,7 +925,7 @@ func applyConfigFile(fs *flag.FlagSet, path string, optional bool) (map[string]s
 	for _, key := range retired {
 		slog.Warn("config: option no longer exists and is ignored", "option", key, "file", path)
 	}
-	if len(values) == 0 {
+	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return values, "", nil
 	}
 	return values, " from " + path, nil

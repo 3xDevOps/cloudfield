@@ -24,7 +24,7 @@ import { StatusMark } from '@/components/ui/status-dot'
 import { well } from '@/components/ui/code'
 
 const quickstart = 'https://github.com/cloudfield-ai/cloudfield/blob/main/docs/quickstart.md'
-const installCommand = 'curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server'
+const installCommand = 'curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server'
 
 function role(name: string): string {
   return roleLabel[name as Member['role']] ?? name
@@ -378,7 +378,7 @@ function OwnServer({ defaultOpen }: { defaultOpen: boolean }) {
       <CollapsibleContent>
         <ol className="flex flex-col gap-4 pt-3 pl-5 text-ui-sm text-muted">
           {step(1, <>
-            <p>Use Ubuntu 24.04 on x86-64 with 8 GB RAM, KVM, sudo and curl. VMs need nested virtualization. Run the <a href={quickstart} target="_blank" rel="noopener noreferrer" className="text-accent underline">Quickstart</a> installer on the server.</p>
+            <p>Use an x86-64 server with Linux 6.8 or newer, KVM, sudo and curl. Ubuntu or Debian and more than 32 GB of RAM are recommended. Cloud VMs need nested virtualization. Run the <a href={quickstart} target="_blank" rel="noopener noreferrer" className="text-accent underline">Quickstart</a> installer on the server.</p>
             <CopyableCommand command={installCommand} />
             <p>The installer asks before formatting a spare disk or creating an XFS file. Formatting erases the disk. Check the name and size before typing <strong>yes</strong>. If asked, approve installing missing packages and starting Docker.</p>
           </>)}

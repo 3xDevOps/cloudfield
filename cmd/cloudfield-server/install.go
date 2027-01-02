@@ -44,9 +44,16 @@ func install(args []string) error {
 		return fmt.Errorf("install: unexpected argument %q", fs.Arg(0))
 	}
 	values := installValues(fs)
+	if err := keepOlderRuntime(*configPath, values, *force); err != nil {
+		return err
+	}
 	if *storage != "" || *start || *size != 0 {
-		if values["session-runtime"] != "vm" || *unitPath != serversetup.UnitPath || *configPath != serversetup.DefaultConfigPath {
-			return errors.New("storage and startup flags need --session-runtime vm and the standard unit and config paths")
+		vm, _, _, err := installsVMs(*configPath, values, *force)
+		if err != nil {
+			return err
+		}
+		if !vm || *unitPath != serversetup.UnitPath || *configPath != serversetup.DefaultConfigPath {
+			return errors.New("storage and startup flags need session-runtime vm and the standard unit and config paths")
 		}
 		if *size < 0 || *size != 0 && *storage != "auto" && *storage != "file" {
 			return errors.New("--data-file-size-gib needs a positive size and --data-storage file or auto")
@@ -64,6 +71,29 @@ func install(args []string) error {
 		return err
 	}
 	return writeInstall(os.Stdout, *unitPath, *configPath, values, *force, *sysbox, vmInstall{*storage, *size, *start})
+}
+
+// keepOlderRuntime has the config file install writes for an older server
+// that has none name the runtime it runs on, and refuses another one, as
+// refuseKeptChanges does where there is a file.
+func keepOlderRuntime(configPath string, values map[string]string, force bool) error {
+	if _, err := os.Stat(configPath); err == nil || force {
+		return nil
+	}
+	older, err := loadConfig(configPath, cmp.Or(values["data-dir"], server.DefaultDataDir))
+	if err != nil {
+		return err
+	}
+	runtime, ok := older["session-runtime"]
+	switch {
+	case !ok:
+	case values["session-runtime"] == "":
+		values["session-runtime"] = runtime
+	case values["session-runtime"] != runtime:
+		return fmt.Errorf("this server runs sessions in containers, so nothing was written. Update it with %s%s update, or move it to VMs with %s%s config set session-runtime vm",
+			sudoPrefix(), selfupdate.ServerCommand(), sudoPrefix(), selfupdate.ServerCommand())
+	}
+	return nil
 }
 
 // requireSignIn makes the config install leaves sign people in with
@@ -154,17 +184,10 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 		return err
 	}
 	if vm {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		err = prepareVMInstall(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir, opts)
-		stop()
-		if errors.Is(err, serversetup.ErrInstallDeclined) {
-			_, err = fmt.Fprintln(w, "Run the installer again when you are ready to set up storage.")
+		var ready bool
+		if ready, err = prepareVMs(w, kernel, dataDir, opts); err != nil || !ready {
 			return err
 		}
-		if err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintln(w)
 		sysbox = false
 	}
 	docker := checkDocker(w)
@@ -191,6 +214,26 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 	return printNextSteps(w, configPath, options, docker, false)
 }
 
+// prepareVMs prepares the host for session VMs. It is not ready when the
+// person declined the storage.
+func prepareVMs(w io.Writer, kernel, dataDir string, opts vmInstall) (ready bool, err error) {
+	if err = checkNewVMServer(); err != nil {
+		return false, err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	err = prepareVMInstall(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir, opts)
+	if errors.Is(err, serversetup.ErrInstallDeclined) {
+		_, err = fmt.Fprintln(w, "Run the installer again when you are ready to set up storage.")
+		return false, err
+	}
+	if err != nil {
+		return false, err
+	}
+	_, _ = fmt.Fprintln(w)
+	return true, nil
+}
+
 // installsVMs reports whether the config file install leaves behind runs
 // sessions in VMs, and which guest kernel and data directory it names.
 func installsVMs(configPath string, values map[string]string, force bool) (vm bool, kernel, dataDir string, err error) {
@@ -210,8 +253,19 @@ func installedOptions(configPath string, values map[string]string, force bool) (
 		return options, true, err
 	}
 	options := serveFlagSet()
-	_, err := serversetup.Apply(options, values)
-	return options, false, err
+	if _, err := serversetup.Apply(options, values); err != nil {
+		return nil, false, err
+	}
+	if _, named := values["session-runtime"]; !named {
+		older, err := loadConfig(configPath, options.Lookup("data-dir").Value.String())
+		if err != nil {
+			return nil, false, err
+		}
+		if runtime, ok := older["session-runtime"]; ok && !force {
+			return options, false, options.Set("session-runtime", runtime)
+		}
+	}
+	return options, false, nil
 }
 
 // The least a run needs to start, from internal/scheduler/capacity.go: 2
@@ -313,7 +367,7 @@ func writeAndReport(w io.Writer, unitPath, configPath string, values map[string]
 // what setup and install report matches the file on disk even when an
 // existing one was kept.
 func configuredOptions(configPath string) (*flag.FlagSet, error) {
-	values, err := serversetup.Load(configPath)
+	values, err := loadConfig(configPath, server.DefaultDataDir)
 	if err != nil {
 		return nil, err
 	}

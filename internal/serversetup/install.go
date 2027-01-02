@@ -55,8 +55,13 @@ func Install(unitPath, configPath string, values map[string]string, force bool) 
 }
 
 // WriteConfig renders values into the config file at path, creating its
-// directory if needed.
+// directory if needed. It records the default session-runtime when values
+// has none, since Load reads a file without one as an older server's.
 func WriteConfig(path string, values map[string]string) error {
+	if _, set := values["session-runtime"]; !set {
+		values = maps.Clone(values)
+		values["session-runtime"] = "vm"
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("serversetup: create %s: %w", dir, err)

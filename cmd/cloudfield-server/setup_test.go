@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -311,7 +312,7 @@ func TestAskServerOptionsTurnsTailnetSignInOffWithoutTailnetLogins(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL}
+			want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL, "session-runtime": "vm"}
 			if !maps.Equal(values, want) {
 				t.Errorf("values = %v, want %v", values, want)
 			}
@@ -363,7 +364,7 @@ func TestAskServerOptionsOnATailnet(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tc.values["addr"], tc.values["data-dir"], tc.values["edge-url"] = ":2222", dataDir, edgeagent.DefaultURL
+			tc.values["addr"], tc.values["data-dir"], tc.values["edge-url"], tc.values["session-runtime"] = ":2222", dataDir, edgeagent.DefaultURL, "vm"
 			if !maps.Equal(values, tc.values) {
 				t.Errorf("values = %v, want %v", values, tc.values)
 			}
@@ -468,7 +469,7 @@ func TestAskServerOptionsRerunChangesTheTailnetAnswer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tc.want["addr"], tc.want["data-dir"], tc.want["edge-url"] = ":2222", tc.first[1], edgeagent.DefaultURL
+			tc.want["addr"], tc.want["data-dir"], tc.want["edge-url"], tc.want["session-runtime"] = ":2222", tc.first[1], edgeagent.DefaultURL, "vm"
 			if !maps.Equal(rerun, tc.want) {
 				t.Errorf("re-run wrote %v, want %v", rerun, tc.want)
 			}
@@ -491,7 +492,7 @@ func TestAskServerOptionsRerunOnATailnetOnlyServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "true", "web-port": "443", "edge-url": edgeagent.DefaultURL}
+	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "true", "web-port": "443", "edge-url": edgeagent.DefaultURL, "session-runtime": "vm"}
 	if !maps.Equal(values, want) {
 		t.Errorf("values = %v, want %v", values, want)
 	}
@@ -523,7 +524,7 @@ func TestAskServerOptionsRewritesTheRetiredKeyRequirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL}
+	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL, "session-runtime": "vm"}
 	if !maps.Equal(values, want) {
 		t.Errorf("values = %v, want %v", values, want)
 	}
@@ -538,7 +539,7 @@ func TestSetupRerunKeepsTailnetSignInOffWhereAKeyWasRequired(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.conf")
 	dataDir, _ := tailnetMemberDir(t)
-	if err := serversetup.WriteConfig(path, map[string]string{"data-dir": dataDir, "tailnet-require-key": "true", "edge-url": ""}); err != nil {
+	if err := serversetup.WriteConfig(path, map[string]string{"data-dir": dataDir, "tailnet-require-key": "true", "edge-url": "", "session-runtime": "docker"}); err != nil {
 		t.Fatal(err)
 	}
 	values, err := askServerOptions(newPrompter(io.Discard, answers("", "", "", "", "", "", "")), path, fakeTailscaled(t, true, startable))
@@ -552,7 +553,7 @@ func TestSetupRerunKeepsTailnetSignInOffWhereAKeyWasRequired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL}
+	want := map[string]string{"addr": ":2222", "data-dir": dataDir, "tailnet-sign-in": "false", "edge-url": edgeagent.DefaultURL, "session-runtime": "docker"}
 	if !maps.Equal(written, want) {
 		t.Errorf("setup wrote %v, want %v", written, want)
 	}
@@ -817,13 +818,31 @@ func TestAskWithoutDockerDefaultsToStopping(t *testing.T) {
 	}
 }
 
+// A new server's sessions run in VMs, so setup stops on a host without KVM
+// before it writes a server that cannot start.
+func TestWriteSetupForANewServerNeedsKVM(t *testing.T) {
+	kvmDevice = filepath.Join(t.TempDir(), "kvm")
+	t.Cleanup(func() { kvmDevice = "/dev/kvm" })
+	dir := t.TempDir()
+	unitPath, configPath := filepath.Join(dir, "cloudfield-server.service"), filepath.Join(dir, "server.conf")
+	err := writeSetup(io.Discard, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false, true)
+	if err == nil || !strings.Contains(err.Error(), "session VMs need") || !strings.Contains(err.Error(), "install --session-runtime docker") {
+		t.Fatalf("setup = %v, want a refusal that names what session VMs need and the way to containers", err)
+	}
+	for _, path := range []string{unitPath, configPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("setup wrote %s: %v", path, err)
+		}
+	}
+}
+
 // A server set up without Docker cannot start, so setup issues no claim
 // code to expire meanwhile, and Next: starts on Docker.
 func TestWriteSetupWithoutDockerStartsNextOnDocker(t *testing.T) {
 	t.Setenv("SUDO_USER", "ubuntu")
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}
+	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "session-runtime": "docker"}
 	configPath := filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
 	if err := writeSetup(&out, filepath.Join(dir, "cloudfield-server.service"), configPath, values, false, false, false); err != nil {
@@ -874,7 +893,7 @@ func TestWriteSetupEndsOnNextSteps(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL}
+	values := map[string]string{"data-dir": dataDir, "edge-url": edgeagent.DefaultURL, "session-runtime": "docker"}
 	var out bytes.Buffer
 	if err := writeSetup(&out, filepath.Join(dir, "cloudfield-server.service"), filepath.Join(dir, "server.conf"), values, false, true, true); err != nil {
 		t.Fatal(err)

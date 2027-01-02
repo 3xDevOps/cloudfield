@@ -356,8 +356,9 @@ session. Its place frees once frozen. **Resume** needs another place.
 
 ## Sessions in virtual machines
 
-The server defaults to `session-runtime docker`. With `vm`, Cloud
-Hypervisor runs a virtual machine per new session, member environment,
+New servers use `session-runtime vm`. An older server whose
+`/etc/cloudfield/server.conf` doesn't set it stays on `docker` until you
+switch. With `vm`, Cloud Hypervisor runs a virtual machine per new session, member environment,
 Assistant sandbox, agent updater and [dictation engine](dictation.md#the-engine-container).
 The development browser runs inside the session VM.
 

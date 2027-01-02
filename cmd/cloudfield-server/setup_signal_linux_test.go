@@ -124,7 +124,7 @@ func TestSetupEndsOnNextStepsWhenSysboxIsInterrupted(t *testing.T) {
 	dir := t.TempDir()
 	var out bytes.Buffer
 	if err := writeSetup(&out, filepath.Join(dir, "cloudfield-server.service"), filepath.Join(dir, "server.conf"),
-		map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true, true); err != nil {
+		map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "docker"}, false, true, true); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Docker inside sessions is not installed: context canceled\n") ||

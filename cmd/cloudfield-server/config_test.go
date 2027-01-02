@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"flag"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -596,5 +598,94 @@ func TestResourceMapOptionDefaultsOff(t *testing.T) {
 	}
 	if !*o.resourceMap {
 		t.Fatal("resource-map from the config file is off")
+	}
+}
+
+// A server that ran without a config file before sessions defaulted to VMs
+// stays on Docker; a new one, and one already on VMs, does not.
+func TestAServerWithoutAConfigFileKeepsItsRuntime(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent.conf")
+	for name, tc := range map[string]struct {
+		files []string
+		args  []string
+		want  string
+	}{
+		"new":                  {nil, nil, "vm"},
+		"older":                {[]string{"cloudfield.db"}, nil, "docker"},
+		"already on VMs":       {[]string{"cloudfield.db", "vm/images/tags.json"}, nil, "vm"},
+		"older, asked for VMs": {[]string{"cloudfield.db"}, []string{"-session-runtime", "vm"}, "vm"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			for _, file := range tc.files {
+				path := filepath.Join(dataDir, file)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+			o := serveFlags(fs)
+			if err := fs.Parse(append([]string{"-data-dir", dataDir}, tc.args...)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := applyConfigFile(fs, absent, true); err != nil {
+				t.Fatal(err)
+			}
+			if *o.sessionRuntime != tc.want {
+				t.Errorf("session-runtime = %s, want %s", *o.sessionRuntime, tc.want)
+			}
+		})
+	}
+}
+
+// The first write of a config file on such a server records Docker, and no
+// install moves it: the file is what every later start reads.
+func TestAnOlderServerWithoutAConfigFileKeepsDockerWhenOneIsWritten(t *testing.T) {
+	root := t.TempDir()
+	hostRoot = root
+	t.Cleanup(func() { hostRoot = "/" })
+	dataDir := filepath.Join(root, server.DefaultDataDir)
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "cloudfield.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "server.conf")
+
+	var shown bytes.Buffer
+	if err := configShow(&shown, path); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^session-runtime +docker +default$`).MatchString(shown.String()) {
+		t.Errorf("config show without a file:\n%s\nwant session-runtime docker", shown.String())
+	}
+	options, _, err := installedOptions(path, nil, false)
+	if err != nil || options.Lookup("session-runtime").Value.String() != "docker" {
+		t.Errorf("install would write %v, %v; want docker", options.Lookup("session-runtime").Value, err)
+	}
+	values := map[string]string{}
+	if err = keepOlderRuntime(path, values, false); err != nil || values["session-runtime"] != "docker" {
+		t.Errorf("install keeps %v, %v; want docker", values, err)
+	}
+	if err = keepOlderRuntime(path, map[string]string{"session-runtime": "vm"}, false); err == nil || !strings.Contains(err.Error(), "runs sessions in containers") {
+		t.Errorf("install for VMs = %v, want a refusal", err)
+	}
+
+	if err = configSet(io.Discard, path, "addr", ":2300"); err != nil {
+		t.Fatal(err)
+	}
+	written, err := serversetup.Load(path)
+	if err != nil || written["session-runtime"] != "docker" || written["addr"] != ":2300" {
+		t.Errorf("config set addr wrote %v, %v; want the runtime recorded as docker", written, err)
+	}
+	if err = configSet(io.Discard, path, "session-runtime", "vm"); err != nil {
+		t.Fatal(err)
+	}
+	if written, err = serversetup.Load(path); err != nil || written["session-runtime"] != "vm" {
+		t.Errorf("config set session-runtime vm wrote %v, %v", written, err)
 	}
 }

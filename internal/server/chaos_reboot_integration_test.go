@@ -439,7 +439,7 @@ func (e *chaosEnv) repoURL() string {
 // flags args, and waits for its SSH transport to answer a real handshake.
 func (e *chaosEnv) start(t *testing.T, args ...string) {
 	t.Helper()
-	cmd := exec.CommandContext(e.ctx, e.bin, append([]string{"serve", "--data-dir", e.dataDir, "--addr", e.addr}, args...)...)
+	cmd := exec.CommandContext(e.ctx, e.bin, append([]string{"serve", "--data-dir", e.dataDir, "--addr", e.addr, "--session-runtime", "docker"}, args...)...)
 	cmd.Env = append(os.Environ(), "CLOUDFIELD_FAKE_AGENT=sh /workspace/agent.sh")
 	out := io.Writer(os.Stderr)
 	if e.log != nil {

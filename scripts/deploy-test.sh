@@ -123,6 +123,7 @@ assert "ssh -tt user@testhost sudo sh -c"
 assert "install -m0755 -o root -g root '/tmp/deploy-test/cloudfield-server' '/usr/local/bin/cloudfield-server'"
 assert "install -m0644 -o root -g root '/tmp/deploy-test/cloudfield-server.service' '/etc/systemd/system/cloudfield-server.service'"
 assert "systemctl daemon-reload && systemctl enable cloudfield-server"
+assert "{ test -e /etc/cloudfield/server.conf || '/usr/local/bin/cloudfield-server' config set session-runtime docker; }"
 assert "scp packaging/systemd/cloudfield.slice user@testhost:/tmp/deploy-test/cloudfield.slice"
 assert "install -m0644 -o root -g root '/tmp/deploy-test/cloudfield.slice' '/etc/systemd/system/cloudfield.slice'"
 assert "systemctl restart cloudfield-server"
@@ -139,6 +140,7 @@ UNIT_EXISTS=1 DEPLOY_HOST=user@testhost sh "$tmp/repo/scripts/deploy.sh" >/dev/n
 
 refute "scp packaging/systemd/cloudfield-server.service"
 refute "systemctl enable"
+refute "config set"
 assert "install -m0644 -o root -g root '/tmp/deploy-test/cloudfield.slice' '/etc/systemd/system/cloudfield.slice'"
 assert "systemctl daemon-reload && systemctl restart cloudfield-server"
 

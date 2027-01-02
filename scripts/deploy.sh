@@ -100,6 +100,8 @@ if ! target 'systemctl cat cloudfield-server.service >/dev/null 2>&1'; then
 	copy "$UNIT_SRC" "$tmp/cloudfield-server.service"
 	privileged="$privileged && install -m0644 -o root -g root '$tmp/cloudfield-server.service' '$UNIT_DST'"
 	enable=" && systemctl enable cloudfield-server"
+	# A deploy prepares no host for session VMs, which a new server defaults to.
+	privileged="$privileged && { test -e /etc/cloudfield/server.conf || '$BIN' config set session-runtime docker; }"
 fi
 privileged="$privileged && systemctl daemon-reload$enable && systemctl restart cloudfield-server"
 

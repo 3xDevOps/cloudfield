@@ -32,7 +32,7 @@ func TestStorageInstallFlagsDoNotReachServe(t *testing.T) {
 
 func TestStorageRefusesInvalidInstallation(t *testing.T) {
 	for _, args := range [][]string{
-		{"--data-storage", "file"},
+		{"--session-runtime", "docker", "--data-storage", "file"},
 		{"--session-runtime", "vm", "--config", "/tmp/other", "--data-storage", "auto"},
 		{"--session-runtime", "vm", "--data-storage", "/dev/sdb", "--data-file-size-gib", "64"},
 		{"--session-runtime", "vm", "--data-storage", "file", "--data-file-size-gib", "-1"},

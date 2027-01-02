@@ -429,6 +429,7 @@ export CMD_LOG="$log" FIXTURES="$fixtures" REQ_LOG="$reqs"
 # Test seams: a unit path outside /etc, so the post-setup check is real
 # without root, and a fake terminal per case (set by answer(), below).
 export CLOUDFIELD_UNIT_PATH="$tmp/cloudfield-server.service"
+export CLOUDFIELD_CONFIG_PATH="$tmp/server.conf"
 # The system directory and HOME both point inside the sandbox, so no case can
 # write to the real /usr/local/bin or the real ~/.local/bin.
 export CLOUDFIELD_SYSTEM_BIN_DIR="$sysbin" HOME="$home"
@@ -995,10 +996,49 @@ ran "cloudfield gui build"
 
 # --- --server implies the server role ------------------------------------
 
-reset "--server"
+reset "--server with a directory of its own"
 CLOUDFIELD_TTY="$faketty" sh "$script" --server >"$out" 2>&1 || fail "installer exited non-zero"
 ran "cloudfield-server setup"
 not_ran "cloudfield gui build"
+
+reset "--server sets up and starts a new server"
+answer y
+CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$answers" sh "$script" --server >"$out" 2>&1 || fail "installer exited non-zero"
+ran "install --session-runtime vm --start --data-storage auto"
+not_ran "cloudfield-server setup"
+[ ! -e "$sysbin/cloudfield" ] || fail "installed the CLI"
+ends_with "Done: the server is running."
+
+reset "--server takes the storage flags"
+CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$tmp/no-such-tty" sh "$script" --server --data-storage existing >"$out" 2>&1 || fail "installer exited non-zero"
+ran "install --session-runtime vm --start --data-storage existing"
+
+# The unit is there after a first start that failed, and the same command
+# has to finish the setup.
+reset "--server run again goes on with the setup"
+touch -t 200001010000 "$CLOUDFIELD_UNIT_PATH"
+echo "session-runtime = vm" >"$CLOUDFIELD_CONFIG_PATH"
+CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$tmp/no-such-tty" sh "$script" --server --data-storage existing >"$out" 2>&1 || fail "installer exited non-zero"
+ran "install --session-runtime vm --start --data-storage existing"
+not_ran "cloudfield-server setup"
+ends_with "Done: the server is running."
+
+for config in "session-runtime = docker" "addr = :2222" none; do
+	reset "--server leaves a server with config '$config' alone"
+	touch "$CLOUDFIELD_UNIT_PATH"
+	rm -f "$CLOUDFIELD_CONFIG_PATH"
+	[ "$config" = none ] || echo "$config" >"$CLOUDFIELD_CONFIG_PATH"
+	if CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$faketty" sh "$script" --server >"$out" 2>&1; then fail "went on"; fi
+	printed "Update it with: sudo cloudfield-server update"
+	[ ! -s "$reqs" ] || fail "downloaded before refusing"
+done
+rm -f "$CLOUDFIELD_CONFIG_PATH"
+
+reset "--server --role none only installs the binary"
+CLOUDFIELD_BIN_DIR="" sh "$script" --server --role none >"$out" 2>&1 || fail "installer exited non-zero"
+not_ran "install --session-runtime"
+not_ran "cloudfield-server setup"
+[ -x "$sysbin/cloudfield-server" ] || fail "the server binary was not installed"
 
 # --- a role naming a binary that was never installed ---------------------
 

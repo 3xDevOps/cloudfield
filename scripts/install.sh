@@ -13,8 +13,9 @@
 #   --bin-dir <dir>   CLOUDFIELD_BIN_DIR      install directory; default: /usr/local/bin,
 #                                             or ~/.local/bin for the client role
 #   --client          CLOUDFIELD_COMPONENTS=client   CLI only
-#   --server          CLOUDFIELD_COMPONENTS=server   server only
-#   --vm-server       install and start a Linux server for VM sessions
+#   --server          CLOUDFIELD_COMPONENTS=server   server only; the flag alone also
+#                                             sets it up and starts it
+#   --vm-server       another name for --server alone
 #   --role <role>     CLOUDFIELD_ROLE         server | client | none
 #
 # The server binary is Linux-only by design. On macOS this installs the CLI.
@@ -35,6 +36,7 @@ BIN_DIR="${CLOUDFIELD_BIN_DIR:-}"
 COMPONENTS="${CLOUDFIELD_COMPONENTS:-}"
 ROLE="${CLOUDFIELD_ROLE:-}"
 vm_server=no
+server_flag=""
 data_storage=""
 file_size=""
 
@@ -50,6 +52,7 @@ COMPONENTS_CHOSEN=no
 # a writable /etc. They are not documented options.
 TTY_PATH="${CLOUDFIELD_TTY:-/dev/tty}"
 UNIT_PATH="${CLOUDFIELD_UNIT_PATH:-/etc/systemd/system/cloudfield-server.service}"
+CONFIG_PATH="${CLOUDFIELD_CONFIG_PATH:-/etc/cloudfield/server.conf}"
 SYSTEM_BIN_DIR="${CLOUDFIELD_SYSTEM_BIN_DIR:-/usr/local/bin}"
 
 # Where the client CLI goes, and where the desktop launcher looks for it on
@@ -94,10 +97,12 @@ while [ $# -gt 0 ]; do
 	--server)
 		COMPONENTS="server"
 		COMPONENTS_CHOSEN=yes
+		server_flag=--server
 		shift
 		;;
 	--vm-server)
 		vm_server=yes
+		server_flag=--vm-server
 		shift
 		;;
 	--data-storage)
@@ -127,7 +132,7 @@ while [ $# -gt 0 ]; do
 		cat <<'EOF'
 usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
                   [--role server|client|none]
-       install.sh [--version <tag>] --vm-server
+       install.sh [--version <tag>] --server
                   [--data-storage auto|existing|file|/dev/DISK] [--data-file-size-gib N]
 
   --version   release tag to install, exactly that or nothing (default: the
@@ -135,8 +140,10 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
   --bin-dir   where to put the binaries (default: /usr/local/bin, or
               ~/.local/bin when the role is client)
   --client    install the cloudfield CLI only
-  --server    install the server (cloudfield-server) only (Linux)
-  --vm-server install and start the server for VM sessions (Linux x86-64)
+  --server    install the server (cloudfield-server) only (Linux). Without
+              --role or --bin-dir it is also set up and started, with each
+              session in its own VM (x86-64)
+  --vm-server another name for --server without --role or --bin-dir
   --data-storage  auto looks for an empty disk (default). A terminal
                   always asks first. Without one, choose existing,
                   /dev/DISK, or file with --data-file-size-gib N.
@@ -161,6 +168,11 @@ EOF
 	esac
 done
 
+# --role or --bin-dir asks for less than a running server.
+if [ "$vm_server$server_flag" = no--server ] && [ -z "$ROLE$BIN_DIR" ] && [ "$COMPONENTS" = server ]; then
+	vm_server=yes
+	COMPONENTS=""
+fi
 if [ "$vm_server" = yes ]; then
 	[ -z "$ROLE$COMPONENTS" ] || die "--vm-server cannot be combined with a role or component choice"
 	ROLE=server
@@ -171,7 +183,7 @@ if [ "$vm_server" = yes ]; then
 	*) [ -z "$file_size" ] || die "--data-file-size-gib needs --data-storage file or auto" ;;
 	esac
 elif [ -n "$data_storage$file_size" ]; then
-	die "storage flags need --vm-server"
+	die "storage flags need --server without --role or --bin-dir"
 fi
 
 ROLE="$(printf '%s' "$ROLE" | tr '[:upper:]' '[:lower:]')"
@@ -321,7 +333,10 @@ done
 
 sudo=""
 if [ "$vm_server" = yes ]; then
-	[ "$arch" = amd64 ] || die "--vm-server needs an x86-64 host"
+	[ "$arch" = amd64 ] || die "$server_flag needs an x86-64 host, because each session runs in a VM. To run sessions in containers, pass --server --role none, then run: sudo cloudfield-server install --session-runtime docker"
+	if [ -e "$UNIT_PATH" ] && ! grep -Eqs '^[[:space:]]*session-runtime[[:space:]]*=[[:space:]]*vm[[:space:]]*$' "$CONFIG_PATH"; then
+		die "a server that does not run sessions in VMs is already installed here, so nothing was changed. Update it with: sudo cloudfield-server update"
+	fi
 	if [ "$have_tty" = no ] && { [ "$data_storage" = auto ] || { [ "$data_storage" = file ] && [ -z "$file_size" ]; }; }; then
 		die "Without a terminal, pass --data-storage existing, --data-storage /dev/DISK or --data-storage file --data-file-size-gib N."
 	fi
@@ -347,7 +362,7 @@ else
 			sudo="sudo"
 			if [ "$vm_server" = yes ] && [ "$have_tty" = no ]; then sudo="sudo -n"; fi
 		else
-			[ "$vm_server" = no ] || die "--vm-server needs root or sudo"
+			[ "$vm_server" = no ] || die "$server_flag needs root or sudo"
 			[ -n "${HOME:-}" ] ||
 				die "server installation needs root or sudo, and HOME is not set; pass --bin-dir <dir>"
 			BIN_DIR="$USER_BIN_DIR"
@@ -356,7 +371,7 @@ else
 	fi
 fi
 if [ "$vm_server" = yes ]; then
-	[ -d "$BIN_DIR" ] || die "--vm-server needs the system directory $BIN_DIR"
+	[ -d "$BIN_DIR" ] || die "$server_flag needs the system directory $BIN_DIR"
 elif ! $sudo mkdir -p "$BIN_DIR"; then
 	[ -n "$sudo" ] || die "cannot create ${BIN_DIR}"
 	if [ "$COMPONENTS" = client ]; then
@@ -913,8 +928,9 @@ done
 # The staged server publishes itself only after every question is accepted.
 if [ "$vm_server" = yes ]; then
 	if ! "$stage" install --help 2>&1 | grep -q '^[[:space:]]*-data-storage '; then
-		die "Release ${VERSION} does not support --vm-server here, so use a release with the storage installer."
+		die "Release ${VERSION} does not support $server_flag here, so use a release with the storage installer."
 	fi
+	# Releases up to v0.16.0 default to containers, and --version can pick one.
 	set -- ${NO_COLOR:+env NO_COLOR=1} "$stage" install --session-runtime vm --start --data-storage "$data_storage"
 	[ -z "$file_size" ] || set -- "$@" --data-file-size-gib "$file_size"
 	if [ "$have_tty" = yes ]; then

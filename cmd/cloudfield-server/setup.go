@@ -44,8 +44,17 @@ func setup(args []string) error {
 	if err := requireRoot(); err != nil {
 		return err
 	}
+	vm, _, _, err := installsVMs(*configPath, nil, *force)
+	if err != nil {
+		return err
+	}
+	if vm {
+		if err = checkNewVMServer(); err != nil {
+			return err
+		}
+	}
 	docker := checkDocker(os.Stdout)
-	values, sysbox, err := askSetup(*configPath, docker)
+	values, sysbox, err := askSetup(*configPath, *force, docker)
 	if err != nil {
 		return err
 	}
@@ -57,10 +66,11 @@ func setup(args []string) error {
 }
 
 // askSetup asks whether to go on without Docker when docker is false, then
-// setup's questions, and whether to install Sysbox.
+// setup's questions, and whether to install Sysbox, which session VMs do
+// not use.
 // A signal at a prompt ends setup with nothing written; the handler ends
 // with the questions so that installSysbox can take Ctrl-C for itself.
-func askSetup(configPath string, docker bool) (map[string]string, bool, error) {
+func askSetup(configPath string, force, docker bool) (map[string]string, bool, error) {
 	// Notify overrides inherited ignored signals while a prompt is blocked.
 	signals := make(chan os.Signal, 1)
 	done := make(chan struct{})
@@ -92,6 +102,10 @@ func askSetup(configPath string, docker bool) (map[string]string, bool, error) {
 	if values == nil || err != nil {
 		return nil, false, err
 	}
+	vm, _, _, err := installsVMs(configPath, values, force)
+	if err != nil || vm {
+		return values, false, err
+	}
 	return values, askSysbox(p, docker), nil
 }
 
@@ -117,12 +131,18 @@ func askWithoutDocker(p *prompter) error {
 // code's 30 minutes start when the person can use it. Without Docker the
 // server cannot start, so it issues none and Next: says how to get one.
 func writeSetup(w io.Writer, unitPath, configPath string, values map[string]string, force, sysbox, docker bool) error {
-	_, _, dataDir, err := installsVMs(configPath, values, force)
+	vm, kernel, dataDir, err := installsVMs(configPath, values, force)
 	if err != nil {
 		return err
 	}
 	if err = server.CheckDataDir(hostRoot, dataDir, configPath); err != nil {
 		return err
+	}
+	if vm {
+		var ready bool
+		if ready, err = prepareVMs(w, kernel, dataDir, vmInstall{storage: "auto"}); err != nil || !ready {
+			return err
+		}
 	}
 	if err = writeAndReport(w, unitPath, configPath, values, force); err != nil {
 		return err
@@ -162,7 +182,7 @@ func askSysbox(p *prompter, docker bool) bool {
 // the operator declines the summary.
 func askServerOptions(p *prompter, configPath string, tailscaled *reachability.Tailscale) (map[string]string, error) {
 	w := p.w
-	current, err := serversetup.Load(configPath)
+	current, err := loadConfig(configPath, server.DefaultDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +203,7 @@ func askServerOptions(p *prompter, configPath string, tailscaled *reachability.T
 	values := map[string]string{}
 	values["addr"] = p.ask("addr", "SSH listen address for Cloudfield, not the system sshd", def("addr"))
 	values["data-dir"] = p.ask("data-dir", "Data directory", def("data-dir"))
+	values["session-runtime"] = def("session-runtime")
 
 	members, err := serverMembers(values["data-dir"])
 	unknown := errors.Is(err, errOlderDatabase)
