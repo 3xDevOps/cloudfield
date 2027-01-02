@@ -187,6 +187,7 @@ import type {
   SyncStatusResult,
   TerminalHistoryParams,
   TerminalHistoryResult,
+  TerminalExecResult,
   TerminalStatusResult,
   Template,
   TemplateLaunch,
@@ -1574,6 +1575,7 @@ export const api = {
   uploadTerminalImage: (file: File, runID?: string) => uploadTerminalImage(file, runID),
   /** Stores any file under its sanitised name in a fresh generated directory. */
   uploadTerminalFile: (file: File, runID?: string) => uploadTerminalFile(file, runID),
+  terminalExec: (command: string) => call<TerminalExecResult>('terminal.exec', { command }),
   envSave: () => call<EnvSaveResult>('env.save', {}),
   envReset: () => call<unknown>('env.reset', {}),
   /** Finishes the GitHub connection the member started with `gh auth login`

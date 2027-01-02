@@ -68,6 +68,13 @@ export function AgentStep({
     }
   }, [dialogOpen, reload])
 
+  // Back leaves setup without Done, and what was installed there shows on the row.
+  const wasSettingUp = useRef(false)
+  useEffect(() => {
+    if (wasSettingUp.current && !setup) reload()
+    wasSettingUp.current = setup !== ''
+  }, [setup, reload])
+
   if (setup) {
     const name = setup === githubSubStep ? 'Connect GitHub' : setup === addAgentSubStep ? 'Add agent' : settingUp?.display_name || settingUp?.name
     return (
@@ -78,7 +85,7 @@ export function AgentStep({
         ) : setup === addAgentSubStep ? (
           <AddAgent client={client} onAdded={(agent) => { reload(); openSetup(agent.name) }} onCancel={() => onSetup('')} />
         ) : settingUp ? (
-          <AgentSetup key={settingUp.name} agent={settingUp} client={client} onDone={() => { reload(); onSetup('') }} />
+          <AgentSetup key={settingUp.name} agent={settingUp} client={client} onDone={() => onSetup('')} />
         ) : (
           <div className="h-20"><Skeleton className="size-full" /></div>
         )}

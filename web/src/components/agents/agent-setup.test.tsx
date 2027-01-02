@@ -10,9 +10,6 @@ import { StubSocket } from '@/test/stub-socket'
 
 const oldServer = { agentInstallOutput: vi.fn(async () => { throw new ApiError(404, 'method not found: agent.install.output', -32601) }) }
 
-const { terminalDock } = vi.hoisted(() => ({ terminalDock: vi.fn(() => null) }))
-vi.mock('@/routes/environment/terminal-dock', () => ({ TerminalDock: terminalDock }))
-
 const caps: GatewayCapabilities = { gateway: 'local', methods: ['*'], ws: ['events', 'attach'] }
 
 const claude = agentInfo({ display_name: 'Claude Code', installed: false, enhanced: 'adapter', default_mode: 'tui' })
@@ -28,7 +25,7 @@ const codex = agentInfo({
 const custom = agentInfo({ name: 'mycli', display_name: 'mycli', source: 'member', glyph: 'custom', enhanced: 'none', install_script: undefined })
 
 beforeEach(() => {
-  terminalDock.mockClear()
+  StubSocket.install()
   useStore.setState(useStore.getInitialState(), true)
   useStore.setState({ capabilities: caps })
   useLaunchDefaults.setState({ result: null, error: null })
@@ -174,7 +171,6 @@ describe('an agent whose setup recommends Enhanced', () => {
     const installed: AgentInfo = { ...fresh, installed: true, enhanced_installed: true, login_found: true }
     const client = (launchDefaultsGet: Api['launchDefaultsGet']) => fakeApi({ launchDefaultsGet: vi.fn(launchDefaultsGet), agentList: vi.fn(async () => [installed]) })
     const finish = async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Check' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
       await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
     }
@@ -265,7 +261,8 @@ describe('agent setup', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Enhanced' }))
     fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
 
-    const status = within(await screen.findByRole('list', { name: 'Claude Code status' }))
+    await screen.findByText('Login found')
+    const status = within(screen.getByRole('list', { name: 'Claude Code status' }))
     expect(client.agentInstall).toHaveBeenCalledWith('claude', true)
     expect(status.getByText('Installed')).toBeDefined()
     expect(status.getByText('Enhanced installed')).toBeDefined()
@@ -281,7 +278,7 @@ describe('agent setup', () => {
   it('installs the agent alone for Standard', async () => {
     const { client } = setUp(claude)
     fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
-    await screen.findByRole('list', { name: 'Claude Code status' })
+    await screen.findByRole('button', { name: 'Install again' })
     expect(client.agentInstall).toHaveBeenCalledWith('claude', false)
   })
 
@@ -314,7 +311,7 @@ describe('agent setup', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Install failed')
     expect(alert.textContent).toContain('agent.install: environment is stopping')
-    expect(screen.getByRole('region', { name: 'Install and log in' }).contains(alert)).toBe(true)
+    expect(screen.getByRole('region', { name: 'Install' }).contains(alert)).toBe(true)
   })
 
   it('says No login found and keeps the check open, never claiming a sign-in', async () => {
@@ -335,7 +332,7 @@ describe('agent setup', () => {
     setUp({ ...codex, api_key_login: true, login_found: true })
     expect(screen.getByText('cloudfield agent login codex --with-api-key --replace')).toBeDefined()
     expect(screen.getByText('cloudfield agent login codex')).toBeDefined()
-    expect(terminalDock).not.toHaveBeenCalled()
+    expect(StubSocket.opened).toHaveLength(0)
   })
 
   it.each([
@@ -368,7 +365,7 @@ describe('agent setup', () => {
     setUp(installed, client)
     expect(screen.getByText(/For OpenAI API key sign-in/)).toBeDefined()
     expect(document.body.textContent).not.toContain('--with-api-key')
-    expect(terminalDock).not.toHaveBeenCalled()
+    expect(StubSocket.opened).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'ChatGPT device code' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Start device sign-in' }))
     await waitFor(() => expect(StubSocket.opened).toHaveLength(1))
@@ -393,7 +390,7 @@ describe('agent setup', () => {
     ['antigravity', 'Google OAuth', '"modelProvider":"gemini"'],
   ])('names the native route and environment alternative for %s', (name, native, alternative) => {
     setUp(agentInfo({ name }))
-    const step = screen.getByRole('region', { name: 'Install and log in' })
+    const step = screen.getByRole('region', { name: 'Sign in' })
     expect(step.textContent).toContain(native)
     expect(step.textContent).toContain(alternative)
     expect(step.textContent).toContain('workspace secret')
@@ -564,14 +561,13 @@ describe('guided Claude Code sign-in in setup', () => {
 
   it('offers the sign-in dialog first and keeps the terminal steps behind Use the terminal instead', async () => {
     setUp(installed, fakeApi({ agentList: vi.fn(async () => [installed]) }))
-    expect(screen.queryByRole('button', { name: 'Copy login command' })).toBeNull()
-    expect(terminalDock).not.toHaveBeenCalled()
+    const dialogButton = screen.getByRole('button', { name: 'Sign in to Claude Code' })
     fireEvent.click(screen.getByRole('button', { name: 'Use the terminal instead' }))
-    expect(screen.getByRole('radio', { name: 'Anthropic Console' })).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Copy login command' })).toBeDefined()
-    expect(terminalDock).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('radio', { name: 'Anthropic Console' }))
+    expect(screen.getByText('claude auth login --console')).toBeDefined()
+    expect(StubSocket.opened).toHaveLength(0)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code' }))
+    fireEvent.click(dialogButton)
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByRole('button', { name: 'Start sign-in' })).toBeDefined()
   })
@@ -610,7 +606,7 @@ describe('guided Claude Code sign-in in setup', () => {
     const { onDone } = setUp(fresh, client)
     fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
     const signIn = await screen.findByRole('button', { name: 'Sign in to Claude Code' })
-    await waitFor(() => expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(signIn))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Sign in' })))
     fireEvent.click(signIn)
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByRole('button', { name: 'Start sign-in' })).toBeDefined()
@@ -645,41 +641,6 @@ describe('guided Claude Code sign-in in setup', () => {
   })
 })
 
-describe('copying setup commands', () => {
-  const opencode = agentInfo({ name: 'opencode', display_name: 'OpenCode' })
-  afterEach(() => vi.unstubAllGlobals())
-
-  it.each([
-    ['login', opencode, 'Copy login command', 'opencode auth login', ['*']],
-    ['install', { ...codex, installed: false, enhanced_installed: false }, 'Copy install command', codex.install_script!, []],
-  ] as const)('copies the exact %s command without submitting terminal input', async (_kind, agent, label, command, methods) => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    vi.stubGlobal('navigator', { clipboard: { writeText } })
-    useStore.setState({ capabilities: { ...caps, methods: [...methods], ws: ['terminal'] } })
-    setUp(agent)
-    expect(writeText).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: label }))
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(command))
-    expect(terminalDock).toHaveBeenCalled()
-    for (const [props] of terminalDock.mock.calls as unknown as [{ initialLine?: string; runCommand?: unknown }][]) {
-      expect(props.initialLine).toBeUndefined()
-      expect(props.runCommand).toBeUndefined()
-    }
-  })
-
-  it('selects the displayed login command when clipboard access fails', async () => {
-    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('Clipboard denied')) } })
-    useStore.setState({ capabilities: { ...caps, ws: ['terminal'] } })
-    setUp(opencode)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Copy login command' }))
-
-    await waitFor(() => expect(window.getSelection()?.toString()).toBe('opencode auth login'))
-  })
-})
-
 describe('setup on a server that signs default logins in outside the dashboard', () => {
   const sentence = (agent: string) => `Run this command in your terminal to sign in.cloudfield agent login ${agent}`
 
@@ -687,17 +648,17 @@ describe('setup on a server that signs default logins in outside the dashboard',
 
   it('gives the CLI command for Claude Code in place of the dialog and the terminal steps', () => {
     setUp({ ...claude, installed: true, login_found: false, login_command: 'claude auth login', console_login_command: 'claude auth login --console', sign_in_sandbox: true })
-    expect(screen.getByRole('region', { name: 'Install and log in' }).textContent).toContain(sentence('claude'))
-    for (const name of ['Sign in to Claude Code', 'Use the terminal instead', 'Copy login command']) {
+    expect(screen.getByRole('region', { name: 'Sign in' }).textContent).toContain(sentence('claude'))
+    for (const name of ['Sign in to Claude Code', 'Use the terminal instead']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(screen.queryByRole('radio', { name: 'Anthropic Console' })).toBeNull()
-    expect(terminalDock).not.toHaveBeenCalled()
+    expect(StubSocket.opened).toHaveLength(0)
   })
 
   it('gives the CLI command for Codex in place of both sign-in methods', () => {
     const { client } = setUp({ ...codex, login_command: 'codex login --device-auth', login_found: false, api_key_login: true, sign_in_sandbox: true })
-    const step = screen.getByRole('region', { name: 'Codex sign-in' })
+    const step = screen.getByRole('region', { name: 'Sign in' })
     expect(step.textContent).toContain(sentence('codex'))
     expect(step.textContent).not.toContain('--with-api-key')
     for (const name of ['ChatGPT device code', 'OpenAI API key']) {
@@ -710,7 +671,7 @@ describe('setup on a server that signs default logins in outside the dashboard',
   it("shows the server's reason for an agent it signs in nowhere, and no command to paste", () => {
     setUp(agentInfo({ name: 'opencode', display_name: 'OpenCode', login_found: false, login_command: 'opencode auth login', sign_in_refused: 'test: this server signs opencode in nowhere' }))
     expect(screen.getByRole('alert').textContent).toContain('test: this server signs opencode in nowhere')
-    expect(screen.queryByRole('button', { name: 'Copy login command' })).toBeNull()
-    expect(terminalDock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Sign in to OpenCode' })).toBeNull()
+    expect(StubSocket.opened).toHaveLength(0)
   })
 })

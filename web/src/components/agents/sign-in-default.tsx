@@ -5,6 +5,7 @@ import { label, loginFor } from '@/components/agents/agent-copy'
 import { AddedAutomatic, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
 import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, SignInElsewhere, type SignInKind, SignInKindChoice, signsInElsewhere, StepBody, Waiting } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
+import { freshTab } from '@/components/agents/setup-terminal'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { ServerText } from '@/components/ui/server-text'
@@ -17,12 +18,6 @@ import { useAgentList } from '@/routes/agents/use-agents'
 import { sameIdentity, useStore } from '@/store'
 import { useLoginsServer } from '@/store/hooks'
 import { closeSignIn, type SignInTarget } from '@/store/sign-in-dialog'
-
-/** A fresh Environment terminal tab, named as the CLI names its own (terminal tab names are 1 to 32 of a-z, 0-9 and -). */
-function loginTab(agent: string): string {
-  const suffix = Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => 'abcdefghijklmnopqrstuvwxyz0123456789'[byte % 36]).join('')
-  return `login-${agent}`.slice(0, 25) + `-${suffix}`
-}
 
 // Ctrl-C ends most sign-ins, and the `; exit` after them closes the tab. A shell that stopped the
 // whole line on Ctrl-C is still at its prompt, so `exit` follows after a moment.
@@ -87,7 +82,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     void reloadLogins.current().then((landed) => setLoginsRead(landed ? 'read' : 'failed'))
   }, [])
   const [attempt, setAttempt] = useState(0)
-  const [tab, setTab] = useState(() => loginTab(target.agent))
+  const [tab, setTab] = useState(() => freshTab('login', target.agent))
   const [exited, setExited] = useState(false)
   const [ended, setEnded] = useState<Ended | null>(null)
   const [cancelling, setCancelling] = useState(false)
@@ -183,7 +178,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   }, [cancelling, exited, onClose])
 
   const again = () => {
-    setTab(loginTab(target.agent))
+    setTab(freshTab('login', target.agent))
     setStartedCommand(null)
     setSaving(false)
     setExited(false)
@@ -440,7 +435,10 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
               </div>
             </div>
           )}
-        />
+        >
+          {/* A full-screen agent asks for more than a page to open. */}
+          {!claude && !codex && loginInfo?.hint}
+        </SignInTerminal>
       ) : (
         <Waiting>Reading your agents…</Waiting>
       )}

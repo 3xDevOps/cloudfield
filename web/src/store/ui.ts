@@ -153,6 +153,8 @@ export interface UiSlice {
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   terminalDockHeight: number
+  /** The terminal inside agent setup, resized from its bottom edge. */
+  setupTerminalHeight: number
   /** Zoom level shared by every terminal, in pixels. */
   terminalFontSize: number
   /** On a phone, size terminal text so the whole grid fits the pane's width.
@@ -234,6 +236,7 @@ export interface UiSlice {
   setSidePanelOpen: (open: boolean) => void
   setSidebarDrawerOpen: (open: boolean) => void
   setTerminalDockHeight: (height: number) => void
+  setSetupTerminalHeight: (height: number) => void
   setTerminalFontSize: (size: number) => void
   fitTerminalWidth: () => void
   setSingleKeyShortcuts: (on: boolean) => void
@@ -294,6 +297,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   terminalDockHeight: 280,
+  setupTerminalHeight: 360,
   terminalFontSize: defaultTerminalFontSize,
   terminalFitWidth: true,
   singleKeyShortcuts: true,
@@ -343,6 +347,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   setSavedBenches: (savedBenches) => set({ savedBenches }),
   setSidePanelWidth: (width) => set({ sidePanelWidth: Math.min(maxSidePanelWidth, Math.max(minSidePanelWidth, Math.round(width))) }),
   setSidePanelOpen: (sidePanelOpen) => set({ sidePanelOpen }),
+  setSetupTerminalHeight: (setupTerminalHeight) => set({ setupTerminalHeight }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),

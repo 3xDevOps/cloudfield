@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { label, loginFor, ready } from '@/components/agents/agent-copy'
+import { guidedSignIn, label, loginFor, ready } from '@/components/agents/agent-copy'
 import { AgentList } from '@/components/agents/agent-list'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { ChevronLeft } from '@/components/icons'
@@ -64,6 +64,7 @@ function AgentSettings({ client }: { client: Api }) {
       const words = agent.login_problem ? 'Sign in again' : 'Sign in'
       return (
         <Button size="sm" variant="secondary" className="ml-auto" aria-label={`${words} to ${name}`} onClick={() => {
+          if (!guidedSignIn(agent)) return setSetup(agent)
           signingIn.current = agent.name
           openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' })
         }}>{words}</Button>

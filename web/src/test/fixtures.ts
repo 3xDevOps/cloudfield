@@ -782,6 +782,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     uploadTerminalImage: vi.fn(async () => ({ path: '/home/alice/.cloudfield/uploads/image.png' })),
     uploadTerminalFile: vi.fn(async (file: File) => ({ path: `/home/alice/.cloudfield/terminal-files/${'0'.repeat(32)}/${file.name}` })),
     terminalStop: vi.fn(async () => ({})),
+    terminalExec: vi.fn<Api['terminalExec']>(async () => ({ exit_code: 0, stdout: '', stderr: '' })),
     envSave: vi.fn(async () => ({ image: 'cloudfield/member-1:123' })),
     envReset: vi.fn(async () => ({})),
     githubConnect: vi.fn(async () => ({

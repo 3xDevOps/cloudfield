@@ -5,6 +5,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { ArrowLeft, Check, Copy, ExternalLink } from '@/components/icons'
 import { Callout } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
+import { Splitter } from '@/components/ui/splitter'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { IconSwap } from '@/components/ui/text-swap'
@@ -13,10 +14,11 @@ import { useXterm } from '@/components/xterm-host'
 import type { Api } from '@/lib/api'
 import type { AssistantAgent } from '@/lib/assistant-types'
 import { copyText } from '@/lib/clipboard'
-import { useTimedFlag } from '@/lib/hooks'
+import { useTimedFlag, useWindowHeight } from '@/lib/hooks'
 import { knowsSignInPages, lastLine, readScreenURL, readSignInPrompt, vendorURL } from '@/lib/sign-in-prompt'
 import { cn } from '@/lib/utils'
 import { type Attachment, connectAttach } from '@/routes/terminal/attach'
+import { useStore } from '@/store'
 
 const vendor: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
 
@@ -63,13 +65,42 @@ function CopyLink({ url, source }: { url: string; source: RefObject<HTMLElement 
   )
 }
 
+const minSetupTerminal = 200
+const defaultSetupTerminal = 360
+
+/** A terminal in a page's flow: its height follows the grip on its bottom edge and is remembered. */
+function ResizableTerminal({ children }: { children: ReactNode }) {
+  const wanted = useStore((s) => s.setupTerminalHeight)
+  const setHeight = useStore((s) => s.setSetupTerminalHeight)
+  // The steps around it stay within reach.
+  const max = Math.max(minSetupTerminal, useWindowHeight() - 160)
+  const height = Math.min(max, Math.max(minSetupTerminal, wanted))
+  return (
+    <div className="relative shrink-0 pb-3 coarse:pb-6">
+      <div style={{ height }} className="overflow-hidden rounded-control border border-seam">{children}</div>
+      <Splitter
+        orientation="horizontal"
+        label="Resize terminal"
+        value={height}
+        min={minSetupTerminal}
+        max={max}
+        onResize={setHeight}
+        onEven={() => setHeight(defaultSetupTerminal)}
+        className="group inset-x-0 bottom-0 flex h-3 translate-y-0 items-center justify-center rounded-control coarse:h-6"
+      >
+        <span aria-hidden className="h-1 w-8 rounded-full bg-icon-faint/70 transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
+      </Splitter>
+    </div>
+  )
+}
+
 /**
  * Runs an agent's sign-in on the terminal `socket` opens. Above the terminal: the sign-in page the terminal printed, when it is on the
  * vendor's own host, to open or copy, and with `paste` a field that types a pasted code into the terminal and keeps nothing.
  * The terminal shows from the start unless `terminal` is false, which only Claude's sign-in honours, since another agent's device code
  * is read from the terminal.
  */
-export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAttached, onExit, initialLine, input, ended: over = false, terminal: terminalFirst = true, paste = false, grow = false, footer, className, terminalClassName, children }: {
+export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAttached, onExit, initialLine, input, ended: over = false, terminal: terminalFirst = true, paste = false, grow = false, resizable = false, noun = 'sign-in', onActivity, footer, className, terminalClassName, children }: {
   agent: { name: string; display_name: string }
   socket: () => string
   onDone?: () => void
@@ -88,6 +119,12 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   paste?: boolean
   /** From tablet width the terminal starts at 12 rows and grows with what it printed. */
   grow?: boolean
+  /** The terminal takes the remembered setup height, changed with a grip on its bottom edge, and takes the keyboard once it opens. */
+  resizable?: boolean
+  /** What runs here, as the notices call it. */
+  noun?: 'sign-in' | 'install'
+  /** The terminal printed something or was typed into. */
+  onActivity?: () => void
   /** Replaces Close and Done; `exited` is whether the terminal's process ended, `finishing` whether a code was sent and the sign-in still runs. */
   footer?: (exited: boolean, finishing: boolean) => ReactNode
   className?: string
@@ -135,10 +172,16 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   const line = useRef(initialLine)
   line.current = initialLine
   const urlText = useRef<HTMLElement>(null)
+  const refusedText = useRef<HTMLElement>(null)
   const codeField = useId()
   const [refusedLink, setRefusedLink] = useState<string>()
+  const active = useRef(onActivity)
+  active.current = onActivity
   const controller = useXterm({
-    onData: (data) => attachment.current?.send(data),
+    onData: (data) => {
+      active.current?.()
+      attachment.current?.send(data)
+    },
     onResize: (cols, rows) => attachment.current?.resize(cols, rows),
     // The terminal opens the same links the sign-in button does, and no other.
     onLink: (uri) => {
@@ -147,7 +190,8 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
       return true
     },
   })
-  const { terminal, geometry } = controller
+  const { terminal, geometry, focusTerminal } = controller
+  useEffect(() => { if (resizable && terminal) focusTerminal() }, [resizable, terminal, focusTerminal])
   useEffect(() => {
     let wasAttached = false
     let decoder = new TextDecoder()
@@ -156,6 +200,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
     const attached = connectAttach(() => socketURL.current(), {
       onData: (chunk, kind) => {
         output.current.push(chunk)
+        active.current?.()
         const decoded = decoder.decode(chunk, { stream: true })
         text += decoded
         if (kind === 'live') {
@@ -240,6 +285,8 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   const link = url.linked ? url.url : liveURL ?? screenURL
   const forced = url.url !== undefined && link === undefined
   const name = vendor[agent.name] ?? agent.display_name
+  // Of an agent whose sign-in pages Cloudfield does not know there is no link to wait for.
+  const links = knowsSignInPages(agent.name)
   const sendCode = (event: FormEvent) => {
     event.preventDefault()
     // Separate frames, as a paste and then Enter arrive from the terminal.
@@ -271,11 +318,11 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
       )}
       {children && <p className="text-ui">{children}</p>}
       {refused && !over && (
-        <Callout tone="failed" role="alert" title="The sign-in could not start" actions={<Button size="sm" variant="secondary" onClick={retry}>Try again</Button>}>
+        <Callout tone="failed" role="alert" title={`The ${noun} could not start`} actions={<Button size="sm" variant="secondary" onClick={retry}>Try again</Button>}>
           <code className="font-code break-words">{refused}</code>
         </Callout>
       )}
-      {!settled && (
+      {!settled && (links || dropped || !said) && (
         <div className={cn(well, 'relative px-3 py-2.5')}>
         {/* Between a sent code and the outcome the panel keeps its height, so the terminal below does not jump. */}
         {sent && (
@@ -296,7 +343,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
           ) : (
             <p role="status" className="flex items-center gap-2 text-ui-sm text-muted">
               {(dropped || !url.url) && <Spinner />}
-              {dropped ? 'Reconnecting to the sign-in…' : url.url ? 'Open the link the sign-in printed in the terminal below.' : 'Starting the sign-in…'}
+              {dropped ? `Reconnecting to the ${noun}…` : url.url ? 'Open the link the sign-in printed in the terminal below.' : links ? 'Starting the sign-in…' : 'Opening a terminal in your Environment, which can take a minute. The command then runs by itself.'}
             </p>
           )}
           {paste && (
@@ -312,16 +359,21 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         </div>
       )}
       {refusedLink && (
-        <p role="status" className="text-ui-sm break-words text-muted">
-          {knowsSignInPages(agent.name)
-            ? <>Not opened, as it is not a {name} sign-in page: </>
-            : <>Not opened: Cloudfield opens only the sign-in pages it knows, and it knows none for {name}. Copy the link from the terminal: </>}
-          <code className="font-code">{refusedLink}</code>
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p role="status" className="min-w-0 flex-1 basis-48 text-ui-sm break-words text-muted">
+            {links
+              ? <>Not opened, as it is not a {name} sign-in page: </>
+              : <>Not opened: Cloudfield opens only the sign-in pages it knows, and it knows none for {name}. Check the link, then copy it into your browser: </>}
+            <code ref={refusedText} className="font-code">{refusedLink}</code>
+          </p>
+          <CopyLink url={refusedLink} source={refusedText} />
+        </div>
       )}
       {/* The terminal draws on a canvas, so what the sign-in said last is also read out. */}
       {sent && <p className="sr-only" aria-live="polite">{said}</p>}
-      {(shown || settled || forced) && (
+      {(shown || settled || forced) && (resizable ? (
+        <ResizableTerminal><TerminalPane controller={controller} keys={!pasting} /></ResizableTerminal>
+      ) : (
         // The fit addon sizes the terminal from this box, so its height must not follow the terminal's.
         <div
           ref={box}
@@ -330,7 +382,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         >
           <TerminalPane controller={controller} keys={!pasting} />
         </div>
-      )}
+      ))}
       {footer ? footer(ended, sent && !settled) : (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={ended ? 'primary' : 'secondary'} onClick={onDone}>{ended ? 'Done' : 'Close'}</Button>
