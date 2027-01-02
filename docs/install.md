@@ -31,7 +31,7 @@ before continuing. Use a spare disk of at least 16 GiB or leave at least 46 GiB 
 ## 2. Install the server
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server
+curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server
 ```
 
 For a permanent server, we recommend an empty spare disk.

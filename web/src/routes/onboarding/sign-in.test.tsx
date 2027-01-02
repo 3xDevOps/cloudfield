@@ -428,7 +428,7 @@ describe('the servers an account reaches', () => {
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your servers'])
     expect(screen.queryByRole('list', { name: 'Your servers' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('true')
-    const install = 'curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --vm-server'
+    const install = 'curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server'
     const commands = [install, 'sudo cloudfield-server edge status', 'sudo cloudfield-server edge claim-code']
     expect(screen.getAllByRole('code').map((node) => node.textContent)).toEqual(commands)
     // Each command stays on one line and scrolls sideways beside its copy button.

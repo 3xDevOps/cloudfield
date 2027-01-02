@@ -29,8 +29,8 @@ chat. Keep the join code and fingerprint out of chat.
    A new code replaces the previous one.
 4. In a private terminal on the **new machine**, run the command shown.
    Its `--server --role none` flags install the program for the join.
-   Never use `--vm-server` here. If the storage check fails, the command
-   prints steps for an empty disk before using your code. Formatting erases
+   Keep both. `--server` alone or `--vm-server` sets up a separate server.
+   If the storage check fails, the command prints steps for an empty disk before using your code. Formatting erases
    the whole disk.
    Verify it is unused and explicitly confirm its name and capacity before
    following those steps yourself. Stop if unsure. Retry the join after

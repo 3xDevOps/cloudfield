@@ -271,7 +271,7 @@ func TestInstallSeedsThePackagedServicePosture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"addr": ":2222", "data-dir": "/var/lib/cloudfield"}
+	want := map[string]string{"addr": ":2222", "data-dir": "/var/lib/cloudfield", "session-runtime": "vm"}
 	if !maps.Equal(values, want) {
 		t.Errorf("seeded config = %v, want the posture the old ExecStart hardcoded %v", values, want)
 	}
@@ -291,6 +291,7 @@ func TestInstallLayersGivenValuesOverServiceDefaults(t *testing.T) {
 	want := map[string]string{
 		"addr":              ":2300",
 		"data-dir":          "/var/lib/cloudfield",
+		"session-runtime":   "vm",
 		"tailnet-auto-join": "true",
 	}
 	if !maps.Equal(values, want) {
@@ -475,6 +476,41 @@ func TestSliceOutdated(t *testing.T) {
 // reads as tailnet-sign-in = false, so an upgrade keeps tailnet sign-in
 // off. A file that sets tailnet-sign-in keeps its answer, and false only
 // leaves a retired option.
+// A file from before the runtime was recorded keeps its server on Docker,
+// and one written now says vm, so the two never read alike.
+func TestAnOlderConfigKeepsDockerAndANewOneRecordsVM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	if values, err := Load(path); err != nil || len(values) != 0 {
+		t.Fatalf("Load of no file = %v, %v; want nothing, so the vm default holds", values, err)
+	}
+	for body, want := range map[string]string{
+		"":                           "docker",
+		"addr = :2222\n":             "docker",
+		"session-runtime = vm\n":     "vm",
+		"session-runtime = docker\n": "docker",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			values, err := Load(path)
+			if err != nil || values["session-runtime"] != want {
+				t.Fatalf("Load(%q) = %v, %v; want session-runtime %s", body, values, err, want)
+			}
+			if err = WriteConfig(path, values); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	given := map[string]string{"addr": ":2300"}
+	if err := WriteConfig(path, given); err != nil {
+		t.Fatal(err)
+	}
+	if values, err := Load(path); err != nil || values["session-runtime"] != "vm" || len(given) != 1 {
+		t.Fatalf("a new file = %v, %v, given %v; want session-runtime vm and given unchanged", values, err, given)
+	}
+}
+
 func TestLoadReadsTheRetiredKeyRequirementAsTailnetSignInOff(t *testing.T) {
 	for body, want := range map[string]map[string]string{
 		"tailnet-require-key = true\n":                            {"tailnet-sign-in": "false"},
@@ -486,6 +522,7 @@ func TestLoadReadsTheRetiredKeyRequirementAsTailnetSignInOff(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		want["session-runtime"] = "docker"
 		got, err := Load(path)
 		if err != nil || !maps.Equal(got, want) {
 			t.Errorf("Load(%q) = %v, %v; want %v", body, got, err, want)

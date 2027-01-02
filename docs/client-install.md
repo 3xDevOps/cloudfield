@@ -70,7 +70,7 @@ script uses `none`.
 
 System installs use `sudo` unless you're root. Without either, ordinary
 downloads fall back to `~/.local/bin`. Server setup needs root.
-`--vm-server` requires root or sudo and installs in `/usr/local/bin`.
+`--server` on a new server requires root or sudo and installs in `/usr/local/bin`.
 
 Pass flags after `sh -s --`. This installs just the CLI without `sudo`
 and works after a failed password prompt.
@@ -83,10 +83,11 @@ curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scrip
 | --- | --- | --- |
 | `--version <tag>` | `CLOUDFIELD_VERSION` | Install exactly that tag, including a prerelease, or stop. |
 | `--bin-dir <dir>` | `CLOUDFIELD_BIN_DIR` | Choose the install directory. VM servers require `/usr/local/bin`. |
-| `--vm-server` | | Install and start a VM server on x86-64 Linux. Omit role and component flags and unset their variables. |
-| `--data-storage` | | With `--vm-server`, choose `auto`, `existing`, `file` or a whole disk such as `/dev/DISK`. See [storage choices](server-admin.md#make-the-data-disk). |
+| `--server` | | Without `--role` or `--bin-dir`, set up and start a new server on x86-64 Linux. Each session runs in its own VM. On an installed server, or with `--role` or `--bin-dir`, select just the server program and assume the `server` role. |
+| `--vm-server` | | Run the new server setup even where a server is installed. Omit role and component flags and unset their variables. |
+| `--data-storage` | | With `--server` on a new server or `--vm-server`, choose `auto`, `existing`, `file` or a whole disk such as `/dev/DISK`. See [storage choices](server-admin.md#make-the-data-disk). |
 | `--data-file-size-gib N` | | Set a file size for `file` or `auto`. |
-| `--client` or `--server` | `CLOUDFIELD_COMPONENTS` | Select just the CLI or server and assume the matching role unless set separately. The variable accepts `client`, `server` or `both`. |
+| `--client` | `CLOUDFIELD_COMPONENTS` | Select just the CLI and assume the `client` role unless set separately. The variable accepts `client`, `server` or `both`. |
 | `--role <role>` | `CLOUDFIELD_ROLE` | Answer `client`, `server` or `none` in advance. |
 | | `CLOUDFIELD_REPO` | Choose a GitHub fork in `owner/repo` form. |
 | | `CLOUDFIELD_BASE_URL` | Fetch release files from an HTTPS mirror. |

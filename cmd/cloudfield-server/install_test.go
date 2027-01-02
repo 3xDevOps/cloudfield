@@ -32,7 +32,7 @@ func TestWriteInstallWarnsAndContinuesWithoutDocker(t *testing.T) {
 			dir := t.TempDir()
 			unitPath, configPath := filepath.Join(dir, "cloudfield-server.service"), filepath.Join(dir, "server.conf")
 			var out bytes.Buffer
-			if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true, vmInstall{}); err != nil {
+			if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "docker"}, false, true, vmInstall{}); err != nil {
 				t.Fatal(err)
 			}
 			for _, path := range []string{unitPath, configPath} {
@@ -56,7 +56,7 @@ func TestWriteInstallShowsTheServerAndWhatTheHostLacks(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
-	values := map[string]string{"data-dir": dataDir, "edge-url": "https://edge.example"}
+	values := map[string]string{"data-dir": dataDir, "edge-url": "https://edge.example", "session-runtime": "docker"}
 	var out bytes.Buffer
 	if err := writeInstall(&out, filepath.Join(dir, "cloudfield-server.service"), filepath.Join(dir, "server.conf"), values, false, false, vmInstall{}); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestInstallForVMsWithoutKVMWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	unitPath, configPath := filepath.Join(dir, "cloudfield-server.service"), filepath.Join(dir, "server.conf")
 	var out bytes.Buffer
-	err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "vm"}, false, true, vmInstall{})
+	err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, true, vmInstall{})
 	if err == nil || runtime.GOARCH == "amd64" && !strings.Contains(err.Error(), kvmDevice+": no such file or directory") {
 		t.Fatalf("install without KVM = %v\n%s", err, out.String())
 	}
@@ -146,7 +146,7 @@ func TestInstallWritesOneServiceAndSlice(t *testing.T) {
 	unitPath, configPath := filepath.Join(unitDir, "cloudfield-server.service"), filepath.Join(dir, "server.conf")
 	for range 2 {
 		var out bytes.Buffer
-		if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false, vmInstall{}); err != nil {
+		if err := writeInstall(&out, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data"), "session-runtime": "docker"}, false, false, vmInstall{}); err != nil {
 			t.Fatal(err)
 		}
 		want := "  1. Turn on sign in with GitHub and restart the server here:\n       cloudfield-server config set edge-url https://edge.cloudfield.ai --config " + configPath +

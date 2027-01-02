@@ -297,7 +297,7 @@ func (h *systemdHost) install(server, client string) {
 	h.t.Helper()
 	h.copyIn(server, "/usr/local/bin/cloudfield-server")
 	h.copyIn(client, "/usr/local/bin/cloudfield")
-	h.must(`cloudfield-server install --sysbox=false --edge-url https://127.0.0.1:1 >/dev/null
+	h.must(`cloudfield-server install --session-runtime docker --sysbox=false --edge-url https://127.0.0.1:1 >/dev/null
 echo CLOUDFIELD_NO_UPDATE_CHECK=1 > /etc/cloudfield/cloudfield-server.env
 systemctl daemon-reload && systemctl enable --now cloudfield-server`)
 	h.waitServing("cloudfield-server")

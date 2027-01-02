@@ -995,10 +995,34 @@ ran "cloudfield gui build"
 
 # --- --server implies the server role ------------------------------------
 
-reset "--server"
+reset "--server with a directory of its own"
 CLOUDFIELD_TTY="$faketty" sh "$script" --server >"$out" 2>&1 || fail "installer exited non-zero"
 ran "cloudfield-server setup"
 not_ran "cloudfield gui build"
+
+reset "--server sets up and starts a new server"
+answer y
+CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$answers" sh "$script" --server >"$out" 2>&1 || fail "installer exited non-zero"
+ran "install --session-runtime vm --start --data-storage auto"
+not_ran "cloudfield-server setup"
+[ ! -e "$sysbin/cloudfield" ] || fail "installed the CLI"
+ends_with "Done: the server is running."
+
+reset "--server takes the storage flags"
+CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$tmp/no-such-tty" sh "$script" --server --data-storage existing >"$out" 2>&1 || fail "installer exited non-zero"
+ran "install --session-runtime vm --start --data-storage existing"
+
+reset "--server leaves an installed server's setup alone"
+touch -t 200001010000 "$CLOUDFIELD_UNIT_PATH"
+CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$faketty" sh "$script" --server >"$out" 2>&1 || fail "installer exited non-zero"
+not_ran "install --session-runtime"
+ran "cloudfield-server setup"
+
+reset "--server --role none only installs the binary"
+CLOUDFIELD_BIN_DIR="" sh "$script" --server --role none >"$out" 2>&1 || fail "installer exited non-zero"
+not_ran "install --session-runtime"
+not_ran "cloudfield-server setup"
+[ -x "$sysbin/cloudfield-server" ] || fail "the server binary was not installed"
 
 # --- a role naming a binary that was never installed ---------------------
 

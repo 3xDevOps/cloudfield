@@ -57,6 +57,10 @@ func Parse(r io.Reader) (map[string]string, error) {
 // to Tailscale. Load reads it as tailnet-sign-in = false, unless the file
 // sets that too, so an upgrade keeps tailnet sign-in off; the next write of
 // the file saves it so.
+//
+// session-runtime defaulted to docker before WriteConfig recorded it. Load
+// reads a file without it as docker, so an upgrade does not move a server's
+// sessions into VMs its host may not be able to run.
 func Load(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -75,6 +79,9 @@ func Load(path string) (map[string]string, error) {
 			delete(values, "tailnet-require-key")
 			values["tailnet-sign-in"] = "false"
 		}
+	}
+	if _, set := values["session-runtime"]; !set {
+		values["session-runtime"] = "docker"
 	}
 	return values, nil
 }

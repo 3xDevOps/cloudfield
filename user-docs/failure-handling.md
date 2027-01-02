@@ -26,7 +26,7 @@ On the **server**, match the virtual machine (VM) error.
 | --- | --- |
 | `session VMs need KVM: open /dev/kvm: no such file or directory` | Enable Intel VT-x or AMD-V in the firmware. On a cloud VM, enable nested virtualization or choose a [host that supports it](../docs/install.md). |
 | `session VMs need Linux 6.8 or newer` | Boot Linux 6.8 or newer with KVM support. |
-| `--vm-server needs an x86-64 host` or `session VMs need an x86-64 host` | Use an x86-64 server. |
+| `--server needs an x86-64 host` or `session VMs need an x86-64 host` | Use an x86-64 server. |
 | `session VMs need the data directory on XFS with reflink` | If you see `no space left on device`, [free space](../docs/failure-handling.md#recover-from-disk-pressure). **Formatting erases the disk.** If it holds data, stop and [back up the server](../docs/install.md#make-the-data-disk). Verify the backup before proceeding. On a fresh machine, [retry the server setup](../docs/quickstart.md). |
 | `Docker does not answer` or a `docker.service` error | Use Docker Engine. The Docker snap lacks the required `docker.service`. On a new server, [retry setup](../docs/quickstart.md) and approve missing packages if asked. Check that `sudo docker info` shows the server. |
 | Download or `apt-get` failure | Fix the reported download or package error before retrying. |
