@@ -408,6 +408,37 @@ func TestGitHubOAuthDeadlineStopsOwnedCommand(t *testing.T) {
 	requireGitHubOAuthStopped(t, command)
 }
 
+// A new server builds the Environment's image first, which can outlast the
+// time a member has to approve.
+func TestGitHubOAuthApprovalTimeStartsOnceTheEnvironmentRuns(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newGitHubOAuthTestEnv(t)
+	preparing := e.sched.terminalLock(e.member.ID)
+	preparing.Lock()
+	started := startGitHubOAuthTest(t, e, e.member.ID)
+	e.sched.githubOAuthMu.Lock()
+	a := e.sched.githubOAuth[e.member.ID]
+	_, limited := a.ctx.Deadline()
+	e.sched.githubOAuthMu.Unlock()
+	preparing.Unlock()
+	if limited || started.ExpiresAt != "" {
+		t.Fatalf("an attempt whose Environment is not running has a deadline: %v, %+v", limited, started)
+	}
+	command := nextGitHubOAuthExec(t, rt)
+	publishGitHubDeviceCode(t, command)
+	e.sched.githubOAuthMu.Lock()
+	deadline, limited := a.ctx.Deadline()
+	expires := a.result.ExpiresAt
+	e.sched.githubOAuthMu.Unlock()
+	if left := time.Until(deadline); !limited || expires == "" || left > githubOAuthLifetime || left < githubOAuthLifetime-time.Minute {
+		t.Fatalf("approval time left = %v (%v), expires_at %q; want the full %v", left, limited, expires, githubOAuthLifetime)
+	}
+	if _, err := e.sched.CancelGitHubOAuth(t.Context(), e.member.ID, started.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	requireGitHubOAuthStopped(t, command)
+}
+
 func TestGitHubOAuthCancelsWhileNativeStartIsPending(t *testing.T) {
 	t.Parallel()
 	e, rt, _ := newGitHubOAuthTestEnv(t)

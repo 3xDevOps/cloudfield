@@ -100,12 +100,11 @@ func (s *Scheduler) StartGitHubOAuth(ctx context.Context, member domain.MemberID
 			return protocol.GitHubOAuthResult{}, errors.New("github: previous login could not be stopped; stop and reopen the Environment before reconnecting")
 		}
 	}
-	attemptCtx, cancel := context.WithTimeout(s.superCtx, githubOAuthLifetime)
+	attemptCtx, cancel := context.WithCancel(s.superCtx)
 	a := &githubOAuthAttempt{
 		ctx: attemptCtx, cancel: cancel, done: make(chan struct{}),
 		result: protocol.GitHubOAuthResult{
 			State: "starting", SessionID: rand.Text(),
-			ExpiresAt: time.Now().UTC().Add(githubOAuthLifetime).Format(time.RFC3339),
 		},
 	}
 	if s.githubOAuth == nil {
@@ -301,8 +300,14 @@ func (s *Scheduler) startGitHubOAuthExec(member domain.MemberID, a *githubOAuthA
 	if sup == nil {
 		return ErrTerminalNotRunning
 	}
+	// The member's time to approve starts here: a new server may have spent
+	// minutes above building the image the Environment runs.
+	ctx, cancelApproval := context.WithTimeout(a.ctx, githubOAuthLifetime)
 	s.githubOAuthMu.Lock()
+	cancelAttempt := a.cancel
+	a.ctx, a.cancel = ctx, func() { cancelApproval(); cancelAttempt() }
 	a.terminal = sup
+	a.result.ExpiresAt = time.Now().UTC().Add(githubOAuthLifetime).Format(time.RFC3339)
 	s.githubOAuthMu.Unlock()
 	probeCtx, cancel := context.WithTimeout(a.ctx, githubProbeTimeout)
 	defer cancel()

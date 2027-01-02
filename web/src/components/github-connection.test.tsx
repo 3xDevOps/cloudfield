@@ -88,6 +88,26 @@ describe('GitHub connection', () => {
     expect(screen.getByRole('button', { name: 'Connect GitHub' })).toHaveProperty('disabled', false)
   })
 
+  it('says what a new server is doing and keeps the buttons still while it checks', async () => {
+    vi.useFakeTimers()
+    const poll = Promise.withResolvers<GitHubOAuthResult>()
+    const starting: GitHubOAuthResult = { state: 'starting', session_id: pending.session_id }
+    const client = fakeApi({ githubOAuthStatus: vi.fn().mockResolvedValueOnce(starting).mockReturnValue(poll.promise) })
+    render(<GitHubConnection client={client} />)
+    await act(async () => {})
+    expect(screen.getByRole('status').textContent).toBe('Preparing your sandbox on the server. The first time can take several minutes.')
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(client.githubOAuthStatus).toHaveBeenCalledTimes(2)
+    const cancel = screen.getByRole('button', { name: 'Cancel connection' })
+    expect(cancel).toHaveProperty('disabled', false)
+    fireEvent.click(cancel)
+    await act(async () => {})
+    expect(client.githubOAuthCancel).toHaveBeenCalledExactlyOnceWith(pending.session_id, undefined)
+    await act(async () => { poll.resolve(pending) })
+    expect(screen.getByText('GitHub connection cancelled.')).toBeTruthy()
+    expect(screen.queryByText(pending.user_code!)).toBeNull()
+  })
+
   it.each(['member', 'server', 'client', 'unmount'] as const)('ignores authorization completion after a %s change', async (change) => {
     const old = Promise.withResolvers<GitHubOAuthResult>()
     const client = fakeApi({ githubOAuthStatus: vi.fn().mockReturnValueOnce(old.promise).mockResolvedValue({ state: 'disconnected' }) })

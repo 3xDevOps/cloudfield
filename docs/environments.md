@@ -178,6 +178,10 @@ sudo, Go, Node and npm via fnm, uv and Rust via rustup. Install rsync separately
 The standard user is UID 1000 with home `/root`. Environment sudo is
 passwordless. Session sudo follows the [permission tier](security.md#permission-tiers).
 
+A server with session VMs downloads this image and builds a disk from it in
+the background when it starts after an install or update. An environment or
+session that needs the disk waits for it.
+
 ### Git in session environments
 
 Use `git commit` in the session terminal if you need hooks. Cloudfield’s
