@@ -47,9 +47,12 @@ The [installer](install.md) sets up [virtual machines](#hosts-for-vm-sessions) f
   memory while it runs; install it with `sudo cfd-server dictation install`
   ([dictation.md](dictation.md)).
 
-A server whose `session-runtime` is `docker` runs every session and member environment in a Docker container. It may be
-amd64 or arm64, and needs 6 GiB of free disk but neither `/dev/kvm` nor XFS.
-For such a server:
+A server whose `session-runtime` is `docker` runs every session and member
+environment in a Docker container. It may be amd64 or arm64, and needs 6 GiB
+of free disk but neither `/dev/kvm` nor XFS. To set up a new one, install the
+program with `--server --role none` as in
+[Start and claim a new server](#start-and-claim-a-new-server), then run
+`sudo cloudfield-server install --session-runtime docker`. For such a server:
 
 - Check `uname -r` for Linux 5.14 or newer.
   Naming which session holds a lock on a home file (`home.locks`,
@@ -258,7 +261,7 @@ The default is `https://edge.cloudfield.ai`. For your own edge, add
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server --role none &&
-   sudo cloudfield-server install
+   sudo cloudfield-server install --session-runtime vm
    ```
 
    Look for `Done: the server is set up.` and the server ID. Resolve any
@@ -385,7 +388,7 @@ For automation, `install` takes [server options](#server-options) as flags.
 with service defaults plus your answers or flags. Omitted settings
 can be lost. Setup keeps the saved `session-runtime`. `install --force` sets
 it to `vm` unless you pass `--session-runtime`. Neither command starts Cloudfield
-by default. `sudo cloudfield-server install --start`
+by default. `sudo cloudfield-server install --session-runtime vm --start`
 installs missing prerequisites and starts Docker and Cloudfield. Add
 `--data-storage auto` to offer storage setup in a terminal. Storage and
 startup flags require the standard unit and configuration paths.
@@ -497,7 +500,7 @@ The session stays open. A message, mail or **Resume** starts a new sandbox.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `session-runtime` | `vm` | [Session VMs](#hosts-for-vm-sessions), or `docker` for containers. A `server.conf` without this line is from an older server and means `docker`. |
+| `session-runtime` | `vm` | [Session VMs](#hosts-for-vm-sessions), or `docker` for containers. A `server.conf` without this line is from an older server and means `docker`, as does an older server with no `server.conf`. |
 | `container-runtime` | `auto` | Use `sysbox-runc` if registered with Docker, otherwise Docker's default. Set `runc` to opt out. |
 | `vm-kernel` | `/usr/local/lib/cloudfield/vmlinux` | Guest kernel for session VMs. Supply the kernel yourself for a custom path. |
 | `run-cpus`, `run-memory`, `run-pids` | `0` each | Each session or member environment gets ceilings of up to 8 host CPUs, 8 GiB and 4096 processes. Specify memory in bytes. No capacity is reserved. |

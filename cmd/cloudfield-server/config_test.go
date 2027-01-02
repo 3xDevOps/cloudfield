@@ -598,3 +598,43 @@ func TestResourceMapOptionDefaultsOff(t *testing.T) {
 		t.Fatal("resource-map from the config file is off")
 	}
 }
+
+// A server that ran without a config file before sessions defaulted to VMs
+// stays on Docker; a new one, and one already on VMs, does not.
+func TestAServerWithoutAConfigFileKeepsItsRuntime(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent.conf")
+	for name, tc := range map[string]struct {
+		files []string
+		args  []string
+		want  string
+	}{
+		"new":                  {nil, nil, "vm"},
+		"older":                {[]string{"cloudfield.db"}, nil, "docker"},
+		"already on VMs":       {[]string{"cloudfield.db", "vm/images/tags.json"}, nil, "vm"},
+		"older, asked for VMs": {[]string{"cloudfield.db"}, []string{"-session-runtime", "vm"}, "vm"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			for _, file := range tc.files {
+				path := filepath.Join(dataDir, file)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+			o := serveFlags(fs)
+			if err := fs.Parse(append([]string{"-data-dir", dataDir}, tc.args...)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := applyConfigFile(fs, absent, true); err != nil {
+				t.Fatal(err)
+			}
+			if *o.sessionRuntime != tc.want {
+				t.Errorf("session-runtime = %s, want %s", *o.sessionRuntime, tc.want)
+			}
+		})
+	}
+}

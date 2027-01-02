@@ -926,9 +926,28 @@ func applyConfigFile(fs *flag.FlagSet, path string, optional bool) (map[string]s
 		slog.Warn("config: option no longer exists and is ignored", "option", key, "file", path)
 	}
 	if len(values) == 0 {
-		return values, "", nil
+		return values, "", keepOlderRuntime(fs)
 	}
 	return values, " from " + path, nil
+}
+
+// keepOlderRuntime leaves a server without a config file on Docker when its
+// data directory holds a database and no VM store: it ran before
+// session-runtime defaulted to vm.
+func keepOlderRuntime(fs *flag.FlagSet) error {
+	named := false
+	fs.Visit(func(f *flag.Flag) { named = named || f.Name == "session-runtime" })
+	dataDir := fs.Lookup("data-dir").Value.String()
+	if named {
+		return nil
+	}
+	if _, err := os.Stat(server.StorePath(dataDir)); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "vm")); err == nil {
+		return nil
+	}
+	return fs.Set("session-runtime", server.SessionRuntimeDocker)
 }
 
 // lowerOOMScore lowers the server's OOM score to the unit's -500, which a

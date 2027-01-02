@@ -54,6 +54,19 @@ func vmHostSupported() error {
 	return nil
 }
 
+// checkNewVMServer is run before a new server is set up for VMs: a host that
+// cannot run them is told how to get a server that runs containers.
+func checkNewVMServer() error {
+	err := vmHostSupported()
+	if err == nil {
+		err = serversetup.CheckKVM(kvmDevice)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nto run sessions in containers instead: %s%s install --session-runtime docker", err, sudoPrefix(), selfupdate.ServerCommand())
+	}
+	return nil
+}
+
 // prepareVMHost checks for KVM and that dataDir is on XFS with reflink,
 // then installs the tools, Cloud Hypervisor and guest kernel session VMs
 // need, printing one line per step.

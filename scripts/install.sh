@@ -13,9 +13,9 @@
 #   --bin-dir <dir>   CLOUDFIELD_BIN_DIR      install directory; default: /usr/local/bin,
 #                                             or ~/.local/bin for the client role
 #   --client          CLOUDFIELD_COMPONENTS=client   CLI only
-#   --server          CLOUDFIELD_COMPONENTS=server   server only; the flag alone on
-#                                             a new server also sets it up and starts it
-#   --vm-server       the same setup, also where a server is already installed
+#   --server          CLOUDFIELD_COMPONENTS=server   server only; the flag alone also
+#                                             sets it up and starts it
+#   --vm-server       another name for --server alone
 #   --role <role>     CLOUDFIELD_ROLE         server | client | none
 #
 # The server binary is Linux-only by design. On macOS this installs the CLI.
@@ -140,9 +140,9 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
               ~/.local/bin when the role is client)
   --client    install the cloudfield CLI only
   --server    install the server (cloudfield-server) only (Linux). Without
-              --role or --bin-dir, a new server is also set up and started,
-              with each session in its own VM (x86-64)
-  --vm-server the same setup, also where a server is already installed
+              --role or --bin-dir it is also set up and started, with each
+              session in its own VM (x86-64)
+  --vm-server another name for --server without --role or --bin-dir
   --data-storage  auto looks for an empty disk (default). A terminal
                   always asks first. Without one, choose existing,
                   /dev/DISK, or file with --data-file-size-gib N.
@@ -167,9 +167,8 @@ EOF
 	esac
 done
 
-# An installed server keeps its own way to update, and --role or --bin-dir
-# asks for less than a running server.
-if [ "$vm_server$server_flag" = no--server ] && [ -z "$ROLE$BIN_DIR" ] && [ "$COMPONENTS" = server ] && [ ! -e "$UNIT_PATH" ]; then
+# --role or --bin-dir asks for less than a running server.
+if [ "$vm_server$server_flag" = no--server ] && [ -z "$ROLE$BIN_DIR" ] && [ "$COMPONENTS" = server ]; then
 	vm_server=yes
 	COMPONENTS=""
 fi
@@ -183,7 +182,7 @@ if [ "$vm_server" = yes ]; then
 	*) [ -z "$file_size" ] || die "--data-file-size-gib needs --data-storage file or auto" ;;
 	esac
 elif [ -n "$data_storage$file_size" ]; then
-	die "storage flags need --server on a new server, or --vm-server"
+	die "storage flags need --server without --role or --bin-dir"
 fi
 
 ROLE="$(printf '%s' "$ROLE" | tr '[:upper:]' '[:lower:]')"
@@ -333,7 +332,7 @@ done
 
 sudo=""
 if [ "$vm_server" = yes ]; then
-	[ "$arch" = amd64 ] || die "$server_flag needs an x86-64 host"
+	[ "$arch" = amd64 ] || die "$server_flag needs an x86-64 host, because each session runs in a VM. To run sessions in containers, pass --server --role none, then run: sudo cloudfield-server install --session-runtime docker"
 	if [ "$have_tty" = no ] && { [ "$data_storage" = auto ] || { [ "$data_storage" = file ] && [ -z "$file_size" ]; }; }; then
 		die "Without a terminal, pass --data-storage existing, --data-storage /dev/DISK or --data-storage file --data-file-size-gib N."
 	fi

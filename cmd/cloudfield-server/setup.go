@@ -44,6 +44,15 @@ func setup(args []string) error {
 	if err := requireRoot(); err != nil {
 		return err
 	}
+	vm, _, _, err := installsVMs(*configPath, nil, *force)
+	if err != nil {
+		return err
+	}
+	if vm {
+		if err = checkNewVMServer(); err != nil {
+			return err
+		}
+	}
 	docker := checkDocker(os.Stdout)
 	values, sysbox, err := askSetup(*configPath, *force, docker)
 	if err != nil {

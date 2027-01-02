@@ -1012,11 +1012,14 @@ reset "--server takes the storage flags"
 CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$tmp/no-such-tty" sh "$script" --server --data-storage existing >"$out" 2>&1 || fail "installer exited non-zero"
 ran "install --session-runtime vm --start --data-storage existing"
 
-reset "--server leaves an installed server's setup alone"
+# The unit is there after a first start that failed, and the same command
+# has to finish the setup.
+reset "--server run again goes on with the setup"
 touch -t 200001010000 "$CLOUDFIELD_UNIT_PATH"
-CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$faketty" sh "$script" --server >"$out" 2>&1 || fail "installer exited non-zero"
-not_ran "install --session-runtime"
-ran "cloudfield-server setup"
+CLOUDFIELD_BIN_DIR="" CLOUDFIELD_TTY="$tmp/no-such-tty" sh "$script" --server --data-storage existing >"$out" 2>&1 || fail "installer exited non-zero"
+ran "install --session-runtime vm --start --data-storage existing"
+not_ran "cloudfield-server setup"
+ends_with "Done: the server is running."
 
 reset "--server --role none only installs the binary"
 CLOUDFIELD_BIN_DIR="" sh "$script" --server --role none >"$out" 2>&1 || fail "installer exited non-zero"

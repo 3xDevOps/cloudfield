@@ -244,13 +244,15 @@ make deploy                         # this machine
 2. It installs it as `/usr/local/bin/cloudfield-server`, with one SSH
    multiplexed connection on remote deploys and one privileged command.
 3. It installs and enables `packaging/systemd/cloudfield-server.service` only if
-   the target has no `cloudfield-server` unit, and installs
+   the target has no `cloudfield-server` unit. Without an
+   `/etc/cloudfield/server.conf` it then writes one that sets
+   `session-runtime` to `docker`, because it prepares no host for VMs. It installs
    `packaging/systemd/cloudfield.slice` every time.
 4. It restarts the service, checks `systemctl is-active` and checks the
    installed binary's `version` output. An inactive unit gives
    `deploy: cloudfield-server is not running after restart; check journalctl -u cloudfield-server`.
 
-The script does not install the CLI, change server configuration or pull
+The script does not install the CLI, change an existing server configuration or pull
 Docker images. Starting the server can change its data. The default
 standard image in `ghcr.io/cloudfield-ai/cloudfield-standard` uses the tag the build
 descends from. For example, the tag component is `v0.7.1-beta.1` for

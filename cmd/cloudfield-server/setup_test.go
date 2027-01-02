@@ -826,8 +826,8 @@ func TestWriteSetupForANewServerNeedsKVM(t *testing.T) {
 	dir := t.TempDir()
 	unitPath, configPath := filepath.Join(dir, "cloudfield-server.service"), filepath.Join(dir, "server.conf")
 	err := writeSetup(io.Discard, unitPath, configPath, map[string]string{"data-dir": filepath.Join(dir, "data")}, false, false, true)
-	if err == nil || !strings.Contains(err.Error(), "session VMs need") {
-		t.Fatalf("setup = %v, want a refusal that names what session VMs need", err)
+	if err == nil || !strings.Contains(err.Error(), "session VMs need") || !strings.Contains(err.Error(), "install --session-runtime docker") {
+		t.Fatalf("setup = %v, want a refusal that names what session VMs need and the way to containers", err)
 	}
 	for _, path := range []string{unitPath, configPath} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

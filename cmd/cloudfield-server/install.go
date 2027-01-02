@@ -191,6 +191,9 @@ func writeInstall(w io.Writer, unitPath, configPath string, values map[string]st
 // prepareVMs prepares the host for session VMs. It is not ready when the
 // person declined the storage.
 func prepareVMs(w io.Writer, kernel, dataDir string, opts vmInstall) (ready bool, err error) {
+	if err = checkNewVMServer(); err != nil {
+		return false, err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	err = prepareVMInstall(ctx, w, selfupdate.DefaultChecker().BaseURL(), kernel, dataDir, opts)
