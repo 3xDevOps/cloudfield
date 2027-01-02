@@ -10,6 +10,19 @@ export function freshTab(kind: 'login' | 'install', agent: string): string {
   return `${kind}-${agent.toLowerCase().replace(/[^a-z0-9-]+/g, '-')}`.slice(0, 25) + `-${suffix}`
 }
 
+/**
+ * `command` as it can be typed at a shell's prompt and run unchanged. There a tab completes a word, a ! recalls a command and other
+ * control characters edit the line, so a command that holds one is quoted on one line.
+ */
+export function typedCommand(command: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (!/[\x00-\x1f\x7f#!]/.test(command)) return command
+  const quoted = command.replaceAll('\r', '').replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('\t', '\\t')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f\x7f'!]/g, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
+  return `eval $'${quoted}'`
+}
+
 // Full-screen agents quit on the second of two quick Ctrl-Cs, and omp's setup screen takes a pair of its own. What is then at an empty
 // prompt, the shell or an agent that stayed, ends on Ctrl-D, which no agent takes for a message.
 const endShell = '\x15\x04'

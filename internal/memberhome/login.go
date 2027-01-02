@@ -242,7 +242,7 @@ func (m *Manager) LoginFound(member domain.MemberID, rels []string) (bool, error
 		if !info.IsDir() {
 			empty := info.Size() == 0
 			if rel == piLogin && info.Size() == int64(len("{}")) {
-				data, readErr := home.ReadFile(rel)
+				data, readErr := readStateUpTo(home, rel, info.Size())
 				empty = readErr == nil && string(data) == "{}"
 			}
 			if !empty {

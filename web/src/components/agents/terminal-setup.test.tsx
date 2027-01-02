@@ -178,9 +178,9 @@ describe('a custom agent', () => {
 
   it('keeps several lines, and a comment, apart from the exit', async () => {
     setUp(missing)
-    fireEvent.change(screen.getByLabelText('Install command'), { target: { value: "cd '/tmp'\n\tmake install # it's slow!" } })
+    fireEvent.change(screen.getByLabelText('Install command'), { target: { value: "cd '/tmp'\n\tmake install # it's slow!\u0015" } })
     press('Run install')
-    expect(typed(await opened('install'))).toEqual([String.raw`(eval $'cd \x27/tmp\x27\n\tmake install # it\x27s slow\x21') && exit` + '\r'])
+    expect(typed(await opened('install'))).toEqual([String.raw`(eval $'cd \x27/tmp\x27\n\tmake install # it\x27s slow\x21\x15') && exit` + '\r'])
   })
 
   it('links an executable that landed elsewhere in the home', async () => {
@@ -243,6 +243,13 @@ describe('a custom agent', () => {
     press('Find installed command')
     expect(await screen.findByText('mycli is installed, but its Enhanced command is not in ~/.local/bin.')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+  })
+
+  it('runs a changed sign-in command as it was written', async () => {
+    setUp(installed)
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'mycli login "!echo"' } })
+    press('Start mycli')
+    expect(typed(await opened('login'))).toEqual([String.raw`eval $'mycli login "\x21echo"'; exit` + '\r'])
   })
 
   it('shows why a link could not be made', async () => {

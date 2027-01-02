@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { SetupTerminal, type StopTerminal } from '@/components/agents/setup-terminal'
+import { SetupTerminal, type StopTerminal, typedCommand } from '@/components/agents/setup-terminal'
 import { LoginAlternative } from '@/components/agents/sign-in-parts'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -155,7 +155,7 @@ export function TerminalSignIn({ agent, name, command: suggested, hint, alternat
     )
   }
 
-  const line = `${running.command}; exit`
+  const line = `${typedCommand(running.command)}; exit`
   return (
     <SetupTerminal
       key={running.id}

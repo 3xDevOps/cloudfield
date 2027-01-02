@@ -1,7 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { type Candidate, findExecutable, type Lookup } from '@/components/agents/find-executable'
-import { SetupTerminal, type StopTerminal } from '@/components/agents/setup-terminal'
+import { SetupTerminal, type StopTerminal, typedCommand } from '@/components/agents/setup-terminal'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code, well } from '@/components/ui/code'
@@ -14,17 +14,6 @@ import { shellQuote } from '@/lib/shell'
 import type { AgentInfo } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
-
-/**
- * The person's command as it is typed: only a success closes the shell, so a failure stays on screen where it can be fixed. One that
- * keys at a prompt would change is quoted on one line.
- */
-function installLine(command: string): string {
-  if (!/[\n\t#!]/.test(command)) return `(${command}) && exit`
-  // Typed as it is, a tab would complete a word and a ! recall a command.
-  const quoted = command.replaceAll('\r', '').replaceAll('\\', '\\\\').replaceAll("'", '\\x27').replaceAll('!', '\\x21').replaceAll('\n', '\\n').replaceAll('\t', '\\t')
-  return `(eval $'${quoted}') && exit`
-}
 
 /** One executable the search found, with the command that puts it in place. */
 function Found({ candidate, label, primary = false, busy, disabled, onUse, children }: { candidate: Candidate; label: string; primary?: boolean; busy: boolean; disabled: boolean; onUse: () => void; children: ReactNode }) {
@@ -184,7 +173,8 @@ export function CommandInstall({ agent, name, suggested = '', client, read, need
       agent={agent.name}
       name={name}
       kind="install"
-      line={installLine(command.trim())}
+      // Only a success closes the shell, so a failure stays on screen where it can be fixed.
+      line={`(${typedCommand(command.trim())}) && exit`}
       client={client}
       stop={stop}
       onExit={() => {
