@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { CircleCheck, GitHub } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { GitHubOAuthResult, ServerInfo } from '@/lib/types'
@@ -145,9 +146,9 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
       You signed in to Cloudfield{setup.login ? ` as @${setup.login}` : ''}. Approve GitHub CLI to let {admin ? 'Cloudfield list private repositories and ' : ''}your sessions push branches, open pull requests and register signing keys.
     </p> : result?.state !== 'connected' && !waiting && <p className="text-ui-sm text-muted">Connect GitHub to {admin && 'choose repositories and '}let your sessions publish changes.</p>}
     <div className={setup && waiting && result?.user_code ? 'sr-only' : 'flex min-w-0 flex-wrap items-center justify-between gap-2'}>
-      <p role="status" className="flex min-w-0 items-center gap-1.5 wrap-anywhere">{result?.state === 'connected' && <CircleCheck aria-hidden className="size-4 shrink-0 text-state-done" />}{result?.state === 'connected' ? `Connected as ${result.login ?? result.connection?.login ?? 'GitHub member'}`
+      <p role="status" className="flex min-w-0 items-center gap-1.5 wrap-anywhere">{result?.state === 'connected' && <CircleCheck aria-hidden className="size-4 shrink-0 text-state-done" />}{result?.state === 'starting' && <Spinner />}{result?.state === 'connected' ? `Connected as ${result.login ?? result.connection?.login ?? 'GitHub member'}`
       : result?.state === 'finishing' ? 'Finishing GitHub setup…'
-        : result?.state === 'starting' ? 'Preparing your sandbox on the server. The first time can take several minutes.'
+        : result?.state === 'starting' ? 'Preparing your Environment…'
         : waiting ? 'Waiting for GitHub authorization…'
           : result?.state === 'cancelled' ? 'GitHub connection cancelled.'
             : result?.state === 'expired' ? 'GitHub authorization expired. Connect again to get a new code.'
@@ -155,6 +156,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
                 : busy ? 'Checking GitHub connection…' : 'GitHub is not connected.'}</p>
       {!waiting && actions}
     </div>
+    {result?.state === 'starting' && <p className="text-ui-sm text-muted">Your Environment is your own sandbox on the server. The first start can take several minutes. Then a one-time GitHub code appears here.</p>}
     {waiting && result?.user_code && <div className="space-y-2">
       {!setup && <p className="text-ui-sm text-muted">Authorize GitHub CLI on GitHub; Cloudfield uses it to connect this server.</p>}
       <div className="flex flex-wrap items-center gap-2">
