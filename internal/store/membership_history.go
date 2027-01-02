@@ -32,11 +32,27 @@ const approvedRoster = `SELECT i.subject,m.role,i.revision FROM member_identitie
 // StartMembershipHistory permanently opts this database into local recording.
 // Existing approved bindings are the first entries. Never replace an existing stream.
 func (d *DB) StartMembershipHistory(ctx context.Context) error {
+	_, err := d.startMembershipHistory(ctx, nil)
+	return err
+}
+
+// StartFirstOwnerHistory seeds the stream only from the original, unchanged
+// binding. A pending member or a second account would make this ambiguous.
+func (d *DB) StartFirstOwnerHistory(ctx context.Context, owner AcceptedOwner) (MembershipPosition, error) {
+	return d.startMembershipHistory(ctx, &owner)
+}
+
+func (d *DB) startMembershipHistory(ctx context.Context, owner *AcceptedOwner) (MembershipPosition, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return MembershipPosition{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if owner != nil {
+		if err = owner.verifySoleMember(ctx, tx); err != nil {
+			return MembershipPosition{}, err
+		}
+	}
 	// Observe the revision assignment, independent of INSERT trigger ordering.
 	// A subject move also retires the old key before the new revision is assigned.
 	_, err = tx.ExecContext(ctx, `
@@ -66,12 +82,19 @@ func (d *DB) StartMembershipHistory(ctx context.Context) error {
  WHEN OLD.provider='github' AND (NEW.provider<>OLD.provider OR NEW.subject<>OLD.subject)
  BEGIN `+retireMembership+` END;`)
 	if err != nil {
-		return err
+		return MembershipPosition{}, err
 	}
-	if _, _, err = readMembershipHistory(ctx, tx, nil, false); err != nil {
-		return err
+	c, _, err := readMembershipHistory(ctx, tx, nil, false)
+	if err != nil {
+		return MembershipPosition{}, err
 	}
-	return tx.Commit()
+	if owner != nil && c.Sequence != 1 {
+		return MembershipPosition{}, ErrMembershipUncertain
+	}
+	if err = tx.Commit(); err != nil {
+		return MembershipPosition{}, err
+	}
+	return c.MembershipPosition, nil
 }
 
 const retireMembership = `INSERT INTO membership_history(subject,role,revision)

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,6 +13,7 @@ import (
 	edgeproto "github.com/cloudfield-ai/cloudfield/internal/edge/proto"
 	"github.com/cloudfield-ai/cloudfield/internal/operator"
 	"github.com/cloudfield-ai/cloudfield/internal/provision"
+	"github.com/cloudfield-ai/cloudfield/internal/sshd"
 	"github.com/cloudfield-ai/cloudfield/internal/store"
 )
 
@@ -19,6 +21,31 @@ type firstOwnerAnswer struct {
 	operator.FirstOwnerRequest
 	ClaimedAt  time.Time `json:"claimed_at"`
 	ObservedAt time.Time `json:"observed_at"`
+}
+
+// Use the committed initial position even if a later transaction has
+// advanced the stream. The caller compares it with a fresh position.
+func (s *operatorService) startFirstOwnerHistory(ctx context.Context, recorder membershipRecorder, team string) (store.MembershipPosition, error) {
+	use, found, err := edgeagent.OpenState(s.d.DataDir).FirstOwnerUse()
+	if err != nil || !found || !use.Taken {
+		return store.MembershipPosition{}, store.ErrMembershipUncertain
+	}
+	srv := s.d.SSHServer()
+	if srv == nil {
+		return store.MembershipPosition{}, store.ErrMembershipUncertain
+	}
+	req := operator.FirstOwnerRequest{
+		MembershipRequest: operator.MembershipRequest{Team: team, Provider: use.Owner.Provider, Subject: use.Owner.Subject},
+		ServerID:          edgeproto.ServerID(srv.HostKey().PublicKey()), StatementID: use.StatementID, ProvisioningSHA256: use.ProvisioningSHA256,
+	}
+	owner, ok := s.currentFirstOwner(ctx, req)
+	if !ok {
+		return store.MembershipPosition{}, store.ErrMembershipUncertain
+	}
+	return recorder.StartFirstOwnerHistory(ctx, store.AcceptedOwner{
+		ServerID: req.ServerID, Team: team, StatementID: req.StatementID, ProvisioningSHA256: req.ProvisioningSHA256,
+		Provider: req.Provider, Subject: req.Subject, ClaimedAt: owner.ClaimedAt,
+	})
 }
 
 func (s *operatorService) firstOwnerAcceptance(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +81,12 @@ func (s *operatorService) currentFirstOwner(ctx context.Context, req operator.Fi
 	claims, ok := s.d.Store.(store.FirstOwnerStore)
 	if !ok || srv == nil || edgeproto.ServerID(srv.HostKey().PublicKey()) != req.ServerID {
 		return none, false
+	}
+	if cfg.OperatorMembership {
+		key, err := sshd.LoadHostKey(HostKeyPath(s.d.DataDir))
+		if err != nil || !bytes.Equal(key.PublicKey().Marshal(), srv.HostKey().PublicKey().Marshal()) {
+			return none, false
+		}
 	}
 	file, digest, err := provision.ReadOrder(cfg.ProvisioningFile)
 	if err != nil || digest != req.ProvisioningSHA256 {

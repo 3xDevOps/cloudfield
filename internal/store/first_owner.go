@@ -15,6 +15,28 @@ type FirstOwnerClaim struct {
 	IssuedAt, NotAfter                              time.Time
 }
 
+type AcceptedOwner struct {
+	ServerID, Team, StatementID, ProvisioningSHA256 string
+	Provider, Subject                               string
+	ClaimedAt                                       time.Time
+}
+
+func (o AcceptedOwner) verifySoleMember(ctx context.Context, tx *sql.Tx) error {
+	at, err := firstOwnerAcceptance(ctx, tx, o.ServerID, o.Team, o.StatementID, o.ProvisioningSHA256, o.Provider, o.Subject)
+	if err != nil {
+		return err
+	}
+	var sole bool
+	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM members) = 1
+		AND (SELECT count(*) FROM member_identities) = 1`).Scan(&sole); err != nil {
+		return err
+	}
+	if !sole || o.Provider != "github" || !at.Equal(o.ClaimedAt) {
+		return ErrMembershipUncertain
+	}
+	return nil
+}
+
 type FirstOwnerStore interface {
 	ClaimFirstOwner(context.Context, *domain.Member, *domain.Identity, FirstOwnerClaim) error
 	FirstOwnerAcceptance(ctx context.Context, serverID, team, statementID, digest, provider, subject string) (time.Time, error)
@@ -53,9 +75,13 @@ func (c FirstOwnerClaim) record(ctx context.Context, tx *sql.Tx, i *domain.Ident
 // FirstOwnerAcceptance reads the original claim and the still-eligible
 // binding in one database snapshot. The revision never leaves the store.
 func (d *DB) FirstOwnerAcceptance(ctx context.Context, serverID, team, statementID, digest, provider, subject string) (time.Time, error) {
+	return firstOwnerAcceptance(ctx, d.db, serverID, team, statementID, digest, provider, subject)
+}
+
+func firstOwnerAcceptance(ctx context.Context, q queryRower, serverID, team, statementID, digest, provider, subject string) (time.Time, error) {
 	var sec int64
 	var revision string
-	err := d.db.QueryRowContext(ctx, `SELECT c.claimed_at, c.revision FROM first_owner_claim c
+	err := q.QueryRowContext(ctx, `SELECT c.claimed_at, c.revision FROM first_owner_claim c
 		JOIN member_identities i ON i.provider = c.provider AND i.subject = c.subject
 			AND i.member_id = c.member_id AND i.revision = c.revision
 		JOIN members m ON m.id = i.member_id

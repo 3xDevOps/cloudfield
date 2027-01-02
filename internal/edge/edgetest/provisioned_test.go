@@ -271,6 +271,31 @@ func TestProvisionedFirstOwnerRecord(t *testing.T) {
 		if !claim().Equal(before) {
 			t.Fatal("restart changed claim time")
 		}
+		if !record {
+			continue
+		}
+		original := store.AcceptedOwner{
+			ServerID: s.id, Team: st.TeamID, StatementID: st.StatementID, ProvisioningSHA256: digest,
+			Provider: st.Owner.Provider, Subject: st.Owner.Subject, ClaimedAt: before,
+		}
+		position, err := s.db.StartFirstOwnerHistory(t.Context(), original)
+		if err != nil || position.Sequence != 1 {
+			t.Fatalf("first checkpoint = %+v, %v", position, err)
+		}
+		s.restart()
+		read(true)
+		s.ownedBy(t, alice, 1)
+		if edgeproto.ServerID(s.ssh.HostKey().PublicKey()) != original.ServerID || !claim().Equal(before) {
+			t.Fatal("identity or claim time changed after restart")
+		}
+		if _, err = s.db.StartFirstOwnerHistory(t.Context(), original); err == nil {
+			t.Fatal("second start succeeded")
+		}
+		checkpoint, changes, err := s.db.MembershipHistory(t.Context(), &position)
+		if err != nil || checkpoint.MembershipPosition != position || len(changes) != 0 ||
+			len(checkpoint.Roster) != 1 || checkpoint.Roster[original.Subject].Role != domain.RoleSuperAdmin {
+			t.Fatalf("reopen checkpoint = %+v, %v", checkpoint, err)
+		}
 	}
 }
 
