@@ -1,6 +1,7 @@
 # Install Cloudfield
 
-Use this guide to set up a new Linux server and connect your computer.
+Use this guide to set up a new Linux server, where your agents run, and
+connect your computer, where you work and control them.
 You’ll finish with a running session and a way to check both machines.
 
 <a name="server-prerequisites"></a>
@@ -13,8 +14,13 @@ into the coding agent on your computer.
 
 ## 1. Check the server
 
-Start with a fresh Ubuntu 24.04 server with sudo, curl, at least 8 GB of RAM
-and hardware virtualization. On a cloud VM, enable nested virtualization.
+Start with a fresh x86-64 Linux server with systemd, sudo, curl and hardware
+virtualization. Ubuntu or Debian and more than 32 GB of RAM are recommended.
+On a cloud VM, enable nested virtualization.
+
+The installer adds missing packages with `apt-get`. On a distribution without
+it, the installer stops and names them. Install them with your package manager,
+then run it again. It looks for `virtiofsd` at `/usr/libexec/virtiofsd`.
 
 Run these commands on the server.
 

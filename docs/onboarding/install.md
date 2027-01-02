@@ -1,5 +1,28 @@
 # Install Cloudfield with the user
 
+You will set up two computers, in the same order as the user's own
+[Quickstart](https://cloudfield.ai/docs/quickstart).
+
+| Stage | Where | Done when |
+| --- | --- | --- |
+| 1. Install the server | The server, where agents run | `connection` starts with `connected since` |
+| 2. Install the client | The user's computer, where they work | `cloudfield version` prints a version |
+| 3. Connect to the server | The user's computer | `cloudfield status` shows this server and `super_admin` |
+| 4. Start a session | The user's computer | The user sees the first reply |
+
+Finish one stage before starting the next. Ask the user for one thing at a
+time, and go on only when their answer covers it.
+
+**Use only what these pages say.** Do not guess or recall a command, flag,
+path, address, menu, service name or requirement. If a page does not cover
+something, a command is refused, or output differs from what is described,
+show the exact message and ask the user, unless the step says what to do.
+
+Read each page in full before acting on it. If you cannot, for example because
+your tool shortens it, run `curl -fsSL` on its address. If that fails too, stop
+and tell the user. Relative links sit beside this page, such as
+`https://cloudfield.ai/onboard.md`.
+
 Use the role in the user's prompt. If it is unclear, ask first, “Were
 you invited to a server, are you connecting to one you already use, or
 are you setting up your own?”
@@ -8,10 +31,9 @@ are you setting up your own?”
   and stop reading this page. Skip server installation and owner claim.
 - **Existing server** · If already claimed, resume
   [onboarding](onboard.md). If still unclaimed,
-  go straight to **Connection** below.
+  go straight to [stage 2](#2-install-the-client).
 - **New server** · Confirm which computer runs sessions and which one
-  the user works on. Check that the user controls the server. If it holds
-  Cloudfield data, stop. Do not reinstall or reset it.
+  the user works on. Check that the user controls the server.
 
 Run commands only with permission on the intended machine. At each
 **User** step, explain what the user must do privately and wait for
@@ -28,11 +50,28 @@ cat /etc/os-release
 ls -l /dev/kvm
 free -h
 df -h /var/lib
+test -d /run/systemd/system && echo systemd
 command -v sudo
 command -v curl
 ```
 
-Check for Ubuntu 24.04, `x86_64`, Linux 6.8 or newer, a KVM device and both commands. Check the `Mem:` total against the server’s 8 GB minimum. If the OS reports slightly less, confirm the provisioned RAM with the user. Cloud VMs need nested virtualization.
+Stop if any of these is missing, and say which: `x86_64`, Linux 6.8 or newer, the `/dev/kvm` device, `systemd`, `sudo`, `curl`. A cloud VM without `/dev/kvm` needs nested virtualization turned on.
+
+The server also needs room for its data. Any one of these is enough: 46 GiB free on `/var/lib`, an empty spare disk of at least 16 GiB, or `/var/lib/cloudfield` already on XFS with reflink. Stop if it has none.
+
+These are recommendations. Tell the user when one is not met and let them decide:
+
+- Ubuntu or Debian. The installer adds missing packages only with `apt-get`. Elsewhere the user installs them.
+- More than 32 GB of RAM.
+- An empty spare disk of more than 200 GB.
+
+**User** · Run this on the server and say what it prints.
+
+```sh
+sudo ls -A /var/lib/cloudfield
+```
+
+Go on only if it prints nothing or `No such file or directory`. Anything else means the server already holds Cloudfield data. Stop, and do not reinstall or reset it.
 
 **User** · Run this in an interactive server terminal. Never supply answers or add storage flags.
 
@@ -52,9 +91,11 @@ curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scrip
 Install the missing packages and start Docker for Cloudfield? [y/N]
 ```
 
+Without `apt-get` the installer still asks this. After `yes` it stops with `this host has no apt-get` and names the packages by their Debian names. Nothing has been formatted. The user installs their distribution's equivalents, then runs the same command again. If it still names `virtiofsd`, the program is not at `/usr/libexec/virtiofsd`, where the installer looks. Show the user that path and ask how they want to provide it.
+
 Wait for each question. The installer discards early answers. At each prompt, the user types `yes` only if they agree. Pressing Enter alone or typing `no` stops installation without a fallback. Do not retry or choose another disk. After a refusal, expect `Run the installer again when you are ready to set up storage.`
 
-Require `Done: the server is running.` A successful exit alone is insufficient.
+Ask the user for the last line. Require `Done: the server is running.` A successful exit alone is insufficient.
 
 - If the installer reports an already running server, stop. Do not restart it.
 - If it says `Without a terminal`, have the user open an interactive terminal. Do not substitute unattended storage options.
@@ -66,12 +107,15 @@ Require `Done: the server is running.` A successful exit alone is insufficient.
 sudo cloudfield-server edge status
 ```
 
-Continue only when the user confirms that `connection` begins with `connected since`. Do not ask for the full output.
+Repeat it until the user confirms that `connection` begins with `connected since`. Do not ask for the full output. If it still differs after a few minutes, stop and use [the relay checks](https://github.com/cloudfield-ai/cloudfield/blob/main/docs/edge.md#checking-the-connection).
 
-## 2. Connection
+## 2. Install the client
 
 Follow [Check the client](onboard.md#1-check-the-client)
-on the user's computer. Use the verified executable for each command.
+on the user's computer, then come back here. Use the verified executable for
+each command.
+
+## 3. Connect to the server
 
 **User** · Open the app or run `cloudfield gui` in a separate private
 terminal and leave it running. Keep its output out of chat. If the
@@ -79,7 +123,9 @@ dashboard already shows another server, choose **Settings → This computer →
 Link another server**. Sign in with GitHub if prompted. Confirm the account
 and any matching code before continuing.
 
-**User** · On the running, unclaimed server, use a private terminal to run
+**User** · If `cloudfield status` already shows this server and
+`super_admin`, it is claimed, so skip this step. Otherwise, on the running,
+unclaimed server, use a private terminal to run
 `sudo cloudfield-server edge claim-code`. The first person to use the link
 owns the server. Never share it with an agent. Use only the link just
 printed on the intended server. Paste it into **Have a link to a server?**
@@ -94,7 +140,7 @@ Compare the ID beside `link` in `cloudfield status` with `server id` from
 `member` line ends with `super_admin`. Stop if it says `pending` or the
 account, ID or role differs.
 
-## 3. First session
+## 4. Start a session
 
 Continue with [Choose the repository](onboard.md#3-choose-the-repository).
 Reuse existing setup and check the first reply in the dashboard.
