@@ -510,6 +510,19 @@ describe('an install on a server that reports its output', () => {
     expect(screen.queryByText('Install failed')).toBeNull()
   })
 
+  it.each([
+    { before: 'installed', error: undefined },
+    { before: 'failed', error: 'the install command exited 9' },
+  ])('shows only the error of a request that never arrived when the install before it $before', async ({ error }) => {
+    const client = fakeApi({ agentInstall: vi.fn(lost), agentList: vi.fn(async () => [installed]), agentInstallOutput: vi.fn(async () => output({ running: false, error })) })
+    setUp(installed, client)
+    await waitFor(() => expect(client.agentInstallOutput).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: 'Install again' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('server unreachable: link down')
+    expect(screen.queryByRole('button', { name: /^Installed in/ })).toBeNull()
+    expect(document.body.textContent).not.toContain('exited 9')
+  })
+
   it('reads on when the last read of a finished install fails', async () => {
     let answer: (result: AgentInstallResult) => void = () => {}
     const client = fakeApi({

@@ -68,8 +68,8 @@ function outputReader(client: Api) {
   }
 }
 
-/** What a request for an install left open: whether it was lost, and the install there was before it. */
-type Request = { before: string | undefined; lost?: unknown }
+/** What a request for an install left open: whether it was lost, and the install there was before it, null where none was read. */
+type Request = { before: string | undefined | null; lost?: unknown }
 
 /**
  * The member's install of `agent`, started here or found running, with its live output. `onEnded` is called for one that
@@ -81,7 +81,7 @@ export function useAgentInstall(client: Api, agent: string, onEnded: (error: str
   const [pressed, setPressed] = useState<number | null>(null)
   const [round, setRound] = useState(0)
   const [supported, setSupported] = useState(true)
-  const last = useRef<ShownInstall | null>(null)
+  const last = useRef<ShownInstall | null | undefined>(undefined)
   const request = useRef<Request | null>(null)
   const reader = useRef<ReturnType<typeof outputReader> | null>(null)
   const ended = useRef(onEnded)
@@ -110,12 +110,13 @@ export function useAgentInstall(client: Api, agent: string, onEnded: (error: str
       }
       if (!live) return
       const asked = request.current
-      const fresh = next?.name === agent && (next.running || next.startedAt !== asked?.before)
+      const fresh = next?.name === agent && (next.running || (asked?.before !== null && next.startedAt !== asked?.before))
       // Until the server has this request's install, it answers with the one before it.
       if (asked && !fresh && asked.lost === undefined) return again()
       const followed = !!last.current?.running && !asked
       last.current = next
-      setShown(next)
+      // An older install is not the outcome of a request that never arrived.
+      setShown(asked && !fresh && !next?.running ? null : next)
       if (next?.running) return again()
       if (asked && asked.lost === undefined) return again()
       if (asked) {
@@ -132,7 +133,7 @@ export function useAgentInstall(client: Api, agent: string, onEnded: (error: str
   }, [client, agent, round, supported])
 
   const install = async (enhanced: boolean): Promise<AgentInstallResult | null> => {
-    request.current = { before: last.current?.startedAt }
+    request.current = { before: last.current === undefined ? null : last.current?.startedAt }
     setPressed(Date.now())
     setRound((n) => n + 1)
     const settle = () => {
