@@ -219,7 +219,7 @@ describe('a custom agent', () => {
     const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\t/root\nfound\t/root/.nix-profile/bin/mycli\t/nix/store/x/bin/mycli\n') })
     setUp(missing, client)
     press('Find installed command')
-    expect((await screen.findByText(/exec %s/)).textContent).toContain('/nix/store/x/bin/mycli > ~/.local/bin/mycli')
+    expect((await screen.findByText(/exec %s/)).textContent).toContain('/root/.nix-profile/bin/mycli > ~/.local/bin/mycli')
   })
 
   it('ends the shell a failed install left once Check now finds the command', async () => {
@@ -250,6 +250,14 @@ describe('a custom agent', () => {
     fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'mycli login "!echo"' } })
     press('Start mycli')
     expect(typed(await opened('login'))).toEqual([String.raw`eval $'mycli login "\x21echo"'; exit` + '\r'])
+  })
+
+  it('saves the Environment with a command the install linked from outside the home', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [missing]), terminalExec: found('home\t/root\t/root\nadded\t/root/.local/bin/my-cli\t/opt/my-cli/my-cli\n') })
+    setUp(missing, client)
+    press('Find installed command')
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this one and save' }))
+    await waitFor(() => expect(client.envSave).toHaveBeenCalledOnce())
   })
 
   it('shows why a link could not be made', async () => {

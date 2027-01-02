@@ -138,7 +138,7 @@ export function CommandInstall({ agent, name, suggested = '', client, read, need
             </Found>
           )}
           {!lookup.found && lookup.added.map((added) => (
-            <Found key={added.path} candidate={added} label="Use this one" busy={using === added.command} disabled={!!using} onUse={() => void put(added.command)}>
+            <Found key={added.path} candidate={added} label={added.outsideHome ? 'Use this one and save' : 'Use this one'} busy={using === added.command} disabled={!!using} onUse={() => void put(added.command, added.outsideHome)}>
               <Code>{added.path}</Code> was just added. Is it {name}?
             </Found>
           ))}

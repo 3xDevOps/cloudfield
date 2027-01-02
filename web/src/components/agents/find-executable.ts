@@ -58,16 +58,17 @@ export async function findExecutable(client: Pick<Api, 'terminalExec'>, name: st
     if (path !== full && home && file.startsWith(`${home.file}/`)) {
       return { path, outsideHome: false, command: `${path.startsWith('~/.local/bin/') ? '' : `${place} && `}ln -sf ${inHome(path)} ${link}` }
     }
-    // One whose file is outside the home gets a script that runs it. What is there now goes first: writing through a link would
+    // One whose file is outside the home gets a script that runs it by the path it was found at, since some look at the name they are
+    // called by. What is there now goes first: writing through a link would
     // overwrite the executable itself.
-    return { path: file, outsideHome: true, command: `${place} && rm -f ${link} && printf '#!/bin/sh\\nexec %s "$@"\\n' ${shellQuote(shellQuote(file))} > ${link} && chmod +x ${link}` }
+    return { path, outsideHome: true, command: `${place} && rm -f ${link} && printf '#!/bin/sh\\nexec %s "$@"\\n' ${shellQuote(shellQuote(full))} > ${link} && chmod +x ${link}` }
   }
   const here = values('here')[0]
   const found = here ?? values('found')[0]
   const broken = values('link')[0]
   return {
     ...(here ? { broken: { outside: here.file } } : broken ? { broken: { link: broken.path } } : rows.some((row) => row[0] === 'plain') ? { broken: {} } : {}),
-    ...(found ? { found: candidate(found) } : {}),
+    ...(found ? { found: candidate(here ? { path: here.file, file: here.file } : found) } : {}),
     added: values('added').map(candidate),
   }
 }

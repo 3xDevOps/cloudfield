@@ -50,11 +50,14 @@ it('replaces a link that leads out of the home with a script, and leaves the exe
 })
 
 it('takes a link in the home to a file outside it for one outside', async () => {
-  const real = path.join(dir, 'store/mycli')
-  program(real)
+  const real = path.join(dir, 'store/tools')
+  program(real, 'basename "$0"')
   mkdirSync(path.join(home, 'bin'))
   symlinkSync(real, path.join(home, 'bin/mycli'))
-  expect((await search()).found).toMatchObject({ path: real, outsideHome: true })
+  const { found } = await search()
+  expect(found).toMatchObject({ path: '~/bin/mycli', outsideHome: true })
+  execFileSync('bash', ['-c', found!.command], { env: env() })
+  expect(execFileSync(bin(), { encoding: 'utf8' })).toBe('mycli\n')
 })
 
 it('offers what was just unpacked under another name, without other agents', async () => {
