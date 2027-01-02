@@ -179,8 +179,9 @@ The standard user is UID 1000 with home `/root`. Environment sudo is
 passwordless. Session sudo follows the [permission tier](security.md#permission-tiers).
 
 A server with session VMs downloads this image and builds a disk from it in
-the background when it starts after an install or update. An environment or
-session that needs the disk waits for it.
+the background when it starts after an install or update, if the data
+filesystem has room to spare. Otherwise the first environment or session that
+needs the disk builds it. One that needs it sooner waits.
 
 ### Git in session environments
 

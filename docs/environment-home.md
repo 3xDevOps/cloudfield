@@ -62,7 +62,7 @@ With a newer server and client, when you link a server after GitHub sign-in,
 Environment is stopped. For admins and collaborators without a login, it starts
 the Environment and shows a one-time code. On a new server the code can take
 several minutes, until [the standard image](environments.md#the-standard-image)
-is ready. You then have 15 minutes to approve. If the saved login fails or lacks
+is ready. Approve within 15 minutes of the Environment starting. If the saved login fails or lacks
 signing access, choose **Connect GitHub**. Choose **Copy code and open GitHub**,
 check the account and approve GitHub CLI. Cloudfield sets up Git and signing.
 Admins can then select **Add GitHub repository** to browse private repositories.

@@ -21,7 +21,9 @@ import (
 )
 
 const (
-	githubOAuthLifetime    = 15 * time.Minute
+	githubOAuthLifetime = 15 * time.Minute
+	// githubOAuthPrepare outlasts the hour the VM store gives an image build.
+	githubOAuthPrepare     = 65 * time.Minute
 	githubOAuthStopTimeout = 30 * time.Second
 	githubOAuthOutputLimit = 16 << 10
 	githubDeviceURL        = "https://github.com/login/device"
@@ -66,6 +68,7 @@ var (
 type githubOAuthAttempt struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
+	prepare       time.Duration
 	done          chan struct{}
 	result        protocol.GitHubOAuthResult
 	finished      bool
@@ -102,7 +105,7 @@ func (s *Scheduler) StartGitHubOAuth(ctx context.Context, member domain.MemberID
 	}
 	attemptCtx, cancel := context.WithCancel(s.superCtx)
 	a := &githubOAuthAttempt{
-		ctx: attemptCtx, cancel: cancel, done: make(chan struct{}),
+		ctx: attemptCtx, cancel: cancel, prepare: githubOAuthPrepare, done: make(chan struct{}),
 		result: protocol.GitHubOAuthResult{
 			State: "starting", SessionID: rand.Text(),
 		},
@@ -293,7 +296,12 @@ func (s *Scheduler) startGitHubOAuthExec(member domain.MemberID, a *githubOAuthA
 	}
 	// Same admission/adoption path as EnsureTerminal, with the lock retained
 	// through command publication so Stop cannot miss a just-started login.
-	if _, err := s.ensureTerminalAdmittedLocked(a.ctx, member); err != nil {
+	prepare, cancelPrepare := context.WithTimeout(a.ctx, a.prepare)
+	defer cancelPrepare()
+	if _, err := s.ensureTerminalAdmittedLocked(prepare, member); err != nil {
+		if prepare.Err() != nil && a.ctx.Err() == nil {
+			return fmt.Errorf("github: the Environment did not start within %s; connect again: %w", a.prepare, err)
+		}
 		return err
 	}
 	sup := s.lookupLiveTerminal(member)

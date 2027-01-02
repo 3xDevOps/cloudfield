@@ -647,8 +647,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if !cfg.ControllerOnly {
 				// A new member's first sign-in waits on this disk, which takes minutes.
 				go func() {
-					if _, buildErr := images.BaseDisk(ctx, cfg.StandardImage); buildErr != nil && ctx.Err() == nil {
-						slog.Warn("session VMs: build the standard image's disk", "image", cfg.StandardImage, "error", buildErr)
+					if buildErr := images.Warm(ctx, cfg.StandardImage); buildErr != nil && ctx.Err() == nil {
+						slog.Warn("session VMs: the standard image's disk was not built ahead; its first use builds it", "image", cfg.StandardImage, "error", buildErr)
 					}
 				}()
 			}

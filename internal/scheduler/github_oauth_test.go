@@ -393,7 +393,7 @@ func TestGitHubOAuthDeadlineStopsOwnedCommand(t *testing.T) {
 	// Shorten only this attempt's context, not a package-global timeout shared
 	// with other tests. The production admission path always uses 15 minutes.
 	ctx, cancel := context.WithTimeout(e.sched.superCtx, time.Second)
-	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "deadline-attempt"}}
+	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, prepare: time.Minute, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "deadline-attempt"}}
 	e.sched.githubOAuthMu.Lock()
 	e.sched.githubOAuth = map[domain.MemberID]*githubOAuthAttempt{e.member.ID: a}
 	e.sched.githubOAuthWG.Add(1)
@@ -437,6 +437,29 @@ func TestGitHubOAuthApprovalTimeStartsOnceTheEnvironmentRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireGitHubOAuthStopped(t, command)
+}
+
+type stalledCreateRuntime struct{ *githubOAuthTestRuntime }
+
+func (stalledCreateRuntime) Create(ctx context.Context, _ runtime.Spec) (runtime.ID, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestGitHubOAuthFailsWhenTheEnvironmentNeverStarts(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newGitHubOAuthTestEnv(t, func(rt *githubOAuthTestRuntime) runtime.Runtime { return stalledCreateRuntime{rt} })
+	ctx, cancel := context.WithCancel(e.sched.superCtx)
+	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, prepare: 100 * time.Millisecond, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "stalled-attempt"}}
+	e.sched.githubOAuthMu.Lock()
+	e.sched.githubOAuth = map[domain.MemberID]*githubOAuthAttempt{e.member.ID: a}
+	e.sched.githubOAuthWG.Add(1)
+	e.sched.githubOAuthMu.Unlock()
+	go e.sched.runGitHubOAuth(e.member.ID, a)
+	result := waitGitHubOAuthAttempt(t, e, e.member.ID)
+	if result.State != "failed" || !strings.Contains(result.Error, "the Environment did not start within 100ms") {
+		t.Fatalf("stalled start = %+v, want a failure that names the Environment", result)
+	}
 }
 
 func TestGitHubOAuthCancelsWhileNativeStartIsPending(t *testing.T) {
