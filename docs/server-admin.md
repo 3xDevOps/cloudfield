@@ -386,8 +386,7 @@ For automation, `install` takes [server options](#server-options) as flags.
 `/etc/systemd/system/cloudfield.slice`. Both keep an existing
 `/etc/cloudfield/server.conf` unless you pass `--force`, which replaces it
 with service defaults plus your answers or flags. Omitted settings
-can be lost. Setup keeps the saved `session-runtime`. `install --force` sets
-it to `vm` unless you pass `--session-runtime`. Neither command starts Cloudfield
+can be lost, so pass `--session-runtime` with `install --force`. Neither command starts Cloudfield
 by default. `sudo cloudfield-server install --session-runtime vm --start`
 installs missing prerequisites and starts Docker and Cloudfield. Add
 `--data-storage auto` to offer storage setup in a terminal. Storage and
@@ -397,15 +396,21 @@ A custom data directory must already support XFS with reflink.
 1. Run `sudo cloudfield-server setup`. Enter accepts the displayed default,
    usually the saved value. Setup proposes the configured edge or
    [Cloudfield's edge](#start-and-claim-a-new-server) automatically.
-   It never asks for a runtime. A new server uses VMs.
+   It never asks for a runtime. After v0.16.0 a new server uses VMs.
 2. Review the preview. Answer no to `Write it` to cancel. Ctrl-D before
    confirmation stops setup. At the final Sysbox question it can still
-   write files. Setup asks it only for containers. Accepting can change Docker
+   write files. Decline Sysbox for VMs. Accepting can change Docker
    network defaults in `/etc/docker/daemon.json`.
 3. Check `wrote` or `kept`, then `Done:` and `Next:`. With Docker responding,
    the edge enabled and no members, owner or provisioning file, setup
-   prints a private claim code and link. For VMs, setup checks KVM, asks
-   about storage and installs the VM files before it writes the server.
+   prints a private claim code and link. After v0.16.0 setup also checks KVM,
+   asks about storage and installs the VM files before it writes the server.
+   On v0.16.0 and older, run these commands before first start to use VMs.
+
+   ```sh
+   sudo cloudfield-server vm install &&
+   sudo cloudfield-server config set session-runtime vm
+   ```
 
 4. [Start the service](#start-and-claim-a-new-server) at step 2. Skip
    code generation if setup's code is valid. For a running service,

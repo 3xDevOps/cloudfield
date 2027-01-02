@@ -62,7 +62,7 @@ func checkNewVMServer() error {
 		err = serversetup.CheckKVM(kvmDevice)
 	}
 	if err != nil {
-		return fmt.Errorf("%w\nto run sessions in containers instead: %s%s install --session-runtime docker", err, sudoPrefix(), selfupdate.ServerCommand())
+		return fmt.Errorf("%w\nto run sessions in containers instead, run the install script with --server --role none, then: %scloudfield-server install --session-runtime docker", err, sudoPrefix())
 	}
 	return nil
 }

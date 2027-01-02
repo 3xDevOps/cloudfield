@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"flag"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -636,5 +638,54 @@ func TestAServerWithoutAConfigFileKeepsItsRuntime(t *testing.T) {
 				t.Errorf("session-runtime = %s, want %s", *o.sessionRuntime, tc.want)
 			}
 		})
+	}
+}
+
+// The first write of a config file on such a server records Docker, and no
+// install moves it: the file is what every later start reads.
+func TestAnOlderServerWithoutAConfigFileKeepsDockerWhenOneIsWritten(t *testing.T) {
+	root := t.TempDir()
+	hostRoot = root
+	t.Cleanup(func() { hostRoot = "/" })
+	dataDir := filepath.Join(root, server.DefaultDataDir)
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "cloudfield.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "server.conf")
+
+	var shown bytes.Buffer
+	if err := configShow(&shown, path); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^session-runtime +docker +default$`).MatchString(shown.String()) {
+		t.Errorf("config show without a file:\n%s\nwant session-runtime docker", shown.String())
+	}
+	options, _, err := installedOptions(path, nil, false)
+	if err != nil || options.Lookup("session-runtime").Value.String() != "docker" {
+		t.Errorf("install would write %v, %v; want docker", options.Lookup("session-runtime").Value, err)
+	}
+	values := map[string]string{}
+	if err = keepOlderRuntime(path, values, false); err != nil || values["session-runtime"] != "docker" {
+		t.Errorf("install keeps %v, %v; want docker", values, err)
+	}
+	if err = keepOlderRuntime(path, map[string]string{"session-runtime": "vm"}, false); err == nil || !strings.Contains(err.Error(), "runs sessions in containers") {
+		t.Errorf("install for VMs = %v, want a refusal", err)
+	}
+
+	if err = configSet(io.Discard, path, "addr", ":2300"); err != nil {
+		t.Fatal(err)
+	}
+	written, err := serversetup.Load(path)
+	if err != nil || written["session-runtime"] != "docker" || written["addr"] != ":2300" {
+		t.Errorf("config set addr wrote %v, %v; want the runtime recorded as docker", written, err)
+	}
+	if err = configSet(io.Discard, path, "session-runtime", "vm"); err != nil {
+		t.Fatal(err)
+	}
+	if written, err = serversetup.Load(path); err != nil || written["session-runtime"] != "vm" {
+		t.Errorf("config set session-runtime vm wrote %v, %v", written, err)
 	}
 }

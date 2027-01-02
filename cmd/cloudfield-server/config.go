@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -73,10 +74,30 @@ func configCmd(args []string) error {
 	}
 }
 
+// loadConfig reads the config file at path. A server without one that has a
+// database in dataDir but no VM store ran before session-runtime defaulted
+// to vm, so it reads as on Docker, as serversetup.Load reads an older file.
+func loadConfig(path, dataDir string) (map[string]string, error) {
+	values, err := serversetup.Load(path)
+	if err != nil || values["session-runtime"] != "" {
+		return values, err
+	}
+	if dataDir == server.DefaultDataDir {
+		dataDir = filepath.Join(hostRoot, dataDir)
+	}
+	if _, err = os.Stat(server.StorePath(dataDir)); err != nil {
+		return values, nil
+	}
+	if _, err = os.Stat(filepath.Join(dataDir, "vm")); errors.Is(err, os.ErrNotExist) {
+		values["session-runtime"] = server.SessionRuntimeDocker
+	}
+	return values, nil
+}
+
 // configShow prints every server option with the value the next `serve`
 // would use, marking which ones the config file is responsible for.
 func configShow(w io.Writer, path string) error {
-	values, err := serversetup.Load(path)
+	values, err := loadConfig(path, server.DefaultDataDir)
 	if err != nil {
 		return err
 	}
@@ -88,8 +109,12 @@ func configShow(w io.Writer, path string) error {
 	for _, key := range retired {
 		_, _ = fmt.Fprintf(w, "note: %q is no longer an option and is ignored; drop the line with `%s config edit`\n", key, selfupdate.ServerCommand())
 	}
+	_, statErr := os.Stat(path)
+	absent := errors.Is(statErr, os.ErrNotExist)
 	if len(values) == 0 {
 		_, _ = fmt.Fprintf(w, "%s (no config file; every option is at its default)\n\n", path)
+	} else if absent {
+		_, _ = fmt.Fprintf(w, "%s (no config file; this server is from before sessions ran in VMs by default, so it keeps containers)\n\n", path)
 	} else {
 		_, _ = fmt.Fprintf(w, "%s\n\n", path)
 	}
@@ -97,7 +122,7 @@ func configShow(w io.Writer, path string) error {
 	_, _ = fmt.Fprintln(tw, "OPTION\tVALUE\tSOURCE")
 	fs.VisitAll(func(f *flag.Flag) {
 		source := "default"
-		if _, ok := values[f.Name]; ok {
+		if _, ok := values[f.Name]; ok && !absent {
 			source = "config"
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", f.Name, f.Value.String(), source)
@@ -116,7 +141,7 @@ func configSet(w io.Writer, path, key, value string) error {
 	if err := fs.Set(key, value); err != nil {
 		return fmt.Errorf("invalid value for %q: %w", key, err)
 	}
-	values, err := serversetup.Load(path)
+	values, err := loadConfig(path, server.DefaultDataDir)
 	if err != nil {
 		return err
 	}
@@ -166,7 +191,7 @@ func configEdit(w io.Writer, path string) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s %s: %w", strings.Join(editor, " "), path, err)
 	}
-	values, err := serversetup.Load(path)
+	values, err := loadConfig(path, server.DefaultDataDir)
 	if err != nil {
 		return err
 	}

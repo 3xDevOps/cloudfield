@@ -52,6 +52,7 @@ COMPONENTS_CHOSEN=no
 # a writable /etc. They are not documented options.
 TTY_PATH="${CLOUDFIELD_TTY:-/dev/tty}"
 UNIT_PATH="${CLOUDFIELD_UNIT_PATH:-/etc/systemd/system/cloudfield-server.service}"
+CONFIG_PATH="${CLOUDFIELD_CONFIG_PATH:-/etc/cloudfield/server.conf}"
 SYSTEM_BIN_DIR="${CLOUDFIELD_SYSTEM_BIN_DIR:-/usr/local/bin}"
 
 # Where the client CLI goes, and where the desktop launcher looks for it on
@@ -333,6 +334,9 @@ done
 sudo=""
 if [ "$vm_server" = yes ]; then
 	[ "$arch" = amd64 ] || die "$server_flag needs an x86-64 host, because each session runs in a VM. To run sessions in containers, pass --server --role none, then run: sudo cloudfield-server install --session-runtime docker"
+	if [ -e "$UNIT_PATH" ] && ! grep -Eqs '^[[:space:]]*session-runtime[[:space:]]*=[[:space:]]*vm[[:space:]]*$' "$CONFIG_PATH"; then
+		die "a server that does not run sessions in VMs is already installed here, so nothing was changed. Update it with: sudo cloudfield-server update"
+	fi
 	if [ "$have_tty" = no ] && { [ "$data_storage" = auto ] || { [ "$data_storage" = file ] && [ -z "$file_size" ]; }; }; then
 		die "Without a terminal, pass --data-storage existing, --data-storage /dev/DISK or --data-storage file --data-file-size-gib N."
 	fi

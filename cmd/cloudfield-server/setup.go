@@ -182,7 +182,7 @@ func askSysbox(p *prompter, docker bool) bool {
 // the operator declines the summary.
 func askServerOptions(p *prompter, configPath string, tailscaled *reachability.Tailscale) (map[string]string, error) {
 	w := p.w
-	current, err := serversetup.Load(configPath)
+	current, err := loadConfig(configPath, server.DefaultDataDir)
 	if err != nil {
 		return nil, err
 	}
