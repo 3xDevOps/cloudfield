@@ -84,7 +84,7 @@ If the default link in your copy has no `server_id`, don't link it again. Put it
 
 If the notice names the sync daemon or its `--edge-url` uses the old address, save the current service options first. On Linux, run `systemctl --user cat cloudfield-daemon`. On macOS, inspect the LaunchAgent plist. On Windows, check the task's action in Task Scheduler.
 
-On macOS or Windows, follow **only step 2** of [Client](server-recovery.md#client) to stop and remove the old service before reinstalling it.
+On macOS or Windows, follow **only step 2** of [Client](uninstall.md#client) to stop and remove the old service before reinstalling it.
 
 Repeat `cloudfield daemon install` with the same repository, server ID and other options. Replace only the value of `--edge-url`. This rewrites the whole service definition. On Linux, reload and restart it.
 

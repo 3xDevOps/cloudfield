@@ -1570,7 +1570,7 @@ in, contact <team@cloudfield.ai> for the public edge or your edge operator.
 ### Remove server data
 
 Administrators control the data directory and can delete a session,
-member home or [the whole directory](server-recovery.md#uninstalling). Session
+member home or [the whole directory](uninstall.md#server). Session
 deletion can leave copies in member homes, Git repositories, downloads
 and third-party services.
 
