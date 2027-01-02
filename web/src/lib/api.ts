@@ -5,6 +5,7 @@ import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/li
 import { randomID } from '@/lib/random'
 import type {
   AgentDefinition,
+  AgentInstallOutput,
   AgentInstallResult,
   AgentModelsResult,
   AgentRemoveResult,
@@ -1385,6 +1386,7 @@ export const api = {
     call<unknown>('agent.register', { definition }),
   agentInstall: (name: string, enhanced: boolean) =>
     call<AgentInstallResult>('agent.install', { name, ...(enhanced ? { enhanced } : {}) }),
+  agentInstallOutput: (offset: number) => call<AgentInstallOutput>('agent.install.output', { offset }),
   agentRemove: (name: string) => call<AgentRemoveResult>('agent.remove', { name }),
   /** Changes the mark of the session's tree; `expectedVersion` is the version shown, 0 for none. */
   carrySet: (runID: string, state: CarryMark, expectedVersion: number) =>

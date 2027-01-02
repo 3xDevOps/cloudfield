@@ -9638,8 +9638,21 @@ Standard card's trade-off says that Chat shows none of the agent's messages,
 tool calls or diffs, since on a phone the callout is below the fold.
 
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
-is chosen and shows the answer: the log tail in an **Install output**
-disclosure, open when `error` is set, and **Install failed** with the error.
+is chosen. `useAgentInstall` (`agent-install.ts`) reads `agent.install.output`
+once when setup opens and every second while an install runs. It writes the
+raw output to an xterm that is never opened and takes the text from its
+buffer, so redrawn lines and wrapped rows read as on a terminal.
+`InstallPanel` shows the phase in words with a spinner, the bytes the
+Environment received, the elapsed time, then the command and its output,
+which stays at its end unless the person scrolled up. A download often prints
+nothing for a minute: the received bytes tell it from a stuck one. A success
+folds to **Installed in <time>**, which opens the output again. A failure
+stays open under **Install failed** with **Try again** in place of the
+install button. Setup opened during an install, as after a reload, follows it
+and checks the agent when it ends. So does one whose `agent.install` request
+was lost. Another agent's install shows in the same panel and keeps
+**Install** busy. A server without the method shows a waiting line, then
+the log tail in an **Install output** disclosure, open when `error` is set.
 While **Install** or **Done** is filled, the phone’s **New** tab stays plain.
 Once Codex is installed, **Codex sign-in** replaces the step heading.
 **ChatGPT device code** and **OpenAI API key**

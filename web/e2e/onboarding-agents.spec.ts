@@ -5,7 +5,7 @@
 // command, the container it runs in and everything agent.list reports are
 // real.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from './fixtures'
@@ -111,7 +111,7 @@ test('choosing Enhanced installs the adapter with the agent and seeds the first 
 })
 
 test('a failed install shows the command error and its output', async ({ page, cloudfield }) => {
-  const { wizard } = await toAgentStep(page, cloudfield)
+  const { wizard, id } = await toAgentStep(page, cloudfield)
   const agent = wizard.agent
 
   // No stub npm: the real install command finds none in the environment.
@@ -120,13 +120,42 @@ test('a failed install shows the command error and its output', async ({ page, c
   await agent.install('Codex').click()
   const failure = agent.section.getByRole('alert').filter({ hasText: 'Install failed' })
   await expect(failure).toContainText('the install command exited 1', { timeout: 5 * 60 * 1000 })
-  await expect(agent.section.locator('[data-slot="code-block"]')).toContainText("npm is not in this environment's PATH")
-  await expect(agent.install('Codex')).toBeEnabled()
+  await expect(agent.section.getByRole('group', { name: 'Install output' })).toContainText("npm is not in this environment's PATH")
 
   // Back closes the setup before it leaves the step.
   await wizard.back().click()
   await wizard.expectStep('Agent')
   await expect(agent.row('Codex')).toContainText('Not installed')
+
+  // The failure is still there on the way back in.
+  cloudfield.installStubNpm(id)
+  await agent.setUp('Codex').click()
+  await expect(failure).toContainText('the install command exited 1')
+  await agent.section.getByRole('button', { name: 'Try again' }).click()
+  await expect(agent.section.getByRole('button', { name: /^Installed in/ })).toBeVisible({ timeout: 60_000 })
+  await expect(failure).toHaveCount(0)
+})
+
+test('an install shows its output while it runs, also after a reload', async ({ page, cloudfield }) => {
+  const { wizard, id, home } = await toAgentStep(page, cloudfield)
+  const agent = wizard.agent
+  cloudfield.installStubNpm(id)
+  const hold = path.join(home, 'npm-hold')
+  writeFileSync(hold, '')
+
+  await agent.setUp('Codex').click()
+  await agent.install('Codex').click()
+  const output = agent.section.getByRole('group', { name: 'Install output' })
+  await expect(output).toContainText('npm http fetch GET 200', { timeout: 5 * 60 * 1000 })
+  await expect(output).toContainText('$ if command -v npm')
+  await expect(agent.section.getByRole('status').filter({ hasText: 'Installing Codex' })).toBeVisible()
+
+  await page.reload()
+  await agent.setUp('Codex').click()
+  await expect(output).toContainText('npm http fetch GET 200')
+  rmSync(hold)
+  await expect(agent.section.getByRole('button', { name: /^Installed in/ })).toBeVisible({ timeout: 60_000 })
+  await expect(agent.status('Codex')).toContainText('Enhanced installed')
 })
 
 test('removing an agent deletes its links and agent.list reports it not installed', async ({ cloudfield }) => {

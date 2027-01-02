@@ -22,13 +22,13 @@ var ErrAgentInstallRunning = errors.New("agent install: another install is runni
 const execKillGrace = 30 * time.Second
 
 // installScript runs $1 on the exec's terminal, so installers print their
-// progress. setsid leaves the command no controlling terminal and its input
+// progress; npm names each package it fetches only at that log level. setsid leaves the command no controlling terminal and its input
 // is empty, so nothing it starts can ask a question. Docker reports no exit
 // code for an attached terminal, so the script ends with one, in a control
 // string that a terminal does not draw; $2 tells it from the installer's own
 // output. A terminal opened without a size has none under Docker.
 const installScript = `stty cols 80 rows 24 2>/dev/null
-export TERM="${TERM:-xterm-256color}"
+export TERM="${TERM:-xterm-256color}" npm_config_loglevel="${npm_config_loglevel:-http}"
 command -v setsid >/dev/null 2>&1 && own=setsid || own=
 $own timeout -s KILL %d sh -c "$1" </dev/null
 printf '\033]%%s;%%d\007' "$2" $?`

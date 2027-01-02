@@ -37,7 +37,7 @@ commands without asking and use the account you signed in to.
 | What you see | Recovery |
 | --- | --- |
 | `npm is not in this environment's PATH, and codex installs through npm` | Install npm in your environment. Codex, pi, OpenCode, Copilot and Gemini use it. Check `cloudfield terminal exec 'npm --version'` on your computer. |
-| `timeout: not found` | Provide `timeout` and `mktemp` in the environment image for dashboard and noninteractive installs. |
+| `timeout: not found` | Provide `timeout` in the environment image for dashboard and noninteractive installs. |
 | `agent codex: the install command exited` | Read the log above it. Without a terminal the installer waits up to ten minutes and exits 1 on failure. In an interactive install, read the error in the new tab and type `exit` at its shell before retrying. |
 | `at most 6 terminal tabs are open; close one and try again` | [Close an unused tab](agents.md#sign-in-from-the-dashboard). Install and login each need a fresh tab. Never exit `main` to free one. |
 | No ChatGPT device code login | Enable device codes in ChatGPT security settings or workspace permissions. Retry for a new code. Outside a terminal, Ctrl-C stops the client while sign-in continues in its tab. |

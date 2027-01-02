@@ -2,11 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { ModeComparison } from '@/components/agents/mode-comparison'
 import { api, ApiError, type Api } from '@/lib/api'
-import type { AgentInfo, GatewayCapabilities } from '@/lib/types'
+import type { AgentInfo, AgentInstallOutput, AgentInstallResult, GatewayCapabilities } from '@/lib/types'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { agentInfo, fakeApi, serverInfo } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
+
+const oldServer = { agentInstallOutput: vi.fn(async () => { throw new ApiError(404, 'method not found: agent.install.output', -32601) }) }
 
 const { terminalDock } = vi.hoisted(() => ({ terminalDock: vi.fn(() => null) }))
 vi.mock('@/routes/environment/terminal-dock', () => ({ TerminalDock: terminalDock }))
@@ -254,6 +256,7 @@ describe('agent setup', () => {
 
   it('installs the adapter with the agent when Enhanced is chosen, then checks agent.list', async () => {
     const client = fakeApi({
+      ...oldServer,
       agentInstall: vi.fn(async () => ({ log_tail: 'added 1 package\n', installed: true, enhanced_installed: true })),
       agentList: vi.fn(async () => [{ ...claude, installed: true, enhanced_installed: true, login_found: true }]),
     })
@@ -284,6 +287,7 @@ describe('agent setup', () => {
 
   it('shows a failed install with its error and output, and checks nothing', async () => {
     const client = fakeApi({
+      ...oldServer,
       agentInstall: vi.fn(async () => ({
         log_tail: 'sh: curl: not found\n',
         installed: false,
@@ -420,6 +424,86 @@ describe('agent setup', () => {
   })
 })
 
+
+describe('an install on a server that reports its output', () => {
+  const output = (over: Partial<AgentInstallOutput>): AgentInstallOutput => ({
+    name: 'claude', command: 'curl -fsSL https://claude.ai/install.sh | bash', phase: 'installing', running: true,
+    started_at: '2026-01-01T00:00:00Z', elapsed_ms: 65_000, start: 0, output: '', offset: 0, ...over,
+  })
+  const installed = { ...claude, installed: true, login_found: true }
+
+  it('shows the output as it prints, then folds it to a line', async () => {
+    let answer: (result: AgentInstallResult) => void = () => {}
+    const client = fakeApi({
+      agentInstall: vi.fn(() => new Promise<AgentInstallResult>((resolve) => { answer = resolve })),
+      agentList: vi.fn(async () => [installed]),
+    })
+    setUp(claude, client)
+    await waitFor(() => expect(client.agentInstallOutput).toHaveBeenCalledOnce())
+    // The server still answers with the install before this one.
+    vi.mocked(client.agentInstallOutput).mockResolvedValueOnce(output({ running: false, started_at: '2025-12-31T00:00:00Z', error: 'the install command exited 9' }))
+      .mockResolvedValue(output({ output: '10%\r\x1b[K50%', offset: 9, received: 5 * 1024 * 1024 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
+    expect(screen.getByRole('status').textContent).toBe('Starting your Environment')
+
+    const log = await screen.findByRole('group', { name: 'Install output' }, { timeout: 3000 })
+    await waitFor(() => expect(log.textContent).toBe('$ curl -fsSL https://claude.ai/install.sh | bash50%'))
+    expect(screen.queryByText('the install command exited 9')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Installing Claude Code')
+    expect(screen.getByText(/5.0 MB received/).textContent).toMatch(/1m 0\ds$/)
+    expect(screen.queryByText('Install failed')).toBeNull()
+
+    vi.mocked(client.agentInstallOutput).mockResolvedValue(output({ running: false, start: 9, output: '\r\x1b[KDone\r\n', offset: 18, elapsed_ms: 70_000 }))
+    await act(async () => answer({ log_tail: 'Done', installed: true, enhanced_installed: false }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Installed in 1m 10s' }))
+    expect(screen.getByRole('group', { name: 'Install output' }).textContent).toContain('bashDone')
+    expect(client.agentInstall).toHaveBeenCalledOnce()
+  })
+
+  it('picks up an install that was running before it opened, and checks the agent when it ends', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]), agentInstallOutput: vi.fn(async () => output({ output: 'half', offset: 4 })) })
+    setUp(claude, client)
+    expect((await screen.findByRole('group', { name: 'Install output' })).textContent).toContain('half')
+    expect(screen.getByRole('button', { name: 'Install Claude Code' }).getAttribute('aria-disabled')).toBe('true')
+    vi.mocked(client.agentInstallOutput).mockResolvedValue(output({ running: false, start: 4, offset: 4 }))
+    expect(await screen.findByRole('button', { name: /^Installed in/ }, { timeout: 3000 })).toBeDefined()
+    await waitFor(() => expect(client.agentList).toHaveBeenCalledOnce())
+    expect(client.agentInstall).not.toHaveBeenCalled()
+  })
+
+  it('stays open at a failure, and Try again installs again', async () => {
+    const failed = output({ running: false, error: 'the install command exited 1', output: 'npm error code E404', offset: 19 })
+    const client = fakeApi({ agentInstallOutput: vi.fn(async (offset) => ({ ...failed, start: offset, output: failed.output.slice(offset) })) })
+    setUp(claude, client)
+    expect((await screen.findByRole('alert')).textContent).toContain('the install command exited 1')
+    expect(screen.getByRole('group', { name: 'Install output' }).textContent).toContain('npm error code E404')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(client.agentInstall).toHaveBeenCalledExactlyOnceWith('claude', false)
+  })
+
+  it('keeps following an install whose request was lost', async () => {
+    const client = fakeApi({
+      agentInstall: vi.fn(async () => { throw new Error('the server did not answer agent.install') }),
+      agentInstallOutput: vi.fn(async () => output({})),
+      agentList: vi.fn(async () => [installed]),
+    })
+    vi.mocked(client.agentInstallOutput).mockResolvedValueOnce({ running: false, start: 0, output: '', offset: 0 })
+    setUp(claude, client)
+    await waitFor(() => expect(client.agentInstallOutput).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Installing Claude Code'))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it("shows another agent's install and waits for it", async () => {
+    const client = fakeApi({ agentInstallOutput: vi.fn(async () => output({ name: 'codex' })) })
+    useStore.setState({ agentList: { identity: null, agents: [codex] } } as never)
+    setUp(claude, client)
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Installing Codex'))
+    fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
+    expect(client.agentInstall).not.toHaveBeenCalled()
+  })
+})
 
 describe('guided Claude Code sign-in in setup', () => {
   const installed = { ...claude, installed: true, login_found: false, login_command: 'claude auth login', console_login_command: 'claude auth login --console' }

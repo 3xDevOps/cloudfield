@@ -1,5 +1,7 @@
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { enhancedSupported, label, loginFor, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
+import { useAgentInstall } from '@/components/agents/agent-install'
+import { InstallPanel } from '@/components/agents/install-panel'
 import { ModeComparison, type SetupMode } from '@/components/agents/mode-comparison'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { codexCheckFailure, serverChanged, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
@@ -130,7 +132,6 @@ export function AgentSetup({
   const [picked, setPicked] = useState<SetupMode | null>(null)
   const remembered = rememberedChoice(opened.name, saved.result).mode
   const mode = requireEnhanced ? 'acp' : picked ?? setupMode(opened, remembered)
-  const [installing, setInstalling] = useState(false)
   const [result, setResult] = useState<AgentInstallResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [installError, setInstallError] = useState<string | null>(null)
@@ -180,23 +181,37 @@ export function AgentSetup({
     }
   }
 
+  const landInstall = async () => {
+    await check()
+    setLanded((n) => n + 1)
+  }
+  // A success found on arrival is old news, which the agent's own state already tells.
+  const [followed, setFollowed] = useState(false)
+  const { install: request, shown, running: installing, live } = useAgentInstall(client, agent.name, (failure) => {
+    setFollowed(true)
+    if (failure) setInstallError(failure)
+    else void landInstall()
+  })
+  const ownInstall = shown?.name === agent.name
+  const showInstall = !!shown && (shown.running || (ownInstall && (followed || (!!shown.error && needsInstall))))
+  const installFailed = showInstall && ownInstall && !!shown.error
+  const installingLabel = useStore((s) => {
+    const other = s.agentList?.agents.find((item) => item.name === shown?.name)
+    return ownInstall ? name : other ? label(other) : shown?.name ?? name
+  })
   const install = async () => {
-    setInstalling(true)
+    setFollowed(true)
     setInstallError(null)
     setResult(null)
     try {
-      const answer = await client.agentInstall(agent.name, enhanced)
+      const answer = await request(enhanced)
+      if (!answer) return
       setResult(answer)
       setAgent((current) => ({ ...current, installed: answer.installed, enhanced_installed: answer.enhanced_installed }))
       if (answer.error) setInstallError(answer.error)
-      else {
-        await check()
-        setLanded((n) => n + 1)
-      }
+      else await landInstall()
     } catch (err) {
       setInstallError(message(err))
-    } finally {
-      setInstalling(false)
     }
   }
 
@@ -297,10 +312,12 @@ export function AgentSetup({
                 : `${name} is installed in your environment${enhanced ? ' with Enhanced' : ''}.`}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant={needsInstall ? 'primary' : 'secondary'} busy={installing} onClick={() => void install()}>
-                {needsInstall ? `Install ${name}` : 'Install again'}
-              </Button>
-              {installing && <span role="status" className="text-ui-sm text-muted">Installing, this can take a few minutes…</span>}
+              {!installFailed && (
+                <Button variant={needsInstall ? 'primary' : 'secondary'} busy={installing} hint={installing && !ownInstall ? 'One install runs at a time' : undefined} onClick={() => void install()}>
+                  {needsInstall ? `Install ${name}` : 'Install again'}
+                </Button>
+              )}
+              {installing && !live && <span role="status" className="text-ui-sm text-muted">Installing, this can take a few minutes…</span>}
             </div>
           </>
         ) : !showLogin && (
@@ -310,12 +327,15 @@ export function AgentSetup({
               : `Install the ${agent.executable ?? agent.name} executable into ~/.local/bin from your Environment terminal below.`}
           </p>
         )}
-        {installError && (
+        {showInstall && (
+          <InstallPanel install={shown} name={installingLabel} retry={<Button size="sm" variant="secondary" onClick={() => void install()}>Try again</Button>} />
+        )}
+        {installError && !installFailed && (
           <Callout tone="failed" role="alert" title="Install failed">
             {installError}
           </Callout>
         )}
-        {result && (
+        {result && !live && (
           <Collapsible defaultOpen={!!result.error}>
             <CollapsibleTrigger>Install output</CollapsibleTrigger>
             <CollapsibleContent className="pt-2">
