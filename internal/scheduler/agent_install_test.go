@@ -219,7 +219,7 @@ func TestRemoveAgentIsRefusedWhileAnInstallRuns(t *testing.T) {
 func TestAgentInstallOutputFollowsTheInstall(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	if got := e.sched.AgentInstallOutput(e.member.ID, 0); got != (protocol.AgentInstallOutputResult{}) {
+	if got := e.sched.AgentInstallOutput(e.member.ID, 0, ""); got != (protocol.AgentInstallOutputResult{}) {
 		t.Fatalf("output before any install = %+v, want none", got)
 	}
 	step := make(chan struct{})
@@ -241,28 +241,31 @@ func TestAgentInstallOutputFollowsTheInstall(t *testing.T) {
 		done <- result{tail, code, err}
 	}()
 	<-step
-	running := e.sched.AgentInstallOutput(e.member.ID, 0)
+	running := e.sched.AgentInstallOutput(e.member.ID, 0, "")
 	for running.Offset == 0 {
 		time.Sleep(time.Millisecond)
-		running = e.sched.AgentInstallOutput(e.member.ID, 0)
+		running = e.sched.AgentInstallOutput(e.member.ID, 0, "")
 	}
 	if !running.Running || running.Name != "codex" || running.Command != "install-it" || running.Phase != protocol.AgentInstallInstalling ||
 		running.StartedAt == "" || running.Output != "fetching " {
 		t.Fatalf("output of the running install = %+v, want it without the cut character", running)
 	}
-	if other := e.sched.AgentInstallOutput("someone-else", 0); other.Name != "" {
+	if other := e.sched.AgentInstallOutput("someone-else", 0, ""); other.Name != "" {
 		t.Fatalf("another member reads %+v", other)
 	}
 	step <- struct{}{}
 	if got := <-done; got.err != nil || got.code != 7 || got.tail != "failed" {
 		t.Fatalf("InstallAgent = %+v, want the line as a terminal leaves it and exit 7", got)
 	}
-	ended := e.sched.AgentInstallOutput(e.member.ID, running.Offset)
+	ended := e.sched.AgentInstallOutput(e.member.ID, running.Offset, running.StartedAt)
 	if ended.Running || ended.EndedAt == "" || ended.Error != "the install command exited 7" || ended.Start != running.Offset || ended.Output != "█\r\x1b[Kfailed\n" {
 		t.Fatalf("output of the ended install = %+v", ended)
 	}
-	if past := e.sched.AgentInstallOutput(e.member.ID, ended.Offset+1); past.Start != 0 || past.Output != "fetching █\r\x1b[Kfailed\n" {
+	if past := e.sched.AgentInstallOutput(e.member.ID, ended.Offset+1, ""); past.Start != 0 || past.Output != "fetching █\r\x1b[Kfailed\n" {
 		t.Fatalf("output past the end = %+v, want it from the start", past)
+	}
+	if newer := e.sched.AgentInstallOutput(e.member.ID, 3, "2026-01-01T00:00:00Z"); newer.Start != 0 {
+		t.Fatalf("output from an offset into another install = %+v, want it from the start", newer)
 	}
 }
 
@@ -277,7 +280,7 @@ func TestAgentInstallCountsWhatTheEnvironmentReceives(t *testing.T) {
 		return 0, fmt.Sprintf("Inter-|   Receive |  Transmit\n face |bytes    packets|bytes\n    lo: 999999 1 0 0 0 0 0 0 999999 1 0 0 0 0 0 0\n  eth0:%d 1 0 0 0 0 0 0 7 1 0 0 0 0 0 0\n", 1000*reads.Add(1)), nil
 	}
 	e.rt.execTTYHook = runInstalls(func(string, io.Writer) int {
-		for e.sched.AgentInstallOutput(e.member.ID, 0).Received == 0 {
+		for e.sched.AgentInstallOutput(e.member.ID, 0, "").Received == 0 {
 			time.Sleep(time.Millisecond)
 		}
 		return 0
@@ -285,7 +288,7 @@ func TestAgentInstallCountsWhatTheEnvironmentReceives(t *testing.T) {
 	if _, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-it"); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.sched.AgentInstallOutput(e.member.ID, 0).Received; got < 1000 || got%1000 != 0 {
+	if got := e.sched.AgentInstallOutput(e.member.ID, 0, "").Received; got < 1000 || got%1000 != 0 {
 		t.Fatalf("received = %d, want what came after the install started, without loopback", got)
 	}
 }
@@ -301,13 +304,13 @@ func TestInstallLogKeepsTheEndOfALongOutput(t *testing.T) {
 	if len(log.output) > 2*maxInstallOutput+len(line) {
 		t.Fatalf("kept %d bytes", len(log.output))
 	}
-	first := log.read(time.Time{}, 0)
+	first := log.read(time.Time{}, 0, "")
 	if first.Start != log.dropped || first.Start == 0 || !first.More || !strings.HasPrefix(first.Output, line) {
 		t.Fatalf("read of dropped output starts at %d of %d, more %v, %.20q", first.Start, log.dropped, first.More, first.Output)
 	}
 	last := first
 	for last.More {
-		last = log.read(time.Time{}, last.Offset)
+		last = log.read(time.Time{}, last.Offset, "")
 	}
 	if last.Offset != int64(lines*len(line)) {
 		t.Fatalf("reads end at %d, want %d", last.Offset, lines*len(line))
@@ -353,7 +356,7 @@ func TestInstallScript(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test.seconds == 1 {
-				pid, err := strconv.Atoi(strings.TrimSpace(string(log.output)))
+				pid, err := strconv.Atoi(strings.Fields(string(log.output))[0]) // a shell may print Killed after it
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -368,5 +371,31 @@ func TestInstallScript(t *testing.T) {
 				t.Fatalf("output = %q, want %q", got, test.output)
 			}
 		})
+	}
+}
+
+type startDeadlineRuntime struct {
+	*fakeRuntime
+	left *time.Duration
+}
+
+func (r startDeadlineRuntime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
+	deadline, _ := ctx.Deadline()
+	*r.left = time.Until(deadline)
+	return r.fakeRuntime.Create(ctx, spec)
+}
+
+// A new server builds its image, for up to an hour, before the first
+// environment starts.
+func TestInstallAgentOutwaitsAnImageBuild(t *testing.T) {
+	t.Parallel()
+	var left time.Duration
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = startDeadlineRuntime{cfg.Runtime.(*fakeRuntime), &left} })
+	e.rt.execTTYHook = runInstalls(func(string, io.Writer) int { return 0 })
+	if _, _, err := e.sched.InstallAgent(t.Context(), e.member.ID, harness.Profile{}, "install-it"); err != nil {
+		t.Fatal(err)
+	}
+	if left < time.Hour {
+		t.Fatalf("the environment had %s to start, want more than the hour of an image build", left)
 	}
 }

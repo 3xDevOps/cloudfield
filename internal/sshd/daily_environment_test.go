@@ -114,7 +114,7 @@ func (r *envRuns) held() string {
 	return r.current
 }
 
-func (r *envRuns) AgentInstallOutput(member domain.MemberID, offset int64) protocol.AgentInstallOutputResult {
+func (r *envRuns) AgentInstallOutput(member domain.MemberID, offset int64, _ string) protocol.AgentInstallOutputResult {
 	return protocol.AgentInstallOutputResult{Name: string(member), Offset: offset}
 }
 

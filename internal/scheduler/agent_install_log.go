@@ -173,12 +173,14 @@ func (l *installLog) tail() string {
 }
 
 // read answers with the output from offset. An offset outside what is kept,
-// as of an older install, reads from the start of it.
-func (l *installLog) read(now time.Time, offset int64) protocol.AgentInstallOutputResult {
+// or one of another install than the one started at startedAt, reads from the
+// start of it.
+func (l *installLog) read(now time.Time, offset int64, startedAt string) protocol.AgentInstallOutputResult {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	end := l.dropped + int64(len(l.output))
-	if offset < l.dropped || offset > end {
+	started := l.started.UTC().Format(time.RFC3339Nano)
+	if offset < l.dropped || offset > end || startedAt != "" && startedAt != started {
 		offset = l.dropped
 	}
 	out := l.output[offset-l.dropped:]
@@ -191,7 +193,7 @@ func (l *installLog) read(now time.Time, offset int64) protocol.AgentInstallOutp
 	}
 	result := protocol.AgentInstallOutputResult{
 		Name: l.name, Command: l.command, Phase: l.phase, Running: l.ended.IsZero(),
-		StartedAt: l.started.UTC().Format(time.RFC3339Nano), Error: l.failure, Received: l.received,
+		StartedAt: started, Error: l.failure, Received: l.received,
 		Start: offset, Output: strings.ToValidUTF8(string(out), "\uFFFD"), Offset: offset + int64(len(out)), More: more,
 	}
 	if !l.ended.IsZero() {
@@ -218,12 +220,12 @@ func wholeRunes(p []byte) int {
 // AgentInstallOutput reports member's running install, or the last one since
 // the server started, with its output from offset. It is the zero result
 // when there is none.
-func (s *Scheduler) AgentInstallOutput(member domain.MemberID, offset int64) protocol.AgentInstallOutputResult {
+func (s *Scheduler) AgentInstallOutput(member domain.MemberID, offset int64, startedAt string) protocol.AgentInstallOutputResult {
 	s.mu.Lock()
 	log := s.installLogs[member]
 	s.mu.Unlock()
 	if log == nil {
 		return protocol.AgentInstallOutputResult{}
 	}
-	return log.read(s.cfg.Now(), offset)
+	return log.read(s.cfg.Now(), offset, startedAt)
 }

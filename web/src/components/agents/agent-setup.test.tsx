@@ -481,18 +481,57 @@ describe('an install on a server that reports its output', () => {
     expect(client.agentInstall).toHaveBeenCalledExactlyOnceWith('claude', false)
   })
 
-  it('keeps following an install whose request was lost', async () => {
+  const lost = () => Promise.reject(new ApiError(502, 'server unreachable: link down', -32004))
+
+  it('keeps following an install whose request and reads were lost, to its end', async () => {
+    const client = fakeApi({ agentInstall: vi.fn(lost), agentList: vi.fn(async () => [installed]) })
+    setUp(claude, client)
+    await waitFor(() => expect(client.agentInstallOutput).toHaveBeenCalledOnce())
+    vi.mocked(client.agentInstallOutput).mockImplementation(lost)
+    fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
+    await waitFor(() => expect(vi.mocked(client.agentInstallOutput).mock.calls.length).toBeGreaterThan(2), { timeout: 4000 })
+    expect(screen.queryByRole('alert')).toBeNull()
+    vi.mocked(client.agentInstallOutput).mockResolvedValue(output({}))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Installing Claude Code'), { timeout: 3000 })
+    vi.mocked(client.agentInstallOutput).mockResolvedValue(output({ running: false }))
+    expect(await screen.findByRole('button', { name: /^Installed in/ }, { timeout: 3000 })).toBeDefined()
+    await waitFor(() => expect(client.agentList).toHaveBeenCalled())
+    expect(screen.queryByText('Install failed')).toBeNull()
+  })
+
+  it('takes an install that ended while its request was lost for installed', async () => {
+    const client = fakeApi({ agentInstall: vi.fn(lost), agentList: vi.fn(async () => [installed]) })
+    setUp(claude, client)
+    await waitFor(() => expect(client.agentInstallOutput).toHaveBeenCalledOnce())
+    vi.mocked(client.agentInstallOutput).mockResolvedValue(output({ running: false }))
+    fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
+    expect(await screen.findByRole('button', { name: /^Installed in/ })).toBeDefined()
+    expect(await screen.findByText('Login found')).toBeDefined()
+    expect(screen.queryByText('Install failed')).toBeNull()
+  })
+
+  it('reads on when the last read of a finished install fails', async () => {
+    let answer: (result: AgentInstallResult) => void = () => {}
     const client = fakeApi({
-      agentInstall: vi.fn(async () => { throw new Error('the server did not answer agent.install') }),
-      agentInstallOutput: vi.fn(async () => output({})),
+      agentInstall: vi.fn(() => new Promise<AgentInstallResult>((resolve) => { answer = resolve })),
       agentList: vi.fn(async () => [installed]),
+      agentInstallOutput: vi.fn(async () => output({})),
     })
     vi.mocked(client.agentInstallOutput).mockResolvedValueOnce({ running: false, start: 0, output: '', offset: 0 })
     setUp(claude, client)
     await waitFor(() => expect(client.agentInstallOutput).toHaveBeenCalledOnce())
     fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Installing Claude Code'))
-    expect(screen.queryByRole('alert')).toBeNull()
+    vi.mocked(client.agentInstallOutput).mockRejectedValueOnce(new Error('link down')).mockResolvedValue(output({ running: false }))
+    await act(async () => answer({ log_tail: '', installed: true, enhanced_installed: false }))
+    expect(await screen.findByRole('button', { name: /^Installed in/ }, { timeout: 3000 })).toBeDefined()
+  })
+
+  it('checks the agent when its install ended before setup opened', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]), agentInstallOutput: vi.fn(async () => output({ running: false })) })
+    setUp(claude, client)
+    expect(await screen.findByRole('button', { name: 'Install again' })).toBeDefined()
+    expect(client.agentList).toHaveBeenCalledOnce()
   })
 
   it("shows another agent's install and waits for it", async () => {

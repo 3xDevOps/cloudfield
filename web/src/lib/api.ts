@@ -1386,7 +1386,7 @@ export const api = {
     call<unknown>('agent.register', { definition }),
   agentInstall: (name: string, enhanced: boolean) =>
     call<AgentInstallResult>('agent.install', { name, ...(enhanced ? { enhanced } : {}) }),
-  agentInstallOutput: (offset: number) => call<AgentInstallOutput>('agent.install.output', { offset }),
+  agentInstallOutput: (offset: number, startedAt?: string) => call<AgentInstallOutput>('agent.install.output', { offset, ...(startedAt ? { started_at: startedAt } : {}) }),
   agentRemove: (name: string) => call<AgentRemoveResult>('agent.remove', { name }),
   /** Changes the mark of the session's tree; `expectedVersion` is the version shown, 0 for none. */
   carrySet: (runID: string, state: CarryMark, expectedVersion: number) =>

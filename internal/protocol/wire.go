@@ -1518,9 +1518,11 @@ type AgentInstallResult struct {
 	Error             string `json:"error,omitempty"`
 }
 
-// AgentInstallOutputParams.Offset is the last result's Offset, 0 at first.
+// AgentInstallOutputParams names where the last result ended: its Offset,
+// and its StartedAt, which tells its install from a newer one.
 type AgentInstallOutputParams struct {
-	Offset int64 `json:"offset,omitempty"`
+	Offset    int64  `json:"offset,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
 }
 
 // AgentInstallOutputResult is empty when the caller installed nothing since

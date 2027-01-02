@@ -303,7 +303,7 @@ func (s *Server) agentInstallOutput(_ context.Context, member domain.MemberID, r
 	if perr != nil {
 		return nil, perr
 	}
-	return s.cfg.Runs.AgentInstallOutput(member, p.Offset), nil
+	return s.cfg.Runs.AgentInstallOutput(member, p.Offset, p.StartedAt), nil
 }
 
 // agentRemove resolves name the way a launch does: a shipped name wins over

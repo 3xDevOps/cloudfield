@@ -1,13 +1,17 @@
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
 import { type Api, ApiError, codeMethodNotFound } from '@/lib/api'
+import { message } from '@/lib/format'
 import type { AgentInstallOutput, AgentInstallResult } from '@/lib/types'
+import { refusedByServer } from '@/store/optimistic'
 
 const pollMs = 1000
 
 /** An install as the screen shows it: its output as a terminal draws it, and when it began by this browser's clock. */
 export type ShownInstall = Pick<AgentInstallOutput, 'name' | 'command' | 'phase' | 'running' | 'error' | 'received'> & {
   text: string
+  /** Tells one install from another. */
+  startedAt?: string
   began: number
   elapsed: number
 }
@@ -40,7 +44,7 @@ function outputReader(client: Api) {
   })
   const next = async (): Promise<ShownInstall | null> => {
     for (;;) {
-      const read = await client.agentInstallOutput(offset)
+      const read = await client.agentInstallOutput(offset, startedAt)
       if (!read.name) return null
       const fresh = read.started_at !== startedAt || read.start !== offset
       startedAt = read.started_at
@@ -49,7 +53,7 @@ function outputReader(client: Api) {
       if (read.more) continue
       const elapsed = read.elapsed_ms ?? 0
       const { name, command, phase, running, error, received } = read
-      return { name, command, phase, running, error, received, text, elapsed, began: Date.now() - elapsed }
+      return { name, command, phase, running, error, received, text, startedAt, elapsed, began: Date.now() - elapsed }
     }
   }
   let last: Promise<unknown> = Promise.resolve()
@@ -64,6 +68,9 @@ function outputReader(client: Api) {
   }
 }
 
+/** What a request for an install left open: whether it was lost, and the install there was before it. */
+type Request = { before: string | undefined; lost?: unknown }
+
 /**
  * The member's install of `agent`, started here or found running, with its live output. `onEnded` is called for one that
  * `install` did not return: it was running before this screen opened, or its request was lost. On a server without
@@ -73,10 +80,10 @@ export function useAgentInstall(client: Api, agent: string, onEnded: (error: str
   const [shown, setShown] = useState<ShownInstall | null>(null)
   const [pressed, setPressed] = useState<number | null>(null)
   const [round, setRound] = useState(0)
-  const requested = useRef(false)
-  const following = useRef(false)
-  const reader = useRef<ReturnType<typeof outputReader> | null>(null)
   const [supported, setSupported] = useState(true)
+  const last = useRef<ShownInstall | null>(null)
+  const request = useRef<Request | null>(null)
+  const reader = useRef<ReturnType<typeof outputReader> | null>(null)
   const ended = useRef(onEnded)
   ended.current = onEnded
 
@@ -95,21 +102,27 @@ export function useAgentInstall(client: Api, agent: string, onEnded: (error: str
       try {
         next = await reader.current!.read()
       } catch (err) {
+        if (!live) return
         if (err instanceof ApiError && err.code === codeMethodNotFound) setSupported(false)
         // A read that fails while an install runs says nothing about the install.
-        else if (live && (requested.current || following.current)) again()
+        else if (request.current || last.current?.running) again()
         return
       }
       if (!live) return
+      const asked = request.current
+      const fresh = next?.name === agent && (next.running || next.startedAt !== asked?.before)
       // Until the server has this request's install, it answers with the one before it.
-      if (requested.current && !next?.running) return again()
+      if (asked && !fresh && asked.lost === undefined) return again()
+      const followed = !!last.current?.running && !asked
+      last.current = next
       setShown(next)
-      if (next?.running) {
-        following.current = true
-        return again()
-      }
-      if (following.current && !requested.current && next?.name === agent) ended.current(next.error)
-      following.current = false
+      if (next?.running) return again()
+      if (asked && asked.lost === undefined) return again()
+      if (asked) {
+        request.current = null
+        setPressed(null)
+        ended.current(fresh ? next?.error : message(asked.lost))
+      } else if (followed && next?.name === agent) ended.current(next.error)
     }
     if (supported) void read()
     return () => {
@@ -119,22 +132,29 @@ export function useAgentInstall(client: Api, agent: string, onEnded: (error: str
   }, [client, agent, round, supported])
 
   const install = async (enhanced: boolean): Promise<AgentInstallResult | null> => {
-    requested.current = true
+    request.current = { before: last.current?.startedAt }
     setPressed(Date.now())
     setRound((n) => n + 1)
-    let lost = false
-    try {
-      return await client.agentInstall(agent, enhanced)
-    } catch (err) {
-      const running = await client.agentInstallOutput(0).catch(() => null)
-      if (!running?.running || running.name !== agent) throw err
-      lost = true
-      return null
-    } finally {
-      requested.current = false
-      following.current = lost
+    const settle = () => {
+      request.current = null
       setPressed(null)
       setRound((n) => n + 1)
+    }
+    try {
+      const answer = await client.agentInstall(agent, enhanced)
+      settle()
+      return answer
+    } catch (err) {
+      // The install may have started, or run to its end, without this request: what the server reads back says which.
+      if (!refusedByServer(err) && supported) {
+        request.current.lost = err
+        setRound((n) => n + 1)
+        return null
+      }
+      const running = await client.agentInstallOutput(0).catch(() => null)
+      settle()
+      if (running?.running && running.name === agent) return null
+      throw err
     }
   }
 

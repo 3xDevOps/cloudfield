@@ -21,6 +21,10 @@ var ErrAgentInstallRunning = errors.New("agent install: another install is runni
 // once the container has killed the command.
 const execKillGrace = 30 * time.Second
 
+// installPrepare bounds what comes before the command. It outlasts the hour
+// the VM store gives an image build.
+const installPrepare = 65 * time.Minute
+
 // installScript runs $1 on the exec's terminal, so installers print their
 // progress; npm names each package it fetches only at that log level. setsid leaves the command no controlling terminal and its input
 // is empty, so nothing it starts can ask a question. Docker reports no exit
@@ -62,7 +66,7 @@ func (s *Scheduler) InstallAgent(ctx context.Context, member domain.MemberID, pr
 	}()
 
 	ctx = context.WithoutCancel(ctx)
-	startCtx, cancelStart := context.WithTimeout(ctx, protocol.AgentInstallTimeout)
+	startCtx, cancelStart := context.WithTimeout(ctx, installPrepare)
 	defer cancelStart()
 	if err = s.awaitHarnessUpdate(startCtx, homePath); err != nil {
 		return "", 0, err

@@ -37,7 +37,7 @@ function InstallOutput({ install }: { install: ShownInstall }) {
 
 const phases = (name: string): Record<NonNullable<ShownInstall['phase']>, [string, string]> => ({
   waiting: ['Waiting for an agent update to end', `An update already running in your Environment ends first. ${name} installs next.`],
-  starting: ['Starting your Environment', `Your own sandbox on the server. Its first start can take a few minutes. ${name} installs next.`],
+  starting: ['Starting your Environment', `Your own sandbox on the server. Its first start can take several minutes, longer on a new server. ${name} installs next.`],
   installing: [`Installing ${name}`, 'Most of this is downloading, which can take a few minutes. It keeps going if you leave.'],
 })
 

@@ -199,6 +199,12 @@ export function AgentSetup({
     const other = s.agentList?.agents.find((item) => item.name === shown?.name)
     return ownInstall ? name : other ? label(other) : shown?.name ?? name
   })
+  // The row setup opened with can be older than an install that ended since.
+  useEffect(() => {
+    if (shown && !shown.running && !shown.error && ownInstall && !followed && needsInstall) void check()
+    // Once for each install read back, not for what the check changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown])
   const install = async () => {
     setFollowed(true)
     setInstallError(null)

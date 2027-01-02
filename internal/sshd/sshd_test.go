@@ -1362,7 +1362,7 @@ func (f *fakeRuns) DraftEnvironment(_ context.Context, member domain.MemberID) (
 	return "#!/bin/sh\nset -e\n# drafted for " + string(member) + "\n", nil
 }
 
-func (f *fakeRuns) AgentInstallOutput(member domain.MemberID, offset int64) protocol.AgentInstallOutputResult {
+func (f *fakeRuns) AgentInstallOutput(member domain.MemberID, offset int64, _ string) protocol.AgentInstallOutputResult {
 	return protocol.AgentInstallOutputResult{Name: string(member), Offset: offset}
 }
 
