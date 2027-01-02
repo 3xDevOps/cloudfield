@@ -1,6 +1,8 @@
 # Start your first Cloudfield session
 
-Paste into your coding agent (optional)
+> **Does your team already have a Cloudfield server installation?** Skip this guide and [join your team](../user-docs/join.md).
+
+If you prefer to set up Cloudfield with your coding agent, paste this into it (optional)
 
 ```text
 Install Cloudfield for me: follow
@@ -10,27 +12,27 @@ sign-ins and the private claim link.
 ```
 
 ## Before you start
-
-- Ubuntu 24.04 server (x86-64), 8 GB RAM, sudo, curl and hardware virtualization (KVM). VMs need nested virtualization.
-- Windows, Mac or Linux with a browser.
-- GitHub account, repository with a nonempty `README.md` and [your coding agent](../user-docs/harnesses.md).
+- You need:
+    - A generic Linux server (x86-64, Linux 6.8 or newer, Ubuntu/Debian preferred, >32GB RAM recommended), sudo, curl and hardware virtualization (KVM), XFS filesystem preferred. Installing inside virtual machines will require nested virtualization.
+    - Your computer, which will be used to control agents running on your remote Cloudfield server. Windows, Mac or Linux are all supported.
+    - GitHub account, a repository with at least 1 commit to run agents against, and [your coding agent(s)](../user-docs/harnesses.md) that will run on Cloudfield.
 
 ## 1. Install the server
 
-On the Ubuntu server (local or SSH), run
+On the remote server (local or SSH), run the installer
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.sh | sh -s -- --server
 ```
 
-Use an empty spare disk (16 GiB minimum) for XFS. Without an eligible disk, the installer offers an XFS file for testing (46 GiB free).
+Use an empty spare disk (16 GiB minimum, >200GB recommended) to set up the XFS filesystem. If your filesystem is not XFS, the installer will install everything within a contained XFS file instead (46 GiB free).
 
 Scans can take minutes and skip nonempty disks.
 
-If asked, approve with `yes`. Enter stops installation.
+If asked with the following, approve with `yes`. Enter stops installation.
 
-1. **Storage**. Check name and size. **Formatting erases the disk.**
-2. **Missing packages**. Installation starts Docker.
+- **Storage**. Check name and size. **Formatting erases the disk.**
+- **Missing packages**. Installation starts Docker.
 
 After `Done: the server is running.`, run
 
@@ -40,7 +42,7 @@ sudo cloudfield-server edge status
 
 Repeat until `connection` starts with `connected since`.
 
-## 2. Install the client on your computer
+## 2. Install the client ADE on your computer
 
 **Mac or Linux** (terminal with curl):
 
@@ -51,22 +53,16 @@ curl -fsSL https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scrip
 **Windows** (PowerShell):
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
-```
-
-Review the file, then run it.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cloudfield-install.ps1"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/cloudfield-ai/cloudfield/main/scripts/install.ps1 | iex"
 ```
 
 ## 3. Connect to the server
 
 If Cloudfield didn’t open, start it from your applications or the Windows Start menu.
 
-Click **Sign in with GitHub** in both dashboard and browser. Enter the dashboard code. Click **Continue**, then **Confirm sign-in** if the codes match.
+Click **Sign in with GitHub** in both dashboard and browser. Enter the dashboard code. Click **Continue**, then **Confirm sign-in** if the codes match. Your GitHub account is used to route the private connection between your server and your client.
 
-On the server, run
+On the remote server, run
 
 ```sh
 sudo cloudfield-server edge claim-code
@@ -78,16 +74,16 @@ Paste it into **Have a link to a server?** Click **Use link**, then **Claim**.
 
 ## 4. Start a session
 
-Agents can use your GitHub account. Click **Add GitHub repository**, **Connect GitHub**, then **Copy code and open GitHub**. Enter the code and authorize GitHub CLI.
+Agents will use your GitHub CLI to work on the repositories of your choosing. Click **Add GitHub repository**, **Connect GitHub**, then **Copy code and open GitHub**. Enter the code and authorize GitHub CLI, which is installed in your home VM by default.
 
 Select your repository. Click **Review repository**, then **Use repository** if **Revision** matches your commit.
 
-Choose your agent. Select **Set up**, then **Standard**. Install and sign in. Click **Check**, then **Done** when shown. Click **Continue**.
+Choose your agent. For most agents, you have the option to choose between **Standard** mode and **Enhanced (ACP)** mode.
+- Standard mode runs your agents using their CLI/TUI. The native terminal experience.
+- Enhanced mode uses the Agent Client Protocol (ACP) to run your agents in a feature-rich chat interface. **We suggest using Enhanced ACP mode over native CLI as ACP has the most compatibility with our multiplayer and cross-sandbox coordination features.**
 
-Under **First session**, select your agent. Paste into **Task** and click **Launch**.
+Install and sign in. For some agents, simply log into the agent's CLI as you normally would in a local terminal to save agent credentials in the home VM.
 
-> Read README.md and quote its first line. Change nothing.
-
-Check the quoted line.
+Under **First session**, select your agent. Give it any task, and click **Launch**. That's it!
 
 [Add another server](../user-docs/install.md#add-another-server) · [Troubleshoot](../user-docs/failure-handling.md)

@@ -15,7 +15,7 @@
       "source": "docs/quickstart.md",
       "slug": "quickstart",
       "order": 2,
-      "wordCap": 400,
+      "wordCap": 600,
       "title": "Quickstart",
       "group": "Start here",
       "description": "Install the server and client, connect them and start your first session."
