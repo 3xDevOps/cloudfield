@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +66,17 @@ func TestKVMTimedReleaseReopensRealAgents(t *testing.T) {
 		}
 	}
 	srv := e.seed(ctx, t, false)
+	// The server builds the standard image's disk before anyone needs it.
+	for tags := []byte(nil); !strings.Contains(string(tags), image); {
+		if tags, err = os.ReadFile(filepath.Join(e.dataDir, "vm", "images", "tags.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the standard image %s was not built: %s", image, tags)
+		case <-time.After(time.Second):
+		}
+	}
 	// A launch of omp is refused until the server has downloaded it.
 	for err = srv.srv.ompBrokers.Check(); err != nil; err = srv.srv.ompBrokers.Check() {
 		select {

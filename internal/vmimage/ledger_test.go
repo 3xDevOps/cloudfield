@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cloudfield-ai/cloudfield/internal/disk"
+	"github.com/cloudfield-ai/cloudfield/internal/runtime"
 )
 
 // bandStore is a store on a 100 GiB filesystem of a 32 GiB host: it keeps
@@ -23,6 +25,31 @@ func bandStore(t *testing.T) (*Store, *atomic.Uint64) {
 		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free.Load()}, nil
 	}, 0, 32<<30)
 	return s, free
+}
+
+func TestWarmBuildsABaseOnlyWithRoomToSpare(t *testing.T) {
+	needTools(t, "mkfs.ext4")
+	s, free := bandStore(t)
+	ref, _, _ := push(t, testImage(t, goruntime.GOARCH, standardLayers(t)...))
+	free.Store(23 << 30)
+	var short *disk.Shortage
+	if err := s.Warm(t.Context(), ref); !errors.As(err, &short) {
+		t.Fatalf("Warm without room = %v, want the ledger's refusal", err)
+	}
+	if _, err := s.LookupBase(ref); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("a refused Warm left a base: %v", err)
+	}
+	free.Store(25 << 30)
+	if err := s.Warm(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupBase(ref); err != nil {
+		t.Fatal(err)
+	}
+	free.Store(0)
+	if err := s.Warm(t.Context(), ref); err != nil || s.ledger.Booked() != 0 {
+		t.Fatalf("Warm of a built base = %v with %d bytes booked, want nothing left to do", err, s.ledger.Booked())
+	}
 }
 
 func TestBuildsBookTheirRoomAndStopAtTheirOwnLines(t *testing.T) {

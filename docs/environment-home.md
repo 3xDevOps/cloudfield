@@ -60,7 +60,9 @@ device flow on that release. Collaborators can [sign in manually](#manual-sign-i
 With a newer server and client, when you link a server after GitHub sign-in,
 **Onboarding → Repository** checks your saved GitHub CLI login, even if your
 Environment is stopped. For admins and collaborators without a login, it starts
-the Environment and shows a one-time code. If the saved login fails or lacks
+the Environment and shows a one-time code. On a new server the code can take
+several minutes, until [the standard image](environments.md#the-standard-image)
+is ready. Approve within 15 minutes of the Environment starting. If the saved login fails or lacks
 signing access, choose **Connect GitHub**. Choose **Copy code and open GitHub**,
 check the account and approve GitHub CLI. Cloudfield sets up Git and signing.
 Admins can then select **Add GitHub repository** to browse private repositories.

@@ -644,6 +644,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if err != nil {
 				return nil, err
 			}
+			if !cfg.ControllerOnly {
+				// A new member's first sign-in waits on this disk, which takes minutes.
+				go func() {
+					if buildErr := images.Warm(ctx, cfg.StandardImage); buildErr != nil && ctx.Err() == nil {
+						slog.Warn("session VMs: the standard image's disk was not built ahead; its first use builds it", "image", cfg.StandardImage, "error", buildErr)
+					}
+				}()
+			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git, RunDiskBytes: cfg.RunDiskBytes}
 			if s.issuer != nil {
 				if s.environments, err = s.openEnvironments(cfg.DataDir, images, func(ctx context.Context, member domain.MemberID) (string, error) {

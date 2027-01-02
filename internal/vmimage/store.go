@@ -181,6 +181,25 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 	return s.LookupBase(ref)
 }
 
+// warmRoom is what building the standard image's disk adds at its peak: the
+// extracted files and the 2 GiB disk made from them.
+const warmRoom = 5 << 30
+
+// Warm builds the base disk of ref before anyone needs it, where the
+// filesystem has room to spare for it.
+func (s *Store) Warm(ctx context.Context, ref string) error {
+	if _, err := s.LookupBase(ref); !errors.Is(err, runtime.ErrNotFound) {
+		return err
+	}
+	release, err := s.ledger.Book(disk.Optional, warmRoom, "the disk of "+ref+", built ahead of its first use")
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = s.BaseDisk(ctx, ref)
+	return err
+}
+
 // pull resolves ref, builds its base disk unless one with the same config
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {

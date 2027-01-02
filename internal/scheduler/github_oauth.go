@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -21,7 +22,9 @@ import (
 )
 
 const (
-	githubOAuthLifetime    = 15 * time.Minute
+	githubOAuthLifetime = 15 * time.Minute
+	// githubOAuthPrepare outlasts the hour the VM store gives an image build.
+	githubOAuthPrepare     = 65 * time.Minute
 	githubOAuthStopTimeout = 30 * time.Second
 	githubOAuthOutputLimit = 16 << 10
 	githubDeviceURL        = "https://github.com/login/device"
@@ -66,6 +69,7 @@ var (
 type githubOAuthAttempt struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
+	prepare       time.Duration
 	done          chan struct{}
 	result        protocol.GitHubOAuthResult
 	finished      bool
@@ -100,12 +104,11 @@ func (s *Scheduler) StartGitHubOAuth(ctx context.Context, member domain.MemberID
 			return protocol.GitHubOAuthResult{}, errors.New("github: previous login could not be stopped; stop and reopen the Environment before reconnecting")
 		}
 	}
-	attemptCtx, cancel := context.WithTimeout(s.superCtx, githubOAuthLifetime)
+	attemptCtx, cancel := context.WithCancel(s.superCtx)
 	a := &githubOAuthAttempt{
-		ctx: attemptCtx, cancel: cancel, done: make(chan struct{}),
+		ctx: attemptCtx, cancel: cancel, prepare: githubOAuthPrepare, done: make(chan struct{}),
 		result: protocol.GitHubOAuthResult{
 			State: "starting", SessionID: rand.Text(),
-			ExpiresAt: time.Now().UTC().Add(githubOAuthLifetime).Format(time.RFC3339),
 		},
 	}
 	if s.githubOAuth == nil {
@@ -285,7 +288,30 @@ func (s *Scheduler) authorizeGitHubOAuth(member domain.MemberID, a *githubOAuthA
 	return conn, err
 }
 
+// waitGitHubOAuthImage waits for the image a stopped Environment starts from,
+// which a new server may still be building. It holds no lock: one member's
+// terminal lock can hold up the admission of every other. Any failure but
+// running out of time is left to the start, which reports it or falls back.
+func (s *Scheduler) waitGitHubOAuthImage(member domain.MemberID, a *githubOAuthAttempt) error {
+	if s.lookupLiveTerminal(member) != nil {
+		return nil
+	}
+	m, err := s.cfg.Store.GetMember(a.ctx, member)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, a.prepare)
+	defer cancel()
+	if _, err = s.resolveContainerUser(ctx, cmp.Or(m.Image, s.cfg.StandardImage)); err != nil && ctx.Err() != nil && a.ctx.Err() == nil {
+		return fmt.Errorf("github: the Environment's image was not ready within %s; connect again: %w", a.prepare, err)
+	}
+	return nil
+}
+
 func (s *Scheduler) startGitHubOAuthExec(member domain.MemberID, a *githubOAuthAttempt) error {
+	if err := s.waitGitHubOAuthImage(member, a); err != nil {
+		return err
+	}
 	lock := s.terminalLock(member)
 	lock.Lock()
 	defer lock.Unlock()
@@ -294,15 +320,26 @@ func (s *Scheduler) startGitHubOAuthExec(member domain.MemberID, a *githubOAuthA
 	}
 	// Same admission/adoption path as EnsureTerminal, with the lock retained
 	// through command publication so Stop cannot miss a just-started login.
-	if _, err := s.ensureTerminalAdmittedLocked(a.ctx, member); err != nil {
+	start, cancelStart := context.WithTimeout(a.ctx, githubOAuthLifetime)
+	defer cancelStart()
+	if _, err := s.ensureTerminalAdmittedLocked(start, member); err != nil {
+		if start.Err() != nil && a.ctx.Err() == nil {
+			return fmt.Errorf("github: the Environment did not start within %s; connect again: %w", githubOAuthLifetime, err)
+		}
 		return err
 	}
 	sup := s.lookupLiveTerminal(member)
 	if sup == nil {
 		return ErrTerminalNotRunning
 	}
+	// The member's time to approve starts here: a new server may have spent
+	// minutes above building the image the Environment runs.
+	ctx, cancelApproval := context.WithTimeout(a.ctx, githubOAuthLifetime)
 	s.githubOAuthMu.Lock()
+	cancelAttempt := a.cancel
+	a.ctx, a.cancel = ctx, func() { cancelApproval(); cancelAttempt() }
 	a.terminal = sup
+	a.result.ExpiresAt = time.Now().UTC().Add(githubOAuthLifetime).Format(time.RFC3339)
 	s.githubOAuthMu.Unlock()
 	probeCtx, cancel := context.WithTimeout(a.ctx, githubProbeTimeout)
 	defer cancel()

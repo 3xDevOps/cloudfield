@@ -393,7 +393,7 @@ func TestGitHubOAuthDeadlineStopsOwnedCommand(t *testing.T) {
 	// Shorten only this attempt's context, not a package-global timeout shared
 	// with other tests. The production admission path always uses 15 minutes.
 	ctx, cancel := context.WithTimeout(e.sched.superCtx, time.Second)
-	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "deadline-attempt"}}
+	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, prepare: time.Minute, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "deadline-attempt"}}
 	e.sched.githubOAuthMu.Lock()
 	e.sched.githubOAuth = map[domain.MemberID]*githubOAuthAttempt{e.member.ID: a}
 	e.sched.githubOAuthWG.Add(1)
@@ -406,6 +406,74 @@ func TestGitHubOAuthDeadlineStopsOwnedCommand(t *testing.T) {
 		t.Fatalf("deadline result = %+v", result)
 	}
 	requireGitHubOAuthStopped(t, command)
+}
+
+// A new server builds the Environment's image first, which can outlast the
+// time a member has to approve.
+func TestGitHubOAuthApprovalTimeStartsOnceTheEnvironmentRuns(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newGitHubOAuthTestEnv(t)
+	preparing := e.sched.terminalLock(e.member.ID)
+	preparing.Lock()
+	started := startGitHubOAuthTest(t, e, e.member.ID)
+	e.sched.githubOAuthMu.Lock()
+	a := e.sched.githubOAuth[e.member.ID]
+	_, limited := a.ctx.Deadline()
+	e.sched.githubOAuthMu.Unlock()
+	preparing.Unlock()
+	if limited || started.ExpiresAt != "" {
+		t.Fatalf("an attempt whose Environment is not running has a deadline: %v, %+v", limited, started)
+	}
+	command := nextGitHubOAuthExec(t, rt)
+	publishGitHubDeviceCode(t, command)
+	e.sched.githubOAuthMu.Lock()
+	deadline, limited := a.ctx.Deadline()
+	expires := a.result.ExpiresAt
+	e.sched.githubOAuthMu.Unlock()
+	if left := time.Until(deadline); !limited || expires == "" || left > githubOAuthLifetime || left < githubOAuthLifetime-time.Minute {
+		t.Fatalf("approval time left = %v (%v), expires_at %q; want the full %v", left, limited, expires, githubOAuthLifetime)
+	}
+	if _, err := e.sched.CancelGitHubOAuth(t.Context(), e.member.ID, started.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	requireGitHubOAuthStopped(t, command)
+}
+
+type stalledImageRuntime struct {
+	*githubOAuthTestRuntime
+	waiting chan struct{}
+}
+
+func (r stalledImageRuntime) ImageUser(ctx context.Context, _ string) (string, error) {
+	close(r.waiting)
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// The wait for an image can take as long as its build, so it must leave the
+// member's terminal lock free and still end.
+func TestGitHubOAuthWaitsForTheImageWithoutTheTerminalLock(t *testing.T) {
+	t.Parallel()
+	waiting := make(chan struct{})
+	e, _, _ := newGitHubOAuthTestEnv(t, func(rt *githubOAuthTestRuntime) runtime.Runtime { return stalledImageRuntime{rt, waiting} })
+	ctx, cancel := context.WithCancel(e.sched.superCtx)
+	a := &githubOAuthAttempt{ctx: ctx, cancel: cancel, prepare: time.Second, done: make(chan struct{}), result: protocol.GitHubOAuthResult{State: "starting", SessionID: "stalled-attempt"}}
+	e.sched.githubOAuthMu.Lock()
+	e.sched.githubOAuth = map[domain.MemberID]*githubOAuthAttempt{e.member.ID: a}
+	e.sched.githubOAuthWG.Add(1)
+	e.sched.githubOAuthMu.Unlock()
+	go e.sched.runGitHubOAuth(e.member.ID, a)
+	<-waiting
+	lock := e.sched.terminalLock(e.member.ID)
+	if !lock.TryLock() {
+		t.Error("the wait for the image holds the member's terminal lock")
+	} else {
+		lock.Unlock()
+	}
+	result := waitGitHubOAuthAttempt(t, e, e.member.ID)
+	if result.State != "failed" || !strings.Contains(result.Error, "the Environment's image was not ready within 1s") {
+		t.Fatalf("stalled image = %+v, want a failure that names the image", result)
+	}
 }
 
 func TestGitHubOAuthCancelsWhileNativeStartIsPending(t *testing.T) {
